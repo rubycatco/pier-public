@@ -121,30 +121,35 @@ export async function workspacesToSettle(db: DbPool, runnerId: string): Promise<
  * marked, and the workroom is told why, as news: work that is not committed
  * is something a person will want to know about. Resolves to the workroom
  * that got a line, if one did.
+ *
+ * It counts only while the Task is closed with no live Run, as when it was asked for: a Task taken up again since
+ * keeps the place it is worked on, which its next Run has made again and its pull requests are looked for by.
  */
 export async function workspaceSettled(tx: DbTx, runnerId: string, frame: WorkspaceSettledFrame): Promise<string | undefined> {
   const named = namedBy(frame.task_ref);
-  const [workspace] =
-    named === undefined
-      ? []
-      : await tx
-          .select({
-            taskId: tasks.id,
-            workroomConversationId: tasks.workroomConversationId,
-            status: tasks.status,
-            repoPath: taskWorkspaces.repoPath,
-            branch: taskWorkspaces.branch,
-            madeBy: taskWorkspaces.madeBy,
-            keptAt: taskWorkspaces.keptAt,
-          })
-          .from(taskWorkspaces)
-          .innerJoin(tasks, eq(tasks.id, taskWorkspaces.taskId))
-          .where(and(named, eq(taskWorkspaces.runnerId, runnerId), eq(taskWorkspaces.path, frame.path)))
-          .for("update", { of: taskWorkspaces });
-  // Answered before, or the Task was taken up again since it was asked about.
+  if (named === undefined) return undefined;
+  // The Task first, as every change to it takes it, and a Run started for it: neither happens until this is written.
+  const [task] = await tx
+    .select({ id: tasks.id, status: tasks.status, workroomConversationId: tasks.workroomConversationId })
+    .from(tasks)
+    .where(named)
+    .for("no key update");
+  if (task === undefined || (task.status !== "done" && task.status !== "canceled")) return undefined;
+  const [workspace] = await tx
+    .select({ repoPath: taskWorkspaces.repoPath, branch: taskWorkspaces.branch, madeBy: taskWorkspaces.madeBy, keptAt: taskWorkspaces.keptAt })
+    .from(taskWorkspaces)
+    .where(and(eq(taskWorkspaces.taskId, task.id), eq(taskWorkspaces.runnerId, runnerId), eq(taskWorkspaces.path, frame.path)))
+    .for("update");
+  // Answered before.
   if (workspace === undefined || workspace.keptAt !== null) return undefined;
+  const [live] = await tx
+    .select({ id: runs.id })
+    .from(runs)
+    .where(and(eq(runs.taskId, task.id), inArray(runs.status, ACTIVE_RUN_STATUSES)))
+    .limit(1);
+  if (live !== undefined) return undefined;
   const mine = and(
-    eq(taskWorkspaces.taskId, workspace.taskId),
+    eq(taskWorkspaces.taskId, task.id),
     eq(taskWorkspaces.runnerId, runnerId),
     eq(taskWorkspaces.repoPath, workspace.repoPath),
   );
@@ -154,18 +159,17 @@ export async function workspaceSettled(tx: DbTx, runnerId: string, frame: Worksp
     await tx.delete(taskWorkspaces).where(mine);
     told = `the worktree at ${frame.path} was removed; its branch ${workspace.branch} stays in ${workspace.repoPath}`;
   } else {
-    if (workspace.status !== "done" && workspace.status !== "canceled") return undefined;
     await tx.update(taskWorkspaces).set({ keptAt: sql`now()` }).where(mine);
     told = `the worktree at ${frame.path} was left in place because ${frame.reason ?? "it could not be removed"}`;
   }
-  await lockConversationsInOrder(tx, [workspace.workroomConversationId]);
+  await lockConversationsInOrder(tx, [task.workroomConversationId]);
   await appendMessage(tx, {
-    conversationId: workspace.workroomConversationId,
+    conversationId: task.workroomConversationId,
     senderId: workspace.madeBy,
     kind: "event",
     content: told,
     countsUnread: frame.outcome === "kept",
     breaksFreshness: false,
   });
-  return workspace.workroomConversationId;
+  return task.workroomConversationId;
 }

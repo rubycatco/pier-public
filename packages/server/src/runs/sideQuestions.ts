@@ -255,8 +255,8 @@ export function createSideQuestions({
   }
 
   /**
-   * An ended question whose answer this server does not have, within the time answers are kept: another server, or
-   * this one before a restart, had it, and the daemon sends it again when it connects (T-849:24).
+   * An ended question whose answer this server does not have, within the time answers are kept: this server
+   * had it before a restart, and the daemon sends it again when it connects (T-849:24).
    */
   const mayBeResent = (row: Row): boolean =>
     !kept.has(row.id) && row.answeredAt !== null && row.answeredAt.getTime() + SIDE_ANSWER_KEPT_MS > now();
@@ -298,7 +298,7 @@ export function createSideQuestions({
     const status: Exclude<SideQuestionStatus, "pending"> = frame.outcome === "answered" ? "answered" : frame.outcome === "timed_out" ? "timed_out" : "failed";
     // Only the machine that was asked answers for it. A question still pending ends with this answer; what it
     // spent is counted once, by the first answer that says, even one that comes after the server gave up. One that
-    // ended with this very answer on another server, or before a restart, has it kept here again, for as long as
+    // ended with this very answer before a restart has it kept here again, for as long as
     // it would have been kept there.
     const outcome = await db.transaction(async (tx) => {
       const [row] = await tx

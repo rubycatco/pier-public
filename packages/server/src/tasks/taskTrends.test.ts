@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import type { Database } from "../db/client.ts";
 import { messages, tasks } from "../db/schema.ts";
-import { createConversation, createPgliteDatabase, seedWorkspace, type Workspace } from "../db/testing.ts";
+import { createConversation, createPgliteDatabase, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient, type WebSessionCaller } from "../http/testing.ts";
 
@@ -63,4 +63,20 @@ it("counts each Task done once, deduplicates recorded merges, omits private Home
   expect(result.body.days.at(-1)).toEqual({ date: "2026-11-01", done: 2, merged: 1, asks: 0, waited_ms: 0 });
   const previous = await api.taskTrends(page, query.replace("11-01", "10-31"));
   expect(previous.body.days.at(-1)).toEqual({ date: "2026-10-31", done: 0, merged: 0, asks: 2, waited_ms: 120000 });
+});
+
+it("counts a Task done whose closing called off a wake (T-1599)", async () => {
+  const today = "?day=2026-11-02&tz=America/Los_Angeles";
+  const done = async () => (await api.taskTrends(page, today)).body.days.at(-1)?.done;
+  const before = (await done()) ?? 0;
+  const task = (await api.createTask(workspace.owner, { title: "Watch the queue", assignee: workspace.agent.handle })).body.task;
+  const run = await database.db.transaction((tx) => startRun(tx, workspace, { taskId: task.id, targetConversationId: task.workroom_conversation_id }));
+  await api.updateTask(run.asRun, task.ref, { status: "in_progress" });
+  expect((await api.setWake(run.asRun, { in_seconds: 3_600, reason: "look at the queue" })).status).toBe(201);
+  expect((await api.updateTask(run.asRun, task.ref, { status: "done" })).status).toBe(200);
+  const said = await database.db.select({ id: messages.id, content: messages.content }).from(messages)
+    .where(eq(messages.conversationId, task.workroom_conversation_id)).orderBy(asc(messages.convSeq));
+  expect(said.at(-1)?.content).toMatch(new RegExp(`^in progress → done; called off @${workspace.agent.handle}'s wake \\d+$`));
+  await database.db.update(messages).set({ createdAt: new Date(now.getTime() - 60_000) }).where(eq(messages.conversationId, task.workroom_conversation_id));
+  expect(await done()).toBe(before + 1);
 });

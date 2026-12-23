@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 
 import { component, controlContext, scan, stylesheet, type Finding } from "./styleBoundaries.ts";
 import { CONTROL_OVERRIDES, OFF_SCALE } from "./styleExceptions.ts";
+import { git, targetBranch } from "./targetBranch.ts";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const root = join(repo, "packages/web/src");
@@ -50,24 +51,6 @@ function addedSince(base: ReadonlyMap<string, Finding[]>, current: ReadonlyMap<s
     }
   }
   return result;
-}
-
-const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-
-/** The commit this change goes onto: on a pull request the first parent of the merge commit CI checks out, on a push the previous head. */
-function targetBranch(): string | undefined {
-  try {
-    if (process.env.GITHUB_EVENT_NAME === "pull_request") {
-      const [, first, second] = git("rev-list", "--parents", "-n", "1", "HEAD").split(" ");
-      return second ? first : git("merge-base", "HEAD", `origin/${process.env.GITHUB_BASE_REF}`);
-    }
-    if (process.env.GITHUB_EVENT_NAME === "push") {
-      return (JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH!, "utf8")) as { before: string }).before;
-    }
-    return git("merge-base", "HEAD", "origin/main");
-  } catch {
-    return undefined;
-  }
 }
 
 function scanAt(commit: string) {

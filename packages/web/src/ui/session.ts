@@ -75,7 +75,7 @@ export interface Session {
   reportNetworkFailure(): void;
   signOut(): void;
   /** This page signed in again under a new key: open the workspace anew under it, keeping saved drafts. */
-  signedInAgain(actor: MeResponse["actor"]): void;
+  signedInAgain(): void;
 }
 
 /** All New Task entry points open the same lazy form. */
@@ -394,7 +394,7 @@ export function useDocs() {
   return useQuery({ queryKey: ["docs", "list"], queryFn: () => api.docs() });
 }
 /**
- * The Docs of one folder (and those under it), asked of the server so that Docs older than the newest 200
+ * The Docs of one Home or folder (including subfolders), asked of the server so that Docs older than the newest 200
  * are there too; nothing while `query` is undefined. Pins as `useDocPins` shows them.
  */
 export function useFolderDocs(query: DocsQuery | undefined): {
@@ -593,7 +593,6 @@ const isPinnedTimestamp = (value: string | null | undefined): value is string =>
 export function useChannelPins(): {
   readonly effectiveChannels: ChannelsResponse["channels"];
   readonly pinnedIds: readonly string[];
-  readonly pinnedSet: ReadonlySet<string>;
   isPinned(channelId: string | undefined): boolean;
   togglePin(channel: ChannelPinTarget, nextPinned?: boolean): void;
 } {
@@ -614,7 +613,6 @@ export function useChannelPins(): {
     () => ({
       effectiveChannels,
       pinnedIds,
-      pinnedSet,
       isPinned: (channelId: string | undefined) => channelId !== undefined && pinnedSet.has(channelId),
       togglePin: channelPins.togglePin,
     }),
@@ -674,7 +672,6 @@ export function useDocPins(): {
 export function useDmPins(): {
   readonly effectiveOthers: readonly MentionableActorDto[];
   readonly pinnedActorIds: readonly string[];
-  readonly pinnedActorSet: ReadonlySet<string>;
   isDmPinned(actorId: string | undefined): boolean;
   togglePin(dm: ChannelPinTarget, nextPinned?: boolean): void;
 } {
@@ -696,7 +693,6 @@ export function useDmPins(): {
     () => ({
       effectiveOthers,
       pinnedActorIds,
-      pinnedActorSet,
       isDmPinned: (actorId: string | undefined) => actorId !== undefined && pinnedActorSet.has(actorId),
       togglePin: channelPins.togglePin,
     }),

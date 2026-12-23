@@ -36,8 +36,6 @@ export const API_ERROR_CODES = [
   "ATTACHMENT_TOO_LARGE",
   "WAKE_NOT_FOUND",
   "WAKE_REFUSED",
-  // Older servers returned this for the retired standby route. Diagnostics still recognize their responses.
-  "STANDBY_REFUSED",
   "WORKSPACE_UNAVAILABLE",
   "LEASE_FENCED",
   "NOT_READY",

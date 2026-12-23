@@ -138,11 +138,13 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/shared/src/protocol/panels.ts",
   "packages/web/src/activityReturn.ts",
   "packages/web/src/agents/agentUsage.ts",
+  "packages/web/src/api/signIn.ts",
   "packages/web/src/appearance.ts",
   "packages/web/src/channels/channelAddress.ts",
   "packages/web/src/channels/channelDetails.ts",
   "packages/web/src/docs/docCommentDrafts.ts",
   "packages/web/src/docs/docDraftStore.ts",
+  "packages/web/src/draftStorage.ts",
   "packages/web/src/fileSize.ts",
   "packages/web/src/harbourWatch.ts",
   "packages/web/src/manage/cliInstall.ts",
@@ -168,6 +170,8 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/paneRoute.ts",
   "packages/web/src/panels/livePanels.ts",
   "packages/web/src/pwa/lazyChunk.ts",
+  "packages/web/src/pwa/pushBinding.ts",
+  "packages/web/src/pwa/pushSettings.ts",
   "packages/web/src/recentPlaces.ts",
   "packages/web/src/saved/saved.ts",
   "packages/web/src/sidePane.ts",
@@ -261,9 +265,10 @@ export function isSharedAppUiModule(moduleId: string): boolean {
 export interface EntryHtmlScripts {
   readonly entryScript: string;
   readonly preloadedScripts: readonly string[];
+  readonly stylesheets: readonly string[];
 }
 
-/** Extracts the module entry script and `rel="modulepreload"` JS paths from built `index.html`. */
+/** Extracts the module entry script, the `rel="modulepreload"` JS paths and the stylesheets from built `index.html`. */
 export function parseEntryScriptsFromHtml(html: string): EntryHtmlScripts {
   const entryMatch = /<script\b[^>]*\btype="module"[^>]*\bsrc="(\/assets\/[^"]+\.js)"[^>]*>/i.exec(html);
   if (entryMatch?.[1] === undefined) {
@@ -275,9 +280,11 @@ export function parseEntryScriptsFromHtml(html: string): EntryHtmlScripts {
     const href = match[1];
     if (href !== undefined) preloadedScripts.push(href);
   }
+  const stylesheets = [...html.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*\bhref="(\/assets\/[^"]+\.css)"[^>]*>/gi)].map((match) => match[1]!);
   return {
     entryScript: entryMatch[1],
     preloadedScripts,
+    stylesheets,
   };
 }
 
@@ -301,6 +308,8 @@ export interface BundleBudgetMeasurement {
   readonly initialJsPaths: readonly string[];
   readonly initialJsTotalBytes: number;
   readonly initialJsBrotliBytes?: number | undefined;
+  readonly initialCssTotalBytes?: number | undefined;
+  readonly initialCssBrotliBytes?: number | undefined;
   readonly precachedFonts: readonly { readonly path: string; readonly bytes: number }[];
 }
 
@@ -309,6 +318,8 @@ export interface BundleBudgetLimits {
   readonly maxEntryScriptBrotliBytes?: number | undefined;
   readonly maxInitialJsTotalBytes: number;
   readonly maxInitialJsBrotliBytes?: number | undefined;
+  readonly maxInitialCssTotalBytes?: number | undefined;
+  readonly maxInitialCssBrotliBytes?: number | undefined;
   readonly expectedPrecachedFontCount: number;
   readonly maxPrecachedFontBytes: number;
 }
@@ -350,6 +361,13 @@ export function evaluateBundleBudget(
     violations.push(
       `Precompressed initial channel-page JS (${measurement.initialJsPaths.length} scripts) is ${measurement.initialJsBrotliBytes} bytes, exceeding the ${limits.maxInitialJsBrotliBytes}-byte budget.`,
     );
+  }
+
+  for (const [what, bytes, max] of [
+    ["Initial channel-page CSS", measurement.initialCssTotalBytes, limits.maxInitialCssTotalBytes],
+    ["Precompressed initial channel-page CSS", measurement.initialCssBrotliBytes, limits.maxInitialCssBrotliBytes],
+  ] as const) {
+    if (max !== undefined && bytes !== undefined && bytes > max) violations.push(`${what} is ${bytes} bytes, exceeding the ${max}-byte budget.`);
   }
 
   if (measurement.precachedFonts.length !== limits.expectedPrecachedFontCount) {

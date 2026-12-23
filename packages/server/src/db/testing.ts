@@ -19,7 +19,7 @@ import pg from "pg";
 import type { ActorKind, DocStatus, RunStatus, TaskMergedPrDto } from "@pier/shared/protocol";
 
 import { generateToken, hashToken, issueActorToken } from "../auth/tokens.ts";
-import { connectDatabase, type ConnectOptions, type Database, type DbPool, type DbTx } from "./client.ts";
+import { connectDatabase, type Database, type DbPool, type DbTx } from "./client.ts";
 import { MIGRATIONS_FOLDER, migrateDatabase } from "./migrations.ts";
 import * as schema from "./schema.ts";
 import { threadOfKnownMessage } from "../conversations/access.ts";
@@ -54,7 +54,7 @@ export async function emptyDatabase(db: DbPool): Promise<void> {
 export interface RealPgDatabase {
   readonly url: string;
   /** Opens another pool on the same database; each pool is its own set of connections. */
-  connect(options?: ConnectOptions): Database;
+  connect(options?: { maxConnections?: number }): Database;
   /** Closes every pool opened through `connect` and drops the database. */
   drop(): Promise<void>;
 }
@@ -349,6 +349,14 @@ export async function violatedConstraint(statement: Promise<unknown>): Promise<s
 /** Puts a Run in the given status, as the server does when it ends or fences one. */
 export async function setRunStatus(db: DbPool, runId: string, status: RunStatus): Promise<void> {
   await db.update(schema.runs).set({ status }).where(eq(schema.runs.id, runId));
+}
+
+/** Has the database refuse to store the end of any numbered turn, until what it returns is called. */
+export async function refuseTurnEnds(db: DbPool): Promise<() => Promise<void>> {
+  await db.execute(sql`ALTER TABLE run_turn_usage ADD CONSTRAINT refused_for_a_test CHECK (false) NOT VALID`);
+  return async () => {
+    await db.execute(sql`ALTER TABLE run_turn_usage DROP CONSTRAINT IF EXISTS refused_for_a_test`);
+  };
 }
 
 /** Puts a Doc in the given status, such as `archived` for tests of archived-Doc handling. */

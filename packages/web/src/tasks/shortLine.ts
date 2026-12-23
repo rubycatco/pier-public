@@ -35,13 +35,13 @@ export interface ShortLineOptions extends LiveSources {
   readonly zone: string;
 }
 
-/** What the line starts with: working dots, a request for the reader, or an icon for what it waits on. */
-export type ShortLineMark = "working" | "you" | "nobody" | "stuck" | "later" | "pr" | "waiting" | null;
+/** The status mark on a progress line, including how a closed Task ended. */
+export type ShortLineMark = "working" | "you" | "nobody" | "stuck" | "failed" | "later" | "pr" | "waiting" | "done" | "canceled" | null;
 
 export interface ShortLine {
   readonly ref: string;
-  /** `you` and `stuck` in amber, `failed` in red, `closed` without a box; the rest quiet. */
-  readonly tone: "you" | "stuck" | "failed" | "plain" | "closed";
+  /** `you` in red, `stuck` in amber, a failure too, `closed` side by side; the rest quiet. */
+  readonly tone: "you" | "stuck" | "plain" | "closed";
   readonly mark: ShortLineMark;
   /** Whose move it is, said first; null when nobody's, or when the words name them. */
   readonly who: string | null;
@@ -59,7 +59,7 @@ type Said = Pick<ShortLine, "mark" | "text"> & { readonly who?: string | null; r
 const lower = (text: string) => text.replace(/^[A-Z](?=[a-z])/, (first) => first.toLowerCase());
 const asks = (task: TaskDto) => (task.waiting_on === "approval" ? "asks for approval" : "asks you");
 
-const LINE_TONE = { plain: "plain", quiet: "stuck", failed: "failed" } as const;
+const LINE_TONE = { plain: "plain", quiet: "stuck", failed: "stuck" } as const;
 
 function said(card: TaskCard, line: TaskLine, kind: ReturnType<typeof ballOf>, questionShown: boolean): Said {
   const { task } = card;
@@ -73,7 +73,7 @@ function said(card: TaskCard, line: TaskLine, kind: ReturnType<typeof ballOf>, q
       // Whose it is stays in the line, to ask or to hand it on. Without a time, its agent never came or was stopped.
       return { mark: "nobody", tone: "stuck", text: `${line.since === "" ? "not at work" : `stopped ${line.since} ago`} · no return set`, full: "Nobody on it: nothing set to bring it back", timed: true };
     case "running":
-      return { mark: line.tone === "plain" ? "working" : "stuck", tone: LINE_TONE[line.tone], text: line.status, full: line.statusTitle };
+      return { mark: line.tone === "plain" ? "working" : line.tone === "failed" ? "failed" : "stuck", tone: LINE_TONE[line.tone], text: line.status, full: line.statusTitle };
     case "upcoming": {
       // Put off by the reader: it comes back to them, not to who asks.
       if (card.later !== undefined) {
@@ -91,7 +91,7 @@ function said(card: TaskCard, line: TaskLine, kind: ReturnType<typeof ballOf>, q
   switch (kind.kind) {
     case "queue": {
       const busy = card.queued?.reason === "busy" ? card.queued.busyTarget : undefined;
-      return { mark: "waiting", tone: LINE_TONE[line.tone], text: busy ? `Busy in ${busy}, then here` : card.queued?.reason === "busy" ? "Busy elsewhere, then here" : line.status };
+      return { mark: line.tone === "failed" ? "failed" : "waiting", tone: LINE_TONE[line.tone], text: busy ? `Busy in ${busy}, then here` : card.queued?.reason === "busy" ? "Busy elsewhere, then here" : line.status };
     }
     case "agent":
     case "person":
@@ -117,7 +117,7 @@ function closedText(task: TaskDto): string {
 export function shortLine(task: TaskDto, sources: ShortLineOptions): ShortLine {
   const { ref } = task;
   const name = `${ref}: ${task.title}`;
-  if (isClosed(task.status)) return { ref, tone: "closed", mark: null, who: null, text: closedText(task), since: "", title: name };
+  if (isClosed(task.status)) return { ref, tone: "closed", mark: task.status === "done" ? "done" : "canceled", who: null, text: closedText(task), since: "", title: name };
   const { runs, queued, me, now, zone } = sources;
   const card = cardFor(task, [], runs, queued, me, sources);
   const run = describeTaskActivity(task, runs, now);

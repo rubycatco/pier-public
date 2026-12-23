@@ -19,6 +19,7 @@ import {
   type UpdateTaskBody,
 } from "@pier/shared/protocol";
 
+import { ApiError } from "../api/client.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { BOARD_HASH, hashForTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
@@ -28,7 +29,7 @@ import { asksAnAgent, mayAnswer, mayDecideApproval, statusLabel } from "../tasks
 import { movesFrom, type TaskMove } from "../tasks/taskMoves.ts";
 import { activeDecisionFor, type TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
-import { Icon, ChannelIcon, CHIP, DANGER_BUTTON, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working } from "./bits.tsx";
+import { ALERT_TEXT, Icon, ChannelIcon, CHIP, DANGER_BUTTON, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { MoreMenu, reportFailure, Select } from "./kit.tsx";
@@ -47,7 +48,7 @@ export const TASK_STATUS_TONE = {
   backlog: TONE.neutral,
   todo: TONE.neutral,
   in_progress: TONE.sea,
-  waiting: TONE.amber,
+  waiting: TONE.neutral,
   done: TONE.emerald,
   canceled: TONE.neutral,
 } as const;
@@ -160,7 +161,11 @@ export function useTaskActions(taskRef: string): TaskActionController {
       void queries.invalidateQueries({ queryKey: ["inbox"] });
       changedOk = true;
     } catch (error) {
-      // What was being written stays, to be tried again.
+      // Keep the draft, but do not leave a stale question on screen while waiting for a socket event.
+      if (error instanceof ApiError && error.status === 409) {
+        void queries.invalidateQueries({ queryKey: ["tasks"] });
+        void queries.invalidateQueries({ queryKey: ["inbox"] });
+      }
       reportFailure(`${task.ref} was not changed`, messageOf(error));
     }
     setBusy(false);
@@ -326,7 +331,7 @@ export function TaskOverview({
   const Wrapper = inSidebar ? "div" : "section";
 
   return (
-    <Wrapper aria-label={inSidebar ? undefined : `Task ${task.ref}`} className={`border-b border-ink-200 bg-ink-50 px-[max(1rem,50%_-_31rem)] text-sm dark:border-ink-800 dark:bg-ink-950/50 ${inSidebar ? "py-2" : "max-h-[calc(var(--app-height,100dvh)*0.55)] overflow-y-auto py-3"}`}>
+    <Wrapper data-task-overview="" aria-label={inSidebar ? undefined : `Task ${task.ref}`} className={`bg-white px-[max(1rem,50%_-_31rem)] text-sm dark:bg-ink-900 ${inSidebar ? "py-2" : "max-h-[calc(var(--app-height,100dvh)*0.55)] overflow-y-auto py-3"}`}>
       {(!inSidebar || !(mayDecide || answerable)) && (
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
           <p ref={titleRef} className={`min-w-0 leading-snug font-bold break-words ${inSidebar ? "text-base" : "text-xl tracking-[-0.015em]"}`}>
@@ -433,7 +438,6 @@ export function TaskOverview({
       {showWaitingHere && (
         <TaskWaitingBox
           task={task}
-          asking={asking}
           mayDecide={!inSidebar && mayDecide}
           answerable={!inSidebar && answerable}
           deciding={!inSidebar ? deciding : undefined}
@@ -457,7 +461,7 @@ export function TaskOverview({
               {each.decision === "approved" ? (
                 <Icon name="check" className="inline size-3.5 text-emerald-700 dark:text-emerald-400" />
               ) : (
-                <Icon name="close" className="inline size-3.5 text-red-700 dark:text-red-400" />
+                <Icon name="close" className={`inline size-3.5 ${ALERT_TEXT}`} />
               )}{" "}
               <Who handle={each.decided_by} /> {each.decision}
               {each.request === null ? "" : ` “${each.request}”`}, {formatTime(each.decided_at)}

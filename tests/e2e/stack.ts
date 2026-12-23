@@ -13,7 +13,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { startDaemon, type Daemon, type DaemonOptions } from "../../packages/daemon/src/daemon.ts";
-import { endRunProcesses, endRunsInThisProcess } from "../../packages/daemon/src/runs/host/runProcesses.ts";
+import { endRunsInThisProcess } from "../../packages/daemon/src/runs/host/launchRunProcess.ts";
+import { endRunProcesses } from "../../packages/daemon/src/runs/host/runProcesses.ts";
 import type { RuntimeKind } from "../../packages/daemon/src/runtime/runtimeSession.ts";
 import { scriptedDriver, type ScriptedTurn } from "../../packages/daemon/src/runtime/testing.ts";
 import type { Database } from "../../packages/server/src/db/client.ts";

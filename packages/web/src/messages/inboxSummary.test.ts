@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { inboxAttention, type ConversationKind, type InboxEntry, type InboxRequest, type InboxResponse } from "@pier/shared/protocol";
+import { inboxAttention, type ConversationKind, type InboxEntry, type InboxGroupSummary, type InboxRequest, type InboxResponse } from "@pier/shared/protocol";
 
 import { hasActivityAttention, hasUnreadThreads, sidebarActionIndicator, titleAttentionCount } from "./inboxSummary.ts";
 
@@ -20,30 +20,17 @@ function entry(kind: ConversationKind, target: string, unread: number, mentioned
 }
 
 describe("sidebarActionIndicator", () => {
-  it("shows nothing when summary is missing or has only passive unread activity by default", () => {
+  it("shows nothing when summary is missing or has only passive unread activity", () => {
     expect(sidebarActionIndicator(undefined)).toEqual({ kind: "none" });
-    expect(sidebarActionIndicator({ needs_me: 0, needs_me_capped: false, has_unread: false })).toEqual({ kind: "none" });
-    expect(sidebarActionIndicator({ needs_me: 0, needs_me_capped: false, has_unread: true })).toEqual({ kind: "none" });
+    for (const has_unread of [false, true]) {
+      const summary: InboxGroupSummary = { needs_me: 0, needs_me_capped: false, has_unread };
+      expect(sidebarActionIndicator(summary)).toEqual({ kind: "none" });
+    }
   });
 
-  it("keeps the action count visible even while the page is open", () => {
-    const summary = { needs_me: 3, needs_me_capped: false, has_unread: true };
-    expect(sidebarActionIndicator(summary, { open: false })).toEqual({ kind: "count", count: 3, capped: false });
-    expect(sidebarActionIndicator(summary, { open: true })).toEqual({ kind: "count", count: 3, capped: false });
-    expect(sidebarActionIndicator({ needs_me: 99, needs_me_capped: true, has_unread: true }, { open: true })).toEqual({
-      kind: "count",
-      count: 99,
-      capped: true,
-    });
-  });
-
-  it("supports opting into a passive dot when closed without obscuring action counts", () => {
-    const passive = { needs_me: 0, needs_me_capped: false, has_unread: true };
-    expect(sidebarActionIndicator(passive, { open: false, showPassiveDot: true })).toEqual({ kind: "dot" });
-    expect(sidebarActionIndicator(passive, { open: true, showPassiveDot: true })).toEqual({ kind: "none" });
-    expect(
-      sidebarActionIndicator({ needs_me: 1, needs_me_capped: false, has_unread: true }, { open: false, showPassiveDot: true }),
-    ).toEqual({ kind: "count", count: 1, capped: false });
+  it("shows how many items need the user's action", () => {
+    expect(sidebarActionIndicator({ needs_me: 3, needs_me_capped: false })).toEqual({ kind: "count", count: 3, capped: false });
+    expect(sidebarActionIndicator({ needs_me: 99, needs_me_capped: true })).toEqual({ kind: "count", count: 99, capped: true });
   });
 });
 
@@ -53,7 +40,7 @@ function needing(kind: ConversationKind, target: string, more: Partial<InboxEntr
 
 function request(id: string, later_until?: string): InboxRequest {
   return {
-    message: { id, conversation_id: `conversation-${id}` } as InboxRequest["message"], target: "#general:3", counted_unread: false,
+    message: { id, conversation_id: `conversation-${id}` } as InboxRequest["message"], target: "#general:3",
     ...(later_until === undefined ? {} : { later_until }),
   };
 }
@@ -83,7 +70,7 @@ describe("titleAttentionCount", () => {
 
   it("goes 8, then 1, then 1 once read, then 0 once decided, with the unread channel left as it is (T-1186)", () => {
     const channel = { ...entry("channel", "#general", 7) };
-    const before = { entries: [channel], threads: { unread: 1, unread_capped: false, mentioned: true }, requests: [{ ...request("ask"), counted_unread: true }] };
+    const before = { entries: [channel], threads: { unread: 1, unread_capped: false, mentioned: true }, requests: [request("ask")] };
     expect(titleAttentionCount(before)).toBe(1);
     expect(titleAttentionCount({ ...before, threads: { ...before.threads, unread: 0 }, requests: [request("ask")] })).toBe(1);
     expect(titleAttentionCount({ ...before, threads: { ...before.threads, unread: 0 }, requests: [] })).toBe(0);

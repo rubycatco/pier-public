@@ -26,9 +26,10 @@ export const MANUAL_TOPIC_ID = /^[a-z][a-z0-9-]{0,39}$/;
 /** Topics that became part of another one (T-1497). Older CLIs, agents' memories and Docs still name them. */
 export const MERGED_TOPICS: ReadonlyMap<string, string> = new Map([
   ["addressing", "reading-and-sending"],
+  ["consult", "task-waiting"],
   ["hops", "waking"],
   ["html-blocks", "docs"],
-  ["panels", "consult"],
+  ["panels", "task-waiting"],
   ["question-cards", "task-waiting"],
   ["task-docs", "tasks"],
   ["task-views", "docs"],

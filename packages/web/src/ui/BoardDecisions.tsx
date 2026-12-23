@@ -10,7 +10,7 @@ import {
 } from "../tasks/decisionSplit.ts";
 import { waitAge } from "../tasks/liveLabels.ts";
 import { linkNamedPullRequests, requestKeyForTask } from "../tasks/waitingPrompt.ts";
-import { Icon, ICON_BUTTON_SM, LINK, OUTLINE_BUTTON } from "./bits.tsx";
+import { Icon, ICON_BUTTON_SM, LINK, LIST_CHOICE, OUTLINE_BUTTON, QUESTION_BOX } from "./bits.tsx";
 import { BoardDecisionSources } from "./BoardDecisionSources.tsx";
 import { DecisionDiscuss } from "./DiscussRequest.tsx";
 import { LaterMenuSlot } from "./LazyLater.tsx";
@@ -18,7 +18,7 @@ import { useSession } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
 import { useTaskActions } from "./TaskPanel.tsx";
 import { ResizeHandle } from "./ResizeHandle.tsx";
-import { QUESTION_BOX, TaskWaitingBox, useRequestGuard } from "./TaskWaitingBox.tsx";
+import { TaskWaitingBox, useRequestGuard } from "./TaskWaitingBox.tsx";
 import { WaitingRequest } from "./WaitingRequests.tsx";
 import { Who } from "./Who.tsx";
 
@@ -50,7 +50,6 @@ function Reply({ task }: { readonly task: TaskDto }) {
     <TaskWaitingBox
       task={actions.task}
       variant="board"
-      asking={actions.asking}
       mayDecide={actions.mayDecide}
       answerable={actions.answerable}
       deciding={actions.deciding}
@@ -76,32 +75,40 @@ function fitReply(side: HTMLDivElement | null) {
   return () => observer.disconnect();
 }
 
-function TaskDecision({ task, children }: { readonly task: TaskDto; readonly children: ReactNode }) {
-  const { me } = useSession();
-  const sources = useMemo(() => requestSources(task, me.handle), [task, me.handle]);
+function TaskDecision({ task, sources, queue, queueFirst }: {
+  readonly queueFirst: boolean;
+  readonly task: TaskDto;
+  readonly sources: ReturnType<typeof requestSources>;
+  readonly queue: ReactNode;
+}) {
   const request = <div className="request-prose decision-note"><Markdown chat text={linkNamedPullRequests(sources.note)} tldr /></div>;
   const kind = task.waiting_action?.kind;
   const review = kind === "pause_runner" || kind === "resume_runner";
-  return (
-    <>
-      <BoardDecisionSources task={task} sources={sources}>{request}</BoardDecisionSources>
-      <div className="decision-side" ref={fitReply}>
-        <div className={`decision-answer ${QUESTION_BOX.person}`}>
-          <h3 tabIndex={-1}>
-            {task.waiting_on === "approval" ? "Your decision" : "Your reply"}
-          </h3>
-          {sources.hasPrimary && request}
-          {review ? (
-            <TaskLink taskRef={task.ref} className={OUTLINE_BUTTON}>Review on Task…</TaskLink>
-          ) : (
-            <Reply task={task} />
-          )}
-          <DecisionDiscuss task={task} />
-        </div>
-        {children}
-      </div>
-    </>
+  const material = (
+    <div key="material" className="decision-material">
+      <BoardDecisionSources task={task} sources={sources}>{queueFirst ? null : request}</BoardDecisionSources>
+      {queueFirst && queue}
+    </div>
   );
+  const side = (
+    <div key="reply" className="decision-side" ref={fitReply}>
+      <div className={`decision-answer ${QUESTION_BOX.yours}`}>
+        <h3 tabIndex={-1}>
+          {task.waiting_on === "approval" ? "Your decision" : "Your reply"}
+        </h3>
+        {(sources.hasPrimary || queueFirst) && request}
+        {review ? (
+          <TaskLink taskRef={task.ref} className={OUTLINE_BUTTON}>Review on Task…</TaskLink>
+        ) : (
+          <Reply task={task} />
+        )}
+        <DecisionDiscuss task={task} />
+      </div>
+      {!queueFirst && queue}
+    </div>
+  );
+  // Keep the question ahead of the queue for keyboard users, even when the queue is on the left.
+  return queueFirst ? [side, material] : [material, side];
 }
 
 const subscribeSide = (listener: () => void) => decisionSideStore.subscribe(listener);
@@ -113,7 +120,7 @@ function roomOf(layout: HTMLElement): DecisionRoom {
 }
 
 /** The line between the request and the reply column; hidden where the desk stacks them (see `boardViews.css`). */
-function DecisionSplit({ chosen }: { readonly chosen: number | undefined }) {
+function DecisionSplit({ chosen, queueFirst }: { readonly chosen: number | undefined; readonly queueFirst: boolean }) {
   const handle = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState<DecisionRoom>({ row: 0, rem: 16 });
   useLayoutEffect(() => {
@@ -138,11 +145,11 @@ function DecisionSplit({ chosen }: { readonly chosen: number | undefined }) {
       ref={handle}
       label="Resize columns"
       grows="left"
-      value={decisionSideWidth(room, chosen)}
+      value={decisionSideWidth(room, chosen, queueFirst)}
       min={minDecisionSide(room.rem)}
       max={maxDecisionSide(room)}
       step={DECISION_SPLIT_STEP}
-      measure={() => decisionSideWidth(live(), chosen)}
+      measure={() => decisionSideWidth(live(), chosen, queueFirst)}
       onResize={(width) => decisionSideStore.set(clampDecisionSide(width, live()))}
       onReset={() => decisionSideStore.reset()}
       className="decision-split"
@@ -171,21 +178,43 @@ export function BoardDecisions({ items, cursor, select, now, empty }: QueueProps
   const next = items[index + 1];
   const key = JSON.stringify([active?.id, active?.request]);
   const guard = useRequestGuard(key);
+  const { me } = useSession();
+  const card = active && "card" in active ? active.card : undefined;
+  const task = card?.task;
+  const sources = useMemo(() => task && requestSources(task, me.handle), [task, me.handle]);
   if (active === undefined) return <>{empty}</>;
-  const card = "card" in active ? active.card : undefined;
   const entry = "message" in active ? active.message : undefined;
   const who = card?.task.waiting_by ?? card?.task.assignee ?? entry?.message.sender_handle;
   const age = card && waitAge(card.task, now);
+  const queueFirst = items.length > 1 && sources?.hasPrimary === false;
   const queue = items.length > 1 && (
-    <nav className="decision-queue" aria-label="Other requests">
-      <h3>Other requests <span>J / K</span></h3>
-      {items.map((item) => item.id === active.id ? null : (
-        <button key={item.id} type="button" title={item.title} onClick={() => select(item.id)}>
-          <span>{"card" in item ? item.card.task.ref : item.message.target}</span>
-          <span>{item.title}</span>
-          <Icon name="next" className="size-3.5" />
-        </button>
-      ))}
+    <nav className="decision-queue" aria-label="Decision queue">
+      <h3>Requests <span>J / K</span></h3>
+      {items.map((item) => {
+        const current = item.id === active.id;
+        const pending = "card" in item ? item.card.task : undefined;
+        const by = "message" in item ? item.message.message.sender_handle : pending?.waiting_by ?? pending?.assignee;
+        const since = pending && waitAge(pending, now);
+        const label = (
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-600 dark:text-ink-300">
+              <span className="truncate font-mono">{"card" in item ? item.card.task.ref : item.message.target}</span>
+              {by && <Who handle={by} size="icon" className="truncate" />}
+              {pending?.home && <span className="truncate">{pending.home.target}</span>}
+              {since && <span className="ml-auto tabular-nums">{since}</span>}
+            </span>
+            <span className="line-clamp-2 text-sm font-semibold wrap-anywhere">{item.title}</span>
+          </span>
+        );
+        return current ? (
+          <span key={item.id} aria-current="true" className={LIST_CHOICE}>{label}</span>
+        ) : (
+          <button key={item.id} type="button" title={item.title} className={LIST_CHOICE} onClick={() => select(item.id)}>
+            {label}
+            <Icon name="next" className="size-3.5 shrink-0 self-center" />
+          </button>
+        );
+      })}
     </nav>
   );
   // A message request with nothing else waiting has no reply column: its chosen width waits for the next split.
@@ -209,15 +238,15 @@ export function BoardDecisions({ items, cursor, select, now, empty }: QueueProps
         </nav>
         <DecisionTitle id={key}>{active.title}</DecisionTitle>
       </div>
-      <div className="decision-layout" key={key} style={split && side !== undefined ? { "--decision-side": `${side}px` } as CSSProperties : undefined}>
-        {card && <TaskDecision task={card.task}>{queue}</TaskDecision>}
+      <div className="decision-layout" data-queue-first={queueFirst || undefined} key={key} style={split && side !== undefined ? { "--decision-side": `${side}px` } as CSSProperties : undefined}>
+        {task && sources && <TaskDecision task={task} sources={sources} queue={queue} queueFirst={queueFirst} />}
         {entry && (
           <>
             <WaitingRequest entry={entry} />
             {queue}
           </>
         )}
-        {split && <DecisionSplit chosen={side} />}
+        {split && <DecisionSplit chosen={side} queueFirst={queueFirst} />}
       </div>
     </section>
   );

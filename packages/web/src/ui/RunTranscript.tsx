@@ -14,7 +14,7 @@ import type { RunLogEntry, RunLogsResponse } from "@pier/shared/protocol";
 
 import { cleanToolOutput, describeToolCall, lineCount, needsFold } from "../runs/transcriptView.ts";
 import { formatClockSeconds, formatHourMinute } from "../time.ts";
-import { CHIP, Icon, TONE } from "./bits.tsx";
+import { ALERT_TEXT, CHIP, Icon, TONE } from "./bits.tsx";
 import { messageOf, usePageVisible, useSession } from "./session.ts";
 
 const FOLD_BUTTON =
@@ -132,7 +132,7 @@ function ToolEntry({ entry, compact }: { readonly entry: Extract<RunLogEntry, { 
         )}
         <span className="ml-auto inline-flex shrink-0 items-center gap-1 self-center">
           {failed ? (
-            <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-red-700 dark:text-red-400">
+            <span className={`inline-flex items-center gap-0.5 text-[11px] font-semibold ${ALERT_TEXT}`}>
               <Icon name="alert" className="size-3.5" />
               {entry.ok === false ? "failed" : "exit"}
               {entry.ok === false ? exit : ` ${exitCode ?? "unknown"}`}
@@ -202,7 +202,7 @@ function EntryBody({ entry, compact }: { readonly entry: RunLogEntry; readonly c
       const failed = entry.outcome === "failed" || entry.outcome === "refused";
       return (
         <>
-          <p className={`text-[11px] font-medium ${failed ? "text-red-700 dark:text-red-400" : "text-ink-400 dark:text-ink-500"}`}>
+          <p className={`text-[11px] font-medium ${failed ? ALERT_TEXT : "text-ink-400 dark:text-ink-500"}`}>
             {TURN_ENDED[entry.outcome] ?? `Turn ended: ${entry.outcome}`}
           </p>
           {entry.reason !== undefined && <Folded text={entry.reason} lines={4} className={OUTPUT} />}
@@ -213,7 +213,7 @@ function EntryBody({ entry, compact }: { readonly entry: RunLogEntry; readonly c
       return <p className="text-[11px] font-medium text-ink-400 dark:text-ink-500">Context compacted</p>;
     case "exited":
       return (
-        <p className={`text-[11px] font-medium ${entry.code === 0 ? "text-ink-400 dark:text-ink-500" : "text-red-700 dark:text-red-400"}`}>
+        <p className={`text-[11px] font-medium ${entry.code === 0 ? "text-ink-400 dark:text-ink-500" : ALERT_TEXT}`}>
           Runtime exited (code {entry.code ?? "none"})
         </p>
       );
@@ -228,7 +228,8 @@ export function useRunLogs(runId: string, live: boolean): UseQueryResult<RunLogs
   const { api } = useSession();
   const visible = usePageVisible();
   return useQuery({
-    queryKey: ["runs", "logs", runId],
+    // A Run stopping needs one final read even if its live transcript was fetched a moment ago.
+    queryKey: ["runs", "logs", runId, live],
     queryFn: () => api.runLogs(runId),
     refetchInterval: live && visible ? 2_000 : false,
   });
@@ -285,7 +286,7 @@ export function TranscriptView({
         })}
       </ol>
       {logs.error !== null && (
-        <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className={`text-xs ${ALERT_TEXT}`}>
           {messageOf(logs.error)}
         </p>
       )}

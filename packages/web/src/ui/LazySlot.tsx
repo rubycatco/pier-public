@@ -4,6 +4,7 @@ import {
   lazy,
   Suspense,
   useContext,
+  useState,
   type ComponentType,
   type ErrorInfo,
   type ReactNode,
@@ -11,7 +12,7 @@ import {
 
 import { createRetryableLoader, describeLazyLoadFailure } from "../pwa/lazyChunk.ts";
 import { reloadFromNetwork } from "../pwa/serviceWorker.ts";
-import { OUTLINE_BUTTON, PRIMARY_BUTTON, PAGE_NOTICE } from "./bits.tsx";
+import { ALERT_TEXT, OUTLINE_BUTTON, PRIMARY_BUTTON, PAGE_NOTICE } from "./bits.tsx";
 import { SidePane } from "./SidePane.tsx";
 
 /** DOM id of the Agent Details panel body, referenced by the DM header `Details` toggle. */
@@ -38,12 +39,12 @@ export function createLazyComponent<P extends object>(
   const lazyByAttempt = new WeakMap<LazyAttempt, ComponentType<P>>();
 
   function RetryableLazyView(props: P) {
-    const loaded = loader.getLoaded();
-    if (loaded !== undefined) {
-      const Resolved = loaded;
-      return <Resolved {...props} />;
-    }
     const attempt = useContext(LazyAttemptContext);
+    // Only take the synchronous shortcut at mount. Switching from the lazy wrapper to the
+    // resolved component on a later render would remount the page, losing its focus and state.
+    const [Resolved] = useState(() => loader.getLoaded());
+    if (Resolved !== undefined) return <Resolved {...props} />;
+
     let ActiveLazy = lazyByAttempt.get(attempt);
     if (ActiveLazy === undefined) {
       ActiveLazy = lazy(async () => ({ default: await loader.load() }));
@@ -110,7 +111,7 @@ function LazyFallbackBox({
         role="alert"
         className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-200 bg-ink-50/70 px-4 py-2 text-xs dark:border-ink-800 dark:bg-ink-900/60"
       >
-        <p className="min-w-0 text-red-700 dark:text-red-400">
+        <p className={`min-w-0 ${ALERT_TEXT}`}>
           {copy.title} {copy.detail}
         </p>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -130,7 +131,7 @@ function LazyFallbackBox({
   }
   return (
     <div className="m-auto flex max-w-md flex-col items-center gap-3 p-6 text-center">
-      <p role="alert" className="text-sm font-medium text-red-700 dark:text-red-400">
+      <p role="alert" className={`text-sm font-medium ${ALERT_TEXT}`}>
         {copy.title}
       </p>
       <p className="text-xs leading-relaxed text-ink-500 dark:text-ink-400">{copy.detail}</p>

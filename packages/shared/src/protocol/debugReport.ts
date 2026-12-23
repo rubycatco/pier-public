@@ -87,6 +87,8 @@ export const DEBUG_REPORT_CODES = [
   "delivery_failed",
   "stop_failed",
   "server_unreachable",
+  // The sandbox Runs on this machine are put in lets something through, as its daemon found when it started.
+  "sandbox_open",
   // Anything else.
   "other",
 ] as const;
@@ -218,7 +220,8 @@ export interface DebugReport extends Partial<Omit<ServerDebugReport, "at">> {
   readonly runtime_session: string | null;
   /**
    * What went wrong in the agent's Runs on this machine since its daemon started, newest first: codes only. An
-   * upper-case code is the server's refusal of a request of the Run's (`ApiErrorCode`).
+   * upper-case code is the server's refusal of a request of the Run's (`ApiErrorCode`). `sandbox_open`, which holds
+   * for every Run on the machine, comes last.
    */
   readonly errors: readonly {
     readonly code: DebugReportCode | ApiErrorCode;

@@ -9,6 +9,7 @@ import { actors, conversations, messages, tasks } from "../db/schema.ts";
 import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { REPORT_SOURCE_CHARS, taskReportOf, type ReportRow } from "../tasks/taskReports.ts";
 import { findConversation, isThreadParent, parseTarget } from "./access.ts";
+import { threadConclusionOf, threadConclusionSql, type ConclusionRow } from "./threadConclusion.ts";
 
 /** `GET /api/conversations/:target/threads` lists at most this many, under the newest messages. */
 const MAX_THREADS_LISTED = 500;
@@ -114,6 +115,7 @@ interface SummaryRow {
   readonly repliers: readonly string[] | string | null;
   readonly latest: readonly { readonly sender_handle: string; readonly content: string }[] | string | null;
   readonly report: ReportRow | string | null;
+  readonly conclusion: ConclusionRow | string;
 }
 
 /** A `json` column, as one driver gives it parsed and another as text. */
@@ -123,6 +125,7 @@ const parsedJson = <T>(value: T | string): T => (typeof value === "string" ? (JS
  * The threads under the messages numbered `seqs` in `conversation`, newest message first, each as `/threads` lists it
  * (counts, last reply time, newest repliers) with its last `PREVIEW_REPLIES` `chat` replies as one-line text, the
  * oldest first (T-655), and the Task that ended after them, if any (T-1051). A Task at work again since is left out.
+ * `conclusion` (T-1666) says the same better; the other two stay only for web pages opened before it.
  * `/threads?previews=` and a page of messages with `include_previews=true` (T-1133) both read them here. Reads no
  * read state and moves no cursor. Only a slice of each text is read from the database, and only these threads: the
  * messages are found by their numbers in `conversation`, and the thread under each by the message. Counts, last reply
@@ -147,7 +150,8 @@ export async function threadSummaries(
          JOIN ${tasks} r ON r.task_number = substring(p.metadata->>'task_ref' from 3)::bigint AND r.status::text = p.metadata->>'task_status'
         WHERE p.conversation_id = t.id AND p.kind = 'projection' AND p.metadata->>'task_status' IN ('done', 'canceled')
           AND p.conv_seq > coalesce((SELECT max(c.conv_seq) FROM ${messages} c WHERE c.conversation_id = t.id AND c.kind = 'chat'), 0)
-        ORDER BY p.conv_seq DESC LIMIT 1) AS report
+        ORDER BY p.conv_seq DESC LIMIT 1) AS report,
+      ${threadConclusionSql(sql`t.id`)} AS conclusion
       FROM ${messages} pm
       JOIN ${conversations} t ON t.parent_message_id = pm.id AND t.kind = 'thread' AND t.parent_conversation_id = ${conversation.id}
       CROSS JOIN LATERAL (
@@ -168,6 +172,7 @@ export async function threadSummaries(
     const latest = row.latest === null ? [] : parsedJson(row.latest);
     const reported = row.report === null ? null : parsedJson(row.report);
     const report = reported === null ? undefined : taskReportOf(reported);
+    const conclusion = threadConclusionOf(parsedJson(row.conclusion));
     return {
       seq,
       target: conversation.archivedAt === null ? `${conversation.target}:${seq}` : row.id,
@@ -180,6 +185,7 @@ export async function threadSummaries(
         text: summarizeThreadTopic(reply.content, PREVIEW_CHARS) ?? "",
       })),
       ...(report === undefined ? {} : { latest_report: report }),
+      ...(conclusion === undefined ? {} : { conclusion }),
     };
   });
 }

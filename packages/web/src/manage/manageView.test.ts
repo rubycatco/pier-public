@@ -219,25 +219,21 @@ describe("manageView helpers", () => {
       },
     ];
 
-    expect(buildComputersSectionSummary({ runners, runs, queued })).toEqual({
+    expect(buildComputersSectionSummary({ runners, queued })).toEqual({
       alertNotes: ["1 paused", "1 offline"],
-      activityNotes: ["2 at work", "1 waiting"],
       waitingNote: "1 waiting",
     });
     expect(
       buildComputersSectionSummary({
         runners: [makeRunner({ id: "runner-drain", name: "drain", accepts_work: false })],
-        runs: [],
         queued: [],
       }),
     ).toEqual({
       alertNotes: ["1 draining"],
-      activityNotes: [],
       waitingNote: null,
     });
-    expect(buildComputersSectionSummary({ runners: [], runs: [], queued: [] })).toEqual({
+    expect(buildComputersSectionSummary({ runners: [], queued: [] })).toEqual({
       alertNotes: [],
-      activityNotes: [],
       waitingNote: null,
     });
 
@@ -279,11 +275,6 @@ describe("manageView helpers", () => {
       nowMs: NOW_MS,
     });
     expect(buildAgentsSectionSummary(limitedOnlyViews)).toEqual({
-      activeCount: 1,
-      workingCount: 1,
-      waitingCount: 0,
-      attentionCount: 1,
-      limitedCount: 1,
       activeLabel: "1 working",
       attentionLabel: "1 limited",
     });
@@ -298,11 +289,6 @@ describe("manageView helpers", () => {
       nowMs: NOW_MS,
     });
     expect(buildAgentsSectionSummary(mixedViews)).toEqual({
-      activeCount: 2,
-      workingCount: 1,
-      waitingCount: 1,
-      attentionCount: 2,
-      limitedCount: 1,
       activeLabel: "2 active",
       attentionLabel: "2 need attention",
     });

@@ -65,6 +65,21 @@ describe("a Task's waiting events", () => {
       .toMatchObject({ kind: "external", text: "CI; still running" });
   });
 
+  it("reads a request asked as the Task is handed on, and says both (T-1599)", () => {
+    expect(parseTaskWait("gave it to @bob; waits for a person's answer from @alice: which env?")).toEqual({
+      kind: "answer", action: "gave it to @bob and asked @alice for an answer", whom: "alice", transition: undefined, text: "which env?",
+    });
+    expect(parseTaskWait("gave it to @bob; in progress → waiting; waits for a person's approval from @alice: ship?")).toMatchObject({
+      kind: "approval", action: "gave it to @bob and asked @alice for approval", transition: { from: "in progress", to: "waiting" }, text: "ship?",
+    });
+    expect(parseTaskWait("gave it to @bob; waits for something outside Pier: CI")).toMatchObject({
+      kind: "external", action: "gave it to @bob and waited on something outside Pier", text: "CI",
+    });
+    // Handed on alone, or among words that are not the server's, it asks nothing.
+    expect(parseTaskWait("gave it to @bob")).toBeUndefined();
+    expect(parseTaskWait("renamed to: gave it to @bob; waits for an answer from @alice")).toBeUndefined();
+  });
+
   it("only drops the exact adjacent request and keeps decision notes and outcomes", () => {
     const request = "Ship? (reason: unchanged)\nSee the plan.";
     const wait = parseTaskWait(`waits for a person's approval from @ada: ${request}`);

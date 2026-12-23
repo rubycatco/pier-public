@@ -10,7 +10,7 @@ import {
   type FormEvent,
 } from "react";
 
-import { MAX_DOC_TITLE_LENGTH, type ConversationDto } from "@pier/shared/protocol";
+import { DOCS_LISTED_CAP, MAX_DOC_TITLE_LENGTH, type ConversationDto } from "@pier/shared/protocol";
 
 import {
   arrangeDocsIndex,
@@ -48,7 +48,7 @@ import {
   QUIET_BUTTON,
   PAGE_TITLE,
   FILTER_SELECT,
-  LIST_PANEL,
+  GROUP_ROWS,
   EMPTY_LIST,
 } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
@@ -97,7 +97,7 @@ function homeOfFilter(home: string, homesSeen: ReadonlyMap<string, ConversationD
   return homesSeen.get(home.slice("home:".length));
 }
 
-/** Every Doc the user may see, searchable and grouped with pinned Docs on top, plus an inline form to create one. */
+/** The loaded Docs, searchable and grouped with pinned Docs on top, plus an inline form to create one. */
 export function Docs({
   folder,
   status = "active",
@@ -113,7 +113,8 @@ export function Docs({
   const queries = useQueryClient();
   const docsQuery = useDocs();
   const { effectiveDocs: workspaceDocs } = useDocPins();
-  const channels = useChannels().data?.channels ?? [];
+  const channelQuery = useChannels();
+  const channels = channelQuery.data?.channels ?? [];
   const inbox = useInbox();
   const inboxResponse = inbox.data;
   const docInbox = useDocInbox();
@@ -143,7 +144,9 @@ export function Docs({
   const [markingAllRead, setMarkingAllRead] = useState(false);
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
-  const [newDocHome, setNewDocHome] = useState<string | null>(null);
+  // Until the reader picks a Home or starts typing, the first Doc follows the address.
+  const [chosenHome, setNewDocHome] = useState<string | null>();
+  const newDocHome = chosenHome === undefined ? home ?? null : chosenHome;
   /** A Home the picker cannot offer as one of the channels: a direct conversation, an archived or private channel. */
   const [newDocExtraHome, setNewDocExtraHome] = useState<ConversationDto | undefined>();
   const [newDocFolder, setNewDocFolder] = useState("");
@@ -179,13 +182,12 @@ export function Docs({
   );
   const setStatus = useCallback((next: DocsStatusTab) => goTo({ status: next }, "replace"), [goTo]);
 
-  // A named folder is asked of the server as well, with the Home and status it can narrow by, so Docs older
-  // than the newest 200 that the workspace list leaves out are found in it (a Doc's breadcrumb leads here).
+  // Filter by Home or folder before the server limits the list. The workspace may have 200 newer Docs.
   const homeId = filter.home.startsWith("home:") ? filter.home.slice("home:".length) : undefined;
   const folderQuery = useMemo(
     () =>
-      typeof folder === "string"
-        ? { folder, home: homeId, status: status === "archived" ? ("archived" as const) : ("active" as const) }
+      typeof folder === "string" || homeId !== undefined
+        ? { folder: folder ?? undefined, home: homeId, status: status === "archived" ? ("archived" as const) : ("active" as const) }
         : undefined,
     [folder, homeId, status],
   );
@@ -213,10 +215,10 @@ export function Docs({
 
   const isLoaded = docsQuery.data !== undefined;
   const isEmptyWorkspace = isLoaded && effectiveDocs.length === 0;
-  const showCreateCard = creating || isEmptyWorkspace;
+  const missingHome = home !== undefined && homeChannel === undefined;
+  const showCreateCard = !missingHome && (creating || isEmptyWorkspace);
   const folders = useMemo(() => knownDocFolders(effectiveDocs), [effectiveDocs]);
 
-  // With no Docs yet the form is shown without New Doc being pressed: it starts in the folder the address names.
   useEffect(() => {
     if (isEmptyWorkspace && !creating) setNewDocFolder(typeof folder === "string" ? folder : "");
   }, [creating, folder, isEmptyWorkspace]);
@@ -343,6 +345,7 @@ export function Docs({
 
   /** Opens the form in the place the list shows: its Home and its folder. */
   const openCreateCard = (): void => {
+    if (missingHome) return;
     const shown = homeChannel ?? homeOfFilter(filter.home, homesSeen) ?? null;
     setNewDocHome(shown === null ? null : shown.target);
     setNewDocExtraHome(shown !== null && !channels.some((channel) => channel.target === shown.target) ? shown : undefined);
@@ -357,7 +360,7 @@ export function Docs({
 
   const onCreate = (event: FormEvent): void => {
     event.preventDefault();
-    if (title.trim() === "" || busy) return;
+    if (missingHome || title.trim() === "" || busy) return;
     if (!newDocFolderCheck.ok || newDocHomeArchived) return;
     setBusy(true);
     setError(undefined);
@@ -391,8 +394,8 @@ export function Docs({
     { value: "active", label: "Active", count: arranged.counts.active },
     { value: "working", label: "Working", count: arranged.counts.working },
     { value: "settled", label: "Settled", count: arranged.counts.settled },
-    // A named folder's archives may be older than the list holds, asked of the server only on that tab: always offer it.
-    ...(arranged.counts.totalArchived > 0 || filter.status === "archived" || typeof folder === "string"
+    // Ask for older archives only when the reader opens this tab.
+    ...(arranged.counts.totalArchived > 0 || filter.status === "archived" || folderQuery !== undefined
       ? [{ value: "archived" as const, label: "Archived", count: arranged.counts.archived }]
       : []),
   ];
@@ -495,6 +498,7 @@ export function Docs({
           {!isEmptyWorkspace && (
             <button
               ref={newDocButtonRef}
+              disabled={missingHome}
               type="button"
               aria-expanded={showCreateCard}
               className={showCreateCard ? PRESSED_BUTTON : PRIMARY_BUTTON}
@@ -536,7 +540,10 @@ export function Docs({
                   className={`${FIELD} flex-1 basis-52`}
                   maxLength={MAX_DOC_TITLE_LENGTH}
                   value={title}
-                  onChange={(event) => setTitle(event.target.value)}
+                  onChange={(event) => {
+                    setNewDocHome(newDocHome);
+                    setTitle(event.target.value);
+                  }}
                 />
                 <DocFolderField
                   label="Folder of the new Doc"
@@ -584,7 +591,9 @@ export function Docs({
             </form>
           )}
 
-          {!isLoaded ? (
+          {missingHome ? (
+            <p className="p-2 text-sm text-ink-500">{channelQuery.isPending ? "Loading…" : `Channel ${home} is unavailable.`}</p>
+          ) : !isLoaded ? (
             <p className="p-2 text-sm text-ink-500">
               {docsQuery.error === null ? "Loading…" : messageOf(docsQuery.error)}
             </p>
@@ -695,6 +704,11 @@ export function Docs({
                   </div>
                 </div>
 
+                {searchWords.length > 0 && (folderDocs ?? workspaceDocs).length >= DOCS_LISTED_CAP && (
+                  <p className="text-sm text-ink-500">
+                    Search covers the newest {DOCS_LISTED_CAP} Docs {folderDocs === undefined ? "in the workspace" : "in this selection"} and any older pinned or unread Docs loaded here.
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <DocStatusTabs tabs={statusTabs} current={filter.status} onChoose={setStatus} />
 
@@ -705,7 +719,7 @@ export function Docs({
 
               {folderError !== null && (
                 <p role="alert" className={ALERT}>
-                  Older Docs in this folder could not be loaded: {messageOf(folderError)}
+                  Older Docs could not be loaded: {messageOf(folderError)}
                 </p>
               )}
               {waitingForDocInbox || (folderPending && arranged.totalVisible === 0) ? (
@@ -743,7 +757,7 @@ export function Docs({
                         <PinIcon pinned className="size-3 text-signal-600 dark:text-signal-400" />
                         <span>Pinned</span>
                       </h2>
-                      <ul className={LIST_PANEL}>
+                      <ul className={GROUP_ROWS}>
                         {arranged.pinnedRows.map((row) => (
                           <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} columns={rowColumns} searchWords={searchWords} onRegisterRow={registerRow} onOpen={openDoc} />
                         ))}
@@ -764,7 +778,7 @@ export function Docs({
                                 : "Archived"}
                         </h2>
                       )}
-                      <ul className={LIST_PANEL}>
+                      <ul className={GROUP_ROWS}>
                         {arranged.mainRows.map((row) => (
                           <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} columns={rowColumns} searchWords={searchWords} onRegisterRow={registerRow} onOpen={openDoc} />
                         ))}

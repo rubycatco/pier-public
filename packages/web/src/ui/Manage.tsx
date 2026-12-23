@@ -14,7 +14,6 @@ import {
   useRefreshWhenLimitsEnd,
   useRunners,
   useRuns,
-  useWakes,
 } from "./session.ts";
 import { Agents } from "./ManageAgents.tsx";
 import { Channels } from "./ManageChannels.tsx";
@@ -24,7 +23,6 @@ import { sidePaneMainClass } from "./SidePane.tsx";
 import { Computers } from "./ManageComputers.tsx";
 import { GithubSection } from "./ManageGithub.tsx";
 import { useKeepScroll } from "./useKeepScroll.ts";
-import { RepeatingWakes } from "./ManageWakes.tsx";
 
 /** Share live activity, the detail pane and the agent filter across Computers and Manage. */
 function useManagement(section: ManageSection | undefined) {
@@ -92,7 +90,6 @@ function Manage({
   const { open } = usePane();
   const actorsQuery = useActors();
   const channelsQuery = useManagedChannels();
-  const wakesQuery = useWakes();
   const [channelsOpen, setChannelsOpen] = useState(section === "channels");
   const [current, setCurrent] = useState<ManageSection>(section ?? "agents");
   const scroller = useRef<HTMLDivElement>(null);
@@ -105,8 +102,7 @@ function Manage({
   // destination to take up space on first load, then leave the reader in place through live updates.
   const pending = section !== undefined && section !== "agents" && (
     runnersQuery.isPending || agentsQuery.isPending || runsPending ||
-    channelsQuery.isPending || actorsQuery.isPending ||
-    (section === "github" && wakesQuery.isPending)
+    channelsQuery.isPending || actorsQuery.isPending
   );
   useLayoutEffect(() => {
     if (lastJump.current === destination || pending) return;
@@ -198,7 +194,6 @@ function Manage({
             managedAgents={agentsQuery.data?.agents ?? []}
           />
 
-          <RepeatingWakes query={wakesQuery} nowMs={nowMs} />
           <GithubSection nowMs={nowMs} expanded={section === "github"} />
         </div>
       </div>
@@ -209,6 +204,5 @@ function Manage({
 const SECTIONS = [
   ["agents", "Agents"],
   ["channels", "Channels"],
-  ["repeating-wakes", "Wakes"],
   ["github", "GitHub"],
 ] as const satisfies readonly [ManageSection, string][];

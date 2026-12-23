@@ -7,12 +7,11 @@ import {
   MAX_RUN_ACTIVITY_LENGTH,
   MODEL_USAGE_LIMIT,
   PANEL_ANSWER_OUTCOMES,
-  PANEL_FINDING_STATUSES,
+  PANEL_FINDING_BASES,
   PANEL_KINDS,
   PANEL_LIMITS,
   PANEL_MAX_WAIT_SECONDS,
   REVIEW_MATERIAL_OUTCOMES,
-  RUNTIME_CATALOG_LIMITS,
   TASK_REF_PATTERN,
   type TaskReviewRequestBody,
 } from "../protocol/index.ts";
@@ -40,6 +39,9 @@ export const panelWaitQuerySchema = z.strictObject({
   wait: z.coerce.number().int().min(0).max(PANEL_MAX_WAIT_SECONDS).optional(),
 });
 
+/** What the reviewer says of a finding that breaks nothing the Task, the base, a rule or safety calls for (T-1595). */
+export const REVIEW_NO_BASIS = "none";
+
 /** Strict JSON Schema passed via `SessionOptions.outputSchema` to both Claude and Codex for `pier task review`. */
 export const REVIEW_OUTPUT_JSON_SCHEMA = {
   type: "object",
@@ -49,7 +51,7 @@ export const REVIEW_OUTPUT_JSON_SCHEMA = {
     verdict: {
       type: "string",
       enum: ["pass", "findings"],
-      description: "Use 'pass' only when zero prior findings remain open and zero new findings exist; otherwise 'findings'.",
+      description: "Use 'pass' only when zero prior findings remain open and every new finding, if any, has basis 'none'; otherwise 'findings'.",
     },
     summary: {
       type: "string",
@@ -77,11 +79,21 @@ export const REVIEW_OUTPUT_JSON_SCHEMA = {
     },
     new_findings: {
       type: "array",
+      description: `At most ${PANEL_LIMITS.maxFindings}: the most serious first, those with basis '${REVIEW_NO_BASIS}' last. Any beyond that are lost.`,
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["summary", "repro"],
+        required: ["basis", "citation", "summary", "repro"],
         properties: {
+          basis: {
+            type: "string",
+            enum: [...PANEL_FINDING_BASES, REVIEW_NO_BASIS],
+            description: "What the finding rests on, as the instructions define it; 'none' is recorded and does not block.",
+          },
+          citation: {
+            type: "string",
+            description: "The sentence quoted, or the exact location, that the basis rests on; for 'none', where the matter is.",
+          },
           summary: { type: "string", description: "Concrete defect, race, boundary failure, or counterexample." },
           repro: {
             type: ["string", "null"],
@@ -101,7 +113,7 @@ export const reviewModelOutputSchema = z.object({
     .array(
       z.object({
         id: z.string().trim().regex(/^F[1-9]\d{0,4}$/),
-        status: z.enum(PANEL_FINDING_STATUSES),
+        status: z.enum(["open", "resolved"]),
         evidence: z.string().trim().max(PANEL_LIMITS.findingEvidenceLength),
       }),
     )
@@ -111,6 +123,9 @@ export const reviewModelOutputSchema = z.object({
       z.object({
         summary: z.string().trim().min(1).max(PANEL_LIMITS.findingSummaryLength),
         repro: z.string().trim().max(PANEL_LIMITS.findingReproLength).nullable(),
+        // Never a reason to lose the whole round: a finding without a proper basis counts as blocking (findings.ts).
+        basis: z.string().trim().catch(""),
+        citation: z.string().trim().catch(""),
       }),
     )
     .max(PANEL_LIMITS.maxFindings),
@@ -170,18 +185,10 @@ export const panelStartFrameSchema = z.object({
   kind: z.enum(PANEL_KINDS),
   runtime: z.string().min(1).max(40),
   model: z.string().min(1).max(200).optional(),
-  effort: z.string().min(1).max(RUNTIME_CATALOG_LIMITS.effort).optional(),
   system_prompt: z.string().min(1).max(PANEL_LIMITS.systemPromptLength),
   prompt: z.string().min(1).max(PANEL_LIMITS.promptLength),
-  output_schema: z.record(z.string(), z.unknown()).optional(),
+  output_schema: z.record(z.string(), z.unknown()),
   timeout_ms: z.number().int().min(1_000).max(600_000),
-  consult: z
-    .object({
-      session_key: z.string().min(1).max(200),
-      continue_from: z.uuid().nullable(),
-      new_reason: z.string().max(300).optional(),
-    })
-    .optional(),
 });
 
 export const panelStopFrameSchema = z.object({
@@ -216,6 +223,4 @@ export const panelAnswerFrameSchema = z.object({
   usage: panelTokenUsageSchema.optional(),
   by_model: panelModelUsageSchema.optional(),
   ended_at: z.iso.datetime({ offset: true }).optional(),
-  session_turn: z.number().int().min(1).max(100_000).optional(),
-  session_note: z.string().max(300).optional(),
 });

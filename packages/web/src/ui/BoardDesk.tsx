@@ -84,7 +84,7 @@ export interface DeskProps {
 }
 
 const TONE: Record<BallKind, string> = {
-  you: "text-signal-700 dark:text-signal-300",
+  you: "text-you",
   nobody: "text-amber-800 dark:text-amber-300",
   owner: "text-amber-800 dark:text-amber-300",
   unseen: "text-ink-500 dark:text-ink-400",

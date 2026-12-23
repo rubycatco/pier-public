@@ -1,7 +1,6 @@
 import type { ExtractTablesWithRelations } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { PgDatabase, PgQueryResultHKT, PgTransaction } from "drizzle-orm/pg-core";
-import { fenceClientWrites, type FenceOptions } from "../ha/writeFence.ts";
 import { surviveLostConnections } from "./lostConnections.ts";
 import { TimedPool, timeClientQueries } from "./timedPool.ts";
 
@@ -28,19 +27,9 @@ export interface Database {
   close(): Promise<void>;
 }
 
-export interface ConnectOptions {
-  readonly maxConnections?: number;
-  /** Fence every write on the primary's term: only for a server that runs with others (ha/writeFence.ts). */
-  readonly fence?: FenceOptions;
-}
-
-export function connectDatabase(databaseUrl: string, options: ConnectOptions = {}): Database {
+export function connectDatabase(databaseUrl: string, options: { maxConnections?: number } = {}): Database {
   const pool = new TimedPool({ connectionString: databaseUrl, max: options.maxConnections });
-  const { fence } = options;
-  pool.on("connect", (client) => {
-    timeClientQueries(client);
-    if (fence !== undefined) fenceClientWrites(client, fence);
-  });
+  pool.on("connect", timeClientQueries);
   surviveLostConnections(pool, "A database connection");
   return {
     db: drizzle({ client: pool, schema }),

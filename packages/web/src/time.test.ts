@@ -6,6 +6,7 @@ import { buildTimelineItems } from "./messages/activity.ts";
 import { formatBuildSummary, formatReleaseTip } from "./release.ts";
 import {
   calendarDayKey,
+  columnDate,
   createDisplayTimeZoneStore,
   DISPLAY_TIME_ZONE_STORAGE_KEY,
   displayTimeZoneStore,
@@ -18,7 +19,6 @@ import {
   formatHourMinute,
   formatMessageTime,
   formatTime,
-  formatTraceTime,
   listTimeZoneOptions,
   normalizeTimeZone,
   sameCalendarDay,
@@ -301,7 +301,7 @@ describe("cross-time-zone conversion (Los Angeles vs Shanghai)", () => {
       { key: "2026-12-09", label: "Yesterday", count: 1 },
     ]);
 
-    // Hover tooltip / full date-time + trace time + formatTime differ across zones
+    // Hover tooltip / full date-time + formatTime differ across zones
     const laFull = formatFullDateTime(msg2At, "America/Los_Angeles");
     const shFull = formatFullDateTime(msg2At, "Asia/Shanghai");
     expect(laFull).not.toBe(shFull);
@@ -309,7 +309,6 @@ describe("cross-time-zone conversion (Los Angeles vs Shanghai)", () => {
     expect(shFull).toContain("10");
 
     expect(formatTime(msg1At, now, "America/Los_Angeles")).not.toBe(formatTime(msg1At, now, "Asia/Shanghai"));
-    expect(formatTraceTime(msg1At, now, "America/Los_Angeles")).not.toBe(formatTraceTime(msg1At, now, "Asia/Shanghai"));
     expect(formatClockSeconds(msg2At, "America/Los_Angeles")).not.toBe(formatClockSeconds(msg2At, "Asia/Shanghai"));
 
     // Mobile compact sidebar & release info follow the chosen zone
@@ -326,6 +325,22 @@ describe("cross-time-zone conversion (Los Angeles vs Shanghai)", () => {
     expect(formatBuiltTimestamp(msg2At, now, "America/Los_Angeles").full).not.toBe(
       formatBuiltTimestamp(msg2At, now, "Asia/Shanghai").full,
     );
+  });
+});
+
+describe("the date in the narrow column of a message's time", () => {
+  const at = "2026-09-28T02:00:00Z";
+
+  it("has a short month where it fits, and numbers where a language has it longer", () => {
+    expect(columnDate(at, "UTC", "en-US")).toBe("Sep 28");
+    expect(columnDate(at, "UTC", "zh-CN")).toBe("9月28日");
+    expect(columnDate(at, "UTC", "pt-BR")).toBe("28/09");
+    expect(columnDate(at, "UTC", "hu-HU")).toBe("9. 28.");
+  });
+
+  it("is the day in the chosen time zone, either way", () => {
+    expect(columnDate(at, "America/Los_Angeles", "en-US")).toBe("Sep 27");
+    expect(columnDate(at, "America/Los_Angeles", "pt-BR")).toBe("27/09");
   });
 });
 

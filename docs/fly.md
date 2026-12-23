@@ -101,8 +101,6 @@ Check that `local` is online and that `kit` [replies in a thread](../README.md#q
 
 ## Back up all three stores
 
-These steps cover the default volume. For shared storage, follow [the shared backup and recovery steps](#share-memory-and-the-sign-in-key) below.
-
 Before a migration, schedule downtime and suspend deployments. Pause the computers, let active turns finish and close clients. Record the release, image digest, cluster ID and each [memory repository](running-agents.md#memory)’s `main` ref. Get the Machine ID from `fly status --app "$APP"` and volume ID from `fly volumes list --app "$APP"`. Disable autostart so a connection cannot wake the Machine while you copy the data. Check each command succeeds before continuing.
 
 ```bash
@@ -130,47 +128,6 @@ Rehearse recovery away from production, without runners, public traffic or outbo
 1. Restore the [volume snapshot to a new volume](https://fly.io/docs/volumes/snapshots/) and the matching database backup to a new cluster. Set `BACKUP_ID` to its completed backup ID and run `fly mpg restore "$CLUSTER" --backup-id "$BACKUP_ID"`. For backups taken while writes continued, use [point-in-time recovery](https://fly.io/changelog/managed-postgres-point-in-time-restore/) at the volume snapshot’s UTC time if the cluster covers it.
 2. Check a known message in the restored database and the Git repositories under `/data/memory`. Compare their `main` heads with the refs saved at backup time. A readable repository alone cannot tell you which revision you recovered.
 3. Match each distinct `attachments.storage_key` to an object. Check its size against `size_bytes` and its SHA-256 against the key. Recover missing objects from the copy or from **Deleted files** within the bucket’s retention window. Check that a signed-in reader can download an attachment before switching over.
-
-## Share memory and the sign-in key
-
-This optional storage change does not enable a second server on its own. Keep one Machine until scheduling and event delivery support two. With migration 0049 applied but no shared storage row or `PIER_SHARED_KEY`, the server still uses the local volume. With both present and matching it uses PostgreSQL and the external key. Any other combination stops startup. Old images do not check the marker. Keep them stopped throughout a transfer.
-
-**Rehearse on copies first.** Use an isolated restored database, volume and bucket as above. Run the commands inside the matching image as the server user in a private maintenance environment. Disable shell tracing. Check each exit status and stop on failure. Keep the original volume and backups intact.
-
-1. Pause writers and deployments as above. Record the inventory on the known source volume, compare the agents and heads with the independent record, and keep the manifest outside the volume. Stop all servers and keep autostart disabled. Use a maintenance process with the volume mounted. The inventory includes side branches and tags. Empty repositories with no refs are recreated on demand.
-2. Set `DATABASE_URL` to the target primary. Apply migrations. Load the **existing** key from the protected file without printing it. If the workspace has never created a key, generate 32 random bytes encoded as unpadded base64url and back them up separately. A missing key can invalidate outstanding email links. Import verifies the inventory, encrypted authenticator secrets and a restore of every bundle before committing the bundles and key digest together.
-3. Install that exact key as the app secret on every server before starting one. Verify login, an outstanding email link if available, Git clone, a push, a fetch and the memory page. Resume writers only after verification.
-
-```bash
-set -eu
-umask 077
-tool=packages/server/src/memory/transfer.ts
-# On the known source under the write freeze
-node "$tool" inventory /data > /private/refs.json
-
-# In maintenance with the verified copy of refs.json
-node packages/server/src/main.ts migrate
-PIER_SHARED_KEY=$(cat /data/two-factor.key)
-export PIER_SHARED_KEY
-node "$tool" import /data /private/refs.json
-```
-
-If import is interrupted, inspect `SELECT count(*) FROM shared_storage` on the target before retrying. Zero means local. One means shared. Never point an older server at the frozen volume after accepting shared pushes.
-
-**Backups after switching.** Protect the database backup as private agent memory. Keep the bucket backup and a separate encrypted backup of the matching key. With all attachments in the bucket the old volume is only a pre-transfer snapshot. Recover by restoring the database and bucket, installing the matching key and checking an offline export against the saved refs for that restore point. Loss of one server or its disk loses zero acknowledged pushes while the primary survives. Database loss is bounded by the database recovery point. If a reply is lost, fetch before retrying. A competing push can return HTTP 409. Fetch and merge before retrying it too.
-
-**Return to local storage.** Freeze writes and back up again. With the matching key, export into a new path on persistent storage. Check the refs, preserve the export and verify the two-factor key is backed up. Only then run `finish`. It compares the export again and removes shared rows in one transaction. If verification fails, leave shared mode in place and export afresh. Unset the app secret and start one server with `PIER_DATA_DIR` pointing at the export. Keep using the same bucket. If using local attachments, copy and verify those separately before starting.
-
-```bash
-node "$tool" export /data/recovered
-node "$tool" inventory /data/recovered > /private/recovered.json
-# After verification and backup
-node "$tool" finish /data/recovered
-```
-
-**Lost key.** Restore the matching secret first. If all copies are gone, keep servers stopped. Run `node packages/server/src/main.ts two-factor off ada` for each enabled account, substituting its handle. This offline command needs only the database and leaves the storage marker in place. With a newly backed-up random key in `PIER_SHARED_KEY`, run `node "$tool" rekey /data`. It refuses while any authenticator remains enabled. Install the new app secret, restart, re-enroll and send fresh email links. Old links no longer work.
-
-**Capacity check.** Every HTTP request reads a whole bundle and restores a temporary bare repository. Each push also sends the previous and new bundles to PostgreSQL and writes a whole replacement to WAL. Only reachable history travels. Git bundle output above 128 MiB fails before publication. Offline transfer needs room for all bundles in memory. Before cutover measure the largest actual repositories at peak concurrency on a matching machine. Check memory including Git children, temporary disk, WAL and end-to-end Git time including commit waits. Leave headroom below the daemon's 20-second timeout. A slow commit can outlast a client even when Git itself is fast.
 
 ## Release, verify and roll back
 

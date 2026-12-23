@@ -1,6 +1,6 @@
 /**
- * How a done Task's merged pull requests (T-108, T-109) are named on its card,
- * its page, and the server version summary.
+ * How a done Task's merged pull requests (T-108, T-109) are named on its card
+ * and in the server version summary.
  */
 
 import type { TaskDto, TaskMergedPrDto, TaskStatus, TasksResponse } from "@pier/shared/protocol";
@@ -13,21 +13,6 @@ export interface MergedPrsChip {
   readonly tone: MergedPrChipTone;
 }
 
-export interface MergedPrItemDisplay {
-  readonly key: string;
-  readonly name: string;
-  readonly url: string;
-  readonly title: string;
-  /** Per-PR status suffix such as `" (live)"` when PRs on the Task do not all share one status. */
-  readonly note: string;
-}
-
-export interface MergedPrListDisplay {
-  readonly items: readonly MergedPrItemDisplay[];
-  /** Group status such as `"Live"` or `"Not live yet"` when every PR on the Task shares it. */
-  readonly sharedStatus: string | null;
-}
-
 export interface UndeployedPrsSummary {
   readonly count: number;
   readonly capped: boolean;
@@ -37,12 +22,6 @@ export interface UndeployedPrsSummary {
   readonly sidebarNote: string;
   /** Complete English sentence for ARIA labels, tooltips, and the release dialog. */
   readonly sentence: string;
-}
-
-/** `#117`, or `botiverse/oar#7` among pull requests of more than one repository. */
-export function mergedPrName(pr: TaskMergedPrDto, all: readonly TaskMergedPrDto[]): string {
-  const repos = new Set(all.map((each) => each.repo.toLowerCase()));
-  return repos.size > 1 ? `${pr.repo}#${pr.number}` : `#${pr.number}`;
 }
 
 const inlineReleaseNote = (deployed: boolean | undefined, includeRelease: boolean): string => {
@@ -82,7 +61,7 @@ export function mergedPrsChip(
   if (first === undefined) return null;
   const all = [first, ...rest];
   const includeRelease = status === "done";
-  const base = `${mergedPrName(first, [first])}${rest.length === 0 ? "" : ` +${rest.length}`}`;
+  const base = `#${first.number}${rest.length === 0 ? "" : ` +${rest.length}`}`;
   const title = `Merged: ${all.map((pr) => `${pr.repo}#${pr.number}${inlineReleaseNote(pr.deployed, includeRelease)}`).join(", ")}`;
   if (!includeRelease) return { text: base, title, tone: "neutral" };
 
@@ -98,31 +77,6 @@ export function mergedPrsChip(
     return { text: `${base} · Live`, title, tone: "neutral" };
   }
   return { text: base, title, tone: "neutral" };
-}
-
-/** How a Task's page lists its merged pull requests and their server-manifest status. */
-export function describeTaskMergedPrs(
-  prs: readonly TaskMergedPrDto[] | undefined,
-  status: TaskStatus = "done",
-): MergedPrListDisplay | null {
-  const all = prs ?? [];
-  if (all.length === 0) return null;
-  const includeRelease = status === "done";
-  const { allOnServer, allUnlisted } = mergedPrRelease(includeRelease ? all : []);
-  const sharedStatus = allOnServer ? "Live" : allUnlisted ? "Not live yet" : null;
-  return {
-    items: all.map((pr) => {
-      const inline = inlineReleaseNote(pr.deployed, includeRelease);
-      return {
-        key: `${pr.repo}#${pr.number}`,
-        name: mergedPrName(pr, all),
-        url: pr.url,
-        title: `${pr.repo}#${pr.number}, merged as ${pr.merge_commit.slice(0, 7)}${inline}`,
-        note: sharedStatus === null ? inline : "",
-      };
-    }),
-    sharedStatus,
-  };
 }
 
 /**

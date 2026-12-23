@@ -5,13 +5,12 @@ import { readAgo, SWITCHABLE_RUNTIMES, type RunnerDto, type RuntimeAccountDto, t
 import { blockOf, computersToAsk, noUsage, staleRead, waited, windowView, type AccountsBlock } from "../agents/accountsUsage.ts";
 import { runtimeName } from "../agents/agentDetails.ts";
 import { accountLabel } from "../agents/runtimeAccounts.ts";
-import { ALERT, CHIP, formatTime, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
+import { ALERT, ALERT_TEXT, CHIP, formatTime, METER_FILL, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
 import { ModalDialog } from "./kit.tsx";
 import { messageOf, useNow, useRunners, useSession } from "./session.ts";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";
-const BAR = { normal: "bg-sky-700 dark:bg-sky-500", high: "bg-amber-500", full: "bg-rose-500" } as const;
-const FIGURE = { normal: "", high: "text-amber-800 dark:text-amber-300", full: "text-rose-700 dark:text-rose-400" } as const;
+const FIGURE = { normal: "", high: ALERT_TEXT, full: ALERT_TEXT } as const;
 
 /** The owner may open the popup: the accounts and balances it shows are theirs alone. */
 export function useMaySeeAccounts(): boolean {
@@ -197,7 +196,7 @@ function Window({ window, now }: { readonly window: RuntimeAccountWindowDto; rea
           aria-valuetext={`${view.used} used`}
           className="mt-1 h-1.5 overflow-hidden rounded-sm bg-ink-100 dark:bg-ink-800"
         >
-          <div className={`h-full rounded-sm ${BAR[view.level]}`} style={{ width: `${Math.min(100, Math.max(0, view.ratio * 100))}%` }} />
+          <div className={`h-full rounded-sm ${METER_FILL[view.level]}`} style={{ width: `${Math.min(100, Math.max(0, view.ratio * 100))}%` }} />
         </div>
       )}
       {resets !== undefined && <p className={`mt-0.5 ${NOTE}`}>Resets {formatTime(resets, new Date(now))}</p>}

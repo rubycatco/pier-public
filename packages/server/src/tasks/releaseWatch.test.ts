@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { RELEASE_WATCH_MAX_COMMITS, RELEASE_WATCH_MAX_REPOS, type ReleaseWatchFrame, type ReleaseWatchRequestFrame, type TaskMergedPrDto } from "@pier/shared/protocol";
@@ -8,8 +8,9 @@ import { messages, releaseAnnouncements, tasks } from "../db/schema.ts";
 import { createConversation, createPgliteDatabase, seedWorkspace, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient } from "../http/testing.ts";
+import { findOwed } from "../obligations/owed.ts";
 import { createLiveReleases, prKey, type LiveReleaseState, type RuntimeRelease } from "../release.ts";
-import { startPrWatch } from "./prWatch.ts";
+import { recordPrResults, startPrWatch } from "./prWatch.ts";
 import {
   FOLLOW_DAYS,
   inTurns,
@@ -182,7 +183,7 @@ describe("following another repository's deployments", () => {
   };
 
   const round = (now = "2026-12-19T12:00:00.000Z", own?: string) =>
-    watchReleasesOnce({ db, taskPrs: daemon, live, own, now: () => at(now), told, onWritten: () => {}, onTasksChanged: () => (tasksChanged += 1) });
+    watchReleasesOnce({ db, taskPrs: daemon, live, own, now: () => at(now), told, wakeDepthLimit: 4, onWritten: () => {}, onTasksChanged: () => (tasksChanged += 1) });
 
   async function task(homeId: string, mergedPrs: readonly (TaskMergedPrDto & { recorded_at?: string })[]): Promise<{ id: string; ref: string; workroomId: string }> {
     return db.transaction(async (tx) => {
@@ -193,6 +194,16 @@ describe("following another repository's deployments", () => {
         .returning({ id: tasks.id, number: tasks.taskNumber });
       return { id: row!.id, ref: `T-${row!.number}`, workroomId: workroom.id };
     });
+  }
+
+  /** The agent's Task, still open, whose workroom was told at `saidAt` that `number` was merged as `commit`. */
+  async function openTask(number: number, commit: string, saidAt: string): Promise<{ id: string; ref: string; workroomId: string }> {
+    const open = await task(workspace.channelId, []);
+    await db.update(tasks).set({ status: "in_progress", assigneeId: workspace.agentId }).where(eq(tasks.id, open.id));
+    const url = `https://github.com/acme/shop/pull/${number}`;
+    await recordPrResults(db, { taskId: open.id, prs: [{ repo: "Acme/Shop", number, url, state: "merged", head: sha("f"), merge_commit: commit }], askedAt: at(saidAt), wakeDepthLimit: 4 });
+    await db.update(messages).set({ createdAt: at(saidAt) }).where(eq(messages.conversationId, open.workroomId));
+    return open;
   }
 
   const said = async (conversationId: string) =>
@@ -257,6 +268,46 @@ describe("following another repository's deployments", () => {
     expect(tasksChanged).toBe(before + 1);
     expect((await notLive()).refs).toEqual([quiet.ref, shipped.ref]);
     expect(await said(workspace.channelId)).toHaveLength(1);
+  });
+
+  it("tells an open Task of the pull request its workroom saw merged, and wakes its agent", async () => {
+    const open = await openTask(12, M1, "2026-12-19T10:30:00.000Z");
+    github.deployment = { id: 7, commit: OLD, live_at: "2026-12-19T10:00:00.000Z" };
+    await round("2026-12-19T10:31:00.000Z");
+    expect(asked[0]).toEqual([{ repo: "acme/shop", commits: [{ commit: M1 }] }]);
+    expect(await said(open.workroomId)).toHaveLength(1);
+
+    github.deployment = { id: 8, commit: NEW, live_at: DEPLOYED_AT };
+    github.inside.set(NEW, new Set([OLD, M1]));
+    const written: [string, boolean][] = [];
+    const next = () =>
+      watchReleasesOnce({ db, taskPrs: daemon, live, now: () => at("2026-12-19T11:32:00.000Z"), told, wakeDepthLimit: 4, onWritten: (id, wakes) => written.push([id, wakes]), onTasksChanged: () => {} });
+    await next();
+    expect((await said(open.workroomId)).at(-1)).toBe("sees acme/shop live at bbbbbbb (production), with PR #12 of this Task.");
+    expect(await said(workspace.channelId)).toEqual([`sees acme/shop live at bbbbbbb (production). From Tasks here: ${open.ref} (PR #12).`]);
+    expect(written).toEqual([[open.workroomId, true], [workspace.channelId, false]]);
+    const [last] = await db.select().from(messages).where(eq(messages.conversationId, open.workroomId)).orderBy(desc(messages.convSeq)).limit(1);
+    expect((await findOwed(db, 4)).find((owed) => owed.conversationId === open.workroomId)?.causes.map((cause) => cause.id)).toContain(last!.id);
+
+    // Read again, and after a restart: the same deployment is told of once.
+    await next();
+    told = new Set();
+    await next();
+    expect(written).toHaveLength(2);
+  });
+
+  it("says nothing to an open Task told of its merge only after the deployment that has it", async () => {
+    github.deployment = { id: 7, commit: OLD, live_at: "2026-12-19T10:00:00.000Z" };
+    await openTask(13, M2, "2026-12-19T10:30:00.000Z");
+    await round("2026-12-19T10:31:00.000Z");
+    // 11:30 live, the merge told 11:31, read 11:32: only placed, as for a Task done then.
+    const late = await openTask(12, M1, "2026-12-19T11:31:00.000Z");
+    github.deployment = { id: 8, commit: NEW, live_at: DEPLOYED_AT };
+    github.inside.set(NEW, new Set([OLD, M1]));
+    await round("2026-12-19T11:32:00.000Z");
+    expect(await said(late.workroomId)).toHaveLength(1);
+    expect(await said(workspace.channelId)).toEqual([]);
+    expect(live.current().get("acme/shop")?.prs.get(prKey(12, M1))).toBe(true);
   });
 
   it("says nothing it cannot tell: an unplaced pull request is not 'not live', and one done after the deployment is only placed", async () => {
@@ -332,7 +383,7 @@ describe("following another repository's deployments", () => {
   });
 
   it("takes repositories and pull requests in turns, so a slow one is not always first and none past the cap is left out", async () => {
-    const options = { db, taskPrs: daemon, live, now: () => at("2026-12-19T10:00:00.000Z"), told, onWritten: () => {}, onTasksChanged: () => {} };
+    const options = { db, taskPrs: daemon, live, now: () => at("2026-12-19T10:00:00.000Z"), told, wakeDepthLimit: 4, onWritten: () => {}, onTasksChanged: () => {} };
     await task(workspace.channelId, [pull("acme/b", 1, M1), pull("acme/a", 2, M2)]);
     await watchReleasesOnce({ ...options, round: 0 });
     await watchReleasesOnce({ ...options, round: 1 });
@@ -359,7 +410,7 @@ describe("following another repository's deployments", () => {
     await db.insert(releaseAnnouncements).values({ commit: OLD, builtAt: "2026-12-19T10:00:00.000Z", tasks: [], repo: "acme/shop", deploymentId: 7, liveAt: at("2026-12-19T10:00:00.000Z"), prs });
     github.deployment = { id: 8, commit: NEW, live_at: DEPLOYED_AT };
     github.inside.set(NEW, new Set([OLD, M1]));
-    await watchReleasesOnce({ db, taskPrs: daemon, live, now: () => at("2026-12-19T12:00:00.000Z"), round: 1, told, onWritten: () => {}, onTasksChanged: () => {} });
+    await watchReleasesOnce({ db, taskPrs: daemon, live, now: () => at("2026-12-19T12:00:00.000Z"), round: 1, told, wakeDepthLimit: 4, onWritten: () => {}, onTasksChanged: () => {} });
     expect(asked[0]?.[0]?.commits).toHaveLength(RELEASE_WATCH_MAX_COMMITS);
     expect(asked[0]?.[0]?.commits).toContainEqual({ commit: M1, live: false });
     expect(await said(waiting.workroomId)).toEqual([`sees acme/shop live at bbbbbbb (production), with PR #1 of this Task.`]);
@@ -426,7 +477,7 @@ describe("following another repository's deployments", () => {
         return never.promise;
       },
     };
-    const rounds = releaseRounds({ db, taskPrs: stalled, live, now: () => at("2026-12-19T10:01:00.000Z"), onWritten: () => {}, onTasksChanged: () => {} });
+    const rounds = releaseRounds({ db, taskPrs: stalled, live, now: () => at("2026-12-19T10:01:00.000Z"), wakeDepthLimit: 4, onWritten: () => {}, onTasksChanged: () => {} });
     const watching = startPrWatch({ db, taskPrs: stalled, wakeDepthLimit: 4, now: () => new Date(), onWritten: () => {}, intervalMs: 5, alsoEachRound: rounds });
     await called.promise;
     // Stopping does not wait for the answer, which comes only after.
@@ -459,7 +510,7 @@ describe("following another repository's deployments", () => {
     const later = new Date(at("2026-12-19T09:00:00.000Z").getTime() + (FOLLOW_DAYS + 1) * 24 * 60 * 60_000);
     github.deployment = { id: 8, commit: NEW, live_at: later.toISOString() };
     github.inside.set(NEW, new Set([OLD]));
-    const options = { db, taskPrs: daemon, live, now: () => later, told, onWritten: () => {}, onTasksChanged: () => {} };
+    const options = { db, taskPrs: daemon, live, now: () => later, told, wakeDepthLimit: 4, onWritten: () => {}, onTasksChanged: () => {} };
     const placedIn8 = async () => (await db.select({ prs: releaseAnnouncements.prs }).from(releaseAnnouncements).where(eq(releaseAnnouncements.deploymentId, 8)))[0]?.prs ?? {};
     await watchReleasesOnce({ ...options, round: 0 });
     const left = Object.entries(await placedIn8()).filter(([, value]) => value === null).map(([key]) => key);

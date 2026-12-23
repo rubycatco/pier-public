@@ -241,7 +241,6 @@ function asked(id: string, laterUntil?: string): InboxRequest {
   return {
     message: { id, conversation_id: "thread-1" } as InboxRequest["message"],
     target: "#general:3",
-    counted_unread: false,
     ...(laterUntil === undefined ? {} : { later_until: laterUntil }),
   };
 }

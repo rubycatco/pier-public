@@ -11,8 +11,9 @@ import {
   type ChannelAgentEntry,
 } from "../channels/channelDetails.ts";
 import { guideChoices } from "../docs/guideChoices.ts";
-import { hashForDoc, hashForTarget } from "../routes.ts";
+import { hashForTarget } from "../routes.ts";
 import {
+  ALERT_TEXT,
   Avatar,
   CHIP,
   FIELD,
@@ -144,12 +145,10 @@ export function ChannelGuideControl({
   channel,
   guide,
   actions,
-  showOpenLink = false,
 }: {
   readonly channel: { readonly id: string; readonly name: string };
   readonly guide: ChannelGuideDto | null;
   readonly actions: ChannelSettingsActions;
-  readonly showOpenLink?: boolean;
 }) {
   const docs = useDocs();
   const choices = guideChoices(docs.data?.docs ?? [], channel, guide);
@@ -164,11 +163,6 @@ export function ChannelGuideControl({
         disabled={actions.busyGuide}
         className={`${FIELD} w-64 max-w-full`}
       />
-      {showOpenLink && guide !== null && (
-        <a className="text-ink-500 hover:underline" href={hashForDoc(guide.doc)}>
-          Open {guide.doc}
-        </a>
-      )}
     </div>
   );
 }
@@ -511,7 +505,7 @@ export function ChannelRename({ channelName, onDone }: { readonly channelName: s
         />
       </div>
       {problem !== undefined && (
-        <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className={`text-xs ${ALERT_TEXT}`}>
           {problem}
         </p>
       )}

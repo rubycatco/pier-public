@@ -97,13 +97,15 @@ export interface ProjectedState {
   readonly created?: { readonly assignee: string | undefined } | undefined;
 }
 
+/** One line, whatever the title holds: what is under it is the result or the question, and is read as that (taskReports.ts). */
 function headlineOf(state: ProjectedState): string {
+  const title = state.title.replaceAll(/\s*\n\s*/g, " ");
   if (state.created !== undefined) {
-    return `${state.ref} was created${state.created.assignee === undefined ? "" : ` for @${state.created.assignee}`}: ${state.title}`;
+    return `${state.ref} was created${state.created.assignee === undefined ? "" : ` for @${state.created.assignee}`}: ${title}`;
   }
   return state.status === "waiting"
-    ? `${state.ref} waits for a person's ${state.waitingOn}: ${state.title}`
-    : `${state.ref} ${state.status === "done" ? "is done" : "was canceled"}: ${state.title}`;
+    ? `${state.ref} waits for a person's ${state.waitingOn}: ${title}`
+    : `${state.ref} ${state.status === "done" ? "is done" : "was canceled"}: ${title}`;
 }
 
 /**

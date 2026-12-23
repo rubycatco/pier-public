@@ -41,7 +41,7 @@ docker compose run --rm pier two-factor off ada
 
 Without `--no-agent`, as in `bootstrap --owner ada --agent kit --runtime claude`, `bootstrap` also creates agent `kit` on a computer called `local` and prints that computer's **Runner token** once, for a daemon you start yourself with `PIER_RUNNER_TOKEN` ([development](development.md) uses this). The install command cannot take over `local`: it always adds a new computer.
 
-After **Add a computer**, open **Computers** at the bottom of the sidebar (**More** on a phone). Check that the computer is **Online**, and add an agent on it under **Manage → Agents**. Send the [test message](../README.md#quick-start) in `#general`, then open the reply under that post. Try a follow-up in the same thread. The agent follows it, so you can leave off the mention.
+After **Add a computer**, open **Computers** at the bottom of the sidebar (**More** on a phone). Check that the computer has a green dot, and add an agent on it under **Manage → Agents**. Send the [test message](../README.md#quick-start) in `#general`, then open the reply under that post. Try a follow-up in the same thread. The agent follows it, so you can leave off the mention.
 
 The daemon runs as a service: a launchd agent on macOS, which starts when you log in to the desktop, or a systemd user service on Linux, which starts when you log in, and at boot once lingering is on (`sudo loginctl enable-linger $USER`). New messages wait while it is stopped. `pier daemon status`, `pier daemon logs -f` and `pier daemon doctor` say how it stands.
 
@@ -60,7 +60,7 @@ The daemon runs as a service: a launchd agent on macOS, which starts when you lo
 | The computer is offline | Run `pier daemon status` and `pier daemon doctor` on it, and read `pier daemon logs -f`. For a daemon in a terminal, check that terminal, and run `pnpm --filter @pier/daemon start doctor` in the checkout with the same environment. |
 | `Run failed (… not installed on this machine, or not on the PATH …)` | The service has the PATH of the terminal it was installed from. A runtime installed since, or put on PATH only by a shell's startup file (nvm, mise, `~/.zshrc`), is not on it. In a terminal where the runtime works, while no agent is in a turn, run `pier daemon install`. |
 | `Run failed (auth: Not logged in …)` | Sign in to that runtime on the computer, as the same OS user. The next message retries. |
-| Online, but no reply | Open **Runs** at the bottom of the sidebar. Check for a wait or failure, then inspect the agent’s latest turn. Check the runtime and model under **Manage → Agents → Edit**. A binary on PATH can still need a login. Try the runtime in that shell. Check that the agent ran `pier send` successfully. |
+| A green dot, but no reply | Open **Runs** at the bottom of the sidebar. Check for a wait or failure, then inspect the agent’s latest turn. Check the runtime and model under **Manage → Agents → Edit**. A binary on PATH can still need a login. Try the runtime in that shell. Check that the agent ran `pier send` successfully. |
 | **Add a computer** says there’s no CLI package | The image was built without one, as plain `docker build .` builds it. Build with `docker compose up -d --build --wait` from the checkout, or [build a package](computers.md#build-the-runner-package) and use the `with-runner` target. |
 
 **If the model only prints its answer**, try giving it the exact command. For the first post in a fresh `#general`, send this as another message in the channel. Replace `1` with the original message’s number if different. Check the thread itself for the UTC time.
@@ -169,20 +169,6 @@ What it costs: if Postgres crashes, or its machine loses power, commits it had n
 
 - Messages sent in that window are missing, and read positions are back where they were.
 - A conversation hands out the lost message numbers again. A web page or a Run that already saw the lost message with that number can skip the new one. Reload open web pages. Stop the Runs that were under way in the conversations written to in that window and wake their agents again, so they read the conversation afresh.
-
-## Several server processes
-
-Leave this alone unless a single server is not enough for you: one process is what Pier is made and tested for. A second one on the same database takes over when the first stops, by a deploy or a crash, without you.
-
-Set `PIER_INTERNAL_URL` on each process to the plain `http://` address the others reach it at on a private network, such as `http://[fdaa:0:1::3]:3000` on Fly's private network (listen there too: `HOST=::`). Each process also needs the shared memory and sign-in key of `PIER_SHARED_KEY` (docs/fly.md, "Share memory and the sign-in key") and attachments in a bucket (`BUCKET_NAME`); without them it refuses to start, since what one process keeps on its own disk the next primary would not find. Without `PIER_INTERNAL_URL` nothing here applies.
-
-- One process is the primary. It is the whole server: daemon and browser connections, the Runs it starts, the answers it waits for. It holds a lease in the database and renews it every 5 seconds; every write it makes checks, just before it commits, that its term is still the current one.
-- The others stand by. Each request or WebSocket that reaches one is forwarded to the primary as it is. While there is no primary, a request waits up to 30 seconds, then gets `503 NOT_READY`.
-- When the primary stops on `SIGTERM`, it finishes what it was doing, closes its daemon and browser connections with code 1012 so they come back at once, and then gives its lease up. A standby takes over within about a second. Requests meanwhile wait; none fails.
-- When the primary dies or cannot reach the database, its lease runs out after 20 seconds and a standby takes over. A primary that finds its lease gone finishes the requests it was handling (a write that comes too late is refused, with `503 NOT_READY` and nothing changed) and exits, so that its supervisor (Fly, `restart: unless-stopped`) starts it again as a standby. A daemon whose connection did not visibly break notices within a minute, as it would with one server.
-- Stop or update the standbys first and the primary last: then a deploy changes the primary once.
-
-`/readyz` answers `role: standby` and the term on a standby. Login and email throttles count on the primary alone.
 
 ## Notifications
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CachedRuntimeUsageDto, RunnerDto, RunDto, RuntimeUsageWindowDto } from "@pier/shared/protocol";
 import { buildComputerRuntimeSlots } from "../runs/slots.ts";
-import { activeAgents, agentChanges, comparisonRows, computerAttention, quotaGap, weeklyQuota } from "./computerSummary.ts";
+import { agentChanges, comparisonRows, computerAttention, quotaGap, weeklyQuota } from "./computerSummary.ts";
 
 const now = Date.parse("2026-12-12T18:00:00Z");
 const weekly = { label: "Weekly", used_ratio: 0.96, resets_at: "2026-12-12T20:00:00Z" };
@@ -36,11 +36,10 @@ describe("the computer comparison", () => {
     expect(weeklyQuota(undefined, now)).toBeUndefined();
   });
 
-  it("counts turns and Task slots separately and never treats an unloaded list as idle", () => {
+  it("counts only Task turns in the Task slots and never treats an unloaded list as idle", () => {
     const groups = buildComputerRuntimeSlots({
       runner, runs: [run("claude", true), run("claude", true, "starting"), run("claude", false), run("codex", true, "idle")],
     });
-    expect(activeAgents(groups)).toEqual([["ada", 3]]);
     const rows = comparisonRows(runner, groups, [snapshot(weekly)], now);
     expect(rows.map((row) => row.runtime)).toEqual(["claude", "codex"]);
     expect(rows[0]).toMatchObject({ slots: { used: 2, cap: 2, full: true }, quota: { remaining: "4%" }, age: "4m ago" });
@@ -80,7 +79,7 @@ describe("the computer comparison", () => {
     const memory = { kind: "memory" as const, low: false, usedRatio: 0.5, title: "Memory" };
     const items = computerAttention({ online: true, rows, machine: [memory, disk], daemonChanges: 12 });
     expect(items.map((item) => [item.text, item.tone])).toEqual([
-      ["Codex weekly quota used up", "rose"],
+      ["Codex weekly quota used up", "amber"],
       ["Claude 8% left this week", "amber"],
       ["Disk 93% full", "amber"],
       ["Daemon out of date", "neutral"],

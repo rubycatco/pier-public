@@ -7,6 +7,7 @@
 
 import type { TaskStatus } from "@pier/shared/protocol";
 
+import { TASK_FORM_DRAFT_STORAGE_PREFIX } from "../draftStorage.ts";
 import type { DisposeDraftStoreOptions, DraftStorage, DraftStoreOptions } from "../messages/drafts.ts";
 import type { CreationDraft } from "./newTask.ts";
 import { readQuestionDrafts, type QuestionDraft } from "./questionCard.ts";
@@ -14,7 +15,6 @@ import { stillSignedIn } from "../session.ts";
 import {
   DEFAULT_BOARD_FILTERS,
   type AssigneeFilterValue,
-  type BoardColumnId,
   type BoardFocus,
   type HomeFilterValue,
 } from "./board.ts";
@@ -25,6 +25,8 @@ export type TaskReplyChoice = "answer" | "approve" | "decline" | "discuss";
 export interface TaskFormDraft {
   readonly decision?: { readonly choice: TaskReplyChoice; readonly request: string | null } | undefined;
   readonly noteRequest?: string | null | undefined;
+  /** Only free-text answers, including those collapsed with Escape, may be offered on a later question. */
+  readonly answerNote?: boolean | undefined;
   readonly note: string;
   readonly closing?: TaskStatus | undefined;
   readonly conclusion: string;
@@ -47,23 +49,10 @@ const isEmptyDraft = (draft: TaskFormDraft): boolean =>
   draft.conclusion === "" &&
   draft.picks === undefined;
 
-export const TASK_FORM_DRAFT_STORAGE_PREFIX = "pier.taskFormDrafts.";
 export const taskFormDraftStorageKey = (actorId: string): string => `${TASK_FORM_DRAFT_STORAGE_PREFIX}${actorId}`;
 
 const defaultBrowserStorage = (): DraftStorage | undefined =>
   typeof localStorage === "undefined" ? undefined : localStorage;
-
-export function clearPersistedTaskFormDrafts(
-  actorId: string,
-  storage: DraftStorage | undefined = defaultBrowserStorage(),
-): void {
-  if (storage === undefined || actorId === "") return;
-  try {
-    storage.removeItem(taskFormDraftStorageKey(actorId));
-  } catch {
-    // Storage unavailable.
-  }
-}
 
 const isReplyChoice = (value: unknown): value is TaskReplyChoice =>
   value === "answer" || value === "approve" || value === "decline" || value === "discuss";
@@ -105,7 +94,8 @@ function parsePersistedTaskDrafts(raw: string | null): Map<string, TaskFormDraft
         pickedDrafts !== undefined && (typeof rawPicks?.request === "string" || rawPicks?.request === null)
           ? { request: rawPicks.request, drafts: pickedDrafts }
           : undefined;
-      const draft: TaskFormDraft = { decision, noteRequest, note, closing, conclusion, ...(picks === undefined ? {} : { picks }) };
+      const answerNote = entry.answerNote === true || decision?.choice === "answer";
+      const draft: TaskFormDraft = { decision, noteRequest, note, answerNote, closing, conclusion, ...(picks === undefined ? {} : { picks }) };
       if (!isEmptyDraft(draft)) loaded.set(key, draft);
     }
   } catch {
@@ -227,19 +217,23 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
       if (disposed) return;
       const key = keyOf(taskRef);
       const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
-      const sameNote = current.note !== "" && current.noteRequest === request;
+      const recover = choice === "answer" && current.answerNote === true;
+      const keepNote = current.note !== "" && (current.noteRequest === request || recover);
       put(key, {
         ...current,
         decision: choice === undefined ? undefined : { choice, request },
-        note: sameNote ? current.note : "",
-        noteRequest: sameNote ? request : choice === undefined ? undefined : request,
+        note: keepNote ? current.note : "",
+        noteRequest: keepNote || choice !== undefined ? request : undefined,
+        answerNote: keepNote && current.answerNote,
+        picks: current.picks?.request === request ? current.picks : undefined,
       });
     },
     writeNote(taskRef, note, request) {
       if (disposed) return;
       const key = keyOf(taskRef);
       const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
-      put(key, { ...current, note, noteRequest: note === "" && current.decision === undefined ? undefined : request });
+      const answerNote = current.decision?.choice === "answer" && current.decision.request === request;
+      put(key, { ...current, note, answerNote, noteRequest: note === "" && current.decision === undefined ? undefined : request });
     },
     writePicks(taskRef, drafts, request) {
       if (disposed) return;
@@ -259,6 +253,7 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
         decision: request === undefined || current.decision?.request === request ? undefined : current.decision,
         noteRequest: clearNote ? undefined : current.noteRequest,
         note: clearNote ? "" : current.note,
+        answerNote: clearNote ? undefined : current.answerNote,
         picks: request === undefined || current.picks?.request === request ? undefined : current.picks,
       });
     },
@@ -364,14 +359,11 @@ export interface BoardViewStore {
   get(): BoardViewState;
   update(patch: Partial<BoardViewState>): void;
   subscribe(listener: () => void): () => void;
-  getColumnScroll(columnId: BoardColumnId): number;
-  setColumnScroll(columnId: BoardColumnId, top: number): void;
   dispose(): void;
 }
 
 export function createBoardViewStore(): BoardViewStore {
   let state: BoardViewState = INITIAL_BOARD_VIEW;
-  const columnScroll = new Map<BoardColumnId, number>();
   const listeners = new Set<() => void>();
   let disposed = false;
 
@@ -394,14 +386,9 @@ export function createBoardViewStore(): BoardViewStore {
         listeners.delete(listener);
       };
     },
-    getColumnScroll: (columnId) => columnScroll.get(columnId) ?? 0,
-    setColumnScroll(columnId, top) {
-      if (!disposed) columnScroll.set(columnId, top);
-    },
     dispose() {
       disposed = true;
       state = INITIAL_BOARD_VIEW;
-      columnScroll.clear();
       notify();
     },
   };

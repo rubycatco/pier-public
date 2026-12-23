@@ -18,7 +18,7 @@ import {
   parseTaskSlotsDraft,
   type ComputerRuntimeSlotGroup,
 } from "../runs/slots.ts";
-import { CHIP, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE, Working } from "./bits.tsx";
+import { ALERT_TEXT, CHIP, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE, Working } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { AllAccountsButton } from "./AccountsUsage.tsx";
 import { AttentionChips, Warning } from "./ComputerAttention.tsx";
@@ -423,7 +423,7 @@ function ComputerDetails({
           {parsedSlots.ok ? (
             describeTaskSlotsCap(parsedSlots.value)
           ) : (
-            <span role="alert" className="text-red-700 dark:text-red-400">
+            <span role="alert" className={ALERT_TEXT}>
               {parsedSlots.error}
             </span>
           )}
@@ -540,7 +540,7 @@ function ComputerRename({ runner, onDone }: { readonly runner: RunnerDto; onDone
         />
       </label>
       {problem !== undefined && (
-        <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className={`text-xs ${ALERT_TEXT}`}>
           {problem}
         </p>
       )}
@@ -615,7 +615,7 @@ function RuntimeSlotCard({ group }: { readonly group: ComputerRuntimeSlotGroup }
                 <ComputerAgent className="font-medium hover:underline" handle={entry.run.agent_handle}>
                   <Who handle={entry.run.agent_handle} />
                 </ComputerAgent>
-                <span className={`${CHIP} ${entry.status === "running" ? TONE.sea : TONE.amber}`}>
+                <span className={`${CHIP} ${TONE.sea}`}>
                   {entry.status === "running" ? "working" : "starting"}
                 </span>
                 <span className={`${CHIP} ${TONE.neutral}`}>{entry.forTask ? "Task" : "Conversation"}</span>

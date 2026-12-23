@@ -5,7 +5,7 @@ import { BACKGROUND_OUTPUT_LIMITS, type BackgroundOutputResponse, type Conversat
 
 import { ApiError } from "../api/client.ts";
 import { backgroundStrip, isRunning, standingOf, type BackgroundTone } from "../runs/backgroundStrip.ts";
-import { Icon, formatTime, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT_TEXT, Icon, formatTime, QUIET_BUTTON } from "./bits.tsx";
 import { usePaneCovered } from "./PaneContext.ts";
 import { messageOf, useDisplayTimeZone, useNow, usePageVisible, useRuns, useSession } from "./session.ts";
 import { Who } from "./Who.tsx";
@@ -16,13 +16,13 @@ const OUTPUT_EVERY_MS = 5_000;
 const DOT: Readonly<Record<BackgroundTone, string>> = {
   running: "animate-pulse bg-working",
   done: "bg-emerald-500",
-  failed: "bg-rose-500",
+  failed: "bg-amber-500",
   quiet: "bg-ink-400 dark:bg-ink-500",
 };
 const STANDING: Readonly<Record<BackgroundTone, string>> = {
   running: "text-ink-600 dark:text-ink-300",
   done: "text-emerald-700 dark:text-emerald-300",
-  failed: "font-medium text-rose-700 dark:text-rose-300",
+  failed: `font-medium ${ALERT_TEXT}`,
   quiet: "text-ink-500 dark:text-ink-400",
 };
 
@@ -233,7 +233,7 @@ function Log({ id, process, onScreen }: { readonly id: string; readonly process:
         </p>
       )}
       {output.error !== null && (
-        <p role="alert" className="mt-1.5 break-words text-red-700 dark:text-red-400">
+        <p role="alert" className={`mt-1.5 break-words ${ALERT_TEXT}`}>
           {messageOf(output.error)}
         </p>
       )}

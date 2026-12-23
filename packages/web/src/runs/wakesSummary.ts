@@ -35,16 +35,6 @@ export const thenEvery = (wake: Pick<WakeDto, "every">): string =>
   wake.every === undefined || wake.every === null ? "" : `, then ${describeStoredEvery(wake.every)}`;
 
 /**
- * The wakes that come back by a rule, for Manage: by agent, then soonest first. Those that come due once are left
- * out; they are shown in their conversations.
- */
-export function repeatingWakes(wakes: readonly WakeDto[]): WakeDto[] {
-  const repeating = wakes.filter((wake) => wake.every !== undefined && wake.every !== null);
-  // A stable sort keeps each agent's wakes soonest first.
-  return sortWakesSoonestFirst(repeating).toSorted((one, other) => one.agent_handle.localeCompare(other.agent_handle));
-}
-
-/**
  * Summarizes 1 or more pending wakes for a conversation into a compact single
  * line, ordering soonest return first. Returns `undefined` when `wakes` is empty.
  */

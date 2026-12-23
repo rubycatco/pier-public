@@ -6,34 +6,45 @@
  * pinned-version plan (`truncated !== true`). Code reviews share `(task_id, repo_key)` and verify resolution only when
  * the full `base..head` diff is untruncated (`diff_truncated === false`). Timeouts, failures, schema/parse errors,
  * truncated material, or omitted prior findings always keep carried-forward findings open.
+ *
+ * A new finding blocks when it names what it breaks (`PANEL_FINDING_BASES`) and also when it names nothing usable; only
+ * one the reviewer marks `none` is recorded instead (T-1595). Recorded findings are kept on the cards alone
+ * (`PanelConclusionDto.recorded_findings`), so that `panels.open_findings` holds what is open and nothing else.
  */
 
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
-import { reviewModelOutputSchema, type ReviewModelOutput } from "@pier/shared/core";
+import { REVIEW_NO_BASIS, reviewModelOutputSchema, type ReviewModelOutput } from "@pier/shared/core";
 import {
+  PANEL_FINDING_BASES,
   PANEL_LIMITS,
+  REVIEW_ROUNDS_BEFORE_SCOPE_QUESTION,
   type PanelFindingDto,
+  type PanelScopeQuestionDto,
   type PanelSubjectDto,
   type PanelVerdict,
 } from "@pier/shared/protocol";
 
 import type { DbPool, DbTx } from "../db/client.ts";
-import { panels } from "../db/schema.ts";
+import { messages, panels } from "../db/schema.ts";
+import { PANEL_CONCLUSION_KEY } from "./materials.ts";
 
 export interface CarriedReviewContext {
   readonly carriedFindings: readonly PanelFindingDto[];
+  /** Everything only recorded in this scope so far, oldest first, without its reproduction (its own card has it). */
+  readonly recordedFindings: readonly PanelFindingDto[];
+  /** Completed reviews in this scope since the last one that passed. */
+  readonly roundsSincePass: number;
   readonly nextNumber: number;
   readonly priorHeadCommit?: string | undefined;
 }
 
+const numberOf = (finding: PanelFindingDto): number => Number(/^F([1-9]\d{0,5})$/.exec(finding.id)?.[1] ?? 0);
+
 function maxFindingNumber(lists: readonly (readonly PanelFindingDto[] | null | undefined)[]): number {
   let max = 0;
   for (const list of lists) {
-    for (const item of list ?? []) {
-      const num = /^F([1-9]\d{0,5})$/.exec(item.id)?.[1];
-      if (num !== undefined) max = Math.max(max, Number(num));
-    }
+    for (const item of list ?? []) max = Math.max(max, numberOf(item));
   }
   return max;
 }
@@ -50,12 +61,15 @@ export async function loadCarriedFindings(
   const rows = await executor
     .select({
       status: panels.status,
+      verdict: panels.verdict,
       headCommit: panels.headCommit,
       carriedFindings: panels.carriedFindings,
       openFindings: panels.openFindings,
       resolvedFindings: panels.resolvedFindings,
+      recordedFindings: sql<readonly PanelFindingDto[] | null>`${messages.metadata} -> ${PANEL_CONCLUSION_KEY}::text -> 'recorded_findings'`,
     })
     .from(panels)
+    .leftJoin(messages, eq(messages.id, panels.settledMessageId))
     .where(
       and(
         eq(panels.taskId, taskId),
@@ -69,20 +83,30 @@ export async function loadCarriedFindings(
     .orderBy(desc(panels.settledAt), desc(panels.createdAt));
 
   let maxNum = 0;
+  const recorded = new Map<string, PanelFindingDto>();
   for (const row of rows) {
-    maxNum = Math.max(maxNum, maxFindingNumber([row.carriedFindings, row.openFindings, row.resolvedFindings]));
+    maxNum = Math.max(maxNum, maxFindingNumber([row.carriedFindings, row.openFindings, row.resolvedFindings, row.recordedFindings]));
+    for (const { id, summary, citation } of row.recordedFindings ?? []) {
+      recorded.set(id, { id, summary, ...(citation === undefined ? {} : { citation }), status: "recorded" });
+    }
   }
+  const completed = rows.filter((row) => row.status === "completed");
+  const lastPass = completed.findIndex((row) => row.verdict === "pass");
   const latestWithOpen = rows.find((row) => row.openFindings !== null);
   const carried = (latestWithOpen?.openFindings ?? []).map((finding): PanelFindingDto => ({
     id: finding.id,
     summary: finding.summary,
     ...(finding.repro === undefined || finding.repro === null ? {} : { repro: finding.repro }),
+    ...(finding.basis === undefined ? {} : { basis: finding.basis }),
+    ...(finding.citation === undefined ? {} : { citation: finding.citation }),
     status: "open",
   }));
-  const latestCompleted = rows.find((row) => row.status === "completed" && row.headCommit !== null);
+  const latestCompleted = completed.find((row) => row.headCommit !== null);
 
   return {
     carriedFindings: carried,
+    recordedFindings: [...recorded.values()].toSorted((a, b) => numberOf(a) - numberOf(b)),
+    roundsSincePass: lastPass === -1 ? completed.length : lastPass,
     nextNumber: maxNum + 1,
     ...(latestCompleted?.headCommit === null || latestCompleted?.headCommit === undefined
       ? {}
@@ -112,6 +136,22 @@ export interface EvaluatedReview {
   readonly failureReason?: string | undefined;
   readonly openFindings: PanelFindingDto[];
   readonly resolvedFindings: PanelFindingDto[];
+  /** The latest of what this scope only recorded, this round's included. */
+  readonly recordedFindings: PanelFindingDto[];
+  readonly scopeQuestion?: PanelScopeQuestionDto | undefined;
+}
+
+/** A new finding as the reviewer gave it, placed: recorded only when it says `none`, in so many words. */
+function placeNewFinding(added: ReviewModelOutput["new_findings"][number], id: string): PanelFindingDto {
+  const repro = added.repro === null || added.repro === "" ? {} : { repro: added.repro };
+  const citation = added.citation.slice(0, PANEL_LIMITS.findingEvidenceLength);
+  const cited = citation === "" ? {} : { citation };
+  if (added.basis === REVIEW_NO_BASIS) return { id, summary: added.summary, ...repro, ...cited, status: "recorded" };
+  const basis = PANEL_FINDING_BASES.find((each) => each === added.basis);
+  if (basis === undefined || citation === "") {
+    return { id, summary: added.summary, ...repro, status: "open", evidence: "Counted as blocking: the reviewer named no valid basis with a citation." };
+  }
+  return { id, summary: added.summary, ...repro, basis, ...cited, status: "open" };
 }
 
 function keepAllCarriedOpen(
@@ -132,6 +172,11 @@ export function evaluateReviewRound(input: {
   readonly subject: PanelSubjectDto;
   readonly carriedFindings: readonly PanelFindingDto[];
   readonly nextFindingNumber: number;
+  readonly recordedFindings: readonly PanelFindingDto[];
+  /** Completed reviews in this scope since the last `pass`, without this one. */
+  readonly roundsSincePass: number;
+  /** Whom to ask about the scope when round after round finds new blocking problems. */
+  readonly askAboutScope: string;
   readonly runCompleted: boolean;
   readonly rawOutput?: string | undefined;
   readonly runFailureReason?: string | undefined;
@@ -150,6 +195,7 @@ export function evaluateReviewRound(input: {
         "Kept open because this review round did not complete.",
       ),
       resolvedFindings: [],
+      recordedFindings: [],
     };
   }
 
@@ -168,6 +214,7 @@ export function evaluateReviewRound(input: {
         "Kept open because the reviewer output could not be parsed.",
       ),
       resolvedFindings: [],
+      recordedFindings: [],
     };
   }
 
@@ -185,6 +232,7 @@ export function evaluateReviewRound(input: {
         "Kept open because the reviewer output failed schema validation.",
       ),
       resolvedFindings: [],
+      recordedFindings: [],
     };
   }
 
@@ -236,27 +284,36 @@ export function evaluateReviewRound(input: {
   }
 
   let nextNum = input.nextFindingNumber;
+  let newOpen = 0;
+  const newRecorded: PanelFindingDto[] = [];
   for (const added of output.new_findings) {
-    if (openFindings.length >= PANEL_LIMITS.maxFindings * 2) break;
-    const repro = added.repro === null || added.repro.trim() === "" ? undefined : added.repro.trim();
-    openFindings.push({
-      id: `F${nextNum}`,
-      summary: added.summary.trim(),
-      ...(repro === undefined ? {} : { repro }),
-      status: "open",
-    });
+    const finding = placeNewFinding(added, `F${nextNum}`);
+    if (finding.status === "recorded") {
+      newRecorded.push(finding);
+    } else {
+      if (openFindings.length >= PANEL_LIMITS.maxFindings * 2) continue;
+      openFindings.push(finding);
+      newOpen += 1;
+    }
     nextNum += 1;
   }
+  const recordedFindings = [...input.recordedFindings, ...newRecorded].slice(-PANEL_LIMITS.maxRecordedFindings);
 
-  const verdict: PanelVerdict =
-    openFindings.length === 0 && materialComplete && output.verdict === "pass" ? "pass" : "findings";
+  // A reviewer that says `findings` and lists none is not taken for a pass; one whose findings were all recorded is.
+  const nothingBlocks = output.verdict === "pass" || newRecorded.length > 0;
+  const verdict: PanelVerdict = openFindings.length === 0 && materialComplete && nothingBlocks ? "pass" : "findings";
 
-  const summary =
-    verdict === "pass"
-      ? `Pass — ${output.summary}`
-      : `${openFindings.length} open ${openFindings.length === 1 ? "finding" : "findings"}${
-          !materialComplete ? " (material truncated)" : ""
-        } — ${output.summary}`;
+  const round = input.roundsSincePass + 1;
+  const scopeQuestion: PanelScopeQuestionDto | undefined =
+    newOpen > 0 && round >= REVIEW_ROUNDS_BEFORE_SCOPE_QUESTION ? { round, ask: input.askAboutScope } : undefined;
+
+  const counts = [
+    verdict === "pass" ? "Pass" : `${openFindings.length} open ${openFindings.length === 1 ? "finding" : "findings"}`,
+    ...(recordedFindings.length === 0 ? [] : [`${recordedFindings.length} recorded, not blocking`]),
+  ].join(", ");
+  const summary = `${counts}${materialComplete ? "" : " (material truncated)"} — ${
+    scopeQuestion === undefined ? "" : `Round ${round} still found new blocking problems: ask ${scopeQuestion.ask} about the scope before fixing more. `
+  }${output.summary}`;
 
   return {
     ok: true,
@@ -265,5 +322,7 @@ export function evaluateReviewRound(input: {
     body: output.body,
     openFindings,
     resolvedFindings,
+    recordedFindings,
+    ...(scopeQuestion === undefined ? {} : { scopeQuestion }),
   };
 }

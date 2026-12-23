@@ -90,7 +90,7 @@ export interface RunsItemActivityView {
 export interface RunsLiveItemView {
   readonly run: RunDto;
   readonly statusLabel: "starting" | "working" | "idle";
-  readonly statusTone: "amber" | "sea" | "neutral";
+  readonly statusTone: "sea" | "neutral";
   readonly taskTitle: string | null;
   readonly activity: RunsItemActivityView | null;
   readonly canManage: boolean;
@@ -153,7 +153,6 @@ export interface RunsPageModel {
   readonly atWork: readonly RunsLiveItemView[];
   readonly slotWakes: readonly RunsQueuedItemView[];
   readonly idle: readonly RunsLiveItemView[];
-  readonly backgroundCount: number;
   readonly showEmptyState: boolean;
 }
 
@@ -318,7 +317,7 @@ function toLiveItemView(
   taskTitleFor: (conversation: ConversationDto | null) => string | null,
 ): RunsLiveItemView {
   const statusLabel = run.status === "running" ? "working" : run.status;
-  const statusTone = run.status === "running" ? "sea" : run.status === "starting" ? "amber" : "neutral";
+  const statusTone = run.status === "running" || run.status === "starting" ? "sea" : "neutral";
   const sideQuestion = (run as { readonly side_question?: RunDto["side_question"] | undefined }).side_question;
   const canManage = sideQuestion === undefined || sideQuestion.available || sideQuestion.allowed;
 
@@ -361,7 +360,6 @@ export function buildRunsPageModel({
       atWork: [],
       slotWakes: [],
       idle: [],
-      backgroundCount: processes.length,
       showEmptyState: false,
     };
   }
@@ -464,7 +462,6 @@ export function buildRunsPageModel({
     atWork,
     slotWakes,
     idle,
-    backgroundCount: processes.length,
     showEmptyState,
   };
 }

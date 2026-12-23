@@ -12,34 +12,49 @@
   --font-sans: Inter, system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   --font-reading: Inter, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   --font-serif: var(--font-sans);
+  /* Above this width a reply preview can sit beside its count. */
+  --container-line: 34rem;
   --font-weight-medium: 545;
   --font-weight-semibold: 650;
   --font-weight-bold: 710;
 
-  --color-ink-50: #f3f9fd;
-  --color-ink-100: #dcecf7;
-  --color-ink-200: #c6dce9;
+  --color-ink-50: #eef7fc;
+  --color-ink-100: #e0eff8;
+  --color-ink-200: #c4d9e6;
   --color-ink-300: #9fbad0;
   --color-ink-400: #536e84;
-  --color-ink-500: #4e667c;
+  --color-ink-500: #50697e;
   --color-ink-600: #3c5872;
-  --color-ink-700: #334e68;
+  --color-ink-700: #34536b;
   --color-ink-800: #233f57;
-  --color-ink-900: #192f44;
+  --color-ink-900: #162f43;
   --color-ink-950: #102c45;
-  --color-signal-50: #deefff;
+  --color-signal-50: #dceef9;
   --color-signal-100: #c6e6ff;
   --color-signal-200: #ade7ff;
   --color-signal-300: #8dd5ff;
   --color-signal-400: #62c5ff;
   --color-signal-500: #117abb;
-  --color-signal-600: #0d669f;
+  --color-signal-600: #096597;
   --color-signal-700: #0b5488;
   --color-signal-800: #0a486e;
   --color-signal-900: #073955;
   --color-signal-950: #06304d;
+  /* Something went wrong or needs care. Moved toward yellow, so that small words never read as `you`. */
+  --color-amber-600: #b87400;
+  --color-amber-700: #8a5a00;
+  --color-amber-800: #7a4a00;
+  --color-amber-900: #633c00;
+  /* Waits on the reader, or mentions them: words and marks, and the fill of a count or an answer. Nothing else is red. */
+  --color-you: #b13920;
+  --color-on-you: #ffffff;
+  /* The sidebar, the phone's list and its bottom bar: the sky over the harbor, what is open there, and the water below. */
+  --color-sidebar: #a9d5ec;
+  --color-sidebar-open: #ffffff;
+  --color-sidebar-line: #7fb4cf;
+  --color-sidebar-water: #173956;
   --color-brand: #102f4b;
-  --color-working: #7758bb;
+  --color-working: #694bad;
   --color-beacon: #ee573c;
   --radius-sm: 2px;
   --radius-md: 4px;
@@ -83,7 +98,7 @@
     padding-right: var(--safe-right);
   }
   body {
-    @apply bg-ink-50 text-ink-900 antialiased dark:bg-ink-900 dark:text-ink-100;
+    @apply bg-white text-ink-900 antialiased dark:bg-ink-900 dark:text-ink-100;
   }
   /* Tailwind leaves buttons with the arrow; anything clickable shows it is. */
   button:not(:disabled),
@@ -157,13 +172,9 @@
   font-family: var(--font-reading);
   font-size: 0.9375rem;
 }
-/* Wrap prose at about 55 Chinese characters. Code blocks and tables can use the rest of the row. */
-.chat-stream .message-prose .markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
-  max-width: min(100%, 52rem);
-}
-/* The summary wraps with the prose. Markdown's own bold text uses strong. */
+/* The summary stands out by its weight alone. Markdown's own bold text uses strong. */
 .message-prose .markdown b {
-  @apply box-decoration-clone rounded-sm bg-signal-100/60 px-1 py-px font-semibold text-ink-950 dark:bg-signal-500/20 dark:text-ink-50;
+  @apply font-semibold text-ink-950 dark:text-ink-50;
 }
 .message-prose .markdown blockquote {
   @apply w-fit max-w-full py-0.5 text-sm dark:text-ink-300;
@@ -171,6 +182,51 @@
 .message-prose .markdown blockquote > * + * {
   margin-top: 0.375rem;
 }
+
+/* One branch per destination. Each row draws its own elbow so a wrapped preview or a folded list
+   needs no height measurement. The last row of receipts and closed Tasks can render empty. */
+.message-branches {
+  --arm: 8px;
+  padding-left: 12px;
+  @container messages (width >= 34rem) {
+    --arm: 12px;
+    padding-left: 20px;
+  }
+  > :not(:empty) {
+    position: relative;
+    &::before, &::after {
+      content: "";
+      position: absolute;
+      pointer-events: none;
+      left: calc(-1 * var(--arm));
+      top: 0;
+      border-left: 1px solid light-dark(var(--color-ink-300), var(--color-ink-600));
+    }
+    &::before {
+      width: var(--arm);
+      height: 50%;
+      border-bottom: 1px solid light-dark(var(--color-ink-300), var(--color-ink-600));
+      border-bottom-left-radius: 4px;
+    }
+    &:has(+ :not(:empty))::after { bottom: 0; }
+  }
+}
+
+/* Separate table headers and alternate rows with a quiet fill. */
+.markdown :is(th, td) {
+  @apply border-0 px-2 py-1.5 text-left text-[13px] leading-5 max-sm:px-1.5 max-sm:py-1 max-sm:text-xs;
+}
+.markdown th {
+  @apply bg-ink-100/60 font-semibold text-ink-600 dark:bg-ink-800 dark:text-ink-300;
+}
+.markdown tbody tr:nth-child(even) td {
+  @apply bg-ink-50 dark:bg-ink-800/70;
+}
+.markdown tr > :first-child { @apply rounded-l-lg; }
+.markdown tr > :last-child { @apply rounded-r-lg; }
+
+/* Keep same-sender follow-ups closer to their source than the start of a paragraph. */
+.message-list > [data-chat-row]:has(+ [data-chat-row="first"]) { padding-bottom: 6px; }
 
 /* Keep the request in one Markdown tree so links can use definitions anywhere in the note. */
 .request-prose {
@@ -393,7 +449,7 @@
   font-style: italic;
 }
 .markdown table {
-  @apply block max-w-full overflow-x-auto border-collapse text-sm;
+  @apply block max-w-full overflow-x-auto border-separate border-spacing-0 text-sm;
   overflow-wrap: normal;
 }
 .markdown img {
@@ -451,12 +507,6 @@
   @apply my-2 flex w-full max-w-[302px] items-center gap-3 rounded-lg border border-ink-200 bg-ink-50 px-3 py-2 no-underline last:mb-0 hover:border-ink-400 dark:border-ink-700 dark:bg-ink-950/40 dark:hover:border-ink-400;
 }
 
-.markdown :is(th, td) {
-  @apply border border-ink-300 px-2 py-1 text-left dark:border-ink-600;
-}
-.markdown th {
-  @apply bg-ink-100 font-semibold dark:bg-ink-800;
-}
 .markdown hr {
   @apply border-ink-300 dark:border-ink-600;
 }
@@ -469,8 +519,7 @@
 
 /*
  * A diagram, drawn by Pele in a frame of its own (messages/diagram.ts, which also colours it). The box
- * around the frame has a ground of its own: a diagram is also shown on the amber of a Task that waits
- * and on the tint of a message that mentions the reader.
+ * around the frame has a ground of its own: a diagram is also shown on the tint of a message or a card.
  */
 .diagram {
   @apply max-w-full min-w-0;
@@ -517,7 +566,7 @@
   @apply block h-full w-full border-0;
 }
 
-/* A pier-view block (T-705, a trial): its Board cards keep the Board's look inside any prose, a Doc's or a message's. */
+/* A pier-view block (T-705): its Board cards keep the Board's look inside any prose, a Doc's or a message's. */
 .task-view {
   @apply max-w-full min-w-0;
 }
@@ -563,19 +612,19 @@
   }
 }
 
-/* The masthead and body share a measure of about 40 Han characters at 17px: long enough for mixed English, short enough to find the next line. */
+/* The masthead and article share a measure, with room for comment markers alongside. */
 .doc-prose {
-  @apply mx-auto max-w-[43rem] font-reading text-[1.0625rem] leading-[1.8] text-ink-800 dark:text-ink-200;
+  @apply mx-auto max-w-[43rem] font-reading text-[15px] leading-relaxed text-ink-900 dark:text-ink-100;
   text-autospace: normal;
 }
 .doc-prose .markdown {
   line-height: inherit;
 }
 .doc-prose .markdown > * + * {
-  margin-top: 1em;
+  margin-top: .75rem;
 }
 .doc-prose .markdown li + li {
-  margin-top: 0.5em;
+  margin-top: .25rem;
 }
 .doc-prose .markdown li::marker {
   @apply text-ink-400 dark:text-ink-500;
@@ -584,7 +633,7 @@
   @apply font-semibold text-ink-950 dark:text-ink-50;
 }
 .doc-prose .markdown :is(h1, h2, h3) {
-  @apply mt-8 leading-[1.4] font-semibold text-ink-950 dark:text-ink-50;
+  @apply mt-6 leading-snug font-semibold text-ink-950 dark:text-ink-50;
 }
 .doc-prose .markdown > :is(h1, h2, h3, h4, h5, h6) + * {
   margin-top: 0.6em;
@@ -596,14 +645,7 @@
   @apply mt-2.5 md:mt-3.5;
 }
 .doc-prose .markdown h1 {
-  @apply text-[1.5rem] leading-[1.3] tracking-[-0.01em] text-balance sm:text-[2rem];
-}
-/* The Doc's own title: a rule below it hands over to the text. */
-.doc-prose .markdown > h1:first-child {
-  @apply border-b border-ink-200 pb-4 dark:border-ink-800;
-}
-.doc-prose .markdown > h1:first-child + * {
-  margin-top: 1.25rem;
+  @apply text-xl leading-snug font-bold tracking-[-0.01em] text-balance;
 }
 /* With room beside the text, a block's comment marks sit in the margin level with its first line, so they never break a line. */
 @container doc-reader (min-width: 52rem) {
@@ -620,15 +662,11 @@
     align-items: flex-start;
   }
 }
-/* Each section starts on a hairline, with room above it, so the structure shows while scrolling. */
 .doc-prose .markdown > h2 {
-  @apply mt-12 border-t border-ink-200 pt-6 text-[1.25rem] sm:text-[1.375rem] dark:border-ink-800;
-}
-.doc-prose .markdown > h1 + h2 {
-  @apply border-t-0 pt-0;
+  @apply text-[17px];
 }
 .doc-prose .markdown h3 {
-  @apply mt-8 text-[1.125rem];
+  @apply text-base;
 }
 /*
  * Opening status / conclusion / next-step summary callouts (either the very first block
@@ -636,7 +674,7 @@
  */
 .doc-prose .markdown > blockquote:first-child,
 .doc-prose .markdown > h1:first-child + blockquote {
-  @apply rounded-lg border-l-0 bg-ink-100/80 px-4 py-3 text-[0.9375rem] leading-[1.75] text-ink-800 ring-1 ring-ink-200/80 ring-inset dark:bg-ink-800/60 dark:text-ink-100 dark:ring-ink-700/80;
+  @apply rounded-xl border-l-0 bg-ink-50 px-4 py-3 text-sm leading-relaxed text-ink-800 dark:bg-ink-800 dark:text-ink-100;
 }
 /*
  * Keep multi-column tables readable on narrow viewports by scrolling horizontally inside
@@ -672,6 +710,9 @@
   .doc-prose .markdown > ul {
     padding-left: 1.25rem;
   }
+  .doc-prose .markdown > ul > li[data-doc-fold] > [data-fold-handle] {
+    margin-right: 1.25rem;
+  }
   /* When the keyboard comes up, give both replies and the comment box room to scroll into view. */
   html[data-keyboard-open="true"] #doc-comments {
     height: 100%;
@@ -689,10 +730,68 @@ th[data-doc-highlighted="true"] {
   @apply rounded-none ring-inset;
 }
 
-/* The Doc editor fills its pane. */
+[data-doc-fold] {
+  position: relative;
+}
+li[data-doc-fold] > [data-fold-handle] {
+  margin-right: 1.5rem;
+}
+@media screen {
+  [data-doc-folded] {
+    display: none !important;
+  }
+}
+@media (hover: hover) {
+  [data-doc-fold]:not(:hover) > [data-fold-handle="open"]:not(:focus-within) {
+    opacity: 0;
+  }
+}
+
+/* A single editor moves between blocks. Keep the rest of the article in place. */
+[data-doc-covered] {
+  display: none !important;
+}
+.doc-prose {
+  position: relative;
+}
+.doc-prose .doc-editor {
+  @apply absolute z-10 rounded-sm bg-signal-50 ring-1 ring-signal-200 dark:bg-signal-950 dark:ring-signal-800;
+}
+.doc-prose .markdown [data-doc-source] {
+  list-style: none;
+}
+.doc-prose .markdown [data-doc-source][data-heading] {
+  @apply mt-6;
+}
+.doc-prose .doc-editor[data-heading^="H"] {
+  @apply text-[17px] leading-snug font-semibold;
+}
+.doc-prose .doc-editor[data-heading="H1"] {
+  @apply text-xl font-bold;
+}
 .doc-editor .cm-editor {
-  height: 100%;
-  font-size: 0.875rem;
+  font: inherit;
+  background: transparent;
+}
+.doc-editor .cm-editor .cm-scroller,
+.doc-editor .cm-editor .cm-content {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+}
+.doc-editor .cm-editor .cm-line {
+  padding: 0;
+}
+/* The blank line between two selected paragraphs takes the same space as in prose. */
+.doc-editor .cm-line:has(> br:only-child):not(:only-child) {
+  height: 0.75rem;
+}
+.doc-editor .cm-editor .cm-content {
+  caret-color: var(--color-signal-700);
+}
+.doc-prose [data-doc-action-target],
+.doc-prose .markdown tbody tr[data-doc-action-target] td {
+  @apply bg-signal-50 dark:bg-signal-950;
 }
 
 /*
@@ -709,6 +808,15 @@ th[data-doc-highlighted="true"] {
   .doc-editor .cm-editor {
     font-size: max(16px, 1rem);
   }
+}
+.doc-editor .cm-tooltip.doc-completion {
+  @apply z-40 max-w-[min(26rem,80vw)] overflow-hidden rounded-md border border-ink-200 bg-white text-sm text-ink-900 shadow-lg dark:border-ink-700 dark:bg-ink-900 dark:text-ink-100;
+}
+.doc-editor .cm-tooltip.doc-completion > ul > li {
+  @apply truncate px-3 py-1.5 font-sans;
+}
+.doc-editor .cm-tooltip.doc-completion > ul > li[aria-selected] {
+  @apply bg-signal-100 text-ink-950 dark:bg-signal-900 dark:text-ink-50;
 }
 .doc-editor .cm-gutters {
   @apply border-ink-200 bg-ink-50 text-ink-500;
@@ -994,17 +1102,29 @@ li[data-handoff-flash="true"] {
   animation: handoff-flash 1.6s ease-out;
 }
 
-/* Under a long question the answers stay in view at the bottom of what scrolls, over the details (T-1496). A phone's
- * half-height card has no room for both. */
+/* What sticks to the bottom of a card of questions covers what scrolls under it, so it has the color of what is around. */
+[data-question-card] {
+  --surface: light-dark(var(--color-ink-50), var(--color-ink-800));
+  /* A scroller's bottom padding counts as out of view. */
+  --scroller-pad: .75rem;
+  [data-board-desk] & { --scroller-pad: 1.5rem; }
+  /* What is brought into view stops above the row that sends. `fitCard` measures that row, and says what may stick. */
+  fieldset, legend, fieldset :is(button, input) { scroll-margin-block: .5rem calc(var(--send-height, 0px) + .5rem); }
+}
+/* The row that sends the answers is always in view, however many questions there are (T-1537). */
+[data-question-actions]:has([data-question-send]) {
+  z-index: 2;
+  padding-block: .375rem;
+  background: var(--surface);
+  &[data-in-view] { position: sticky; bottom: calc(-1 * var(--scroller-pad)); }
+}
+/* Under a long question the answers stay in view at the bottom of what scrolls, over the details (T-1496), where they
+ * leave room to read them. A phone's card has no room for both. */
 @media (width >= 40rem) {
-  [data-answers-in-view] {
-    position: sticky;
-    /* A scroller's bottom padding counts as out of view: reach through it. */
-    bottom: -.75rem;
-    z-index: 1;
+  [data-answers-under-details] {
     padding-block: .5rem;
-    background: light-dark(color-mix(in srgb, var(--color-signal-50) 45%, var(--color-white)), color-mix(in srgb, var(--color-signal-950) 30%, var(--color-ink-900)));
+    background: var(--surface);
     box-shadow: 0 -1px light-dark(var(--color-ink-200), var(--color-ink-700));
+    &[data-in-view] { position: sticky; bottom: calc(var(--send-height, 0px) - var(--scroller-pad)); z-index: 1; }
   }
-  [data-board-desk] [data-answers-in-view] { bottom: -1.5rem; }
 }

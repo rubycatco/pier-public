@@ -121,8 +121,7 @@
     -webkit-box-orient: vertical;
   }
   .overview-status[data-tone] { font-weight: var(--font-weight-medium); }
-  .overview-status[data-tone="quiet"] { color: light-dark(var(--color-amber-800), var(--color-amber-300)); }
-  .overview-status[data-tone="failed"] { color: light-dark(var(--color-rose-700), var(--color-rose-300)); }
+  .overview-status[data-tone] { color: light-dark(var(--color-amber-800), var(--color-amber-300)); }
   .overview-since {
     grid-area: since;
     justify-content: flex-end;
@@ -130,8 +129,9 @@
     font-variant-numeric: tabular-nums;
   }
 }
-/* What is asked of the reader leads, before the Task it comes from. */
+/* What is asked of the reader leads, before the Task it comes from; what to do about it and since when are red. */
 [data-desk-section="requests"] .overview-line {
+  .overview-status, .overview-since { color: var(--color-you); font-weight: var(--font-weight-semibold); }
   .overview-secondary {
     font-size: .75rem;
     line-height: 1.125rem;
@@ -206,8 +206,17 @@
  * and age below it, and in Upcoming leads with when it comes back; today's figures stand above Upcoming.
  */
 [data-board-overview] {
-  row-gap: .75rem;
+  row-gap: 1rem;
   align-items: start;
+  [data-desk-section="requests"]:has(> ul) {
+    border-radius: var(--radius-2xl);
+    background: light-dark(var(--color-ink-50), var(--color-ink-800));
+    padding-block: .5rem;
+    h2 { color: var(--color-you); }
+  }
+  .overview-line { border-radius: var(--radius-xl); }
+  .overview-who { font-weight: var(--font-weight-medium); }
+
   > [data-board-metrics] { order: 1; }
   > [data-desk-section="upcoming"] { order: 2; }
   .overview-ref, .overview-who, .overview-status, .overview-since { line-height: 1.25rem; }
@@ -297,7 +306,8 @@
     grid-template-columns:
       [id] max-content [who] fit-content(6rem) [what] minmax(10rem, 2fr) [status] 8rem [detail] minmax(3rem, 1fr)
       [home] fit-content(clamp(5.5rem, 12cqw, 8rem)) [badge] max-content [since] max-content;
-    gap: .5rem;
+    column-gap: .5rem;
+    row-gap: 1rem;
     > *, > section > * { grid-column: 1 / -1; }
     > [data-board-metrics], > [data-desk-section="upcoming"] { order: 0; }
     /* Not the lists of a Doc's work (`data-work-group`), whose lines have columns of their own. */
@@ -308,11 +318,11 @@
   }
   [data-board-overview] > [data-desk-section] .overview-line {
     grid-template-areas: none;
-    align-items: baseline;
+    align-items: center;
     align-content: center;
     gap: 0 .5rem;
-    min-height: 1.625rem;
-    padding: .125rem .5rem;
+    min-height: 2.125rem;
+    padding: .375rem .5rem;
     @media (pointer: coarse) { min-height: 2.75rem; }
     > * { grid-row: 1; }
     .overview-subject { display: contents; }
@@ -400,7 +410,6 @@
   gap: .125rem .5rem;
   padding-bottom: .25rem;
   margin-bottom: .5rem;
-  border-bottom: 1px solid light-dark(var(--color-ink-200), var(--color-ink-700));
   h2 {
     grid-area: title;
     font-size: 1.25rem;
@@ -434,13 +443,14 @@
     font-weight: var(--font-weight-medium);
   }
 }
-/* The reply column takes 35.5% (at least 22rem) unless the reader dragged the line between the columns (T-1181). */
+/* With no primary source the question and reply share the larger column. Keep the bounds in decisionSplit.ts. */
 .decision-layout {
   position: relative;
   display: grid;
   min-width: 0;
   gap: .625rem 1rem;
-  grid-template-columns: minmax(0,1fr) minmax(22rem, min(var(--decision-side, 35.5%), calc(100% - 21rem)));
+  &[data-queue-first] { --reply-share: 62%; }
+  grid-template-columns: minmax(0,1fr) minmax(22rem, min(var(--decision-side, var(--reply-share, 35.5%)), calc(100% - 21rem)));
   align-items: start;
   /* Its own headings only: a cited Doc's headings and a Task view's groups keep their own look. */
   :is(.decision-answer, .decision-queue) > h3 {
@@ -511,29 +521,9 @@
   min-width: 0;
   align-self: start;
   h3 { margin-bottom: .25rem; }
-  button {
-    border-top: 1px solid light-dark(var(--color-ink-200), var(--color-ink-700));
-    display: flex;
-    width: 100%;
-    align-items: center;
-    gap: .5rem;
-    padding: .125rem 0;
-    color: light-dark(var(--color-ink-500), var(--color-ink-300));
-    font-size: .75rem;
-    &:hover { background: light-dark(var(--color-ink-100), var(--color-ink-800)); }
-    span:first-child { font-family: var(--font-mono); font-size: .6875rem; }
-    span:nth-child(2) {
-      color: light-dark(var(--color-ink-800), var(--color-ink-200));
-      font-size: .8125rem;
-      text-align: start;
-      font-weight: var(--font-weight-medium);
-      white-space: nowrap;
-      text-overflow: ellipsis;
-      overflow: hidden;
-      flex: 1;
-    }
-    svg { flex-shrink: 0; }
-  }
+}
+@container desk (width >= 52rem) {
+  .decision-layout[data-queue-first] .decision-side { grid-area: 1 / 2; }
 }
 @container desk (width < 52rem) {
   .decision-layout { grid-template-columns: minmax(0,1fr); grid-template-rows: auto; }
@@ -555,7 +545,6 @@
   }
   .decision-sources { gap: .375rem .75rem; }
   .decision-queue h3 span { display: none; }
-  .decision-queue button { padding-block: .5rem; }
   .decision-top .decision-info > button { padding-inline: .125rem; }
 }
 

@@ -9,14 +9,17 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { heldTurns } from "../runtime/testing.ts";
 import { fileMemory } from "../memory/agentMemory.ts";
+import { pierVersions } from "../release/pierVersions.ts";
 import { changes } from "../testing.ts";
 import { TASK_REPOS_FILE } from "../workspaces/taskRepos.ts";
 import { git, makeRepository } from "../workspaces/testing.ts";
-import { startRunSupervisor, type RunEvent, type RunSpec } from "./runSupervisor.ts";
+import { endRunsInThisProcess, runInThisProcess } from "./host/launchRunProcess.ts";
+import { startRunProcesses } from "./host/runProcesses.ts";
+import type { RunEvent, RunSpec } from "./runSupervisor.ts";
 
 const RUN_ID = "5e000000-0000-4000-8000-0000000000c1";
 const NEXT_RUN_ID = "5e000000-0000-4000-8000-0000000000c2";
@@ -39,6 +42,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
+  // A daemon that closes leaves its Runs running for the next one (T-1138).
+  await endRunsInThisProcess();
   await rm(home, { recursive: true, force: true });
 });
 
@@ -70,17 +75,22 @@ async function recordingServer(answer: { status: number; body: unknown } = { sta
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, asked };
 }
 
+const RUNNER_TOKEN = "pier_rnr_the-daemons-own";
+
+/** The daemon's side of its Runs and their processes, which run in this one, for the scripted runtime. */
 async function supervisor(answer?: { status: number; body: unknown }) {
   const runtime = heldTurns();
   const { url, asked } = await recordingServer(answer);
   const events: { runId: string; event: RunEvent }[] = [];
   const reported = changes();
-  const supervising = await startRunSupervisor({
+  const supervising = await startRunProcesses({
     serverUrl: url,
-    runnerToken: "pier_rnr_the-daemons-own",
+    runnerToken: RUNNER_TOKEN,
     pierHome: home,
     cliEntry: join(home, "pier.js"),
-    loadDriver: async () => runtime.driver,
+    version: "test",
+    versions: pierVersions({ serverUrl: url, runnerToken: RUNNER_TOKEN, daemon: { version: "test", sha: undefined }, server: null }),
+    launch: runInThisProcess(async () => runtime.driver),
     openMemory: ({ directory }) => fileMemory(directory),
     killGraceMs: 500,
     onEvent: (runId, event) => {
@@ -164,6 +174,7 @@ onThisPlatform("a Task's session with a repo label", () => {
     await first.supervising.stop(RUN_ID, "requested");
     // The Task was closed and its clean worktree removed; then it was taken up again, with its label changed.
     expect(await first.supervising.settleWorkspace({ taskRef: "T-42", repoPath: repo, path: worktree() })).toEqual({ outcome: "removed" });
+    await first.supervising.close();
 
     const again = await supervisor();
     await again.supervising.start(spec({ runId: NEXT_RUN_ID, resume: event.sessionId, repo: "something-else" }));
@@ -187,6 +198,7 @@ onThisPlatform("a Task's session with a repo label", () => {
     await first.supervising.stop(RUN_ID, "requested");
     await first.supervising.settleWorkspace({ taskRef: "T-42", repoPath: repo, path: worktree() });
     await rm(repo, { recursive: true, force: true });
+    await first.supervising.close();
 
     const again = await supervisor();
     await again.supervising.start(spec({ runId: NEXT_RUN_ID, resume: event.sessionId }));
@@ -211,8 +223,9 @@ onThisPlatform("a Task's session with a repo label", () => {
     expect(runtime.turns).toHaveLength(0);
     expect(await supervising.deliver(RUN_ID, { text: "fix the clock", urgent: true })).toBe("closed");
     expect(await exists(worktree())).toBe(false);
+    // Once the Run's process has gone.
+    await vi.waitFor(async () => expect(JSON.parse(await readFile(join(home, "active-runs.json"), "utf8"))).toEqual({ run_ids: [] }), { timeout: 10_000 });
     expect(await exists(join(home, "runs", RUN_ID))).toBe(false);
-    expect(JSON.parse(await readFile(join(home, "active-runs.json"), "utf8"))).toEqual({ run_ids: [] });
   });
 
   it("works in the agent's own directory, and says why, when the label names no listed repository", async () => {

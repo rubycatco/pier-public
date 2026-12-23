@@ -148,7 +148,7 @@ export function placeAttention({
     for (const { runtime, quota } of rows) {
       if (!onNode(runtime)) continue;
       const title = quota === undefined || quota.reset === "—" ? undefined : `Resets in ${quota.reset}`;
-      if (quota?.level === "full") add(runtime, { key: `quota-${runtime}`, text: "Weekly quota used up", tone: "rose", title });
+      if (quota?.level === "full") add(runtime, { key: `quota-${runtime}`, text: "Weekly quota used up", tone: "amber", title });
       else if (quota?.level === "high") add(runtime, { key: `quota-${runtime}`, text: `${quota.remaining} left this week`, tone: "amber", title });
     }
   }

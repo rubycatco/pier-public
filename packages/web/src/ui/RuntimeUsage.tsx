@@ -27,14 +27,13 @@ import {
   usageLevel,
   usageRuntimes,
 } from "../agents/runtimeUsage.ts";
-import { ALERT, CHIP, DANGER_BUTTON, formatTime, OUTLINE_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
+import { ALERT, ALERT_TEXT, CHIP, DANGER_BUTTON, formatTime, METER_FILL, OUTLINE_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { RuntimeAccounts } from "./RuntimeAccounts.tsx";
 import { LimitNotice } from "./Runs.tsx";
 import { COMPUTERS_QUERY, messageOf, useNow, useSession } from "./session.ts";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";
-const BAR = { normal: "bg-sky-700 dark:bg-sky-500", high: "bg-amber-500", full: "bg-rose-500" } as const;
 
 /**
  * A card for each runtime on the computer: what it reported when last read, read again only on Refresh. `limits` are
@@ -130,7 +129,7 @@ function UsageCard({
           <span className="truncate">{name}</span>
         </h3>
         {data?.usage.status === "available" && data.usage.plan !== undefined && <span className={`${CHIP} ${TONE.neutral} max-w-full wrap-anywhere`}>{data.usage.plan}</span>}
-        {data?.usage.status === "available" && data.usage.rate_limited && <span className={`${CHIP} ${TONE.rose}`}>Rate limited</span>}
+        {data?.usage.status === "available" && data.usage.rate_limited && <span className={`${CHIP} ${TONE.amber}`}>Rate limited</span>}
         <button
           type="button"
           className={`${QUIET_BUTTON} -my-1 ml-auto text-xs`}
@@ -219,7 +218,7 @@ function UsageWindow({ window, now }: { readonly window: RuntimeUsageWindowDto; 
     <li>
       <div className="flex items-baseline justify-between gap-2 text-sm">
         <span className="min-w-0 font-medium wrap-anywhere text-ink-700 dark:text-ink-300">{window.label}</span>
-        <span className={`shrink-0 font-semibold tabular-nums ${level === "full" ? "text-rose-700 dark:text-rose-400" : level === "high" ? "text-amber-800 dark:text-amber-300" : ""}`}>{percent} <span className="text-xs font-normal">used</span></span>
+        <span className={`shrink-0 font-semibold tabular-nums ${level === "normal" ? "" : ALERT_TEXT}`}>{percent} <span className="text-xs font-normal">used</span></span>
       </div>
       <div
         role="meter"
@@ -230,7 +229,7 @@ function UsageWindow({ window, now }: { readonly window: RuntimeUsageWindowDto; 
         aria-valuetext={`${percent} used`}
         className="mt-1.5 h-2 overflow-hidden rounded-sm bg-ink-100 dark:bg-ink-800"
       >
-        <div className={`h-full rounded-sm ${BAR[level]}`} style={{ width: `${Math.min(100, Math.max(0, window.used_ratio * 100))}%` }} />
+        <div className={`h-full rounded-sm ${METER_FILL[level]}`} style={{ width: `${Math.min(100, Math.max(0, window.used_ratio * 100))}%` }} />
       </div>
       {note !== undefined && <p className={`mt-1 ${NOTE}`}>{note}</p>}
     </li>

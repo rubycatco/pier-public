@@ -6,6 +6,7 @@
  * was being written nor loses its idempotency key.
  */
 
+import { DRAFT_STORAGE_PREFIX } from "../draftStorage.ts";
 import { stillSignedIn } from "../session.ts";
 import { canSubmitDraft, draftContent, hasLocalFiles, oversize, savedFiles, type DraftFile, type ReadyFile, type Upload } from "./draftFiles.ts";
 import { nextAttempt, randomKey, type SendAttempt } from "./sendAttempt.ts";
@@ -45,24 +46,14 @@ export interface DraftStoreOptions {
 }
 
 export interface DisposeDraftStoreOptions {
-  /** True on sign-out or session revocation; false when unmounting an offline shell to mount the live workspace. */
+  /** Pass false when leaving a page. Only explicit sign-out and account changes erase saved drafts. */
   readonly clearPersisted?: boolean | undefined;
 }
 
-export const DRAFT_STORAGE_PREFIX = "pier.drafts.";
 export const draftStorageKey = (actorId: string): string => `${DRAFT_STORAGE_PREFIX}${actorId}`;
 
 const defaultBrowserStorage = (): DraftStorage | undefined =>
   typeof localStorage === "undefined" ? undefined : localStorage;
-
-export function clearPersistedDrafts(actorId: string, storage: DraftStorage | undefined = defaultBrowserStorage()): void {
-  if (storage === undefined || actorId === "") return;
-  try {
-    storage.removeItem(draftStorageKey(actorId));
-  } catch {
-    // Storage unavailable.
-  }
-}
 
 interface PersistedDraftEntry {
   readonly files?: readonly ReadyFile[];

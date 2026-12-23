@@ -1,7 +1,7 @@
 import type { ActivityRowView } from "../activityFeed.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
-import { ChannelIcon, formatTime, Icon, OUTLINE_BUTTON, QUIET_BUTTON, UnreadBadge, Working } from "./bits.tsx";
+import { ChannelIcon, formatTime, Icon, OUTLINE_BUTTON, UnreadBadge, Working } from "./bits.tsx";
 import { AllContextButton } from "./decisionContextOpen.tsx";
 import { LaterMenuSlot } from "./LazyLater.tsx";
 import { widePaneLayout } from "./PaneContext.ts";
@@ -66,7 +66,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
             className={`flex shrink-0 items-center text-[11px] font-semibold whitespace-nowrap text-ink-500 tabular-nums @[34rem]:text-xs dark:text-ink-400 ${note ? "" : "w-11 justify-end @[34rem]:w-14"}`}
           >
             {request?.age ? (
-              <span className="group-first:text-signal-700 dark:group-first:text-signal-300">
+              <span className="text-you">
                 <span className="sr-only">Waiting for </span>{request.age}
               </span>
             ) : <Icon name={row.kind === "doc" ? "docs" : row.kind === "thread" ? "thread" : row.kind === "chat" ? "at" : "task"} />}
@@ -83,7 +83,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
               {row.isPrivate && <><ChannelIcon kind="private" className="size-3 shrink-0" /><span className="sr-only">Private channel</span></>}
               <span className="shrink-0 font-mono text-[11px]">{target}</span>
               {(note || (pr && action !== "Answer")) && (
-                <span className={action === "Review" ? "shrink-0 font-semibold text-signal-700 dark:text-signal-300" : "shrink-0"}>{action}</span>
+                <span className="shrink-0 font-semibold text-you">{action}</span>
               )}
               {row.workingLabel && <Working label={row.workingLabel} />}
               <span className="truncate">
@@ -98,9 +98,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
           {note ? (
             <span className={`${OUTLINE_BUTTON} ml-auto shrink-0 gap-1 px-2`}>Open Task<Icon name="next" className="size-3.5" /></span>
           ) : !pr && (
-            <span className={`ml-auto inline-flex shrink-0 items-center text-xs font-semibold ${
-              action === "Review" ? "text-signal-700 dark:text-signal-300" : "text-ink-600 dark:text-ink-300"
-            }`}>
+            <span className="ml-auto inline-flex shrink-0 items-center text-xs font-semibold text-you">
               {action}<Icon name="next" className="size-3.5" />
             </span>
           )}
@@ -132,18 +130,16 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
         </div>
       )}
       {quick && (
-        <div className="relative flex w-fit max-w-full flex-wrap gap-1.5 px-2.5 pt-2 pb-3 @[34rem]:px-4">
-          <WaitingOptionButtons key={quick.task.waiting_event_id} task={quick.task} options={quick.options} compact />
-          <button
-            type="button"
-            className={QUIET_BUTTON}
-            onClick={(event) => {
+        <div className="relative flex max-w-3xl flex-wrap gap-1.5 px-2.5 pt-2 pb-3 @[34rem]:px-4">
+          <WaitingOptionButtons
+            key={quick.task.waiting_event_id}
+            task={quick.task}
+            options={quick.options}
+            onOther={(event) => {
               taskDrafts.chooseDecision(target, "answer", quick.task.waiting_event_id);
               onOpenTask(hashForTarget(target), event.currentTarget);
             }}
-          >
-            Other…
-          </button>
+          />
           {row.kind === "task" && <AllContextButton taskRef={target} />}
         </div>
       )}

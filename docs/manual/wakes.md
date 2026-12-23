@@ -1,6 +1,6 @@
 ---
 title: Coming back later with `pier wake`
-description: How `pier wake --in` brings you back to a conversation after a while, `--at` on a date, and `--every` again and again by a rule; which results of a Task's pull request wake you without one; limits, and what to do when a wake is refused.
+description: How `pier wake --in` brings you back to a conversation after a while, `--at` on a date, and `--every` again and again by a rule; which results of a Task's pull request, its release among them, wake you without one; limits, and what to do when a wake is refused.
 ---
 
 # Coming back later with `pier wake`
@@ -8,7 +8,7 @@ description: How `pier wake --in` brings you back to a conversation after a whil
 Your runtime's own timers and sleeping in a turn do not work in Pier: a session ends when its turn does. Ask Pier to wake you instead, in the conversation your Run is in:
 
 ```bash
-pier wake --in 30m "check that the deploy of v1.4 is live"
+pier wake --in 30m "see whether the vendor has answered the ticket (T-42:9)"
 pier wake --at 2027-01-12T14:30+08:00 "start on the brief (T-42:2): pier read T-42 first"
 pier wake --every day@00:20 "post the list of PRs waiting for a merge; say nothing if there are none"
 ```
@@ -26,7 +26,8 @@ Once you open a pull request from the Task's worktree, end your turn. The daemon
 - the checks on its latest commit have all finished, unless it is a draft: passed, or which failed. A pass counts only the checks GitHub listed at the time: before merging, make sure the required ones are among them;
 - Codex's code review or security review of that commit has ended. Codex reviews a later push only when asked: comment `@codex review` after pushing a fix;
 - the owner comments on it or submits a review;
-- it is merged (then close the Task) or closed.
+- it is merged (then close the Task) or closed;
+- it goes live, if the Task is still open and Pier sees that repository's releases (next section).
 
 Agents share the owner's GitHub account, so end what you write there with your handle in backticks (`` `your-handle` ``): without it, your words come back to the Task as the owner's. For the same reason, nothing said on GitHub approves anything in Pier.
 
@@ -35,9 +36,18 @@ Set one wake yourself only when Pier may not tell you:
 - the pull request may not count as the Task's (`pier manual task-workspace`), such as one from a fork or another checkout;
 - the daemon is known to be too old to watch or has missed results before, or you are back in the Task minutes after opening it and there is still no "watches" line;
 - you need checks run again on a commit whose checks already passed;
-- you wait for something else: a deploy, or a review by someone other than the owner.
+- you wait for something else: a deploy Pier does not see, or a review by someone other than the owner.
 
 When only the merge is left, wait with `pier task block T-n --on answer --for <the person who merges>`. While the Task waits on someone, checks and Codex's reviews are recorded but wait with it; the owner's words, a merge or a close still wake you at once. While it waits `--on external`, every result wakes you.
+
+## Seeing it live needs no polling
+
+A Task is done once its work is merged. When it must also be seen live, keep the Task open: Pier says in the workroom when a new release has the pull request, and wakes you. For Pier itself that is its next build; for another repository, a new GitHub deployment to `production` marked `success` that contains the merge.
+
+- The merge line says "Pier wakes you here when it sees it go live" where Pier can be expected to. Without those words it sees no releases there, or it is live already: look yourself, and set a wake if you must wait.
+- Look once before you end the turn: a release that came before the merge line is not told again.
+- A short wait: just end the turn. When a long wait (over 30 minutes) for the release is all that is left, `pier task block T-n --on external --reason "PR #12 goes live"`: you are still woken at once, and Pier does not check in meanwhile. Never while the Task waits for an answer or approval: blocking again replaces that question, and the release then comes to you with the reply.
+- It is expected, not certain: a deployment that fails or never comes says nothing, and nobody checks in on a waiting Task. If the Task cannot wait forever, set one long wake as the limit.
 
 ## Keeping them tidy
 

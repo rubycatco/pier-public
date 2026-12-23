@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { clearDraftsOf } from "../draftStorage.ts";
 import type { DraftStorage } from "../messages/drafts.ts";
 import { SESSION_KEY } from "../session.ts";
 import {
-  clearPersistedDocCommentDrafts,
   createDocCommentDraftStore,
   docCommentDraftStorageKey,
   type DocCommentDraft,
@@ -63,6 +63,23 @@ describe("Unsent Doc comment store", () => {
     expect(store.get("D-1")).toBeUndefined();
   });
 
+  it("keeps replies separate by Doc and thread and preserves text another tab changed while sending", () => {
+    const storage = createMemoryStorage();
+    const options = { actorId: "actor-1", storage };
+    const a = createDocCommentDraftStore(options);
+    const sent = draft("This looks good.");
+    a.set("D-1", draft("A new comment."));
+    a.set("D-1:3", sent);
+    a.set("D-1:4", draft("Another thread."));
+    a.set("D-10:3", draft("Another Doc."));
+    const b = createDocCommentDraftStore(options);
+    b.set("D-1:3", draft("One more thought."));
+    a.clear("D-1:3", sent);
+    expect(a.children("d-1")).toEqual(new Map([["3", draft("One more thought.")], ["4", draft("Another thread.")]]));
+    expect(b.get("D-1")).toEqual(draft("A new comment."));
+    expect(b.children("D-10").get("3")).toEqual(draft("Another Doc."));
+  });
+
   it("is cleared on sign-out and never read by the next person", () => {
     const storage = createMemoryStorage();
     storage.setItem(SESSION_KEY, "sk-ada");
@@ -70,7 +87,7 @@ describe("Unsent Doc comment store", () => {
     ada.set("D-7", draft("Ada's thought."));
 
     storage.removeItem(SESSION_KEY);
-    clearPersistedDocCommentDrafts("actor-ada", storage);
+    clearDraftsOf("actor-ada", storage);
     ada.set("D-7", draft("Late keystroke after sign-out."));
     expect(storage.getItem(docCommentDraftStorageKey("actor-ada"))).toBeNull();
 

@@ -12,10 +12,10 @@ import { repeatsPinnedRequest, requestSettled, roughSpan, type Handoff, type Han
 import type { QuestionAnswer, TaskWait } from "../messages/taskWait.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { formatFullDateTime } from "../time.ts";
-import { Icon, PierMark } from "./bits.tsx";
+import { ALERT_TEXT, Icon, MESSAGE_ROW, PierMark } from "./bits.tsx";
 import { TaskStatusText } from "./TaskStatusText.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
-import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
+import { CollapsibleMessageBody, MessageTime, RowTime } from "./MessageBody.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 import { Who, WhoText } from "./Who.tsx";
 
@@ -124,7 +124,7 @@ export function ReleaseRow({
           onClick={toggle}
           className="@container flex min-h-6 min-w-0 max-w-[55rem] flex-1 items-center gap-2.5 rounded text-left hover:bg-ink-100 hover:text-ink-800 sm:gap-3 pointer-fine:min-h-5 dark:hover:bg-ink-800 dark:hover:text-ink-100"
         >
-          <span data-release-sender className="flex w-9 shrink-0 justify-center">
+          <span data-release-sender className={MESSAGE_ROW.mark}>
             <PierMark className="size-3.5 opacity-70" />
           </span>
           {/* A phone keeps the mark, the build, the first title and the time: the count and the full list are a tap away. */}
@@ -142,15 +142,15 @@ export function ReleaseRow({
             )}
             <span className="hidden whitespace-nowrap tabular-nums @md:inline">{count}</span>
             <ReleaseTitles titles={titles} expanded={expanded} />
-            <span className="ml-auto whitespace-nowrap pl-1"><MessageTime at={message.created_at} /></span>
+            <RowTime at={message.created_at} />
           </span>
         </button>
-        {!coarsePointer && menu}
+        {!coarsePointer && <span className="flex">{menu}</span>}
       </div>
       {expanded && (
-        <div className="flex items-start gap-2.5 py-1 text-xs sm:gap-3">
-          <span className="flex w-9 shrink-0 justify-center">{coarsePointer && menu}</span>
-          <div className="@container min-w-0 flex-1">
+        <div className={`${MESSAGE_ROW.row} py-1 text-xs`}>
+          <span className={MESSAGE_ROW.mark}>{coarsePointer && menu}</span>
+          <div className={`@container ${MESSAGE_ROW.words}`}>
             <ReleaseTasks tasks={release.tasks} />
           </div>
         </div>
@@ -192,7 +192,7 @@ export function TaskUpdate({
   const label = projectionLabel(parsed);
   return (
     <>
-      <span aria-hidden="true" className="flex w-9 shrink-0 justify-center">
+      <span aria-hidden="true" className={MESSAGE_ROW.mark}>
         {done ? (
           <span className={`grid size-5 place-items-center rounded-full bg-emerald-100 dark:bg-emerald-900/60 ${DONE_TEXT}`}>
             <Icon name="check" className="size-3.5" />
@@ -201,7 +201,7 @@ export function TaskUpdate({
           <Icon name={projectedStatus === "canceled" ? "close" : "task"} className="mt-0.5 size-4 text-ink-400" />
         )}
       </span>
-      <div className="min-w-0 flex-1">
+      <div className={MESSAGE_ROW.words}>
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs leading-5 break-words">
           {ref !== undefined && (
             <TaskLink taskRef={ref} data-pier-ref={ref} className={`${REF_TEXT} hover:underline`}>{ref}</TaskLink>
@@ -214,7 +214,7 @@ export function TaskUpdate({
               {roughSpan(entry.createdAt, message.created_at)} after it was created
             </span>
           )}
-          <span className="ml-auto whitespace-nowrap"><MessageTime at={message.created_at} /></span>
+          <RowTime at={message.created_at} />
         </div>
         <p className={`text-balance break-words ${closed && !superseded ? "text-sm font-semibold text-ink-900 dark:text-ink-100" : `text-[13px] ${QUIET_TEXT}`}`}>
           {parsed.title ?? parsed.headline}
@@ -260,9 +260,9 @@ export function ChannelActivityButton({ icon, at, expanded, toggle, children }: 
       data-channel-activity={icon}
       className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md py-1 text-left text-[13px] leading-5 text-ink-500 hover:bg-ink-100 max-[360px]:gap-1 max-[360px]:text-xs sm:gap-3 pointer-coarse:min-h-11 dark:text-ink-400 dark:hover:bg-ink-800"
     >
-      <span className="flex w-7 shrink-0 justify-center min-[400px]:w-[30px] sm:w-9"><Icon name={icon} className="size-3.5" /></span>
+      <span className={MESSAGE_ROW.mark}><Icon name={icon} className="size-3.5" /></span>
       <span className="channel-event-label min-w-0 flex-1 wrap-anywhere">{children}</span>
-      <span className="shrink-0 whitespace-nowrap"><MessageTime at={at} /></span>
+      <span className="shrink-0 whitespace-nowrap"><MessageTime at={at} compact /></span>
       <Icon name="chevronDown" className={`size-3.5 ${expanded ? "rotate-180" : ""}`} />
     </button>
   );
@@ -302,7 +302,7 @@ export function ActivitySummary({
       onClick={toggle}
       className={`flex w-full cursor-pointer items-start gap-2.5 rounded-md py-1 text-left text-xs hover:bg-ink-100 sm:gap-3 dark:hover:bg-ink-800 ${QUIET_TEXT}`}
     >
-      <span className="flex w-9 shrink-0 justify-center">
+      <span className={MESSAGE_ROW.mark}>
         <Icon name={expanded ? "chevronDown" : "next"} className="size-5 rounded-full bg-ink-100 p-0.5 dark:bg-ink-800" />
       </span>
       <span className="min-w-0 flex-1">
@@ -324,12 +324,12 @@ export function ActivitySummary({
           </>
         )}
       </span>
-      {!expanded && <span className="shrink-0 leading-5"><MessageTime at={latestAt} /></span>}
+      {!expanded && <span className="shrink-0 leading-5"><MessageTime at={latestAt} compact /></span>}
     </button>
   );
 }
 
-const PR_TONE = { good: DONE_TEXT, bad: "text-red-700 dark:text-red-300", plain: "" } as const;
+const PR_TONE = { good: DONE_TEXT, bad: ALERT_TEXT, plain: "" } as const;
 
 /**
  * Each pull request on one line: where it stands now, or what changed since its row above, its parts colored by
@@ -446,7 +446,7 @@ const HANDOFF_SURFACE = {
   answered: "bg-white ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
   discussed: "bg-white ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
   approved: "bg-emerald-50/50 ring-emerald-700/20 dark:bg-emerald-950/25 dark:ring-emerald-400/25",
-  declined: "bg-red-50/50 ring-red-700/20 dark:bg-red-950/25 dark:ring-red-400/25",
+  declined: "bg-white ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
 } as const;
 
 /** Inside a request's card, the band that says how it ended: the reply's own fill, or the request's while nothing answered it. */
@@ -454,16 +454,15 @@ const OUTCOME_FILL = {
   answered: "bg-white dark:bg-ink-900",
   discussed: "bg-white dark:bg-ink-900",
   approved: "bg-emerald-50/60 dark:bg-emerald-950/25",
-  declined: "bg-red-50/60 dark:bg-red-950/25",
+  declined: "bg-white dark:bg-ink-900",
   pending: "",
 } as const;
 
-const DISCUSS_TEXT = "text-amber-800 dark:text-amber-300";
 const REPLY_TONE = {
   answered: "text-emerald-700 dark:text-emerald-400",
   approved: "text-emerald-700 dark:text-emerald-400",
-  declined: "text-red-700 dark:text-red-300",
-  discussed: DISCUSS_TEXT,
+  declined: ALERT_TEXT,
+  discussed: ALERT_TEXT,
 } as const;
 // A discussion approved nothing: it never shows the green check.
 const REPLY_ICON = { answered: "check", approved: "check", declined: "close", discussed: "thread" } as const;
@@ -608,10 +607,10 @@ function AnsweredAbove({ kind, request, message }: { readonly kind: ReplyKind; r
   const transition = "waiting → in progress";
   return (
     <>
-      <span aria-hidden="true" className="flex w-9 shrink-0 justify-center pt-0.5">
+      <span aria-hidden="true" className={`${MESSAGE_ROW.mark} pt-0.5`}>
         <Icon name={REPLY_ICON[kind]} className={`size-4 ${REPLY_TONE[kind]}`} />
       </span>
-      <div className="flex min-w-0 flex-1 items-baseline gap-2 text-[13px] leading-5 @max-[18rem]:text-xs">
+      <div className={`${MESSAGE_ROW.words} flex items-baseline gap-2 text-[13px] leading-5 @max-[18rem]:text-xs`}>
         <HandoffJump to={request} label={request.excerpt} className="min-w-0 text-ink-600 dark:text-ink-300">
           <Who handle={message.sender_handle} className="font-semibold text-ink-800 dark:text-ink-200" />{" "}
           <span className={kind === "answered" ? "" : REPLY_TONE[kind]}>{kind === "discussed" ? "wants to discuss" : REPLY_VERB[kind]}</span>{" "}
@@ -619,7 +618,7 @@ function AnsweredAbove({ kind, request, message }: { readonly kind: ReplyKind; r
           {kind === "discussed" && " first, not approved"} <Icon name="send" className="inline size-3" />{" "}
           <span className="text-xs text-ink-500 dark:text-ink-300">· {transition}</span>
         </HandoffJump>
-        <span className="ml-auto whitespace-nowrap"><MessageTime at={message.created_at} /></span>
+        <RowTime at={message.created_at} />
       </div>
     </>
   );
@@ -663,7 +662,7 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
   const heading = (
     <>
       <Who handle={message.sender_handle} className="font-semibold text-ink-800 dark:text-ink-200" />{" "}
-      <span className={kind === "approved" ? DONE_TEXT : kind === "declined" ? "text-red-700 dark:text-red-300" : kind === "discussed" ? DISCUSS_TEXT : ""}><WhoText text={wait.action} /></span>
+      <span className={kind === "approved" ? DONE_TEXT : kind === "declined" || kind === "discussed" ? ALERT_TEXT : ""}><WhoText text={wait.action} /></span>
     </>
   );
   const showText = !folded && (!questions || expanded) && text !== "";
@@ -687,10 +686,10 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
     : null;
   return (
     <>
-      <span aria-hidden="true" className="flex w-9 shrink-0 justify-center pt-0.5 text-ink-500 dark:text-ink-300">
+      <span aria-hidden="true" className={`${MESSAGE_ROW.mark} pt-0.5 text-ink-500 dark:text-ink-300`}>
         <Icon name={icon} className={`size-4 ${questions ? "pointer-coarse:mt-1.5" : ""}`} />
       </span>
-      <div className="@container min-w-0 flex-1 wrap-anywhere">
+      <div className={`@container ${MESSAGE_ROW.words} wrap-anywhere`}>
         <div className="flex items-baseline gap-2 text-[13px] leading-5 @max-[18rem]:text-xs">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
             {questions || repeated ? (
@@ -710,7 +709,7 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
               </span>
             )}
           </div>
-          <span className="ml-auto whitespace-nowrap"><MessageTime at={message.created_at} /></span>
+          <RowTime at={message.created_at} />
         </div>
         {card && (hasBody || outcome !== null) ? (
           <div className={`mt-1.5 max-w-3xl overflow-hidden rounded-lg ring-1 ${surface}`}>

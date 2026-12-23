@@ -1,14 +1,15 @@
 /**
- * A Run's own process (T-1138): it runs one Run, through the same supervisor the daemon used to run every Run in,
+ * A Run's own process (T-1138): it runs one Run, through a supervisor of its own (`runSupervisor.ts`),
  * and goes on whether or not a daemon is connected to it. See `hostProtocol.ts` for what the two say.
  *
  * - What it reports is numbered and kept until a daemon acknowledges it; once the Run has stopped and every report
  *   is acknowledged, the process exits.
- * - Without a daemon for `orphanLimitMs` (the server's lease, by default), it stops the Run itself, writes what no
+ * - Without a daemon for `orphanLimitMs` (`RUN_LEASE_MS`, the server's lease, by default), it stops the Run itself, writes what no
  *   daemon acknowledged to `unsent.json` beside its record for the next daemon to send, and exits: the server has
  *   ended the Run by then.
  * - What the machine's Runs share (the agent's memory, `pier bg`, the runtime's sign-in) it asks a daemon for, and
- *   waits for one to be connected.
+ *   waits for one to be connected. What a daemon went without answering it asks the next, except to start a background
+ *   process: that one may be running, or have run, and whoever asked is told so.
  * - It kills none of the Run's leftovers, as it may not see them (T-1138's sandbox hides other processes'
  *   environments): the daemon does once the process has gone.
  */
@@ -18,8 +19,10 @@ import { rename, writeFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 
+import { RUN_LEASE_MS } from "@pier/shared/protocol";
+
 import type { AgentMemory, MaintenanceNote, MemoryBlock } from "../../memory/agentMemory.ts";
-import { BackgroundRefusal } from "../../background/backgroundProcesses.ts";
+import { BackgroundAnswerLost, BackgroundRefusal } from "../../background/backgroundProcesses.ts";
 import { runnerDigest } from "../../link/runnerDigest.ts";
 import { pierVersions } from "../../release/pierVersions.ts";
 import { loadRuntimeDriver } from "../../runtime/oarAdapter.ts";
@@ -43,8 +46,8 @@ import {
   type ToProcess,
 } from "./hostProtocol.ts";
 
-/** The server's lease of a Run (`PIER_RUN_LEASE_SECONDS`, 600): past it, the server has ended the Run anyway. */
-export const ORPHAN_LIMIT_MS = 10 * 60_000;
+/** How long the process goes on without a daemon: the server's lease, past which the server has ended the Run anyway. */
+export const ORPHAN_LIMIT_MS = RUN_LEASE_MS;
 
 /** How often how the Run stands is told again when it changed without an event, such as its last sign of life. */
 const STATE_EVERY_MS = 2_000;
@@ -63,6 +66,14 @@ export interface RunProcessOptions {
   readonly loadDriver?: (kind: RuntimeKind) => Promise<RuntimeDriver>;
   /** Called once, when the process has nothing more to do. */
   readonly onExit: (code: number) => void;
+}
+
+/** A call to the daemon, and the last connection it was sent on: undefined while no daemon was asked. */
+interface PendingCall {
+  readonly call: ProcessCall;
+  sentOn: Socket | undefined;
+  resolve(value: unknown): void;
+  reject(error: Error): void;
 }
 
 export interface RunProcess {
@@ -173,12 +184,30 @@ export async function startRunProcess(options: RunProcessOptions): Promise<RunPr
   let orphanTimer: NodeJS.Timeout | undefined;
   /** The turns of the Run's sessions under way, as far as the agent's memory goes: a daemon that takes over is told. */
   const memoryTurns = new Map<string, MemoryTurn>();
-  /** Calls to the daemon not yet answered: sent again to the next daemon when the one asked went. */
-  const calls = new Map<number, { readonly call: ProcessCall; resolve(value: unknown): void; reject(error: Error): void }>();
+  /** Calls to the daemon not yet answered: sent again to the next daemon when the one asked went, if they may be done twice. */
+  const calls = new Map<number, PendingCall>();
   let nextCall = 1;
 
   const send = (message: FromProcess): void => {
     if (daemon !== undefined && !daemon.destroyed) daemon.write(line(message));
+  };
+  const sendCall = (id: number, pending: PendingCall): void => {
+    if (daemon !== undefined && !daemon.destroyed) pending.sentOn = daemon;
+    send({ type: "call", id, call: pending.call });
+  };
+  /**
+   * Fails each start of a background process sent on a connection that is over: its command may have run. Asked both
+   * as the connection closes and as another takes its place, which may come first.
+   */
+  const failStartsSentBefore = (): void => {
+    let failed = false;
+    for (const [id, pending] of calls) {
+      if (pending.call.kind !== "bg_start" || pending.sentOn === undefined || pending.sentOn === daemon) continue;
+      calls.delete(id);
+      pending.reject(new BackgroundAnswerLost(`The daemon went before it said whether ${pending.call.request.name} was started.`));
+      failed = true;
+    }
+    if (failed) doneIfAcknowledged();
   };
 
   /** Set once the process ends its Run on its own: with no daemon to ask, a call fails rather than waits for one. */
@@ -194,8 +223,9 @@ export async function startRunProcess(options: RunProcessOptions): Promise<RunPr
     new Promise((resolve, reject) => {
       if (ending && daemon === undefined) return reject(noDaemon());
       const id = nextCall++;
-      calls.set(id, { call, resolve, reject });
-      send({ type: "call", id, call });
+      const pending: PendingCall = { call, resolve, reject, sentOn: undefined };
+      calls.set(id, pending);
+      sendCall(id, pending);
     });
 
   const gate = config.login === true ? new RemoteLoginGate(spec.runtime, ask) : undefined;
@@ -411,7 +441,8 @@ export async function startRunProcess(options: RunProcessOptions): Promise<RunPr
       events: unacked,
       memory_turns: [...memoryTurns.values()],
     });
-    for (const [id, { call }] of calls) send({ type: "call", id, call });
+    failStartsSentBefore();
+    for (const [id, pending] of calls) sendCall(id, pending);
   };
 
   const server: Server = createServer((socket) => {
@@ -438,6 +469,7 @@ export async function startRunProcess(options: RunProcessOptions): Promise<RunPr
       clearTimeout(silent);
       if (socket !== daemon) return;
       daemon = undefined;
+      failStartsSentBefore();
       failCallsIfAlone();
       if (!exited) awaitDaemon();
     });
@@ -452,7 +484,6 @@ export async function startRunProcess(options: RunProcessOptions): Promise<RunPr
   // Not known to the daemon either: asked now, rather than at the next connection.
   if (config.server === undefined) versions.refresh();
   supervisor = await startRunSupervisor({
-    inRunProcess: true,
     signalSandbox: signalSandboxAvailable(),
     serverUrl: config.serverUrl,
     runnerToken: config.runnerToken,

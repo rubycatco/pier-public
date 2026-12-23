@@ -172,7 +172,7 @@ describe("a Task whose pull requests cannot be read", () => {
     daemon.online = false;
     let refused = await api.updateTask(run.asRun, task.ref, { status: "done" });
     expect([refused.status, refused.error?.code]).toEqual([409, "PR_CHECK_FAILED"]);
-    expect(refused.error?.message).toContain(`which holds ${task.ref}'s worktree, is not connected`);
+    expect(refused.error?.message).toContain(`which holds ${task.ref}'s worktree, is not ready`);
     expect(refused.error?.message).toContain("try again");
     expect(daemon.asked).toEqual([]);
 
@@ -188,6 +188,30 @@ describe("a Task whose pull requests cannot be read", () => {
     expect(refused.error?.message).toContain("did not answer in time");
 
     expect((await api.task(workspace.owner, task.ref)).body.task.status).toBe("in_progress");
+  });
+
+  it("is not done while its daemon has just connected and has yet to say whether it reads them", async () => {
+    const workspace = await inTx(seedWorkspace);
+    const { task, run } = await taskInWorktree(workspace);
+    const asked: ServerFrame[] = [];
+    const prs: TaskPrs = createTaskPrs({
+      send: (runnerId, frame) => {
+        asked.push(frame);
+        if (frame.type === "task:prs_request") queueMicrotask(() => prs.answered(runnerId, { type: "task:prs", request_id: frame.request_id, open_prs: [], merged_prs: [] }));
+        return true;
+      },
+      isRunnerOnline: () => true,
+    });
+    const connecting = apiClient(createApp({ db: database.db, isDraining: () => false, taskPrs: prs }));
+
+    const refused = await connecting.updateTask(run.asRun, task.ref, { status: "done" });
+    expect([refused.status, refused.error?.code]).toEqual([409, "PR_CHECK_FAILED"]);
+    expect(asked).toEqual([]);
+
+    prs.ready(workspace.runnerId, ["task_prs"]);
+    expect((await connecting.updateTask(run.asRun, task.ref, { status: "done" })).status).toBe(200);
+    expect(asked).toHaveLength(1);
+    expect((await events(task)).at(-1)).toBe("in progress → done");
   });
 
   it("is done when its daemon predates the check, and its record says the pull requests were not checked", async () => {
@@ -378,7 +402,8 @@ describe("asking a daemon", () => {
   it("can ask a connected daemon that says it reads pull requests, and takes the answer only from it", async () => {
     sent.length = 0;
     const prs = make();
-    expect(prs.canAsk("machine")).toBe(false);
+    // Connected, and has yet to say what it can be asked: no more known of it than of one that is not there.
+    expect(prs.canAsk("machine")).toBeUndefined();
     expect(prs.canAsk("elsewhere")).toBeUndefined();
     prs.ready("machine", ["task_prs"]);
     expect(prs.canAsk("machine")).toBe(true);
@@ -400,7 +425,8 @@ describe("asking a daemon", () => {
     const dropped = prs.ask("machine", request);
     prs.disconnected("machine");
     await expect(dropped).rejects.toThrow("disconnected");
-    expect(prs.canAsk("machine")).toBe(false);
+    // Connected again: what the connection before it could do says nothing of this one.
+    expect(prs.canAsk("machine")).toBeUndefined();
     await expect(prs.ask("elsewhere", request)).rejects.toThrow("not connected");
     await expect(prs.ask("machine", request)).rejects.toThrow("in time");
   });

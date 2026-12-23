@@ -16,7 +16,7 @@ import type { DbPool } from "../db/client.ts";
 import { conversations, messages, readStates } from "../db/schema.ts";
 import { selectMessages, toMessageDto } from "../messages/queries.ts";
 import { isRequest, REQUEST_FOR_KEY, stillWaits } from "../messages/requestStanding.ts";
-import { convLastReadSql, laterInEffectSql } from "./needsMe.ts";
+import { laterInEffectSql } from "./needsMe.ts";
 
 /** How many a list holds: more than anyone leaves undecided. */
 const MAX_REQUESTS = INBOX_REQUESTS_LIMIT;
@@ -35,14 +35,10 @@ export async function waitingRequests(db: DbPool, actor: Pick<Actor, "id">): Pro
     .limit(MAX_REQUESTS))
     .toSorted((one, other) => one.createdAt.getTime() - other.createdAt.getTime() || (one.id < other.id ? -1 : 1));
   if (rows.length === 0) return [];
-  // What the inbox counts as unread already, a direct conversation's and a followed thread's (getInbox.ts): read by
-  // pages loaded before T-1186, which take such a request out of their badge; this page counts each request once.
   const extra = await db
     .select({
       id: messages.id,
       target: targetFor(actor.id),
-      countedUnread: sql<boolean>`(${messages.convSeq} > ${convLastReadSql}
-        AND (${conversations.kind} = 'dm' OR coalesce(${readStates.following}, false)))`,
       laterUntil: sql<string | null>`CASE WHEN ${laterInEffectSql} THEN to_char(${readStates.laterUntil} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END`,
     })
     .from(messages)
@@ -56,7 +52,6 @@ export async function waitingRequests(db: DbPool, actor: Pick<Actor, "id">): Pro
     return [{
       message: toMessageDto(row),
       target: more.target,
-      counted_unread: more.countedUnread,
       ...(more.laterUntil === null ? {} : { later_until: more.laterUntil }),
     }];
   });

@@ -38,10 +38,14 @@ export const updateAgentBodySchema: z.ZodType<UpdateAgentBody, unknown> = z.stri
     .pipe(z.string().regex(HANDLE_PATTERN, 'Use 1 to 32 lower-case letters, digits, "-" or "_", starting with a letter or digit.'))
     .optional(),
   runtime: z.enum(AGENT_RUNTIMES).optional(),
+  if_runtime: z.string().min(1).nullable().optional(),
   model: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.id).nullable().optional(),
   effort: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.effort).nullable().optional(),
   runner: z.string().min(1).max(100).optional(),
   role: z.enum(["admin", "member"]).optional(),
   description: agentDescriptionSchema.optional(),
   avatar_seed: z.enum(AGENT_PORTRAITS).nullable().optional(),
-});
+}).refine(
+  body => body.if_runtime === undefined || (body.runtime === undefined && (body.model !== undefined || body.effort !== undefined)),
+  "Use if_runtime only to edit a model or effort without switching runtimes.",
+);

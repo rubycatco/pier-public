@@ -5,11 +5,11 @@ import { MAX_TASK_NOTE_LENGTH, MAX_TASK_RESULT_LENGTH, type TaskDto } from "@pie
 import { enterKeyAction } from "../keyboard.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
-import { answerButtonLabel, answersOnTap } from "../tasks/questionCard.ts";
+import { answerButtonLabel } from "../tasks/questionCard.ts";
 import { approvesImmediately, createRequestClickGuard } from "../tasks/approval.ts";
 import { foldsOnPhone, offeredOptions } from "../tasks/waitingOptions.ts";
 import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
-import { DANGER_BUTTON, FIELD, formatTime, Icon, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ANSWER_BUTTON, FIELD, formatTime, Icon, OUTLINE_BUTTON, QUESTION_BOX, QUIET_BUTTON } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { QuestionCardForm } from "./QuestionCardForm.tsx";
 import { ReferencesChip } from "./References.tsx";
@@ -19,12 +19,6 @@ import { useCoarsePointer, useKeyboardViewport, useSession } from "./session.ts"
 import { SetPinnedRequest } from "./TaskUpdates.tsx";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { WhoText } from "./Who.tsx";
-
-const BOX = "rounded-lg px-3.5 py-3 ring-1 ring-inset";
-export const QUESTION_BOX = {
-  person: `${BOX} bg-signal-50/45 ring-signal-600/20 dark:bg-signal-950/30 dark:ring-signal-400/25`,
-  agent: `${BOX} bg-ink-50 ring-ink-200 dark:bg-ink-800/40 dark:ring-ink-700/60`,
-} as const;
 
 const REPLY_PLACEHOLDER: Record<TaskReplyChoice, string> = {
   answer: "Your answer resumes the Task.",
@@ -108,11 +102,11 @@ function TaskDecisionForm({
       <div className="mt-2 flex flex-wrap gap-1.5">
         {either ? (
           <>
-            <button type="button" data-send-decision className={PRIMARY_BUTTON} disabled={!canSubmit} onClick={() => onSubmit("approve")}>
+            <button type="button" data-send-decision className={ANSWER_BUTTON} disabled={!canSubmit} onClick={() => onSubmit("approve")}>
               <Icon name="check" />
               Approve
             </button>
-            <button type="button" data-send-decision className={DANGER_BUTTON} disabled={!canSubmit} onClick={() => onSubmit("decline")}>
+            <button type="button" data-send-decision className={OUTLINE_BUTTON} disabled={!canSubmit} onClick={() => onSubmit("decline")}>
               <Icon name="close" />
               Decline
             </button>
@@ -125,7 +119,7 @@ function TaskDecisionForm({
           <button
             type="button"
             data-send-decision
-            className={deciding === "decline" ? DANGER_BUTTON : PRIMARY_BUTTON}
+            className={ANSWER_BUTTON}
             disabled={!canSubmit}
             onClick={() => onSubmit(deciding)}
           >
@@ -161,7 +155,6 @@ export function useRequestGuard(key: string) {
 
 export function TaskWaitingBox({
   task,
-  asking,
   mayDecide,
   answerable,
   deciding,
@@ -173,7 +166,6 @@ export function TaskWaitingBox({
   variant,
 }: {
   readonly task: TaskDto;
-  readonly asking: boolean;
   readonly mayDecide: boolean;
   readonly answerable: boolean;
   readonly deciding: TaskReplyChoice | undefined;
@@ -266,6 +258,11 @@ export function TaskWaitingBox({
     if (deciding === undefined && answerable && options.length === 0 && !asksQuestions) setDeciding("answer");
   };
 
+  /** Above a Task's messages, on the page and on a phone. */
+  const pinned = `mx-3 rounded-2xl text-sm text-ink-900 dark:text-ink-100 ${
+    hasDecisionControls ? "bg-ink-50 dark:bg-ink-800" : "bg-ink-50/70 dark:bg-ink-800/60"
+  }`;
+
   const head = (
     <>
       {isBanner && hasDecisionControls && (
@@ -281,7 +278,7 @@ export function TaskWaitingBox({
       )}
       {!controlsOnly && (
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-        <p className={`min-w-0 text-[13px] break-words font-semibold ${asking ? "text-ink-700 dark:text-ink-200" : "text-signal-900 dark:text-signal-200"}`}>
+        <p className={`min-w-0 text-[13px] break-words font-semibold ${hasDecisionControls ? "text-you" : "text-ink-700 dark:text-ink-200"}`}>
           <Icon name="thread" className="mr-1 inline size-3.5 align-[-2px]" />
           <WhoText text={heading} />
           {task.waiting_since !== null && (
@@ -317,7 +314,7 @@ export function TaskWaitingBox({
         </div>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <button type="button" className={`${PRIMARY_BUTTON} px-2.5 py-1 text-xs`} disabled={busy} onClick={openFolded}>
+        <button type="button" className={ANSWER_BUTTON} disabled={busy} onClick={openFolded}>
           {asksQuestions ? answerButtonLabel(questions.length) : mayDecide ? "Decide…" : "Answer…"}
         </button>
         {discussButton}
@@ -330,13 +327,11 @@ export function TaskWaitingBox({
           <Markdown chat text={shownText} tldr />
         </div>
       )}
-      {board && deciding === undefined && !(mayDecide && note !== "") && (options.length > 0 || answersOnTap(questions)) && (
-        <p className="mb-1.5 text-xs text-ink-500 dark:text-ink-400">
-          {mayDecide ? "Preset decisions take effect immediately." : "Preset replies send immediately."}
-        </p>
+      {board && mayDecide && deciding === undefined && note === "" && options.length > 0 && (
+        <p className="mb-1.5 text-xs text-ink-500 dark:text-ink-400">Preset decisions take effect immediately.</p>
       )}
       {asksQuestions && deciding === undefined && (
-        <QuestionCardForm stacked={board} task={task} questions={questions} answerable={answerable} disabled={busy} onAnswerInWords={() => setDeciding("answer")} />
+        <QuestionCardForm task={task} questions={questions} answerable={answerable} disabled={busy} onAnswerInWords={() => setDeciding("answer")} />
       )}
       {deciding !== undefined ? (
         <div className="mt-2.5">
@@ -352,22 +347,17 @@ export function TaskWaitingBox({
         </div>
       ) : (
         (mayDecide || (prompt.hasMore && !hasDecisionControls) || (answerable && !asksQuestions) || discussHere) && (
-          <div className={board && options.length > 0 ? "grid grid-cols-1 gap-1" : "mt-2.5 flex flex-wrap items-center gap-2"}>
+          <div className={board && mayDecide && options.length > 0 ? "grid grid-cols-1 gap-1" : `${board ? "" : "mt-2.5"} flex flex-wrap items-center gap-2`}>
             {options.length > 0 && (
-              <>
-                <WaitingOptionButtons task={task} options={options} compact={isBanner} disabled={busy} />
-                <button
-                  ref={(node) => {
-                    decisionButtonRefs.current[answerable ? "answer" : "approve"] = node;
-                  }}
-                  type="button"
-                  className={isBanner ? `${QUIET_BUTTON} px-2.5 py-1 text-xs` : QUIET_BUTTON}
-                  disabled={busy}
-                  onClick={() => setDeciding(answerable ? "answer" : "approve")}
-                >
-                  Other…
-                </button>
-              </>
+              <WaitingOptionButtons
+                task={task}
+                options={options}
+                disabled={busy}
+                otherRef={(node) => {
+                  decisionButtonRefs.current[answerable ? "answer" : "approve"] = node;
+                }}
+                onOther={() => setDeciding(answerable ? "answer" : "approve")}
+              />
             )}
             {answerable && options.length === 0 && !asksQuestions && (
               <button
@@ -375,7 +365,7 @@ export function TaskWaitingBox({
                   decisionButtonRefs.current.answer = node;
                 }}
                 type="button"
-                className={isBanner ? `${PRIMARY_BUTTON} px-2.5 py-1 text-xs` : PRIMARY_BUTTON}
+                className={ANSWER_BUTTON}
                 disabled={busy}
                 onClick={() => setDeciding("answer")}
               >
@@ -389,7 +379,7 @@ export function TaskWaitingBox({
                     key="approve-now"
                     data-send-decision
                     type="button"
-                    className={PRIMARY_BUTTON}
+                    className={ANSWER_BUTTON}
                     disabled={busy}
                     onClick={() => onSubmitDecision("approve")}
                   >
@@ -402,7 +392,7 @@ export function TaskWaitingBox({
                     decisionButtonRefs.current.approve = node;
                   }}
                   type="button"
-                  className={immediate ? QUIET_BUTTON : PRIMARY_BUTTON}
+                  className={immediate ? QUIET_BUTTON : ANSWER_BUTTON}
                   disabled={busy}
                   onClick={() => setDeciding("approve")}
                 >
@@ -461,19 +451,19 @@ export function TaskWaitingBox({
           ? "text-sm"
           : variant === "dock"
           ? // Under All context, whose height follows what it holds on a wide screen: a share of the window, not of the view.
-            "max-h-[calc(var(--app-height,100dvh)*0.45)] shrink-0 overflow-y-auto border-t border-signal-200/70 bg-signal-50/60 px-4 py-3 text-sm dark:border-signal-900/60 dark:bg-signal-950/30"
+            `max-h-[calc(var(--app-height,100dvh)*0.45)] shrink-0 overflow-y-auto px-4 py-3 ${pinned}`
           : phone
-          ? // Open, it takes under half the height, its head stays put and the rest scrolls: the messages keep the other half.
-            "flex max-h-[calc(var(--app-height,100dvh)*0.45)] shrink-0 flex-col border-b border-signal-200/70 bg-signal-50/45 text-sm text-ink-900 dark:border-signal-900/60 dark:bg-signal-950/25 dark:text-ink-100"
+          ? // Open, its head stays put and the rest scrolls. Two questions with three options each fit; the messages keep the rest.
+            `flex max-h-[calc(var(--app-height,100dvh)*0.58)] shrink-0 flex-col ${pinned}`
           : isBanner
-          ? `${asksQuestions ? "max-h-[calc(var(--app-height,100dvh)*0.72)]" : "max-h-[calc(var(--app-height,100dvh)*0.46)]"} shrink-0 overflow-y-auto border-b border-signal-200/70 bg-signal-50/45 px-4 py-2.5 text-sm text-ink-900 dark:border-signal-900/60 dark:bg-signal-950/25 dark:text-ink-100`
-          : `mt-3 ${asking ? QUESTION_BOX.agent : QUESTION_BOX.person}`
+          ? `${asksQuestions ? "max-h-[calc(var(--app-height,100dvh)*0.72)]" : "max-h-[calc(var(--app-height,100dvh)*0.46)]"} shrink-0 overflow-y-auto px-4 py-3 ${pinned}`
+          : `mt-3 ${hasDecisionControls ? QUESTION_BOX.yours : QUESTION_BOX.others}`
       }
     >
       {phone ? (
         <>
           <div className="shrink-0 px-4 pt-2.5">{head}</div>
-          <div className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-2.5">{body}</div>
+          <div className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-3">{body}</div>
         </>
       ) : (
         <>

@@ -45,31 +45,26 @@
   }
 }
 
-/* The avatar and the receipt controls share the byline, so the entire row is available to the message. */
+/* Leave the phone byline room for receipt controls without displacing the text underneath. */
 [data-phone-topic] {
-  padding-inline: clamp(13px, 6vw - 10px, 16px);
-  [data-finger-avatar-trigger] { align-self: center; }
   [data-finger-trigger] {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   [data-seq-anchor] { flex: none; }
-  time { font-size: .75rem; }
+  /* Words follow the name closely. What has a box or a fill of its own keeps a little room. */
+  .markdown > :is(table, .code-block):first-child { margin-top: 4px; }
   [data-message-receipts] { row-gap: .5rem; }
-  :is([data-receipt-avatar], [data-repliers]) [data-portrait] { width: 20px; height: 20px; }
+  [data-receipt-avatar] [data-portrait] { width: 20px; height: 20px; }
   [data-repliers] { gap: 0; }
-  [data-reply-bar] {
-    padding: 9px clamp(10px, 5vw - 10px, 12px) 8px;
-    border-radius: 12px;
-  }
-  [data-thread-tone="read"] { background: light-dark(var(--color-ink-50), var(--color-ink-800)); }
   [data-reply-count] {
     flex-shrink: 1;
     font-weight: var(--font-weight-semibold);
   }
-  [data-reply-age] { font-size: .75rem; }
-  [data-reply-preview] { font-size: .875rem; }
+  /* Let long counts wrap before cutting a short age in half. */
+  [data-reply-age] { font-size: .75rem; flex-shrink: 0; max-width: 40%; }
+  [data-reply-preview] { margin-block: 0; font-size: .875rem; }
   [data-reply-preview-line="latest"] {
     display: -webkit-box;
     -webkit-box-orient: vertical;

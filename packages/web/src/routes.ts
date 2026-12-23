@@ -66,7 +66,7 @@ export const SAVED_HASH = "#/saved";
 export const SETTINGS_HASH = "#/settings";
 export const MANAGE_HASH = "#/manage";
 export const COMPUTERS_HASH = "#/computers";
-const MANAGE_SECTIONS = ["agents", "channels", "repeating-wakes", "github"] as const;
+const MANAGE_SECTIONS = ["agents", "channels", "github"] as const;
 export type ManageSection = (typeof MANAGE_SECTIONS)[number];
 export const hashForManageSection = (section: ManageSection): string => `${MANAGE_HASH}?section=${section}`;
 /** Where the retired Agent review page was (T-499, removed in T-690); old links open Manage at its Agents. */

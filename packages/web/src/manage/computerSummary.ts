@@ -53,15 +53,6 @@ export const QUOTA_STALE_MS = 3_600_000;
 
 const compact = (text: string) => text.replace(/ min\b/g, "m").replace(/ ([dh])\b/g, "$1");
 
-/** Count active turns per agent, including conversations. Only Task turns enter the Task fraction. */
-export function activeAgents(groups: readonly ComputerRuntimeSlotGroup[]) {
-  const active = new Map<string, number>();
-  for (const group of groups) {
-    for (const { run } of group.atWork) active.set(run.agent_handle, (active.get(run.agent_handle) ?? 0) + 1);
-  }
-  return [...active].toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-}
-
 /** All busy, queued or limited runtimes stay in view, even without an account-wide weekly window. */
 export function comparisonRows(
   runner: RunnerDto,
@@ -108,8 +99,8 @@ const resetsIn = (reset: string) => (reset === "—" ? undefined : `Resets in ${
 export interface ComputerAttention {
   readonly key: string;
   readonly text: string;
-  /** `rose` when agents are held back now, `amber` when something runs low, `neutral` for an update to make. */
-  readonly tone: "rose" | "amber" | "neutral";
+  /** `amber` when agents are held back or something runs low, `neutral` for an update to make. */
+  readonly tone: "amber" | "neutral";
   readonly title?: string | undefined;
 }
 
@@ -132,7 +123,7 @@ export function computerAttention({
   if (!online) return [];
   const items: ComputerAttention[] = [];
   for (const { runtime, label, quota } of rows) {
-    if (quota?.level === "full") items.push({ key: `quota-${runtime}`, text: `${label} weekly quota used up`, tone: "rose", title: resetsIn(quota.reset) });
+    if (quota?.level === "full") items.push({ key: `quota-${runtime}`, text: `${label} weekly quota used up`, tone: "amber", title: resetsIn(quota.reset) });
   }
   for (const { runtime, label, quota } of rows) {
     if (quota?.level === "high") items.push({ key: `quota-${runtime}`, text: `${label} ${quota.remaining} left this week`, tone: "amber", title: resetsIn(quota.reset) });

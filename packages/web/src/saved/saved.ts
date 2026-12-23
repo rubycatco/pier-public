@@ -4,6 +4,7 @@
  * replies opens its thread.
  */
 
+import type { QueryClient } from "@tanstack/react-query";
 import { UUID_PATTERN, type SavedIdsResponse, type SavedItem, type SavedListResponse, type SavedRef } from "@pier/shared/protocol";
 
 import { withMessage } from "../routeHash.ts";
@@ -46,14 +47,21 @@ export function savedExcerpt(content: string): string {
   return text.length > SAVED_EXCERPT_LENGTH ? `${text.slice(0, SAVED_EXCERPT_LENGTH)}…` : text;
 }
 
+/** Call after a write succeeds. Stop older reads and patch a complete map only. If the first read
+ * was still pending, ask for the whole map again so earlier saves keep their Unsave action. */
+export async function updateSavedIds(queries: QueryClient, change: (ids: SavedIdsResponse) => SavedIdsResponse): Promise<void> {
+  await queries.cancelQueries({ queryKey: SAVED_IDS_KEY });
+  const updated = queries.setQueryData<SavedIdsResponse>(SAVED_IDS_KEY, ids => ids && change(ids));
+  if (updated === undefined) await queries.invalidateQueries({ queryKey: SAVED_IDS_KEY });
+}
+
 /** The map of saved message ids once `ref` is saved. */
-export function withSaved(ids: SavedIdsResponse | undefined, ref: SavedRef): SavedIdsResponse {
-  return { saved: { ...ids?.saved, [ref.message_id]: ref.id } };
+export function withSaved(ids: SavedIdsResponse, ref: SavedRef): SavedIdsResponse {
+  return { saved: { ...ids.saved, [ref.message_id]: ref.id } };
 }
 
 /** The map of saved message ids once the save `savedId` is removed. */
-export function withoutSaved(ids: SavedIdsResponse | undefined, savedId: string): SavedIdsResponse | undefined {
-  if (ids === undefined) return undefined;
+export function withoutSaved(ids: SavedIdsResponse, savedId: string): SavedIdsResponse {
   return { saved: Object.fromEntries(Object.entries(ids.saved).filter(([, id]) => id !== savedId)) };
 }
 

@@ -68,7 +68,39 @@ describe("Task form drafts across sidebar card switches", () => {
     expect(store.get("T-7")).toBe(EMPTY_TASK_FORM_DRAFT);
   });
 
-  it("keeps typed text when collapsed with Esc, drops stale drafts when a new waiting request arrives, and clears on submit or sign-out", () => {
+  it("offers an earlier answer only on opening Answer, including after Escape and a reload", () => {
+    const storage = createMemoryStorage();
+    storage.setItem(SESSION_KEY, "sk-1");
+    const options = { actorId: "actor-1", sessionKey: "sk-1", storage };
+    const first = createTaskFormDraftStore(options);
+    first.chooseDecision("T-12", "answer", "old");
+    first.writeNote("T-12", "Next Tuesday.", "old");
+    first.chooseDecision("T-12", undefined, "old");
+    first.writePicks("T-12", [{ chosen: ["Yes"], writing: false, other: "" }], "old");
+    const store = createTaskFormDraftStore(options);
+    expect(activeDecisionFor(store.get("T-12"), "new", true)).toEqual({ choice: undefined, note: "" });
+    store.chooseDecision("T-12", "answer", "new");
+    expect(activeDecisionFor(store.get("T-12"), "new", true)).toEqual({ choice: "answer", note: "Next Tuesday." });
+    expect(store.get("T-12").picks).toBeUndefined();
+    store.clearDecision("T-12", "old");
+    expect(store.get("T-12").note).toBe("Next Tuesday.");
+  });
+
+  it("does not carry text to or from an approval", () => {
+    const store = createTaskFormDraftStore();
+    for (const choice of ["approve", "decline", "discuss"] as const) {
+      store.chooseDecision("T-12", choice, "first");
+      store.writeNote("T-12", "Only after review.", "first");
+      store.chooseDecision("T-12", undefined, "first");
+      store.chooseDecision("T-12", "answer", "second");
+      expect(store.get("T-12").note).toBe("");
+      store.writeNote("T-12", "Next Tuesday.", "second");
+      store.chooseDecision("T-12", choice, "third");
+      expect(store.get("T-12").note).toBe("");
+    }
+  });
+
+  it("keeps typed text when collapsed with Esc, hides stale drafts and clears on submit or sign-out", () => {
     const store = createTaskFormDraftStore();
     store.chooseDecision("T-12", "answer", "evt-1");
     store.writeNote("T-12", "Use #/board?task=T-12.", "evt-1");
@@ -136,16 +168,11 @@ describe("Task form drafts across sidebar card switches", () => {
 });
 
 describe("board view state across card switches and full-page round-trips", () => {
-  it("preserves filters and per-column scroll positions until sign-out", () => {
+  it("preserves filters until sign-out", () => {
     const view = createBoardViewStore();
     view.update({ assignee: "@max", home: "#dev", focus: "review" });
-    view.setColumnScroll("waiting", 180);
-    view.setColumnScroll("in_progress", 95);
 
     expect(view.get()).toEqual({ focus: "review", assignee: "@max", home: "#dev" });
-    expect(view.getColumnScroll("waiting")).toBe(180);
-    expect(view.getColumnScroll("in_progress")).toBe(95);
-    expect(view.getColumnScroll("todo")).toBe(0);
 
     // Jumping from the global undeployed count clears assignee and Home filters so the list explains the count.
     view.update(BOARD_VIEW_FOR_NOT_IN_BUILD);
@@ -153,6 +180,5 @@ describe("board view state across card switches and full-page round-trips", () =
 
     view.dispose();
     expect(view.get()).toEqual(INITIAL_BOARD_VIEW);
-    expect(view.getColumnScroll("waiting")).toBe(0);
   });
 });

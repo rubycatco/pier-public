@@ -2,16 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { createPortal } from "react-dom";
 
 import { hasDocCommentText } from "../docs/docCommentDrafts.ts";
-import { docSelectionOffer, placeBesideAnchor, type Box, type PopoverPlacement } from "../docs/docCommentPopup.ts";
+import { docSelectionOffer, placeBesideAnchor, placeBlockComment, type Box, type PopoverPlacement } from "../docs/docCommentPopup.ts";
 import { checkQuote, type QuoteCheck } from "../docs/docPage.ts";
 import type { DocOutline } from "../docs/toc.ts";
 import type { DocPassage } from "../tasks/docTaskSource.ts";
 import { DANGER_BUTTON, Icon, ICON_BUTTON_SM, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { DocBlockActions, type BlockControls } from "./DocBlockActions.tsx";
 import { DocCommentComposer } from "./DocCommentComposer.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import type { DocCommentDraftState } from "./useDocCommentDraft.ts";
 
-interface DocSelectionCommentsProps {
+interface DocSelectionCommentsProps extends BlockControls {
   readonly docRef: string;
   readonly content: string;
   readonly outline: DocOutline;
@@ -32,6 +33,7 @@ interface DocSelectionCommentsProps {
 /** Where the popup belongs: the passage as selected, else the block that holds the quote, else the foot of the text. */
 interface Anchor {
   readonly range?: Range | undefined;
+  readonly wholeBlock?: boolean;
   readonly blockId?: string | undefined;
 }
 
@@ -58,6 +60,7 @@ export function DocSelectionComments({
   revealBlock,
   openPane,
   onTask,
+  ...controls
 }: DocSelectionCommentsProps) {
   const [open, setOpen] = useState<Anchor>();
   const [dismissed, setDismissed] = useState<QuoteCheck>();
@@ -148,16 +151,16 @@ export function DocSelectionComments({
 
   const offer = selection === undefined || open !== undefined ? undefined : docSelectionOffer(selection, kept);
   const shownOffer = offer?.kind === "invalid" && dismissed === selection ? undefined : offer;
-  const popupPlacement = useBeside(!phone && open !== undefined, popupRef, popupAnchor, bounds, open);
+  const popupPlacement = useBeside(!phone && open !== undefined, popupRef, popupAnchor, bounds, open, open?.wholeBlock ? controls.prose : undefined);
   const chipShown = !phone && !dragging && shownOffer !== undefined;
   const chipPlacement = useBeside(chipShown, chipRef, selectionAnchor, bounds, selection);
 
-  const startOn = (quote: string, start: number): void => {
+  const startOn = (quote: string, start: number, blockRange?: Range): void => {
     const live = window.getSelection();
     const range = live !== null && live.rangeCount > 0 ? live.getRangeAt(0).cloneRange() : undefined;
     state.update({ quote });
     setConfirmDiscard(false);
-    setOpen({ range, blockId: blockOf(start, start + quote.length) });
+    setOpen({ range: blockRange ?? range, wholeBlock: !!blockRange, blockId: blockOf(start, start + quote.length) });
     live?.removeAllRanges();
   };
 
@@ -296,6 +299,16 @@ export function DocSelectionComments({
 
   return (
     <>
+      <DocBlockActions
+        {...controls}
+        content={content}
+        docRef={docRef}
+        phone={phone}
+        paused={open !== undefined || selection !== undefined}
+        kept={kept}
+        onComment={startOn}
+        onTask={onTask}
+      />
       {bottom !== null && (
         <div
           role="region"
@@ -347,6 +360,7 @@ function useBeside(
   anchor: () => Box | undefined,
   bounds: () => Box | undefined,
   key: unknown,
+  prose?: RefObject<HTMLElement | null>,
 ): PopoverPlacement | undefined {
   const [placement, setPlacement] = useState<PopoverPlacement>();
 
@@ -359,9 +373,13 @@ function useBeside(
     // No passage to stand beside: the foot of the text, as the bars sit.
     const middle = (area.left + area.right - width) / 2;
     const beside = anchor() ?? { top: area.bottom, bottom: area.bottom, left: middle, right: middle + width };
-    const next = placeBesideAnchor(beside, area, width, height);
+    const text = prose?.current;
+    const reader = text?.closest(".doc-reader");
+    const next = text && reader
+      ? placeBlockComment(beside, area, width, height, text.getBoundingClientRect().right, reader.getBoundingClientRect().right)
+      : placeBesideAnchor(beside, area, width, height);
     setPlacement((now) => (now !== undefined && now.top === next.top && now.left === next.left && now.side === next.side ? now : next));
-  }, [anchor, bounds, ref]);
+  }, [anchor, bounds, ref, prose]);
 
   useLayoutEffect(() => {
     if (!enabled) {
@@ -382,13 +400,14 @@ function useBeside(
     window.addEventListener("resize", schedule);
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
     if (ref.current !== null) observer?.observe(ref.current);
+    if (prose?.current) observer?.observe(prose.current);
     return () => {
       cancelAnimationFrame(frame);
       document.removeEventListener("scroll", schedule, { capture: true });
       window.removeEventListener("resize", schedule);
       observer?.disconnect();
     };
-  }, [enabled, ref, update]);
+  }, [enabled, ref, update, prose]);
 
   return placement;
 }

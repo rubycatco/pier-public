@@ -63,6 +63,18 @@ export function canceledReminder(follow: FollowUp | undefined) {
   return { start, outcome, absorbed: outcome.seq === follow.absorbedSeq, backs: follow.backs };
 }
 
+/**
+ * What an outcome's own row says. A return's reason, and when it was due or set, are on its request's row: this row
+ * has its own time. That a Task is still in the backlog stays, as no other row says it.
+ */
+export function outcomeRowText(said: string): string {
+  return said
+    .replace(/(\(wake \d+\)):[\s\S]*$/, "$1")
+    .replace(/^is back, as it said at [^()]+ \(/, "is back (")
+    .replace(/^(called off (?:its|@\S+'s) return) at [^()]+ \(/, "$1 (")
+    .replace(/ Nothing holds this up now\.$/, "");
+}
+
 interface Row {
   readonly seq: number;
   readonly handle: string;
@@ -86,10 +98,10 @@ const NOT_BACK = /^does not come back as it said \(wake (\d+)\): the Task is clo
  * change to done or canceled, which comes before any free text.
  */
 const DEPENDENCIES = new RegExp(`^(?:now needs (${REFS}) first)?(?:(?:^|; )no longer needs (${REFS}))?(?=$|; )`);
-const STATUS = "(?:to do|backlog|in progress|waiting|done|canceled)";
+const STATUS = "(?:todo|backlog|in progress|waiting|done|canceled)";
 const CLOSES = new RegExp(`^(?:(?:now needs|no longer needs|left it to nobody|gave it to @)[^;]*; )*${STATUS} → (?:done|canceled)(?=$|; )`);
 const CLOSED_CALLED_OFF = new RegExp(`; called off (@${HANDLE}'s wake \\d+(?:, @${HANDLE}'s wake \\d+)*)$`);
-const UNBLOCKED = /^(T-\d+), which this needed first, is done\. Nothing holds this up now\.$/;
+const UNBLOCKED = /^(T-\d+), which this needed first, is done\. (?:Nothing holds this up now|(This is still in the backlog: it is not picked up until it is moved to todo))\.$/;
 /** Events whose free text could hold the words of a change: only their own pattern is read in them. */
 const FREE_TEXT = /^(?:will come back here |is back, |Created this Task)/;
 
@@ -102,7 +114,7 @@ type Read =
   | { readonly kind: "wake_end"; readonly wake: number; readonly outcome: FollowOutcome["kind"]; readonly repeats?: true; readonly marker: boolean }
   | { readonly kind: "wakes_closed"; readonly wakes: readonly number[] }
   | { readonly kind: "needs"; readonly needs?: readonly string[]; readonly dropped?: readonly string[]; readonly marker: boolean }
-  | { readonly kind: "unblocked"; readonly task: string };
+  | { readonly kind: "unblocked"; readonly task: string; readonly inBacklog: boolean };
 
 function read(content: string): Read | undefined {
   let match: RegExpExecArray | null;
@@ -116,7 +128,7 @@ function read(content: string): Read | undefined {
   if ((match = BACK_EVERY.exec(content))) return { kind: "wake_end", wake: Number(match[1]), outcome: "back", repeats: true, marker: true };
   if ((match = CALLED_OFF.exec(content))) return { kind: "wake_end", wake: Number(match[1]), outcome: "called_off", marker: true };
   if ((match = NOT_BACK.exec(content))) return { kind: "wake_end", wake: Number(match[1]), outcome: "closed", marker: true };
-  if ((match = UNBLOCKED.exec(content))) return { kind: "unblocked", task: match[1]! };
+  if ((match = UNBLOCKED.exec(content))) return { kind: "unblocked", task: match[1]!, inBacklog: match[2] !== undefined };
   if (FREE_TEXT.test(content)) return undefined;
   const closed = CLOSES.test(content) ? CLOSED_CALLED_OFF.exec(content) : null;
   if (closed) return { kind: "wakes_closed", wakes: [...closed[1]!.matchAll(/wake (\d+)/g)].map((each) => Number(each[1])) };
@@ -141,8 +153,9 @@ interface Open {
 
 /**
  * Pairs each request with what ended it: a return with its wake's number, a Task needed with the event that says it
- * is done or no longer needed. One Task done "which this needed first" means nothing holds the Task up any more:
- * the others it still needed were done by then. A request whose outcome is outside the page stays open.
+ * is done or no longer needed. One Task done "which this needed first" means no other Task holds this one up any
+ * more: the others it still needed were done by then. When that finds the Task in the backlog, the row of the outcome
+ * stays, as it says so. A request whose outcome is outside the page stays open.
  */
 export function pairFollowUps(
   rows: readonly Row[],
@@ -152,6 +165,8 @@ export function pairFollowUps(
   const wakes = new Map<number, Open>();
   const needed = new Map<string, Open>();
   const starts: Open[] = [];
+  /** Outcomes that say more than the request's row does: they keep their own. */
+  const keptRows = new Set<number>();
   const set = (seq: number, value: FollowUp): void => {
     pairs.set(seq, { ...pairs.get(seq), ...value });
   };
@@ -206,10 +221,11 @@ export function pairFollowUps(
         }
         break;
       case "unblocked":
-        // Nothing holds the Task up now: whatever else it needed was done by then. The row points to the request of
+        // No other Task holds this one up now: whatever else it needed was done by then. The row points to the request of
         // the Task it names, so that one is ended last.
         for (const task of needed.keys()) if (task !== said.task) endTask(task, row, "cleared", true);
         endTask(said.task, row, "done", true);
+        if (said.inBacklog) keptRows.add(row.seq);
         break;
     }
   }
@@ -226,6 +242,7 @@ export function pairFollowUps(
       open.backs === undefined &&
       only.seq === open.row.seq + 1 &&
       only.seq !== options.newFrom &&
+      !keptRows.has(only.seq) &&
       pairs.get(only.seq)?.marker === true &&
       pairs.get(only.seq)?.start === undefined &&
       sameCalendarDay(new Date(open.row.at), new Date(only.at), options.timeZone);

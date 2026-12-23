@@ -6,6 +6,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { LOCAL_BACKGROUND_PATHS } from "@pier/shared/protocol";
+
 import { heldTurns, scriptedDriver } from "../../runtime/testing.ts";
 import { HOST_PROTOCOLS, line, readMessages, type FromProcess, type ProcessCall, type RunProcessRecord } from "./hostProtocol.ts";
 import { processRecordPath, startRunProcess, type RunProcess } from "./runProcess.ts";
@@ -26,6 +28,9 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
+/** What `answer` gives for a call the daemon does not answer. */
+const NO_ANSWER = Symbol("no answer");
+
 /**
  * Connects to the Run's process as a daemon does, and says hello: what it hears from then on. With `answer`, it
  * answers each call the process makes.
@@ -39,7 +44,9 @@ async function asDaemon(record: RunProcessRecord, answer?: (call: ProcessCall) =
     socket,
     (message) => {
       heard.push(message);
-      if (answer !== undefined && message.type === "call") socket.write(line({ type: "answer", id: message.id, ok: true, value: answer(message.call) ?? null }));
+      if (answer === undefined || message.type !== "call") return;
+      const value = answer(message.call);
+      if (value !== NO_ANSWER) socket.write(line({ type: "answer", id: message.id, ok: true, value: value ?? null }));
     },
     () => socket.destroy(),
   );
@@ -151,5 +158,85 @@ describe("a Run's process (T-1138)", () => {
     last.socket.destroy();
     const afterTidy = await asDaemon(record, answer);
     expect(helloOf(afterTidy.heard)?.memory_turns).toEqual([{ handle: "ada", directory: agentDir, session_id: sessionId, tidying: true }]);
+  });
+});
+
+/** A Run at work, and `pier bg` as its agent runs it. `starts` holds what each daemon was asked to start; none answers. */
+async function atWork() {
+  const agentDir = join(home, "agents", "ada");
+  await mkdir(agentDir, { recursive: true });
+  await mkdir(join(home, "runs", RUN_ID), { recursive: true });
+  const runtime = heldTurns();
+  let exited = false;
+  running = await startRunProcess({
+    config: {
+      serverUrl: "http://127.0.0.1:1",
+      runnerToken: "pier_rnr_example",
+      pierHome: home,
+      cliEntry: join(home, "pier.js"),
+      version: "test",
+      server: null,
+      spec: { runId: RUN_ID, runtime: "claude", handle: "ada", agentDir },
+    },
+    loadDriver: () => Promise.resolve(runtime.driver),
+    onExit: () => (exited = true),
+  });
+  const record = JSON.parse(await readFile(processRecordPath(home, RUN_ID), "utf8")) as RunProcessRecord;
+  const starts: string[] = [];
+  const daemon = () =>
+    asDaemon(record, (call) => {
+      if (call.kind === "bg_start") {
+        starts.push(call.request.name);
+        return NO_ANSWER;
+      }
+      return call.kind === "memory" && (call.method === "indexBlock" || call.method === "updateBlockFor") ? { text: "" } : null;
+    });
+  const first = await daemon();
+  first.socket.write(line({ type: "call", id: 1, call: { kind: "start" } }));
+  await vi.waitFor(() => expect(first.heard).toContainEqual({ type: "answer", id: 1, ok: true, value: null }));
+  first.socket.write(line({ type: "call", id: 2, call: { kind: "deliver", delivery: { text: "serve it", urgent: true, deliverySeq: 1 }, shows: [] } }));
+  const { env } = (await runtime.untilTurn(1)).options;
+  const start = async (name: string): Promise<{ status: number; error: { code: string; message: string } }> => {
+    const response = await fetch(`${env?.PIER_PROXY_URL}${LOCAL_BACKGROUND_PATHS.start}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${env?.PIER_RUN_TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ name, command: ["true"], cwd: home }),
+    });
+    return { status: response.status, ...((await response.json()) as { error: { code: string; message: string } }) };
+  };
+  return { daemon, first, starts, start, exited: () => exited };
+}
+
+describe("a background process asked of a daemon that goes (T-1598)", () => {
+  it("is not asked of the next one, and is said to be unknown, as one that was never asked still is", async () => {
+    const { daemon, first, starts, start } = await atWork();
+    const asked = start("serve");
+    await vi.waitFor(() => expect(starts).toEqual(["serve"]));
+
+    first.socket.destroy();
+    // Said at once, with no daemon there; the code is what has `pier` add to look at `pier bg list` first.
+    const answer = await asked;
+    expect(answer).toMatchObject({ status: 502, error: { code: "SERVER_UNREACHABLE" } });
+    expect(answer.error.message).toContain(join(home, "bg", "ada", "serve.log"));
+
+    // No daemon has heard of this one: it waits for the next.
+    void start("worker").catch(() => undefined);
+    await sleep(100);
+    await daemon();
+    await vi.waitFor(() => expect(starts).toContain("worker"));
+    expect(starts).toEqual(["serve", "worker"]);
+  });
+
+  it("is not asked again either of a daemon that connects before the connection to the last is seen to close", async () => {
+    const { daemon, first, starts, start } = await atWork();
+    const asked = start("serve");
+    await vi.waitFor(() => expect(starts).toEqual(["serve"]));
+
+    // The first one's connection is still open as this one says hello: the process closes it only then.
+    expect(first.socket.destroyed).toBe(false);
+    await daemon();
+    expect(await asked).toMatchObject({ status: 502, error: { code: "SERVER_UNREACHABLE" } });
+    await sleep(100);
+    expect(starts).toEqual(["serve"]);
   });
 });

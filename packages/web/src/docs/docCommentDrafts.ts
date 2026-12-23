@@ -1,13 +1,15 @@
 /**
- * The unsent new comment of each Doc. The popup beside a selection and the
+ * The unsent new comment of each Doc and replies under <Doc>:<root number>.
+ * The popup beside a selection and the
  * comments pane edit this one draft, so neither overwrites the other. It is
  * persisted per `actor.id` like the Doc edit drafts and cleared with them on
- * sign-out, session expiry and account switches. It never becomes a server-side
+ * sign-out and account switches. It never becomes a server-side
  * `draft` comment by itself: that happens only when the person saves it as one.
  */
 
-import type { DraftStorage, DraftStoreOptions } from "../messages/drafts.ts";
-import { clearPersistedDocDrafts, createDocDraftStore, defaultBrowserStorage, type DocDraftStore } from "./docDraftStore.ts";
+import { DOC_COMMENT_DRAFT_STORAGE_PREFIX } from "../draftStorage.ts";
+import type { DraftStoreOptions } from "../messages/drafts.ts";
+import { createDocDraftStore, type DocDraftStore } from "./docDraftStore.ts";
 
 export interface DocCommentDraft {
   /** The quoted source text, or `undefined` for a comment on the whole Doc. */
@@ -23,16 +25,7 @@ interface PersistedDocCommentDraft {
   readonly as_draft?: true;
 }
 
-export const DOC_COMMENT_DRAFT_STORAGE_PREFIX = "pier.docCommentDrafts.";
 export const docCommentDraftStorageKey = (actorId: string): string => `${DOC_COMMENT_DRAFT_STORAGE_PREFIX}${actorId}`;
-
-export function clearPersistedDocCommentDrafts(
-  actorId: string,
-  storage: DraftStorage | undefined = defaultBrowserStorage(),
-): void {
-  if (actorId === "") return;
-  clearPersistedDocDrafts(docCommentDraftStorageKey(actorId), storage);
-}
 
 export const EMPTY_DOC_COMMENT_DRAFT: DocCommentDraft = { quote: undefined, body: "", asDraft: false };
 

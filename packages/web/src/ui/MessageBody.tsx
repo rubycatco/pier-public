@@ -3,15 +3,35 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent,
 import type { CodeFold } from "../messages/CodeBlock.tsx";
 import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
 import { messageTldr } from "../messages/tldrFold.ts";
-import { formatFullDateTime, formatMessageTime } from "../time.ts";
+import { columnDate, formatFullDateTime, messageTimeParts } from "../time.ts";
 import { FoldToggle, keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 
-/** Keep the precise timestamp available on hover. */
-export function MessageTime({ at, linked }: { readonly at: string; readonly linked?: boolean }) {
+/** Keep the precise timestamp available on hover. Use the shorter date only for compact activity rows. */
+export function MessageTime({ at, linked, mentionsMe, compact }: {
+  readonly at: string;
+  readonly linked?: boolean;
+  readonly mentionsMe?: boolean;
+  readonly compact?: boolean;
+}) {
+  const { date, clock } = messageTimeParts(at);
   return (
-    <time dateTime={at} title={linked ? undefined : formatFullDateTime(at)} className="text-[11px] font-normal text-ink-500 tabular-nums dark:text-ink-400">
-      {formatMessageTime(at)}
+    <time
+      dateTime={at}
+      title={linked ? undefined : formatFullDateTime(at)}
+      className={`font-mono text-[11px] leading-4 tabular-nums ${mentionsMe ? "font-semibold text-you" : "font-normal text-ink-500 dark:text-ink-400"}`}
+    >
+      {date !== undefined && <>{compact ? columnDate(at) : date} · </>}
+      {clock}
     </time>
+  );
+}
+
+/** At the end of an activity row, alongside its description. */
+export function RowTime({ at }: { readonly at: string }) {
+  return (
+    <span className="ml-auto shrink-0 whitespace-nowrap">
+      <MessageTime at={at} compact />
+    </span>
   );
 }
 

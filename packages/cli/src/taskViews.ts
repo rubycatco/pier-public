@@ -1,5 +1,5 @@
 /**
- * The Tasks a Doc's `pier-view` blocks select (T-705, a trial; `@pier/shared/protocol` `taskView.ts`), printed by
+ * The Tasks a Doc's `pier-view` blocks select (T-705; `@pier/shared/protocol` `taskView.ts`), printed by
  * `pier doc show` after the Doc, so an agent can check the view it wrote without a screenshot. They come after the
  * whole text rather than in place, so the Doc's lines and the text quoted to edit it stay the Doc's own.
  */

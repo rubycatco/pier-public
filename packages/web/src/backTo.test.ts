@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { backLabelFor, isReturnableList, pushedFrom } from "./backTo.ts";
+import { backLabelFor, pushedFrom } from "./backTo.ts";
 
 describe("back to the list a page was opened from", () => {
   it("reads only the lists a back control returns to", () => {
@@ -12,10 +12,10 @@ describe("back to the list a page was opened from", () => {
     expect(pushedFrom({ pierBack: "#/threads?view=all" })).toBe("#/threads?view=all");
     expect(pushedFrom({ pierBack: "#/threads?view=none" })).toBeUndefined();
     expect(pushedFrom({ pierBack: "#/activity?kind=task" })).toBeUndefined();
+    expect(pushedFrom({ pierBack: "#/docs" })).toBeUndefined();
     expect(pushedFrom({ pierBack: "#/board" })).toBe("#/board");
     const grouped = "#/board?home=dev&by=work";
     expect(pushedFrom({ pierBack: grouped })).toBe(grouped);
-    expect(isReturnableList(grouped)).toBe(true);
     expect(backLabelFor(grouped)).toBe("Back to Overview");
     expect(pushedFrom({ pierBack: "#/board?task=T-1" })).toBeUndefined();
     expect(pushedFrom({ pierBack: "#/board?outcome=D-1" })).toBeUndefined();
@@ -25,11 +25,8 @@ describe("back to the list a page was opened from", () => {
     expect(pushedFrom("#/activity")).toBeUndefined();
   });
 
-  it("recognizes a return to a Doc or its discussion without making either a conversation list", () => {
-    for (const from of ["#/d/D-7", "#/t/D-7"]) {
-      expect(pushedFrom({ pierBack: from })).toBe(from);
-      expect(isReturnableList(from)).toBe(false);
-    }
+  it("recognizes a return to a Doc or its discussion", () => {
+    for (const from of ["#/d/D-7", "#/t/D-7"]) expect(pushedFrom({ pierBack: from })).toBe(from);
     expect(backLabelFor("#/d/D-7")).toBe("Back to Doc");
     expect(backLabelFor("#/t/D-7")).toBe("Back to discussion");
     expect(pushedFrom({ pierBack: "#/t/T-7" })).toBeUndefined();
@@ -40,7 +37,5 @@ describe("back to the list a page was opened from", () => {
     expect(backLabelFor("#/")).toBe("Back to all conversations");
     expect(backLabelFor("#/threads")).toBe("Back to Threads");
     expect(backLabelFor("#/threads?view=all")).toBe("Back to Threads");
-    expect(isReturnableList("#/activity")).toBe(true);
-    expect(isReturnableList("#/docs")).toBe(false);
   });
 });

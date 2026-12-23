@@ -41,12 +41,6 @@ export function badgeParts(summary: UsageSummaryDto): { readonly spent: string; 
   return { spent, runs: plural(summary.runs, "run") };
 }
 
-/** The badge's whole text; a phone shows only what was spent. */
-export function badgeText(summary: UsageSummaryDto): string | null {
-  const parts = badgeParts(summary);
-  return parts === null ? null : `${parts.spent} · ${parts.runs}`;
-}
-
 /** The badge's tooltip and accessible name. */
 export function badgeLabel(summary: UsageSummaryDto): string {
   return `Agents' usage here: ${plural(summary.runs, "run")}, ${formatTokenValue(totalTokens(summary))} tokens. Open the details.`;
@@ -142,7 +136,6 @@ const MISSING_LABEL: Readonly<Record<RunContextMissing, string>> = {
 
 export interface ContextSummary {
   readonly rows: readonly ContextRow[];
-  readonly totalChars: number;
   /** How many Runs' parts are counted, of how many Runs the conversation has. */
   readonly coverage: string;
   /** Why the rest are not, one reason per line. */
@@ -160,7 +153,6 @@ export function summarizeContext(context: ConversationContextResponse): ContextS
   const notAsked = context.runs_total - context.runs.length;
   return {
     rows,
-    totalChars: rows.reduce((sum, row) => sum + row.chars, 0),
     coverage: `${counted.length} of ${plural(context.runs_total, "run")}`,
     missing: [
       ...[...reasons].map(([reason, count]) => `${plural(count, "run")}: ${MISSING_LABEL[reason]}`),

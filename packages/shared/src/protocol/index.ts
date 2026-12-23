@@ -47,6 +47,7 @@ export * from "./sidebar.ts";
 export * from "./refs.ts";
 export * from "./requests.ts";
 export * from "./memory.ts";
+export * from "./requestTiming.ts";
 export * from "./runtimeAccounts.ts";
 export * from "./runtimeUsage.ts";
 export * from "./saved.ts";

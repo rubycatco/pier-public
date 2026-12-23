@@ -475,7 +475,7 @@ function ExpandedOpenChannel({
             <span className="shrink-0 text-ink-400 tabular-nums">v{guide.version}</span>
           </a>
         )}
-        <ChannelGuideControl channel={{ id: channel.id, name }} guide={guide} actions={actions} showOpenLink={false} />
+        <ChannelGuideControl channel={{ id: channel.id, name }} guide={guide} actions={actions} />
         <p className={NOTE}>An agent's new session here is shown the guide, and later what changed in it.</p>
       </div>
 

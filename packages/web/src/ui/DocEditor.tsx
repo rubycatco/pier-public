@@ -1,58 +1,178 @@
 import { markdown } from "@codemirror/lang-markdown";
-import { Compartment, EditorState } from "@codemirror/state";
-import { EditorView, basicSetup } from "codemirror";
-import { useEffect, useRef, type MutableRefObject } from "react";
+import { Compartment, EditorSelection, EditorState, Text } from "@codemirror/state";
+import { EditorView, minimalSetup } from "codemirror";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
 
-export interface DocEditorProps {
-  /** The text to start from. Mount it with a new key to start from other text. */
+import { caretAt, renderedBlock, type EditPoint, type Span } from "../docs/docBlocks.ts";
+import { docCompletion } from "../docs/docCompletion.ts";
+import { outlineKeys } from "../docs/docOutlineEdit.ts";
+import { currentOffset, liveKeys, liveSpan } from "../docs/liveDoc.ts";
+import type { DocReadingScope } from "../docs/toc.ts";
+import { revealFold } from "./DocFolds.tsx";
+import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
+import { useSession } from "./session.ts";
+
+export interface LiveDocProps {
+  readonly prose: RefObject<HTMLDivElement | null>;
+  readonly scope: DocReadingScope;
+  readonly point: EditPoint;
+  readonly move: MutableRefObject<((point: EditPoint) => void) | undefined>;
+  onPreview(text: string): void;
+  onSelection(from: number, to: number): void;
+}
+
+export interface DocEditorProps extends LiveDocProps {
   readonly initial: string;
   onChange(text: string): void;
+  onSave(): void;
   readonly label: string;
-  /** Files pasted or dropped into the editor. */
   onFiles(files: File[]): void;
-  /** Set to a function that puts text at the cursor, on lines of its own. */
   readonly inserter: MutableRefObject<((text: string) => void) | undefined>;
-  /** While true, the text cannot change: what is being saved is what the editor shows. */
   readonly readOnly?: boolean;
 }
 
-/** A Markdown editor. The text is the page's to keep: the editor reports every change. */
-export function DocEditor({ initial, onChange, label, onFiles, inserter, readOnly = false }: DocEditorProps) {
-  const host = useRef<HTMLDivElement>(null);
+/** Put the same view into the exact space taken by the selected paragraph, list item or row. */
+function place(prose: HTMLElement, scope: DocReadingScope, span: Span, host: HTMLElement) {
+  const covered = new Set<HTMLElement>();
+  let next: HTMLElement | undefined;
+  for (const leaf of prose.querySelectorAll<HTMLElement>("[data-doc-block]")) {
+    const target = renderedBlock(leaf, scope);
+    if (!target) continue;
+    if (target.block.from > span.to) {
+      next = target.element;
+      break;
+    }
+    if (target.block.to >= span.from) covered.add(target.element);
+  }
+  const first = [...covered][0] ?? next;
+  const row = first instanceof HTMLTableRowElement;
+  const mount = document.createElement(row ? "tr" : first?.tagName === "LI" ? "li" : "div");
+  mount.dataset.docSource = "";
+  if (row) {
+    const cell = document.createElement("td");
+    cell.colSpan = first.cells.length;
+    mount.append(cell);
+  } else if (first?.matches("h1,h2,h3,h4,h5,h6")) mount.dataset.heading = first.tagName;
+  for (const element of covered) element.dataset.docCovered = "";
+  for (const el of covered) revealFold(el);
+  if (first) first.before(mount);
+  else host.before(mount);
+  host.dataset.docStart = String(span.from);
+  // Reparenting a focused contenteditable makes WebKit collapse its selection
+  // at offset zero. Move the box, never the editor or its text nodes.
+  const position = () => {
+    const rect = mount.getBoundingClientRect();
+    const page = prose.getBoundingClientRect();
+    host.style.top = (rect.top - page.top) + "px";
+    host.style.left = (Math.max(rect.left, page.left) - page.left) + "px";
+    host.style.width = Math.min(rect.width, page.width) + "px";
+    host.dataset.heading = mount.dataset.heading ?? "";
+    mount.style.height = host.getBoundingClientRect().height + "px";
+  };
+  position();
+  let frame = 0;
+  const observer = new ResizeObserver(() => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(position);
+  });
+  observer.observe(prose);
+  observer.observe(host);
+  return () => {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+    for (const element of covered) delete element.dataset.docCovered;
+    mount.remove();
+  };
+}
+
+export function DocEditor(props: DocEditorProps) {
+  const { initial, label, inserter, readOnly = false, scope, move, prose, point } = props;
+  const { api } = useSession();
+  const queries = useQueryClient();
   const view = useRef<EditorView>(undefined);
   const locking = useRef(new Compartment());
-  const changed = useRef(onChange);
-  changed.current = onChange;
-  const filesCame = useRef(onFiles);
-  filesCame.current = onFiles;
+  const [host] = useState(() => document.createElement("div"));
+  const [preview, setPreview] = useState<Span>();
+  const latest = useRef(props);
+  latest.current = props;
+  const desiredTop = useRef(point.top);
+  const ime = useCompositionTracker();
+  const lastPlacement = useRef<Span | undefined>(undefined);
 
-  useEffect(() => {
-    if (host.current === null) return undefined;
+  useLayoutEffect(() => {
+    host.className = "doc-editor";
+    prose.current?.append(host);
     const editor = new EditorView({
-      doc: initial,
-      parent: host.current,
+      doc: Text.of(initial.split("\n")),
+      selection: { anchor: Math.min(initial.length, point.pos) },
+      parent: host,
       extensions: [
-        basicSetup,
+        EditorState.lineSeparator.of("\n"),
+        liveSpan,
+        docCompletion(api, queries),
+        outlineKeys,
+        liveKeys,
+        // CodeMirror otherwise sees the entire collapsed suffix as one cursor stop
+        // when a drag leaves the editor. Hit-test rendered words just like a click.
+        EditorView.mouseSelectionStyle.of((source, down) => {
+          if (down.button !== 0 || down.detail > 1) return null;
+          const at = (event: MouseEvent) => {
+            const { from, to } = source.state.field(liveSpan);
+            const { clientX: x, clientY: y } = event;
+            const leaf = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-doc-block]");
+            if (leaf && prose.current?.contains(leaf)) {
+              const hit = caretAt(leaf, latest.current.scope, x, y);
+              if (hit) return currentOffset(source.state, hit.pos);
+            }
+            return Math.max(from, Math.min(to, source.posAtCoords({ x, y }, false)));
+          };
+          let start = down.shiftKey ? source.state.selection.main.anchor : at(down);
+          return {
+            get: (event) => EditorSelection.single(start, at(event)),
+            update: (update) => { start = update.changes.mapPos(start); },
+          };
+        }),
+        minimalSetup,
         markdown(),
         EditorView.lineWrapping,
         locking.current.of(EditorState.readOnly.of(readOnly)),
         EditorView.contentAttributes.of({ "aria-label": label }),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) changed.current(update.state.doc.toString());
+          if (update.docChanged) latest.current.onChange(update.state.doc.toString());
+          if (update.selectionSet) {
+            const { from, to } = update.state.selection.main;
+            latest.current.onSelection(from, to);
+          }
+          const now = update.state.field(liveSpan).preview;
+          if (now !== update.startState.field(liveSpan).preview) {
+            latest.current.onPreview(now.text);
+            setPreview(now);
+          }
         }),
         EditorView.domEventHandlers({
+          compositionstart: ime.onCompositionStart,
+          compositionend: ime.onCompositionEnd,
+          keyup: ime.onKeyUp,
+          blur: ime.onBlur,
           paste: (event) => taken(event.clipboardData?.files),
           drop: (event) => taken(event.dataTransfer?.files),
         }),
       ],
     });
-    /** Hands files over instead of letting the editor paste them as text; true when there were some. */
     function taken(files: FileList | undefined): boolean {
       const list = [...(files ?? [])];
       if (list.length === 0) return false;
-      filesCame.current(list);
+      latest.current.onFiles(list);
       return true;
     }
+    move.current = ({ pos, top, extend }) => {
+      if (editor.composing || editor.state.readOnly) return;
+      const head = currentOffset(editor.state, pos);
+      desiredTop.current = top;
+      editor.dispatch({ selection: { anchor: extend ? editor.state.selection.main.anchor : head, head }, userEvent: "select.pointer" });
+      editor.focus();
+    };
     inserter.current = (text) => {
       if (editor.state.readOnly) return;
       const at = editor.state.selection.main.head;
@@ -62,19 +182,59 @@ export function DocEditor({ initial, onChange, label, onFiles, inserter, readOnl
       editor.dispatch({ changes: { from: at, insert: `${before}${text}${after}` }, selection: { anchor: at + before.length + text.length } });
       editor.focus();
     };
+    // Capture even during composition, when CodeMirror deliberately ignores key bindings.
+    const shortcut = (event: KeyboardEvent) => {
+      if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "s") return;
+      event.preventDefault();
+      if (!event.repeat && !ime.isComposingKey(event) && !editor.composing) latest.current.onSave();
+    };
+    const reader = host.closest<HTMLElement>(".doc-reader") ?? host;
+    reader.addEventListener("keydown", shortcut, true);
     view.current = editor;
-    editor.focus();
+    setPreview(editor.state.field(liveSpan).preview);
     return () => {
+      move.current = undefined;
       inserter.current = undefined;
       view.current = undefined;
+      reader.removeEventListener("keydown", shortcut, true);
       editor.destroy();
+      host.remove();
     };
-    // The editor holds its own text from here on; a new `initial` comes with a new key.
   }, []);
+
+  useLayoutEffect(() => {
+    const root = prose.current;
+    const editor = view.current;
+    if (!root || !preview || !editor) return;
+    const restore = place(root, scope, preview, host);
+    const scroll = root.closest("article")!;
+    const scroller = getComputedStyle(scroll).overflowY === "auto" ? scroll : scroll.closest(".doc-reader")!;
+    editor.requestMeasure();
+    if (lastPlacement.current === preview) return restore;
+    lastPlacement.current = preview;
+    editor.focus();
+    const adjust = (top?: number) => {
+      const cursor = editor.coordsAtPos(editor.state.selection.main.head);
+      if (!cursor) return;
+      const bounds = scroller.getBoundingClientRect();
+      const bar = scroller.querySelector("[data-save-bar]")?.getBoundingClientRect();
+      const bottom = Math.min(bounds.bottom, bar?.top ?? bounds.bottom);
+      const desired = Math.max(bounds.top + 2, Math.min(top ?? cursor.top, bottom - (cursor.bottom - cursor.top) - 6));
+      scroller.scrollTop += cursor.top - desired;
+    };
+    const top = desiredTop.current;
+    desiredTop.current = undefined;
+    adjust(top);
+    const frame = requestAnimationFrame(() => adjust(top));
+    return () => {
+      cancelAnimationFrame(frame);
+      restore();
+    };
+  }, [host, prose, preview, scope]);
 
   useEffect(() => {
     view.current?.dispatch({ effects: locking.current.reconfigure(EditorState.readOnly.of(readOnly)) });
   }, [readOnly]);
 
-  return <div ref={host} className="doc-editor min-h-0 flex-1 overflow-auto border-y border-ink-200 dark:border-ink-800" />;
+  return null;
 }

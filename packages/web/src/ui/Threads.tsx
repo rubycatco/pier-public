@@ -15,7 +15,7 @@ import {
   type ThreadsPageItem,
 } from "../messages/threadsPage.ts";
 import { ALL_THREADS_HASH, isPlainLeftClick, THREADS_HASH, threadsViewHash } from "../routes.ts";
-import { BackLink, EMPTY_LIST, HEADER, LIST_PANEL, OUTLINE_BUTTON, PAGE_TITLE, PRIMARY_BUTTON, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
+import { BackLink, EMPTY_LIST, HEADER, GROUP_ROWS, OUTLINE_BUTTON, PAGE_TITLE, PRIMARY_BUTTON, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
 import { messageOf, useActors, useChannels, useRuns, useSession, useThreadHistory, useThreadInbox } from "./session.ts";
 import { useReadReports } from "./TaskReports.tsx";
@@ -205,7 +205,7 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
         {summary && <span className="min-w-0 flex-1 basis-0 truncate text-xs text-ink-500 tabular-nums dark:text-ink-400">{summary}</span>}
         {watchLog && watchLog.atWorkCount > 0 && <WorkingAgents log={watchLog} />}
       </header>
-      <div ref={listRef} onClickCapture={openOutside} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-4">
+      <div ref={listRef} onClickCapture={openOutside} className="min-h-0 flex-1 overflow-y-auto px-2 py-2 sm:px-3">
         {source.isError && (
           <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm">
             {messageOf(source.error)}
@@ -215,7 +215,7 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
         {items.length === 0 ? (
           !source.isError && <div className={EMPTY_LIST}>{!loaded ? "Loading…" : all ? "No threads yet." : "No unread threads."}</div>
         ) : (
-          <ul aria-label={all ? "All threads" : "Unread threads"} className={LIST_PANEL}>
+          <ul aria-label={all ? "All threads" : "Unread threads"} className={GROUP_ROWS}>
             {shownRows.map((row) => {
               const root = roots.get(row.target);
               return (

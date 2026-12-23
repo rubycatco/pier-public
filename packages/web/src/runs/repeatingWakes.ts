@@ -1,5 +1,5 @@
 /**
- * What Manage → Repeating wakes shows of each wake an agent set with `pier wake --every` (T-751): grouped by agent,
+ * What Agent Details shows for each wake set with `pier wake --every` (T-1575):
  * its rule in words and in the reader's time zone, how long until it comes due next, and where it comes back to.
  * The rule is stored in UTC (`day@00:20`, `mon,fri@08:30`, `6h`); the next time a rule names (`due_at`) is an
  * instant, so the clock time and any shift of weekday in the reader's zone are read from it.
@@ -8,23 +8,11 @@
 import { formatDuration, parseEvery, WEEKDAYS, type ConversationDto, type WakeDto, type Weekday } from "@pier/shared/protocol";
 
 import { calendarDateParts, formatHourMinute } from "../time.ts";
-import { repeatingWakes } from "./wakesSummary.ts";
+import { sortWakesSoonestFirst } from "./wakesSummary.ts";
 
-export interface AgentWakes {
-  readonly agent: string;
-  /** Soonest first. */
-  readonly wakes: readonly WakeDto[];
-}
-
-/** The repeating wakes by agent, in order of handle, each agent's soonest first. Those that come due once are left out. */
-export function repeatingWakesByAgent(wakes: readonly WakeDto[]): AgentWakes[] {
-  const groups: { agent: string; wakes: WakeDto[] }[] = [];
-  for (const wake of repeatingWakes(wakes)) {
-    const last = groups.at(-1);
-    if (last?.agent === wake.agent_handle) last.wakes.push(wake);
-    else groups.push({ agent: wake.agent_handle, wakes: [wake] });
-  }
-  return groups;
+/** Show just this agent's repeating wakes, soonest first. Older servers omit the rule. */
+export function repeatingWakesFor(wakes: readonly WakeDto[], handle: string): WakeDto[] {
+  return sortWakesSoonestFirst(wakes.filter((wake) => wake.agent_handle === handle && wake.every != null));
 }
 
 const UTC_ZONES = new Set(["UTC", "Etc/UTC", "Etc/GMT", "GMT", "Etc/UCT", "UCT", "Etc/Universal", "Universal", "Etc/Zulu", "Zulu"]);

@@ -26,6 +26,7 @@ import { and, eq, lte, sql } from "drizzle-orm";
 
 import {
   AGENT_RUNTIMES,
+  LIMIT_RESET_SERVER_WAIT_MS,
   REDEEMABLE_RUNTIMES,
   RUNTIME_USAGE_TIMING,
   type CachedRuntimeUsageDto,
@@ -159,7 +160,7 @@ export function createRuntimeUsage({
   isSwitching = () => false,
   now = () => Date.now(),
   readWaitMs = RUNTIME_USAGE_TIMING.readTimeoutMs + 5_000,
-  resetWaitMs = RUNTIME_USAGE_TIMING.resetTimeoutMs + 10_000,
+  resetWaitMs = LIMIT_RESET_SERVER_WAIT_MS,
 }: {
   readonly db: DbPool;
   readonly runtimeEnabled?: (runnerId: string, runtime: string) => boolean;

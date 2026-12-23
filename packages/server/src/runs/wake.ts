@@ -64,7 +64,8 @@ export const DEFAULT_WAKE_DEPTH_LIMIT = 4;
  */
 export const taskWakeDepthLimit = (wakeDepthLimit: number): number => wakeDepthLimit * 4;
 
-const wakesAssignee: SQL = sql`${messages.metadata} @> ${JSON.stringify(WAKES_ASSIGNEE)}::jsonb`;
+/** True for a message in scope as `messages` with that metadata. */
+export const wakesAssignee: SQL = sql`${messages.metadata} @> ${JSON.stringify(WAKES_ASSIGNEE)}::jsonb`;
 const selfWakeMetadata: SQL = sql`${messages.metadata} @> ${JSON.stringify(SELF_WAKE)}::jsonb`;
 const topicSenderIsHuman: SQL = sql`EXISTS (SELECT 1 FROM "actors" "topic_sender" WHERE "topic_sender"."id" = ${messages.senderId} AND "topic_sender"."kind" = 'human')`;
 

@@ -188,11 +188,10 @@ describe("Pier's system prompt", () => {
   });
 
   // D-71 A6 cut it from 2,489 to at most 1,950 o200k_base tokens, about 8,050 bytes, and T-1184 to 7,301 bytes, then
-  // to 5,072 for every session and 7,140 for a Task's; T-1386 added 214 for `pier consult`, which the owner approved
-  // (T-1386:11). It is in every session's input. Details belong in `pier manual`: make room before adding to it.
+  // to 5,072 for every session and 7,140 for a Task's. It is in every session's input. Details belong in `pier manual`: make room before adding to it.
   it("stays within its budget", () => {
-    expect(Buffer.byteLength(everywhere())).toBeLessThanOrEqual(5_286);
-    expect(Buffer.byteLength(inTask())).toBeLessThanOrEqual(7_354);
+    expect(Buffer.byteLength(everywhere())).toBeLessThanOrEqual(5_072);
+    expect(Buffer.byteLength(inTask())).toBeLessThanOrEqual(7_140);
   });
 
   // That every command it names exists is checked against the one list of them, in tests/commands.test.ts.

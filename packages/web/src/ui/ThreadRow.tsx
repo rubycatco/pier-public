@@ -6,8 +6,7 @@ import { unreadThreadHref } from "../messages/threadInbox.ts";
 import type { ThreadsPageRow } from "../messages/threadsPage.ts";
 import { oneLineTopic } from "../messages/threadTopic.ts";
 import { formatCompactSidebarTime } from "../time.ts";
-import { isClosed } from "../tasks/board.ts";
-import { ChannelIcon, CHIP, Icon, TONE, UnreadBadge, Working } from "./bits.tsx";
+import { ChannelIcon, CHIP, Icon, LIST_CHOICE, TONE, UnreadBadge, Working } from "./bits.tsx";
 import { ShortTaskLines } from "./ShortTaskLines.tsx";
 import { TaskReportLines } from "./TaskReports.tsx";
 import { useDisplayTimeZone, useSession } from "./session.ts";
@@ -60,12 +59,8 @@ export function ThreadRow({
   // Nothing new in it: read during this visit, or listed by All though read before (T-1241).
   const quiet = read || (row.unread === 0 && !row.capped);
   const title = oneLineTopic(root ? summarizeThreadTopic(root.content, TITLE_CHARS) : undefined) ?? row.topic ?? row.latest?.text ?? row.target;
-  // Whoever spoke last, a Task's report included (`latest` leaves those out).
-  const last = row.entry.last_message;
-  // Open Tasks stand in rows whose columns line up down the list, so the place takes a column too, or a line of its own
-  // where the list is narrow. With closed ones alone, all of it stays side by side.
-  const inRows = tasks.some((task) => !isClosed(task.status));
-  const face = row.latest?.sender ?? (last === undefined || last.by_server === true ? undefined : last.sender_handle);
+  // Pair the topic with the author of the root. The preview below names the author of the newest reply.
+  const face = root?.by_server ? undefined : root?.sender_handle;
   return (
     <li className="@container/thread">
       <a
@@ -76,32 +71,27 @@ export function ThreadRow({
         data-thread-row={row.target}
         data-read={quiet || undefined}
         aria-current={selected ? "true" : undefined}
-        className={`grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 no-underline transition-colors focus-visible:ring-2 focus-visible:ring-signal-500/70 focus-visible:outline-none focus-visible:ring-inset ${
-          selected ? "bg-ink-100 dark:bg-ink-800" : "hover:bg-ink-50 dark:hover:bg-ink-900"
-        }`}
+        className={LIST_CHOICE}
       >
-        <span className={`${row.reports !== undefined || row.latest !== undefined ? "row-span-3" : "row-span-2"} pt-0.5`}>{face ? <WhoFace handle={face} size="small" /> : <span className="block size-7" />}</span>
-        <span
-          className={`line-clamp-2 min-w-0 text-[15px] leading-5 break-words md:line-clamp-1 ${
-            quiet ? "font-medium text-ink-600 dark:text-ink-300" : "font-semibold text-ink-950 dark:text-ink-50"
-          }`}
-        >
-          {title}
-        </span>
-        <span className="flex items-center gap-2 self-start pt-0.5 text-xs text-ink-500 tabular-nums dark:text-ink-400">
-          {row.lastChatAt && <time dateTime={row.lastChatAt}>{formatCompactSidebarTime(row.lastChatAt, new Date(), timeZone)}</time>}
-          {read ? (
-            <span className="inline-flex items-center gap-1"><Icon name="check" className="size-3.5" />Read</span>
-          ) : quiet ? null : (
-            <UnreadBadge unread={{ count: row.unread, capped: row.capped, mentioned: row.mentioned }} />
-          )}
-        </span>
-        <span className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-500 dark:text-ink-400">
-          <span className={inRows ? "flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-1 @lg/thread:basis-30 @lg/thread:self-start @lg/thread:py-px" : "contents"}>
+        <span className="shrink-0 pt-0.5">{face ? <WhoFace handle={face} size="tiny" /> : <span className="block size-6" />}</span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-500 dark:text-ink-400">
+            {face && <strong className="truncate text-ink-900 dark:text-ink-50">{face}</strong>}
             <Place place={row.place} />
+            {read ? (
+              <span className="inline-flex items-center gap-1"><Icon name="check" className="size-3.5" />Read</span>
+            ) : quiet ? null : (
+              <UnreadBadge unread={{ count: row.unread, capped: row.capped, mentioned: row.mentioned }} />
+            )}
             {row.mentioned && !quiet && <span className={`${CHIP} ${TONE.signal}`}>Mentions you</span>}
+            {row.lastChatAt && (
+              <time dateTime={row.lastChatAt} title="Last reply" className="ml-auto font-mono text-[11px]">
+                <span className="sr-only">Last reply </span>{formatCompactSidebarTime(row.lastChatAt, new Date(), timeZone)}
+              </time>
+            )}
           </span>
-          <span className={inRows ? "flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1" : "contents"}>
+          <span className={`line-clamp-2 text-sm leading-5 break-words ${quiet ? "text-ink-800 dark:text-ink-200" : "font-semibold text-ink-950 dark:text-ink-50"}`}>{title}</span>
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs empty:hidden">
             <ShortTaskLines tasks={tasks} tasksFresh={tasksFresh} reports={row.reports} linked={false} />
             {row.working.length > 0 && (
               <span className="inline-flex min-w-0 items-center gap-1 font-medium text-working">
@@ -110,19 +100,19 @@ export function ThreadRow({
               </span>
             )}
           </span>
+          {(row.reports !== undefined || row.latest !== undefined) && <span className="min-w-0 text-[13px] leading-5 text-ink-600 dark:text-ink-300">
+            {row.reports !== undefined ? (
+              <TaskReportLines reports={row.reports} onSeen={quiet ? undefined : (seq) => onReportSeen(row.entry, seq)} />
+            ) : row.latest !== undefined ? (
+              <span className="line-clamp-2 break-words">
+                <strong className="font-medium text-ink-800 dark:text-ink-100">
+                  {row.latest.sender === me.handle ? "You" : <Who handle={row.latest.sender} size="icon" />}
+                </strong>
+                : {withoutTldrLabel(row.latest.text)}
+              </span>
+            ) : null}
+          </span>}
         </span>
-        {(row.reports !== undefined || row.latest !== undefined) && <span className="col-span-2 min-w-0 text-[13px] leading-5 text-ink-600 dark:text-ink-300">
-          {row.reports !== undefined ? (
-            <TaskReportLines reports={row.reports} onSeen={quiet ? undefined : (seq) => onReportSeen(row.entry, seq)} />
-          ) : row.latest !== undefined ? (
-            <span className="line-clamp-2 break-words">
-              <strong className="font-medium text-ink-800 dark:text-ink-100">
-                {row.latest.sender === me.handle ? "You" : <Who handle={row.latest.sender} size="icon" />}
-              </strong>
-              : {withoutTldrLabel(row.latest.text)}
-            </span>
-          ) : null}
-        </span>}
       </a>
     </li>
   );

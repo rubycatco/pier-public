@@ -14,6 +14,7 @@ import { unified } from "unified";
 
 import { docStructure, type DocCommentAnchorDto } from "@pier/shared/protocol";
 
+import type { DocBlock } from "./docBlocks.ts";
 import { indexDocText, type DocText } from "./docText.ts";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
@@ -134,9 +135,12 @@ export function plainHeadingText(rawHeading: string): string {
 
 const ATX_HEADING_SLICE = /^#{1,6}[ \t]+(.+?)[ \t#]*$/m;
 
+export function parseDoc(content: string): MdastNode {
+  return parser.parse(content) as unknown as MdastNode;
+}
+
 /** Extracts top-level headings and builds the Table of Contents for a Doc's Markdown. */
-export function extractDocOutline(content: string): DocOutline {
-  const root = parser.parse(content) as unknown as MdastNode;
+export function extractDocOutline(content: string, root = parseDoc(content)): DocOutline {
   const text = indexDocText(content, root);
   const usedSlugs = new Set<string>();
   const headings: DocHeading[] = [];
@@ -257,21 +261,17 @@ export type ResolvedCommentAnchor =
       readonly start: number;
       readonly end: number;
       readonly sectionLabel: string | null;
-      readonly changedInVersion: null;
     }
   | {
-      /** Quote changed in `changedInVersion`, and its section uniquely survives in the current Doc. */
+      /** The quote changed, and its section uniquely survives in the current Doc. */
       readonly kind: "section";
       readonly headingSlug: string;
-      readonly headingDomId: string;
       readonly sectionLabel: string;
-      readonly changedInVersion: number;
     }
   | {
-      /** Quote changed in `changedInVersion`, and its section was deleted/renamed or is ambiguous (`>= 2` same-named headings). */
+      /** The quote changed, and its section was deleted/renamed or is ambiguous (`>= 2` same-named headings). */
       readonly kind: "stale";
       readonly sectionLabel: string | null;
-      readonly changedInVersion: number;
     };
 
 /**
@@ -296,13 +296,12 @@ export function resolveCommentAnchor(anchor: DocCommentAnchorDto, outline: DocOu
       start: anchor.start,
       end: anchor.end,
       sectionLabel,
-      changedInVersion: null,
     };
   }
 
   const raw = anchor.heading?.trim() ?? "";
   if (raw === "") {
-    return { kind: "stale", sectionLabel: null, changedInVersion: anchor.changed_in_version };
+    return { kind: "stale", sectionLabel: null };
   }
 
   const plainLabel = plainHeadingText(raw);
@@ -315,16 +314,13 @@ export function resolveCommentAnchor(anchor: DocCommentAnchorDto, outline: DocOu
     return {
       kind: "section",
       headingSlug: target.slug,
-      headingDomId: target.domId,
       sectionLabel: target.text,
-      changedInVersion: anchor.changed_in_version,
     };
   }
 
   return {
     kind: "stale",
     sectionLabel: plainLabel,
-    changedInVersion: anchor.changed_in_version,
   };
 }
 
@@ -480,6 +476,7 @@ export function indexDocHastTree(
 }
 
 export interface DocReadingScope {
+  readonly blocks: readonly DocBlock[];
   readonly text: DocText;
   blockById(id: string | undefined): IndexedDocBlock | undefined;
   readonly plugin: () => (tree: DocHastNode) => void;
@@ -492,6 +489,7 @@ export interface DocReadingScope {
 export function createDocReadingScope(
   outline: DocOutline,
   openComments: readonly OpenAnchoredComment[],
+  blocks: readonly DocBlock[] = [],
 ): DocReadingScope {
   let latest: IndexedDocHast = {
     headingsByNode: new WeakMap(),
@@ -499,6 +497,7 @@ export function createDocReadingScope(
     blocks: [],
   };
   return {
+    blocks,
     text: outline.text,
     blockById: (id) => id === undefined ? undefined : latest.blocks.find((block) => block.blockId === id),
     plugin: () => (tree: DocHastNode) => {

@@ -11,6 +11,8 @@ import { SESSION_KEY, stillSignedIn } from "../session.ts";
 
 export interface DocDraftStore<T> {
   get(docRef: string): T | undefined;
+  /** Read the drafts below one key in a single pass over local storage. */
+  children(docRef: string): ReadonlyMap<string, T>;
   /** Saves `draft` for `docRef`, reading the latest stored map first so drafts of other Docs in sibling tabs are preserved. */
   set(docRef: string, draft: T): void;
   /**
@@ -156,6 +158,17 @@ export function createDocDraftStore<T>(
     get(docRef) {
       const key = usableKey(docRef);
       return key === undefined ? undefined : readCurrentMap().get(key);
+    },
+    children(docRef) {
+      const key = usableKey(docRef);
+      const result = new Map<string, T>();
+      if (key !== undefined) {
+        const prefix = `${key}:`;
+        for (const [name, draft] of readCurrentMap()) {
+          if (name.startsWith(prefix)) result.set(name.slice(prefix.length), draft);
+        }
+      }
+      return result;
     },
     set(docRef, draft) {
       if (codec.invalid?.(draft) === true) return;

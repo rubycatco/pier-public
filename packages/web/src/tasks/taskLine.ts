@@ -11,7 +11,7 @@ import type { TaskCard } from "./board.ts";
 import { backAt, elapsed, wakePreview } from "./liveLabels.ts";
 import { shortenPullRequestLinks } from "./waitingPrompt.ts";
 
-/** How a status reads: plainly, as something gone quiet that may be stuck (amber), or as a failure (red). */
+/** How a status reads: plainly, as something gone quiet that may be stuck (amber), or as a failure (amber too, with a cross). */
 export type LineTone = "plain" | "quiet" | "failed";
 
 /** Where the overview puts the line. */
@@ -48,7 +48,7 @@ export interface TaskLineOptions {
   readonly repeats?: ((wake: WakeDto) => string) | undefined;
 }
 
-/** A Run that cannot start for a failure says so in red; one held by its machine or a limit, in amber. */
+/** A Run that cannot start for a failure is marked with a cross; one held by its machine or a limit is not. */
 const QUEUE_TONE: Partial<Record<WakeWaitReason, LineTone>> = {
   backoff: "failed",
   no_runner: "failed",

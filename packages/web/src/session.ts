@@ -20,6 +20,8 @@ export const SESSION_ACTOR_KEY = "pier.sessionActor";
 export type TokenStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export interface SessionActorHint {
+  /** Missing on older pages and until the first /api/me after signing in. */
+  readonly expiresAt?: string | undefined;
   readonly id: string;
   readonly handle: string;
   readonly kind: ActorKind;
@@ -83,6 +85,7 @@ function parseStoredSessionActor(raw: string | undefined): StoredSessionActor | 
     return {
       sessionKey: parsed.sessionKey,
       actor: {
+        ...(typeof actor.expiresAt === "string" ? { expiresAt: actor.expiresAt } : {}),
         id: actor.id,
         handle: actor.handle,
         kind: actor.kind,
@@ -120,15 +123,17 @@ export function clearSessionKey(storage?: TokenStorage): void {
  * Records the minimal identity fields of a verified `/api/me` or `/auth/login`
  * response, strictly bound to the active `pier.sessionKey`.
  */
-export function saveSessionActor(actor: MeResponse["actor"], storage?: TokenStorage): void {
+export function saveSessionActor(actor: MeResponse["actor"], storage?: TokenStorage, expiresAt?: string): void {
   const sessionKey = loadSessionKey(storage);
   if (sessionKey === undefined || sessionKey === "") {
     safeRemove(storage, SESSION_ACTOR_KEY);
     return;
   }
+  const previous = loadSessionActor(storage);
   const payload: StoredSessionActor = {
     sessionKey,
     actor: {
+      expiresAt: expiresAt ?? (previous?.id === actor.id ? previous.expiresAt : undefined),
       id: actor.id,
       handle: actor.handle,
       kind: actor.kind,
@@ -145,9 +150,16 @@ export function saveSessionActor(actor: MeResponse["actor"], storage?: TokenStor
  * signing in, ends it.
  */
 export function stillSignedIn(sessionKey: string, actorId: string | undefined, storage?: TokenStorage): boolean {
+  return keyForPage(sessionKey, actorId, storage) !== undefined;
+}
+
+/** Use exactly the key checked here. Another tab can replace it before the storage event reaches this page. */
+export function keyForPage(sessionKey: string, actorId: string | undefined, storage?: TokenStorage): string | undefined {
   const current = loadSessionKey(storage);
-  if (current === sessionKey) return true;
-  return current !== undefined && actorId !== undefined && loadSessionActor(storage)?.id === actorId;
+  if (current === sessionKey) return current;
+  if (current === undefined || actorId === undefined) return undefined;
+  const hint = parseStoredSessionActor(safeGet(storage, SESSION_ACTOR_KEY));
+  return hint?.sessionKey === current && hint.actor.id === actorId ? current : undefined;
 }
 
 /**

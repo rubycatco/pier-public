@@ -7,16 +7,16 @@ import { countText, dayFigures, usdText, waitingFigure, waitText } from "./board
 const NOW = Date.parse("2026-12-18T18:00:00Z");
 const task = (ref: string, fields: Partial<TaskDto>) => ({ ref, status: "waiting", waiting_since: null, waiting_later_until: null, ...fields }) as TaskDto;
 const request = (target: string, createdAt: string, laterUntil?: string, seq = 7) =>
-  ({ target, message: { created_at: createdAt, conv_seq: seq }, counted_unread: false, ...(laterUntil && { later_until: laterUntil }) }) as unknown as InboxRequest;
+  ({ target, message: { created_at: createdAt, conv_seq: seq }, ...(laterUntil && { later_until: laterUntil }) }) as unknown as InboxRequest;
 
 describe("waitingFigure", () => {
-  it("counts Tasks and requests that wait now, and names the one that waited longest", () => {
+  it("names the one that waited longest among the Tasks and requests that wait now", () => {
     const figure = waitingFigure(
       [task("T-1", { waiting_since: "2026-12-18T17:00:00Z" }), task("T-2", { waiting_since: "2026-12-18T15:30:00Z" })],
       [request("#general:4", "2026-12-18T16:00:00Z")],
       NOW,
     );
-    expect(figure).toEqual({ count: 3, oldestMs: 150 * 60_000, oldestTarget: "T-2", oldestHref: "#/t/T-2" });
+    expect(figure).toEqual({ oldestMs: 150 * 60_000, oldestTarget: "T-2", oldestHref: "#/t/T-2" });
   });
 
   it("leaves out what the viewer put off for later, and what no longer waits", () => {
@@ -29,7 +29,7 @@ describe("waitingFigure", () => {
       [request("#general:4", "2026-12-18T09:00:00Z", "2026-12-19T09:00:00Z")],
       NOW,
     );
-    expect(figure).toEqual({ count: 1, oldestMs: 30 * 60_000, oldestTarget: "T-3", oldestHref: "#/t/T-3" });
+    expect(figure).toEqual({ oldestMs: 30 * 60_000, oldestTarget: "T-3", oldestHref: "#/t/T-3" });
   });
 
   it("opens the oldest request at the message that asked, as the Board's request rows do", () => {
@@ -37,9 +37,9 @@ describe("waitingFigure", () => {
     expect(figure).toMatchObject({ oldestTarget: "#general:3", oldestHref: "#/c/general%3A3?m=42" });
   });
 
-  it("still counts a wait whose start is unknown, without making it the oldest", () => {
-    expect(waitingFigure([task("T-1", { waiting_since: null })], [], NOW)).toEqual({ count: 1, oldestMs: null, oldestTarget: null, oldestHref: null });
-    expect(waitingFigure([], [], NOW)).toEqual({ count: 0, oldestMs: null, oldestTarget: null, oldestHref: null });
+  it("never names a wait whose start is unknown as the oldest", () => {
+    expect(waitingFigure([task("T-1", { waiting_since: null })], [], NOW)).toEqual({ oldestMs: null, oldestTarget: null, oldestHref: null });
+    expect(waitingFigure([], [], NOW)).toEqual({ oldestMs: null, oldestTarget: null, oldestHref: null });
   });
 });
 

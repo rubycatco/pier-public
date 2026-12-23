@@ -406,7 +406,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
         .toBe(true);
       await page.keyboard.press("?");
       await shortcutsDialog.waitFor({ state: "detached" });
-      await expect.poll(() => activeElementText(page)).toContain(`@${workspace.owner.handle}`);
+      await expect.poll(() => activeElementAttr(page, "aria-label")).toContain(`@${workspace.owner.handle}`);
       expect(await threadPane.isVisible()).toBe(true);
 
       await page.keyboard.press("Escape");

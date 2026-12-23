@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SEEN_UP_TO_SEQ_HEADER, SIDE_QUESTION_LIMITS } from "@pier/shared/protocol";
 
@@ -14,11 +14,15 @@ import type { InputResult, OpenSessionOptions, RuntimeDriver, RuntimeEvent, Sess
 import { heldTurns, scriptedDriver, type ScriptedTurn } from "../runtime/testing.ts";
 import { startBackgroundProcesses } from "../background/backgroundProcesses.ts";
 import { fileMemory } from "../memory/agentMemory.ts";
+import { pierVersions } from "../release/pierVersions.ts";
 import { changes } from "../testing.ts";
 import { ensureTaskWorktree } from "../workspaces/taskWorktree.ts";
 import { commitFile, git, makeRepository } from "../workspaces/testing.ts";
+import { endRunsInThisProcess, runInThisProcess } from "./host/launchRunProcess.ts";
+import { unsentPath } from "./host/runProcess.ts";
+import { startRunProcesses, type RunProcessesOptions } from "./host/runProcesses.ts";
 import { findRunProcesses } from "./processSweep.ts";
-import { IDLE_LIMIT_MS, SIDE_QUESTIONS_AT_ONCE, startRunSupervisor, type RunEvent, type RunSpec, type RunSupervisorOptions } from "./runSupervisor.ts";
+import { IDLE_LIMIT_MS, SIDE_QUESTIONS_AT_ONCE, startRunSupervisor, type RunEvent, type RunSpec } from "./runSupervisor.ts";
 import { pierSystemPrompt } from "./systemPrompt.ts";
 
 const RUN_ID = "5e000000-0000-4000-8000-0000000000b1";
@@ -40,6 +44,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
+  // A daemon that closes leaves its Runs running for the next one (T-1138).
+  await endRunsInThisProcess();
   for (const pid of spawned.splice(0)) {
     try {
       process.kill(pid, "SIGKILL");
@@ -77,19 +83,29 @@ const PAGE = {
 };
 const FENCED = { status: 409, body: { error: { code: "LEASE_FENCED", message: "This Run is no longer live." } } };
 
-async function supervisor(driver: RuntimeDriver, options: Partial<RunSupervisorOptions> = {}) {
+const RUNNER_TOKEN = "pier_rnr_the-daemons-own";
+
+/**
+ * The machine's Runs as the daemon runs them: its side (`startRunProcesses`), each Run's process and the connection
+ * between the two. Only the processes are not of their own: they run in this one, for the scripted runtimes.
+ */
+async function supervisor(driver: RuntimeDriver, options: Partial<RunProcessesOptions> = {}) {
   const events: { runId: string; event: RunEvent }[] = [];
   /** The Runs whose turns began, a Run for each turn, in order. */
   const began: string[] = [];
   const reported = changes();
-  const supervising = await startRunSupervisor({
-    serverUrl: options.serverUrl ?? (await fakeServer(PAGE)),
-    runnerToken: "pier_rnr_the-daemons-own",
+  const serverUrl = options.serverUrl ?? (await fakeServer(PAGE));
+  const supervising = await startRunProcesses({
+    serverUrl,
+    runnerToken: RUNNER_TOKEN,
     pierHome: home,
     cliEntry: join(home, "pier.js"),
-    loadDriver: async () => driver,
+    version: "test",
+    versions: pierVersions({ serverUrl, runnerToken: RUNNER_TOKEN, daemon: { version: "test", sha: undefined }, server: null }),
+    launch: runInThisProcess(options.loadDriver ?? (async () => driver)),
     openMemory: ({ directory }) => fileMemory(directory),
-    killGraceMs: 500,
+    // Not waited for: what these tests start ends when it is told to, on a busy machine somewhat later.
+    killGraceMs: 5_000,
     onEvent: (runId, event) => {
       if (event.kind === "turn_began") began.push(runId);
       else events.push({ runId, event });
@@ -121,13 +137,18 @@ function environmentOf(turn: ScriptedTurn): NodeJS.ProcessEnv {
   return environment;
 }
 
-/** Starts a process the way an agent's tool would, in its own session so that no process group reaches it. */
+/**
+ * Starts a process the way an agent's tool would, in its own session so that no process group reaches it. Not one of
+ * the system's programs: macOS hides their environment, where the sweep finds a Run's processes.
+ */
 function startEscapedProcess(environment: NodeJS.ProcessEnv): number {
-  const child = spawn("sleep", ["300"], { detached: true, stdio: "ignore", env: environment });
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore", env: environment });
   child.unref();
   spawned.push(child.pid as number);
   return child.pid as number;
 }
+
+const NOTHING_SPENT = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
 
 const activeRunIds = async (): Promise<unknown> =>
   (JSON.parse(await readFile(join(home, "active-runs.json"), "utf8")) as { run_ids: unknown }).run_ids;
@@ -137,6 +158,26 @@ const exists = (path: string): Promise<boolean> =>
     () => true,
     () => false,
   );
+
+/**
+ * Settles once the daemon has cleaned up after the Run: it reports a Run stopped first, sweeps what the Run left once
+ * its process has gone, and removes the Run's directory and its entry once the reports are kept.
+ */
+const untilCleanedUp = (runId = RUN_ID): Promise<void> =>
+  vi.waitFor(
+    async () => {
+      expect(await activeRunIds()).not.toContain(runId);
+      expect(await exists(join(home, "runs", runId))).toBe(false);
+      expect(await findRunProcesses(runId)).toEqual([]);
+    },
+    { timeout: 10_000 },
+  );
+
+/** What a daemon reports is kept, for the next one to find, only once `keep` is called. */
+function heldReports() {
+  const kept = Promise.withResolvers<void>();
+  return { persisted: () => kept.promise, keep: () => kept.resolve() };
+}
 
 describe("starting a Run", () => {
   it("gives the runtime the Run's identity and the agent's prompt, and keeps the daemon's credentials from it", async () => {
@@ -173,14 +214,15 @@ describe("starting a Run", () => {
     await supervising.deliver(RUN_ID, { text: "@scout hello", urgent: true });
     const turn = await runtime.untilTurn(1);
 
-    expect(turn.input).toMatch(/^<memory-index file="[^"]*\/MEMORY\.md" [^>]*>\n- The owner prefers short answers\.\n<\/memory-index>\n\n@scout hello$/);
+    expect(turn.input).toMatch(/^<memory-index file="[^"]*\/MEMORY\.md" [^>]*>\n- The owner prefers short answers\.\n<\/memory-index>\n\n<pier-version>\n[^<]+\n<\/pier-version>\n\n@scout hello$/);
   });
 
   it("opens an agent's memory once for all its Runs: they work in the same files, one at a time", async () => {
     const elsewhere = await mkdtemp(join(tmpdir(), "pier-supervisor-other-"));
     cleanups.push(() => rm(elsewhere, { recursive: true, force: true }));
     const opened: string[] = [];
-    const { supervising } = await supervisor(heldTurns().driver, {
+    const runtime = heldTurns();
+    const { supervising } = await supervisor(runtime.driver, {
       openMemory: ({ handle, directory }) => {
         opened.push(`@${handle} in ${directory}`);
         return fileMemory(directory);
@@ -190,6 +232,10 @@ describe("starting a Run", () => {
     await supervising.start(spec());
     await supervising.start(spec({ runId: OTHER_RUN_ID }));
     await supervising.start(spec({ runId: THIRD_RUN_ID, handle: "wren", agentDir: elsewhere }));
+    for (const [index, runId] of [RUN_ID, OTHER_RUN_ID, THIRD_RUN_ID].entries()) {
+      await supervising.deliver(runId, { text: "hello", urgent: true });
+      await runtime.untilTurn(index + 1);
+    }
 
     expect(opened).toEqual([`@scout in ${workspace}`, `@wren in ${elsewhere}`]);
   });
@@ -218,7 +264,7 @@ describe("starting a Run", () => {
 
     expect(tidying.input).toBe("<memory-reminder>shorten it</memory-reminder>");
     // The Task's turn, the other Run's, and the note's, given to the other Run only.
-    expect(began).toEqual([RUN_ID, OTHER_RUN_ID, OTHER_RUN_ID]);
+    await vi.waitFor(() => expect(began).toEqual([RUN_ID, OTHER_RUN_ID, OTHER_RUN_ID]));
     expect(due).toBe(1);
   });
 
@@ -273,8 +319,8 @@ onThisPlatform("stopping a Run", () => {
 
     expect(turn.signal.aborted).toBe(true);
     expect(await findRunProcesses(RUN_ID)).toEqual([]);
+    await untilCleanedUp();
     expect(await activeRunIds()).toEqual([]);
-    expect(await exists(join(home, "runs", RUN_ID))).toBe(false);
     expect(events).toEqual([
       { runId: RUN_ID, event: { kind: "stopped", reason: "requested", usage: expect.objectContaining({ cacheRead: 0 }) } },
     ]);
@@ -297,6 +343,7 @@ onThisPlatform("stopping a Run", () => {
 
     expect(await findRunProcesses(RUN_ID)).not.toContain(mine);
     expect(await findRunProcesses(OTHER_RUN_ID)).toContain(theirs);
+    await untilCleanedUp();
     expect(await activeRunIds()).toEqual([OTHER_RUN_ID]);
     expect(events.map(({ runId, event }) => [runId, event.kind])).toEqual([[RUN_ID, "stopped"]]);
     expect(await supervising.deliver(OTHER_RUN_ID, { text: "still there?", urgent: true })).toBe("added_to_turn");
@@ -310,6 +357,7 @@ onThisPlatform("stopping a Run", () => {
     const turn = await runtime.untilTurn(1);
     const environment = environmentOf(turn);
     const escaped = startEscapedProcess(environment);
+    expect(await findRunProcesses(RUN_ID)).toContain(escaped);
 
     // What `pier send` does from inside the Run.
     const response = await fetch(`${environment.PIER_PROXY_URL}${MESSAGES}`, {
@@ -321,21 +369,25 @@ onThisPlatform("stopping a Run", () => {
 
     expect(response.status).toBe(409);
     expect(events).toEqual([{ runId: RUN_ID, event: expect.objectContaining({ kind: "stopped", reason: "fenced" }) }]);
-    expect(await findRunProcesses(RUN_ID)).not.toContain(escaped);
+    await untilCleanedUp();
     expect(await activeRunIds()).toEqual([]);
   });
 
-  it("happens to every Run when the supervisor closes", async () => {
+  it("does not happen when the daemon closes: its turn goes on, and what it started, for the next daemon", async () => {
     const runtime = heldTurns();
     const { supervising, events } = await supervisor(runtime.driver);
     await supervising.start(spec());
     await supervising.deliver(RUN_ID, { text: "one", urgent: true });
-    const escaped = startEscapedProcess(environmentOf(await runtime.untilTurn(1)));
+    const turn = await runtime.untilTurn(1);
+    const escaped = startEscapedProcess(environmentOf(turn));
 
     await supervising.close();
 
-    expect(await findRunProcesses(RUN_ID)).not.toContain(escaped);
-    expect(events.map(({ event }) => event.kind)).toEqual(["stopped"]);
+    expect(turn.signal.aborted).toBe(false);
+    expect(await findRunProcesses(RUN_ID)).toContain(escaped);
+    expect(await activeRunIds()).toEqual([RUN_ID]);
+    expect(await exists(join(home, "runs", RUN_ID))).toBe(true);
+    expect(events).toEqual([]);
   });
 });
 
@@ -346,15 +398,52 @@ onThisPlatform("a daemon that starts after one that died", () => {
     const orphan = startEscapedProcess({ ...process.env, PIER_RUN_ID: RUN_ID });
     const unrelated = startEscapedProcess({ ...process.env, PIER_RUN_ID: OTHER_RUN_ID });
 
-    const { supervising, events } = await supervisor(heldTurns().driver);
+    expect(await findRunProcesses(RUN_ID)).toContain(orphan);
+
+    const { persisted, keep } = heldReports();
+    const { supervising, events } = await supervisor(heldTurns().driver, { persisted });
+    cleanups.push(async () => keep());
 
     expect(supervising.recoveredRunIds).toEqual([RUN_ID]);
-    expect(await findRunProcesses(RUN_ID)).not.toContain(orphan);
+    expect(await findRunProcesses(RUN_ID)).toEqual([]);
     expect(await findRunProcesses(OTHER_RUN_ID)).toContain(unrelated);
+    // Nothing is left to say how the Run ended: the daemon says it, once.
+    expect(events).toEqual([{ runId: RUN_ID, event: { kind: "stopped", reason: "failed", usage: NOTHING_SPENT } }]);
+    // Until that is kept, a daemon that dies now leaves the Run to the next one.
+    expect(await activeRunIds()).toEqual([RUN_ID]);
+    expect(await exists(join(home, "runs", RUN_ID))).toBe(true);
+    keep();
+    await untilCleanedUp();
     expect(await activeRunIds()).toEqual([]);
-    expect(await exists(join(home, "runs", RUN_ID))).toBe(false);
-    // The server learns of these Runs when the daemon reconnects, not from an event here.
-    expect(events).toEqual([]);
+  });
+
+  it("kills what a Run left running that stopped with no daemon there, and hands on the stop it left, as it was", async () => {
+    const runtime = heldTurns();
+    const before = await supervisor(runtime.driver, { orphanLimitMs: 200 });
+    await before.supervising.start(spec());
+    await before.supervising.deliver(RUN_ID, { text: "one", urgent: true });
+    const turn = await runtime.untilTurn(1);
+    const escaped = startEscapedProcess(environmentOf(turn));
+    await before.supervising.close();
+    // No daemon for longer than the limit: the Run's process stops the Run, and leaves its report and the sweep.
+    await vi.waitFor(async () => expect(await exists(unsentPath(home, RUN_ID))).toBe(true), { timeout: 10_000 });
+    expect(turn.signal.aborted).toBe(true);
+    expect(await findRunProcesses(RUN_ID)).toContain(escaped);
+    expect(before.events).toEqual([]);
+
+    const { persisted, keep } = heldReports();
+    const { supervising, events } = await supervisor(runtime.driver, { persisted });
+    cleanups.push(async () => keep());
+
+    expect(supervising.recoveredRunIds).toEqual([RUN_ID]);
+    expect(await findRunProcesses(RUN_ID)).toEqual([]);
+    // The Run's own report, and no "failed" of the daemon's in its place or after it.
+    expect(events).toEqual([{ runId: RUN_ID, event: expect.objectContaining({ kind: "stopped", reason: "requested" }) }]);
+    expect(await activeRunIds()).toEqual([RUN_ID]);
+    expect(await exists(unsentPath(home, RUN_ID))).toBe(true);
+    keep();
+    await untilCleanedUp();
+    expect(await activeRunIds()).toEqual([]);
   });
 });
 
@@ -401,7 +490,18 @@ describe("a running Run", () => {
     ["starts its runtime as installed where there is no sandbox", false],
   ] as const)("%s", async (_name, signalSandbox) => {
     const runtime = compactingRuntime();
-    const { supervising } = await supervisor(runtime.driver, { signalSandbox });
+    // The Run's process alone, which is told whether there is one; it asks the machine when the daemon starts it.
+    const supervising = await startRunSupervisor({
+      signalSandbox,
+      serverUrl: await fakeServer(PAGE),
+      runnerToken: RUNNER_TOKEN,
+      pierHome: home,
+      cliEntry: join(home, "pier.js"),
+      loadDriver: async () => runtime.driver,
+      openMemory: ({ directory }) => fileMemory(directory),
+      onEvent: () => undefined,
+    });
+    cleanups.push(() => supervising.close());
     await supervising.start(spec());
     await supervising.deliver(RUN_ID, { text: "work", urgent: true, deliverySeq: 1 });
     expect(runtime.options?.signalSandbox).toEqual(signalSandbox ? { directory: join(home, "runs", RUN_ID), pierHome: home } : undefined);
@@ -513,6 +613,7 @@ onThisPlatform("a Run that cannot go on", () => {
       expect.objectContaining({ kind: "start_failed", code: "runtime_refused", reason: "not signed in" }),
       expect.objectContaining({ kind: "stopped", reason: "failed" }),
     ]);
+    await untilCleanedUp();
     expect(await activeRunIds()).toEqual([]);
   });
 
@@ -548,6 +649,7 @@ onThisPlatform("a Run that cannot go on", () => {
 
     const stopped = events.flatMap(({ runId, event }) => (event.kind === "stopped" ? [[runId, event.reason]] : []));
     expect(stopped.toSorted()).toEqual(runIds.map((runId) => [runId, "idle"]).toSorted());
+    for (const runId of runIds) await untilCleanedUp(runId);
     expect(await activeRunIds()).toEqual([]);
   });
 
@@ -914,12 +1016,13 @@ describe("a side question", () => {
     const second = supervising.askSideQuestion(OTHER_RUN_ID, "Three?");
     expect(SIDE_QUESTIONS_AT_ONCE).toBe(2);
     expect(await supervising.askSideQuestion(THIRD_RUN_ID, "Four?")).toMatchObject({ outcome: "busy", reason: expect.stringMatching(/this machine/i) });
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
 
     for (const resolve of pending.splice(0)) resolve({ ok: true, answer: "Done.", usage: null });
     expect(await first).toMatchObject({ outcome: "answered" });
     expect(await second).toMatchObject({ outcome: "answered" });
     const third = supervising.askSideQuestion(THIRD_RUN_ID, "Four?");
-    await sleep(10);
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
     pending.splice(0).forEach((resolve) => resolve({ ok: false, failure: "timed_out", reason: "Too slow.", usage: SPENT }));
     expect(await third).toEqual({ outcome: "timed_out", reason: "Too slow.", usage: SPENT });
   });

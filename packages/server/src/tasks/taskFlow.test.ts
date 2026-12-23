@@ -16,6 +16,12 @@ describe("readEvent", () => {
     ]);
   });
 
+  it("reads that a Task needed first is done, whether or not this one is still in the backlog", () => {
+    for (const now of ["Nothing holds this up now.", "This is still in the backlog: it is not picked up until it is moved to todo."]) {
+      expect(readEvent(`T-3, which this needed first, is done. ${now}`, {})).toEqual({ about: true, changes: [{ kind: "unblocked", task: "T-3" }], effects: [] });
+    }
+  });
+
   it("stops at free text: what is waited for, a result, a title", () => {
     expect(readEvent("in progress → waiting; waits for an answer from @tibo: v1; gave it to @max", {}).changes).toEqual([
       { kind: "status", from: "in_progress", to: "waiting" },
@@ -33,6 +39,21 @@ describe("readEvent", () => {
       whom: null,
       note: null,
     });
+  });
+
+  it("reads the wakes that closing a Task called off, the last thing its record says (T-1599)", () => {
+    const done = [{ kind: "status", from: "in_progress", to: "done" }];
+    expect(readEvent("in progress → done; called off @bob's wake 3", {})).toEqual({ about: true, changes: done, effects: done });
+    expect(readEvent("in progress → done; changed its labels; called off @bob's wake 3, @kim's wake 12", {}).effects).toEqual(done);
+    expect(readEvent("todo → canceled; called off @bob's wake 3", {}).effects).toEqual([{ kind: "status", from: "todo", to: "canceled" }]);
+    // With a result the words after it are the result's, as ever.
+    expect(readEvent("in progress → done; result: ok; called off @bob's wake 3", {}).effects).toEqual(done);
+    // Anything else there is still not read.
+    for (const said of ["called off @bob's wake", "called off @bob's wake 3 and more", "called off the meeting"]) {
+      expect(readEvent(`in progress → done; ${said}`, {}).effects.at(-1), said).toEqual({ kind: "unknown" });
+    }
+    // One called off on its own is no change to the Task.
+    expect(readEvent("called off its return at 2026-12-10 22:26 UTC (wake 3)", {}).about).toBe(false);
   });
 
   it("reads an old record's wait for a person's answer that does not say whose", () => {

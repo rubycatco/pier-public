@@ -1,3 +1,4 @@
+import { createServer, type AddressInfo } from "node:net";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -192,7 +193,7 @@ describe("a connection that is lost", () => {
     expect(await framesOf(4, 1)).toEqual([ready()]);
   });
 
-  it("is opened again at once, and without an error, when the server restarts or hands over (T-849)", async () => {
+  it("is opened again at once, and without an error, when the server restarts (T-849)", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     // A wait after a failure longer than the test: only a reconnection that waits for no failure comes in time.
@@ -204,7 +205,7 @@ describe("a connection that is lost", () => {
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/is restarting; reconnecting\.$/));
   });
 
-  it("is tried again without an error while a server handing over refuses it with 503 (T-849)", async () => {
+  it("is tried again without an error while it is refused with 503 (T-849)", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     let refusing = true;
     const { server } = await linked({}, { refuseWith: () => (refusing ? 503 : undefined) });
@@ -264,6 +265,80 @@ describe("a connection that is lost", () => {
     expect(server.connections).toHaveLength(1);
     expect(server.connections[0]?.pings).toBeGreaterThanOrEqual(3);
     expect(link.connected).toBe(true);
+  });
+});
+
+describe("a server that takes the connection and says nothing (T-1596)", () => {
+  it("is tried again when it never finishes the handshake", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let taken = 0;
+    const silent = createServer((socket) => {
+      taken += 1;
+      socket.on("error", () => {});
+      socket.resume();
+    });
+    await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise((resolve) => silent.close(resolve)));
+    const link = connectToServer({
+      serverUrl: `http://127.0.0.1:${(silent.address() as AddressInfo).port}`,
+      runnerToken: "pier_rnr_the-daemons-own",
+      ready: () => ready(),
+      onFrame: () => {},
+      handshakeMs: 30,
+      reconnectBaseMs: 10,
+      reconnectMaxMs: 20,
+    });
+    cleanups.push(() => link.close());
+
+    await vi.waitFor(() => expect(taken).toBeGreaterThanOrEqual(3), { timeout: 10_000 });
+    expect(link.connected).toBe(false);
+  });
+
+  it("is tried again when it answers heartbeats and not the announcement", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    // Its limit is well before three silent heartbeats, which would close the connection without this reason.
+    const { server } = await linked({ heartbeatMs: 200, welcomeMs: 250 });
+    await server.until(() => server.connections.length >= 3 && server.connections.some(({ pings }) => pings > 0));
+    // Said once for all the attempts of one failure.
+    expect(error.mock.calls.map(([said]) => String(said))).toEqual([
+      expect.stringMatching(/^Lost the connection to .* \(it did not answer this daemon within 0\.25 s\); reconnecting\.$/),
+    ]);
+  });
+
+  it("has no limit left on it once it answers the announcement", async () => {
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    const cleared = vi.spyOn(globalThis, "clearTimeout");
+    // A limit no other timer has, and too long to pass here.
+    const { server, link, received } = await linked({ welcomeMs: 60_007 });
+    await server.until(() => (server.connections[0]?.frames.length ?? 0) > 0);
+    const limits = timers.mock.results.filter((_, call) => timers.mock.calls[call]?.[1] === 60_007).map(({ value }) => value as unknown);
+    const lifted = () => cleared.mock.calls.filter(([timer]) => limits.includes(timer)).length;
+    expect([limits.length, lifted()]).toEqual([1, 0]);
+
+    server.send({ type: "runner:welcome", live_run_ids: [] });
+    await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 10_000 });
+    expect([lifted(), link.connected, server.connections.length]).toEqual([1, true, 1]);
+  });
+
+  it("is called less and less often, until it answers", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    // Waits no other timer of this test has.
+    const waits = () => timers.mock.calls.flatMap(([, ms]) => ([21, 42, 84].includes(ms as number) ? [ms] : []));
+    const { server, received } = await linked({ reconnectBaseMs: 21, reconnectMaxMs: 84 });
+    const dropNext = async (connection: number, welcomeFirst = false): Promise<void> => {
+      await server.until(() => (server.connections[connection]?.frames.length ?? 0) > 0);
+      if (welcomeFirst) {
+        server.send({ type: "runner:welcome", live_run_ids: [] });
+        await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 10_000 });
+      }
+      server.drop();
+    };
+    for (let connection = 0; connection < 4; connection += 1) await dropNext(connection);
+    await dropNext(4, true);
+    await server.until(() => server.connections.length === 6);
+    expect(waits()).toEqual([21, 42, 84, 84, 21]);
   });
 });
 

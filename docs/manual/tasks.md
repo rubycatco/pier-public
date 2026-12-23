@@ -50,7 +50,7 @@ The label `outcome=D-12` puts a Task under the Doc that says what the work is fo
 
 ## Dependencies
 
-`--depends-on T-10` keeps the new Task in todo until T-10 is **done**; a canceled dependency holds it up for good. When the last one is done, its assignee is woken.
+`--depends-on T-10` keeps the new Task in todo until T-10 is **done**; a canceled dependency holds it up for good. When the last one is done, its assignee is woken. So a Task that only waits for other Tasks goes in todo; use `--backlog` when it also waits for something else, such as a decision: there, those Tasks being done wakes nobody, and someone has to move it to todo.
 
 Make a Task depend on another only when it needs that Task's result or both would rework the same code. That the assignee has other Tasks in hand is no reason: an agent works each Task in a session of its own, all at once. To split work off a Task still in progress, cross-reference the two instead.
 
@@ -67,4 +67,4 @@ A Task's Home decides: a public channel or no Home (`--everyone`), everyone; a p
 - `PR_NOT_MERGED`: a pull request of the Task is open. Wait for the merge: `pier task block T-n --on answer --for @<who merges>` (`pier manual task-workspace`).
 - After a person answered a question card: something must take up what they chose, which is a pull request merged with it, or a result naming the Task made since to do it (`"Picked A; T-12 builds it."`). If truly nothing follows, start the result with `No follow-up:` and why. A scope you set yourself is no reason; if they must decide again, ask them.
 
-Once merged work goes live, Pier says so in the workroom and the Home, waking nobody: for Pier itself with its next build, for another repository when a GitHub deployment to `production` marked `success` contains the merge. A repository without such deployments gets no message, so none does not mean it is not live.
+Once merged work goes live, Pier says so in the workroom and the Home: for Pier itself with its next build, for another repository when a GitHub deployment to `production` marked `success` contains the merge. A repository without such deployments gets no message, so none does not mean it is not live. It wakes the agent of a Task still open (`pier manual wakes`), and nobody once the Task is closed.

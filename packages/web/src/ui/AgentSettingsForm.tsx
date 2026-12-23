@@ -9,20 +9,18 @@ import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   AGENT_DESCRIPTION_MAX_LENGTH,
   AGENT_RUNTIMES,
-  type AgentRole,
-  type AgentRuntime,
   type ManagedAgentDto,
   type RunnerDto,
 } from "@pier/shared/protocol";
 
 import { runtimeCaveat, runtimeName } from "../agents/agentDetails.ts";
 import { effortAfterModelChange, effortChoices, modelChoices } from "../agents/modelChoices.ts";
-import { descriptionChange, descriptionLength, descriptionTooLong } from "../manage/agentDescription.ts";
-import { Icon, Avatar, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, type AvatarSize } from "./bits.tsx";
+import { agentChange, agentSettings } from "../manage/agentSettings.ts";
+import { descriptionLength, descriptionTooLong } from "../manage/agentDescription.ts";
+import { ALERT_TEXT, Icon, Avatar, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, type AvatarSize } from "./bits.tsx";
 import { reportFailure, Select } from "./kit.tsx";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { ModelPickers } from "./ModelPickers.tsx";
 import { LABEL, NOTE, useRefresh } from "./ManageShared.tsx";
 import { messageOf, useSession } from "./session.ts";
 
@@ -76,42 +74,33 @@ export function AgentSettingsForm({
 }) {
   const { api } = useSession();
   const refresh = useRefresh();
-  const currentRuntime = agent.runtime ?? "";
-  const [runtime, setRuntime] = useState(currentRuntime);
-  const [model, setModel] = useState(agent.model);
-  const [effort, setEffort] = useState(agent.effort);
-  // The computer chosen, by id: renamed while the form is open, it is still the one chosen, and another computer that
-  // takes its old name is not (T-162). Its name now is what the move asks for.
-  const currentRunnerId = agent.runner_id ?? "";
-  const [runnerId, setRunnerId] = useState(currentRunnerId);
+  const [opened] = useState(() => agentSettings(agent, descriptionNow));
+  const [runtime, setRuntime] = useState(opened.runtime);
+  const [model, setModel] = useState(opened.model);
+  const [effort, setEffort] = useState(opened.effort);
+  // Track the chosen computer by id even if its name changes while the form is open.
+  const [runnerId, setRunnerId] = useState(opened.runnerId);
   const chosenRunner = runners.find((r) => r.id === runnerId);
-  const currentRole: AgentRole = agent.role ?? "member";
-  const [role, setRole] = useState<AgentRole>(currentRole);
-  // What the form opened with, kept while it is open: a description the agent set meanwhile is not written back by a
-  // Save that only changes the model (T-746).
-  const [descriptionAtOpen] = useState(descriptionNow);
-  const [description, setDescription] = useState(descriptionNow ?? "");
+  const [role, setRole] = useState(opened.role);
+  const [description, setDescription] = useState(opened.description);
   const [busy, setBusy] = useState(false);
   const composition = useCompositionTracker();
   useEscapeLayer(escapeLayer && !busy, onCancel, "overlay");
 
   const tooLong = descriptionTooLong(description);
-  const movingComputer = chosenRunner !== undefined && chosenRunner.id !== currentRunnerId;
-  const switchingRuntime = runtime !== "" && runtime !== currentRuntime;
+  const movingComputer = chosenRunner !== undefined && chosenRunner.id !== opened.runnerId;
+  const switchingRuntime = runtime !== "" && runtime !== opened.runtime;
 
   const save = (event: FormEvent): void => {
     event.preventDefault();
+    const change = agentChange(opened, { runtime, model, effort, role, description }, chosenRunner);
+    if (change.if_runtime !== undefined && change.if_runtime !== agent.runtime) {
+      reportFailure(`@${agent.handle} was not changed`, "The runtime changed elsewhere. Reopen the form to choose a model or effort for the new runtime.");
+      return;
+    }
+    if (Object.keys(change).length === 0) return onSaved();
     setBusy(true);
-    api
-      .updateAgent(agent.handle, {
-        // A new runtime takes the model and effort chosen with it, none meaning its defaults.
-        ...(switchingRuntime ? { runtime: runtime as AgentRuntime, model, effort } : {}),
-        ...(switchingRuntime || model === agent.model ? {} : { model }),
-        ...(switchingRuntime || effort === agent.effort ? {} : { effort }),
-        ...(movingComputer ? { runner: chosenRunner.name } : {}),
-        ...(role === currentRole ? {} : { role }),
-        ...descriptionChange(descriptionAtOpen, description),
-      })
+    api.updateAgent(agent.handle, change)
       .then(
         () => {
           refresh();
@@ -145,7 +134,7 @@ export function AgentSettingsForm({
       <div className={FORM_FIELD}>
         <span className="flex items-baseline justify-between gap-2">
           <span className={LABEL}>Description</span>
-          <span className={`${NOTE} tabular-nums ${tooLong ? "text-red-700 dark:text-red-400" : ""}`}>
+          <span className={`${NOTE} tabular-nums ${tooLong ? ALERT_TEXT : ""}`}>
             {descriptionLength(description)}/{AGENT_DESCRIPTION_MAX_LENGTH}
           </span>
         </span>
@@ -184,8 +173,8 @@ export function AgentSettingsForm({
             onChange={(chosen) => {
               // The old runtime's model and effort mean nothing to another: back to the agent's own when it returns.
               setRuntime(chosen);
-              setModel(chosen === currentRuntime ? agent.model : null);
-              setEffort(chosen === currentRuntime ? agent.effort : null);
+              setModel(chosen === opened.runtime ? opened.model : null);
+              setEffort(chosen === opened.runtime ? opened.effort : null);
             }}
             className={GRID_SELECT}
           />
@@ -224,7 +213,7 @@ export function AgentSettingsForm({
       {switchingRuntime && (
         <p className={NOTE}>
           Switching @{agent.handle} to <span className="font-medium">{runtimeName(runtime)}</span> starts its sessions
-          anew; its past Runs stay with {runtimeName(currentRuntime)}. Refused while a Run is actively in a turn.
+          anew; its past Runs stay with {runtimeName(opened.runtime)}. Refused while a Run is actively in a turn.
         </p>
       )}
 
@@ -271,20 +260,36 @@ export function ModelFields({
   onModel(model: string | null): void;
   onEffort(effort: string | null): void;
 }) {
+  const models = modelChoices(runner, runtime, model);
+  const efforts = effortChoices(runner, runtime, model, effort);
   return (
-    <ModelPickers
-      of={of}
-      models={modelChoices(runner, runtime, model)}
-      efforts={effortChoices(runner, runtime, model, effort)}
-      model={model}
-      effort={effort}
-      onModel={(chosen) => {
-        onModel(chosen);
-        onEffort(effortAfterModelChange(runner, runtime, chosen, effort));
-      }}
-      onEffort={onEffort}
-      caveat={runtimeCaveat(runtime)}
-    />
+    <>
+      <div className={FORM_FIELD}>
+        <span className={LABEL}>Model</span>
+        <Select
+          label={`Model of ${of}`}
+          value={model}
+          options={models.options}
+          onChange={(chosen) => {
+            onModel(chosen);
+            onEffort(effortAfterModelChange(runner, runtime, chosen, effort));
+          }}
+          className={GRID_SELECT}
+        />
+      </div>
+      <div className={FORM_FIELD}>
+        <span className={LABEL}>Effort</span>
+        <Select label={`Effort of ${of}`} value={effort} options={efforts.options} onChange={onEffort} className={GRID_SELECT} />
+      </div>
+      {[models.note ?? efforts.note, runtimeCaveat(runtime)].map(
+        (note) =>
+          note !== undefined && (
+            <p key={note} className={`col-span-full ${NOTE}`}>
+              {note}
+            </p>
+          ),
+      )}
+    </>
   );
 }
 

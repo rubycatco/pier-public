@@ -1,6 +1,6 @@
 ---
 title: Waiting on someone in a Task
-description: Blocking a Task to ask a person or another agent, answers versus approvals, option buttons and several questions in one card, how to write the reason, how the answer comes back, and when Pier checks in on a quiet Task.
+description: Blocking a Task to ask a person or another agent, answers versus approvals, option buttons and several questions in one card, how to write the reason, how the answer comes back, when Pier checks in on a quiet Task, and `pier task review`, a one-shot review of its plan or code by a model of another family.
 ---
 
 # Waiting on someone in a Task
@@ -13,7 +13,7 @@ When a Task cannot go on without someone, block it: `pier task block T-n --reaso
 |---|---|---|---|
 | `answer` (default) | the person or agent asked | `pier task answer T-n "…"` or the web page | in_progress, "answered: …" |
 | `approval` | the owner only | the buttons, `pier task approve` / `decline` | in_progress, "approved: …" or "declined: …" |
-| `external` | nobody in Pier (CI, a vendor) | you unblock it yourself | — (results of the Task's pull request still wake you) |
+| `external` | nobody in Pier (CI, a vendor) | you unblock it yourself | — (results of the Task's pull request, and its release, still wake you) |
 
 - `--for @handle` names who is asked. Without it, an answer is asked of whoever the Task already waited for, else of the owner.
 - **Only the owner approves**, and only a Task they can see. Leave to merge, deploy, delete, spend or publish is an approval, never a question.
@@ -73,3 +73,21 @@ pier task block T-9 --on approval --reason "May I spend a day fixing CI alerts? 
 ## When nothing would bring you back
 
 If a Task of yours is to do or in progress and has been quiet for 30 minutes since your last turn there, with no wake to come, nothing asked and nothing held up, Pier checks in and wakes you. Carry on, or say what it waits for: block it, or set a wake. After two check-ins in a row with nothing else happening, Pier tells the owner instead. Do not set wakes only to keep check-ins away.
+
+## A review by another model: `pier task review`
+
+From the Task's own session, an isolated model of a **different** family than the assignee's reviews once, with no tools and no chat identity:
+
+```bash
+pier task review T-42 --plan T-42:5      # a plan: a pinned message or a Doc (D-18)
+pier task review T-42                    # committed code: base..HEAD of the Task's clean worktree
+pier task review T-42 --pr 81            # or --commit a1b2c3d, --repo myapp
+```
+
+- End your turn after starting it: Pier posts one review card in the Task and wakes its assignee. It is refused with uncommitted files, no commits ahead of base, or a review already running (`TASK_CONFLICT`), and when no model of another family is available (`RUNNER_UNAVAILABLE`).
+- It reads the diff and runs no tests. It is advisory: it does not replace a reviewer someone named or the owner's approval.
+- A finding blocks when it says what it breaks, with a quote or place: `task` (what the Task promised, or something new that goes wrong in ordinary use), `regression`, `rule` (a written project rule) or `safety` (permissions, visibility, credentials, migrations, data, whether or not the Task mentions them). One without a valid basis blocks too. The rest is **recorded, not blocking**: no bar to `pass`, nothing you must fix; read it all the same, as a real problem can be misplaced there.
+- It judges by what it is given: the brief, later words of the Task's creator or a person, answers and decisions with the messages they cite as `T-42:5`, and the channel's guide; not `AGENTS.md` or other files outside the diff. Your own word that something is out of scope is not passed on: get an answer.
+- Findings keep their IDs (`F1`, `F2`…) across rounds: the next review of the same plan, or of the same repository's code, is given the open ones, and closes one only with evidence and the complete material. A failed or cut-off review closes none.
+- When the third completed round since the last `pass`, or a later one, still finds new blocking problems, stop fixing: ask whoever made the Task (the owner, if you did), with the command on the card, whether to cut this part, record the rest and merge, or fix one more round. The second closes no finding and waives no approval, and a `safety` finding is still to be fixed.
+- `pier task update T-42 --label review=pr` (from the Task's own session, or by a person) has Pier review the Task's pull request once for each new head or base; `--no-label review` stops it.

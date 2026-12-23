@@ -14,11 +14,12 @@ import { promisify } from "node:util";
 import { RUNNER_PACKAGE_PATH, type RunnerPauseResponse, type RunnerSelfResponse } from "@pier/shared/protocol";
 
 import { startMarkOf } from "../background/backgroundProcesses.ts";
+import { readActiveRunIds } from "../runs/activeRuns.ts";
 import { readDrainStatus } from "./drainStatus.ts";
 import { runningDaemon } from "./pidFile.ts";
 import type { ServiceManager } from "./serviceManager.ts";
 import { readService, removeServiceFiles } from "./services.ts";
-import type { AnnounceAnswer, InterruptAnswer, OfferedPackage, PauseAnswer, SelfReport, UpgradePorts } from "./upgrade.ts";
+import type { OfferedPackage, PauseAnswer, SelfReport, UpgradePorts } from "./upgrade.ts";
 import { currentVersion, keepVersion, pointCurrent, runnerDirectory, versionsDirectory } from "./versions.ts";
 
 /** The package's name, under which npm installs it. */
@@ -111,20 +112,6 @@ export function realPorts(options: RealPortsOptions): UpgradePorts {
       return { kind: "paused", pause: ((await answer.json()) as RunnerPauseResponse).pause };
     },
 
-    async announce(id, minutes) {
-      const answer = await call("POST", `/api/runner/pause/${encodeURIComponent(id)}/announce`, { minutes });
-      if (answer.status === 404 || answer.status === 405) return { kind: "unsupported" };
-      if (!answer.ok && answer.status !== 409) throw await failed(answer, "Announcing what the upgrade stops");
-      return (await answer.json()) as AnnounceAnswer;
-    },
-
-    async interrupt(id) {
-      const answer = await call("POST", `/api/runner/pause/${encodeURIComponent(id)}/interrupt`, {});
-      if (answer.status === 404 || answer.status === 405) return { kind: "unsupported" };
-      if (!answer.ok && answer.status !== 409) throw await failed(answer, "Stopping what the upgrade announced");
-      return (await answer.json()) as InterruptAnswer;
-    },
-
     async resume(id) {
       // Not when the run was called off: lifting the pause is what calling it off asks for.
       const answer = await fetch(new URL(`/api/runner/pause/${encodeURIComponent(id)}`, serverUrl), {
@@ -153,13 +140,19 @@ export function realPorts(options: RealPortsOptions): UpgradePorts {
         const packageRoot = join(prefix, "lib", "node_modules", PACKAGE_NAME);
         const report = await selfReport(packageRoot);
         const versionDirectory = await keepVersion({ pierHome, version: report.version, packageRoot });
-        return { versionDirectory, report, offered };
+        // Where a Run's own process starts from (runs/host/): a package without it is older than T-1138.
+        const takesOver = await stat(join(versionDirectory, "dist", "run.js")).then(
+          (found) => found.isFile(),
+          () => false,
+        );
+        return { versionDirectory, report, offered, takesOver };
       } finally {
         await rm(staging, { recursive: true, force: true });
       }
     },
 
     readDrainStatus: () => readDrainStatus(pierHome),
+    activeRunIds: () => readActiveRunIds(pierHome),
     daemonRunning: async () => (await runningDaemon(pierHome)) !== undefined,
     isAlive: async (pid, startMark) => {
       const mark = await startMarkOf(pid);

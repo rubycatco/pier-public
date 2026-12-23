@@ -1,6 +1,6 @@
 /** Small pieces several screens share. */
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEventHandler, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type MouseEventHandler, type ReactNode } from "react";
 
 import { runtimeName } from "../agents/agentDetails.ts";
 import { avatarHandleOf, firstHandles, subscribeFirstHandles } from "../agents/firstHandles.ts";
@@ -16,14 +16,17 @@ import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { CHANNELS_HASH, isPlainLeftClick } from "../routes.ts";
 import { ICONS, type IconName } from "./icons.ts";
 
-export type AvatarSize = "icon-sm" | "icon" | "tiny" | "small" | "normal" | "medium" | "large";
+export type AvatarSize = "icon-sm" | "icon" | "line" | "tiny" | "small" | "normal" | "message" | "medium" | "large";
 
 const AVATAR_SIZE: Readonly<Record<AvatarSize, string>> = {
   "icon-sm": "size-3.5",
   icon: "size-4",
+  /** On a line of text: the 20 px the portraits are drawn at. */
+  line: "size-5",
   tiny: "size-6",
   small: "size-7",
   normal: "size-9",
+  message: "size-7 @line/messages:size-8",
   medium: "size-12",
   large: "size-18",
 };
@@ -33,12 +36,15 @@ const RUNTIME_BADGE: Readonly<Partial<Record<AvatarSize, string>>> = {
   tiny: "size-3.5 -bottom-1 p-px",
   small: "size-3.5 -bottom-0.5 p-px",
   normal: "size-4.5 -bottom-1 p-0.5",
+  message: "size-3.5 -bottom-0.5 p-px",
   medium: "size-5 -bottom-1 p-0.5",
   large: "size-6 -bottom-1 p-0.5",
 };
 
 function agentRadius(size: AvatarSize) {
-  return size === "icon-sm" || size === "icon" ? "rounded-sm" : size === "tiny" ? "rounded-md" : "rounded-lg";
+  if (size === "icon-sm" || size === "icon" || size === "line") return "rounded-sm";
+  if (size === "message") return "rounded-xl";
+  return size === "tiny" ? "rounded-md" : "rounded-lg";
 }
 
 /** A device beside its name and status. The dot shows connectivity, independently of work on that computer. */
@@ -117,19 +123,19 @@ export interface Unread {
 }
 
 /** The count of what is unread, red when the reader is mentioned. Nothing when nothing is unread. */
-export function UnreadBadge({ unread, className = "", sidebar = false, unit }: {
+export function UnreadBadge({ unread, className = "", sidebar = false, compact = false, unit }: {
   readonly unread: Unread | undefined;
   readonly className?: string;
   readonly sidebar?: boolean;
+  readonly compact?: boolean;
   /** A word after the number where a bare number could be read as something else: `3 new`. */
   readonly unit?: string | undefined;
 }) {
   if (unread === undefined || unread.count <= 0) return null;
-  const mention = sidebar ? "bg-red-600 text-white md:bg-[#bf2142] md:dark:bg-signal-300 md:dark:text-ink-950" : "bg-red-600 text-white";
   return (
     <span
       aria-label={`${unread.count}${unread.capped ? " or more" : ""} unread${unread.mentioned ? ", you are mentioned" : ""}`}
-      className={`inline-flex shrink-0 items-center justify-center rounded-md py-px text-center leading-4 font-semibold tabular-nums min-w-4.5 px-1 text-[11px] ${sidebar ? "md:min-w-5 md:px-1.5 md:text-[11.5px]" : ""} ${unread.mentioned ? mention : "bg-ink-200 text-ink-700 dark:bg-ink-700 dark:text-ink-100"} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center rounded-md py-px text-center font-semibold tabular-nums px-1 ${compact ? "text-[10px] leading-none" : "min-w-4.5 text-[11px] leading-4"} ${sidebar ? "md:min-w-5" : ""} ${unread.mentioned ? "bg-you text-on-you" : "bg-signal-50 text-signal-800 dark:bg-ink-700 dark:text-ink-100"} ${className}`}
     >
       {unread.mentioned ? "@ " : ""}
       {unread.count}
@@ -139,29 +145,24 @@ export function UnreadBadge({ unread, className = "", sidebar = false, unit }: {
   );
 }
 
-/** What waits on the reader on Board or Docs: a count, or a quiet dot for passive unread activity. */
+/** What waits on the reader on Board or Docs: a count. */
 export function ActionBadge({
   indicator,
   label,
+  compact = false,
 }: {
+  readonly compact?: boolean;
   readonly indicator: SidebarActionIndicator | undefined;
   readonly label?: string;
 }) {
   if (indicator === undefined || indicator.kind === "none") return null;
-  if (indicator.kind === "dot") {
-    return (
-      <span role="status" aria-label="Unread activity" className="inline-flex w-4.5 shrink-0 items-center justify-center">
-        <span aria-hidden="true" className="size-1.5 rounded-full bg-ink-300 dark:bg-ink-600" />
-      </span>
-    );
-  }
   const amount = `${indicator.count}${indicator.capped ? " or more" : ""}`;
   const description = label ? `${label}, ${amount}` : `${amount} ${indicator.count === 1 ? "item needs" : "items need"} your attention`;
   return (
     <span
-      className={`action-badge inline-flex shrink-0 items-center gap-1 rounded-md bg-signal-50 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-signal-800 dark:bg-signal-950 dark:text-signal-100 ${label ? "ml-auto" : ""}`}
+      className={`action-badge inline-flex shrink-0 items-center gap-1 rounded-md bg-you py-0.5 font-semibold tabular-nums text-on-you ${compact ? "px-1 text-[10px] leading-none" : "px-1.5 text-xs"} ${label ? "ml-auto" : ""}`}
     >
-      {label && <span aria-hidden="true">{label}</span>}
+      {label && !compact && <span aria-hidden="true">{label}</span>}
       <span aria-label={description}>
         {indicator.count}
         {indicator.capped ? "+" : ""}
@@ -183,9 +184,12 @@ export function Working({ label }: { readonly label: string }) {
 
 export { formatTime } from "../time.ts";
 
-/** The one thing a screen is for. Neutral, so the accent stays for focus and selection. */
+/** The main action on the screen. */
 export const PRIMARY_BUTTON =
-  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-transparent bg-ink-900 px-2.5 py-1 text-xs font-medium text-white shadow-xs transition-colors hover:bg-ink-700 disabled:cursor-not-allowed disabled:opacity-55 dark:bg-ink-100 dark:text-ink-900 dark:hover:bg-white";
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-transparent bg-signal-600 px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-signal-700 disabled:cursor-not-allowed disabled:opacity-55 dark:bg-signal-300 dark:text-ink-950 dark:hover:bg-signal-200";
+/** Answers what waits on the reader: Approve, Send answers. As tall as the primary one, in the red of what waits. */
+export const ANSWER_BUTTON =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-transparent bg-you px-2.5 py-1 text-xs font-medium text-on-you shadow-xs transition-colors hover:bg-you/90 disabled:cursor-not-allowed disabled:opacity-55";
 /** A button among several of equal weight. As tall as the primary one. */
 export const OUTLINE_BUTTON =
   "inline-flex items-center justify-center gap-1.5 rounded-lg border border-ink-200 bg-white px-2.5 py-1 text-xs font-medium text-ink-700 shadow-xs transition-colors hover:bg-ink-50 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:border-ink-700 dark:bg-ink-800/60 dark:text-ink-200 dark:hover:bg-ink-800 dark:hover:text-white";
@@ -197,30 +201,64 @@ export const QUIET_BUTTON =
 /** A quiet button inside a line of small text, such as a Task's labels and review in its header: no taller than the text. */
 export const INLINE_QUIET_BUTTON =
   "inline-flex items-center justify-center gap-1.5 rounded-lg border border-transparent px-1.5 py-0.5 text-xs font-medium text-ink-600 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:text-ink-400 dark:hover:bg-ink-800 dark:hover:text-ink-100";
-/** What cannot be taken back, once confirmed. */
+/** What cannot be taken back, once confirmed. Outlined, so that it never looks like an answer to send. */
 export const DANGER_BUTTON =
-  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-transparent bg-red-600 px-2.5 py-1 text-xs font-medium text-white shadow-xs transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-55";
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-700/50 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900 shadow-xs transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-55 dark:border-amber-400/50 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-950";
 /**
  * A standalone count that opens its details. Use a 14px icon and give a bare count an accessible name and a
  * `Tip`. Beside other icon buttons, use `ICON_LABEL_BUTTON` with the default 16px icon.
  */
 export const COUNT_BUTTON =
   "inline-flex shrink-0 items-center gap-1 rounded-md border border-ink-200 bg-white px-1.5 py-0.5 text-xs font-medium text-ink-600 tabular-nums transition-colors pointer-coarse:min-h-8 hover:border-ink-300 hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-300 dark:hover:border-ink-500";
-/**
- * A ready answer to a question: one tap answers or chooses it. Put `OptionLabel` inside, after an icon if any, which
- * stays on the first line. A chosen option of a `radio` or `checkbox` takes `CHOSEN_OPTION_BUTTON` instead.
- */
-export const OPTION_BUTTON =
-  "inline-flex max-w-full items-start gap-1.5 rounded-lg border border-ink-300 bg-white px-2.5 py-1 text-xs font-semibold text-ink-700 shadow-xs transition-colors hover:bg-ink-50 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:border-ink-500/70 dark:bg-ink-950/60 dark:text-ink-50 dark:hover:bg-ink-800 dark:hover:text-white";
-/** The option chosen while the answer is not sent yet: an accent ring. */
-export const CHOSEN_OPTION_BUTTON =
-  "inline-flex max-w-full items-start gap-1.5 rounded-lg border border-signal-600 bg-white px-2.5 py-1 text-xs font-semibold text-ink-950 shadow-xs ring-1 ring-signal-600 ring-inset transition-colors disabled:cursor-not-allowed disabled:opacity-55 dark:border-signal-400 dark:bg-ink-900 dark:text-white dark:ring-signal-400";
+/** Beside an option: a circle where one is chosen, a square with a check where several may be, filled once chosen. */
+const OPTION_CIRCLE = "size-3.5 rounded-full border-2 border-ink-500 group-aria-checked/option:border-you group-aria-checked/option:border-4 dark:border-ink-400";
+const OPTION_SQUARE =
+  "grid size-3.5 place-items-center rounded-sm border-2 border-ink-500 text-transparent group-aria-checked/option:border-you group-aria-checked/option:bg-you group-aria-checked/option:text-on-you dark:border-ink-400";
 
 /**
- * An option's words and, below them in smaller type, what choosing it means: the inside of an `OPTION_BUTTON`, or of
- * a `PRIMARY_BUTTON` or `OUTLINE_BUTTON` that answers. Both lines start at the left and wrap within the button, a path
- * or other long word too. The detail is the button's own color, lighter, so it reads on any of them: 5:1 for ink-700
- * on white.
+ * One ready answer to a question, on a line of its own that is tapped anywhere: its words, then what choosing it means.
+ * `tap` says what that does, and the mark in front shows it: `one` chooses it alone, `any` adds it to others, `send`
+ * answers at once, and `open` only opens a field, as `Other…` does beside answers that are sent at once. Put the rows of
+ * a question in a `radiogroup` (`one`) or a `group`, named by the question. An answer that approves or declines is a
+ * button with `OptionLabel` instead.
+ */
+export function OptionRow({ tap, chosen = false, text, detail, ...button }: {
+  readonly tap: "one" | "any" | "send" | "open";
+  readonly chosen?: boolean;
+  readonly text: string;
+  readonly detail?: string | undefined;
+} & Omit<ComponentProps<"button">, "type" | "role" | "className" | "children">) {
+  const state =
+    tap === "one" ? { role: "radio", "aria-checked": chosen } : tap === "any" ? { role: "checkbox", "aria-checked": chosen } : tap === "open" ? { "aria-expanded": chosen } : {};
+  return (
+    <button
+      type="button"
+      {...button}
+      {...state}
+      className="group/option flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] leading-5 text-ink-700 transition-colors hover:bg-white/70 focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-55 aria-checked:bg-white aria-checked:text-ink-950 pointer-coarse:py-2.5 dark:text-ink-100 dark:hover:bg-ink-900/70 dark:aria-checked:bg-ink-900 dark:aria-checked:text-white"
+    >
+      <span aria-hidden="true" className="flex h-5 w-3.5 shrink-0 items-center">
+        {tap === "one" && <span className={OPTION_CIRCLE} />}
+        {tap === "any" && <span className={OPTION_SQUARE}><Icon name="check" monochrome className="size-3" /></span>}
+        {tap === "send" && <Icon name="send" className="size-3.5" />}
+      </span>
+      <span className="min-w-0 wrap-anywhere">
+        <span className={`font-semibold ${detail === undefined ? "" : "mr-1"}`}>{text}</span>
+        {detail !== undefined && <>{" "}<span className="text-xs leading-5 text-ink-600 dark:text-ink-300">{detail}</span></>}
+      </span>
+    </button>
+  );
+}
+
+/** Above ready answers that a tap sends: said once for them all, beside the mark on each. */
+export function SendsAtOnce() {
+  return <p className="px-1 text-xs leading-5 text-ink-500 dark:text-ink-400">Preset replies send immediately.</p>;
+}
+
+/**
+ * The words of a ready answer that approves or declines and, below them in smaller type, what it means: the inside of an
+ * `ANSWER_BUTTON` or `OUTLINE_BUTTON`. Both lines start at the left and wrap within the button, a path or other long word
+ * too. The detail is the button's own color, lighter, so it reads on either.
  */
 export function OptionLabel({ text, detail }: { readonly text: string; readonly detail?: string | undefined }) {
   return (
@@ -264,6 +302,9 @@ export const ICON_BUTTON_SM = `${ICON_ACTION} size-6`;
 /** Inputs, selects and text areas. Add the width. */
 export const FIELD =
   "min-w-0 rounded-lg border border-ink-300/75 bg-white px-2.5 py-1 text-base leading-5 sm:text-sm shadow-2xs outline-none transition-[border-color,box-shadow] placeholder:text-ink-500 focus:border-ink-600 focus:ring-3 focus:ring-ink-900/[0.06] dark:focus:border-ink-400 dark:focus:ring-white/[0.08] disabled:opacity-60 dark:border-ink-700 dark:bg-ink-950 dark:placeholder:text-ink-400";
+/** A list filter with a leading search icon. A clear action fits on the right once there is text. */
+export const SEARCH_FIELD =
+  "h-9 min-w-0 rounded-lg bg-ink-700/10 pr-8 pl-8 text-base leading-5 text-ink-900 outline-none placeholder:text-ink-500 placeholder-shown:pr-1 focus:ring-2 focus:ring-signal-500 disabled:opacity-60 dark:bg-ink-800 dark:text-ink-50 dark:placeholder:text-ink-300 [&::-webkit-search-cancel-button]:hidden";
 /** An underline in coral distinguishes links from body text. */
 export const LINK =
   "font-medium text-ink-900 underline decoration-signal-400 underline-offset-[3px] hover:decoration-2 dark:text-ink-50 dark:decoration-signal-500";
@@ -274,7 +315,9 @@ export const PAGE_NOTICE =
   "m-auto max-w-md p-6 text-center text-sm leading-relaxed break-words text-ink-600 dark:text-ink-300";
 export const EMPTY_LIST =
   "rounded-xl border border-ink-200/80 bg-white/70 px-4 py-6 text-center text-sm leading-relaxed break-words text-ink-600 dark:border-ink-800 dark:bg-ink-950/50 dark:text-ink-300";
-export const ALERT = "text-sm break-words text-red-700 dark:text-red-400";
+/** The color of words that say something went wrong or needs care. Red is kept for what waits on the reader. */
+export const ALERT_TEXT = "text-amber-800 dark:text-amber-300";
+export const ALERT = `text-sm break-words ${ALERT_TEXT}`;
 
 /** A word about state, in one of a few tones. */
 export const CHIP = "inline-flex items-center rounded-md px-1.5 py-px text-[11px] font-medium ring-1 ring-inset";
@@ -283,28 +326,71 @@ export const TONE = {
   signal: "bg-signal-50 text-signal-800 ring-signal-600/25 dark:bg-signal-950/60 dark:text-signal-300 dark:ring-signal-400/30",
   /** In motion: harbour blue. */
   sea: "bg-sky-50 text-sky-800 ring-sky-700/20 dark:bg-sky-950/60 dark:text-sky-300 dark:ring-sky-400/30",
+  /** Something went wrong, stopped or runs low, and nobody asks the reader about it. */
   amber: "bg-amber-50 text-amber-800 ring-amber-600/25 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-400/30",
-  rose: "bg-rose-50 text-rose-700 ring-rose-600/20 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-400/30",
   emerald: "bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-400/30",
 } as const;
+
+/** The filled part of a bar that shows how much of a limit is used, by its level. What is full is darker than what is nearly so. */
+export const METER_FILL = { normal: "bg-sky-700 dark:bg-sky-500", high: "bg-amber-500", full: "bg-amber-700 dark:bg-amber-300" } as const;
 
 /** A chip that opens what a row of chips leaves out (`+2`). */
 export const CHIP_BUTTON = `${CHIP} ${TONE.neutral} cursor-pointer hover:bg-ink-100 dark:hover:bg-ink-800`;
 
-/**
- * How something stands, on one line without a box, whose five cells line up with those of the rows above and below: its
- * number, a mark, who, what, and for how long. Give it all five, an empty one where there is nothing to say. Each has a
- * fixed width but the words, which take the rest, and the age, at the right edge. Put what may be cut in a `truncate`.
- * On a phone the columns are as narrow as `T-1536` and a name of seven letters, to leave the words more room.
- */
-export const STATUS_ROW =
-  "grid w-full min-w-0 grid-cols-[2.625rem_1.375rem_4.125rem_minmax(0,1fr)_auto] items-center gap-x-1 py-px text-xs leading-4 text-ink-700 sm:grid-cols-[2.75rem_1.375rem_4.75rem_minmax(0,1fr)_auto] sm:gap-x-1.5 dark:text-ink-200";
+const STATUS_CELLS =
+  "grid min-w-0 max-w-full items-center text-xs leading-4 text-ink-700 dark:text-ink-100";
 
-/** The title of a group of rows, on a light band as wide as they are. What follows the title sits on its line. */
+/** A short progress note under its source. Size it to the content and leave the wording room to shrink. */
+export const STATUS_ROW =
+  `${STATUS_CELLS} w-fit grid-cols-[auto_auto_minmax(0,auto)_minmax(0,1fr)_auto] gap-x-1.5 rounded-xl bg-ink-50 px-2 py-1 dark:bg-ink-800`;
+
+/** A portrait starts a paragraph. Its byline, text, replies and progress share a left edge at every width. */
+export const MESSAGE_ROW = {
+  row: "flex items-start gap-2 @line/messages:gap-3",
+  mark: "flex w-7 shrink-0 justify-center @line/messages:w-8",
+  words: "min-w-0 flex-1",
+  reply: "relative rounded-md border py-1 pr-6 pl-2 leading-5 no-underline transition-colors hover:border-signal-500 aria-current:border-signal-500 dark:hover:border-signal-400 dark:aria-current:border-signal-400",
+  read: "border-ink-200 hover:bg-ink-50 dark:border-ink-600 dark:hover:bg-ink-800",
+  newReplies: "border-signal-400/70 bg-signal-50/50 hover:bg-signal-100/60 dark:border-signal-500/70 dark:bg-signal-950/40 dark:hover:bg-signal-950/65",
+  branches: "message-branches mt-1.5",
+  more: `${CHIP_BUTTON} pointer-coarse:min-h-7`,
+  progress: `${STATUS_CELLS} min-h-6 w-full grid-cols-[auto_auto_minmax(0,auto)_minmax(0,max-content)_auto] justify-start gap-x-1 rounded-md px-1 no-underline hover:bg-ink-100 focus-visible:outline-signal-500 pointer-coarse:min-h-9 @line/messages:gap-x-1.5 @line/messages:px-2 dark:hover:bg-ink-800`,
+  byline: "mb-0.5 flex min-h-5 flex-wrap items-center gap-x-2 gap-y-1 leading-5",
+  name: "min-w-0 text-[13px] leading-5 font-bold wrap-anywhere @line/messages:text-sm @line/messages:leading-5",
+  menu: "shrink-0",
+  unread: "inline-flex rounded-md bg-signal-50 px-1.5 text-[11px] leading-4 font-semibold text-signal-700 dark:bg-signal-900 dark:text-signal-200",
+} as const;
+
+/** Groups use whitespace around their headings. The decision queue also has a quiet background. */
 export const GROUP_HEADING =
-  "flex flex-wrap items-baseline gap-x-2 bg-ink-100/70 px-2 py-0.5 text-sm leading-5 font-semibold text-ink-900 dark:bg-ink-800 dark:text-ink-50";
-/** The rows under a `GROUP_HEADING`: hairlines between them and no box, so that the band alone sets the group apart. */
-export const GROUP_ROWS = "divide-y divide-ink-200/75 dark:divide-ink-800";
+  "flex flex-wrap items-baseline gap-x-2 px-2 py-1 text-sm leading-5 font-semibold text-ink-900 dark:text-ink-50";
+export const GROUP_ROWS = "space-y-0.5";
+
+/** Compact navigation inside an inline-size container. Keep the leading icon aligned as the list narrows. */
+export function navRowClass(kind: "jump" | "heading" | "item" | "action" | "more") {
+  if (kind === "action") {
+    return `${ICON_BUTTON_SM} opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:hidden`;
+  }
+  const row = "flex min-w-0 items-center gap-x-2 rounded-xl px-2 text-left transition-colors focus-visible:-outline-offset-2 pointer-coarse:min-h-11 @max-[11.25rem]:gap-x-1 @max-[11.25rem]:px-1";
+  if (kind === "jump") return `${row} min-h-8 bg-ink-200/50 text-xs font-medium text-ink-600 hover:bg-ink-200 dark:bg-ink-700/50 dark:text-ink-200 dark:hover:bg-ink-700`;
+  if (kind === "heading") {
+    return "flex min-h-10 items-center rounded-md text-left text-sm font-semibold text-ink-600 transition-colors outline-none select-none hover:bg-ink-200/60 focus-visible:ring-2 focus-visible:ring-signal-500/50 max-md:aria-[expanded=false]:min-h-12 dark:text-ink-400 dark:hover:bg-ink-800/60 md:min-h-6.5 md:gap-x-2 md:px-2 md:text-xs md:text-ink-500 md:focus-visible:ring-inset md:pointer-coarse:min-h-11 md:@max-[11.25rem]:gap-x-1 md:@max-[11.25rem]:px-1 md:dark:text-ink-400";
+  }
+  const item = `${row} min-h-7.5 text-[13px] @max-[10rem]:text-xs`;
+  return kind === "more"
+    ? `${item} text-ink-500 hover:bg-ink-900/5 hover:text-ink-900 dark:text-ink-400 dark:hover:bg-white/10 dark:hover:text-white`
+    : `${item} flex-wrap gap-y-0.5 py-1 pointer-fine:group-hover:pr-8 pointer-fine:group-focus-within:pr-8`;
+}
+
+/** A link or button that opens a detail beside the list. The current entry can be static. */
+export const LIST_CHOICE =
+  "flex w-full min-w-0 min-h-11 items-start gap-2.5 rounded-2xl px-3 py-2.5 text-left no-underline transition-colors hover:bg-ink-50 aria-current:bg-signal-50 focus-visible:ring-2 focus-visible:ring-signal-500/70 focus-visible:outline-none focus-visible:ring-inset dark:hover:bg-ink-800 dark:aria-current:bg-ink-700";
+
+/** The name of the person asking and the answer button carry the emphasis inside a question. */
+export const QUESTION_BOX = {
+  yours: "rounded-2xl bg-ink-50 p-3 sm:p-4 dark:bg-ink-800",
+  others: "rounded-2xl bg-ink-50 p-3 dark:bg-ink-800/60",
+} as const;
 
 /** A Task's or Doc's reference, like the number plate on a berth. */
 export const REF =
@@ -315,7 +401,7 @@ export function PierMark({ className }: { readonly className: string }) {
 }
 
 /** Clicking the beacon flashes `PIER` in Morse code. */
-export function Wordmark({ large = false }: { readonly large?: boolean }) {
+export function Wordmark({ large = false, compact = false }: { readonly large?: boolean; readonly compact?: boolean }) {
   const [beaconPhase, setBeaconPhase] = useState<MorseBeaconPhase>("idle");
   const mountedRef = useRef(true);
   const morseRef = useRef<WordmarkMorseController | undefined>(undefined);
@@ -342,7 +428,8 @@ export function Wordmark({ large = false }: { readonly large?: boolean }) {
     <button
       type="button"
       aria-label="Flash Pier in Morse code"
-      className={`pixel-wordmark ${large ? "w-[138px]" : "w-[92px]"}`}
+      className={`pixel-wordmark ${compact ? "size-8" : large ? "w-[138px]" : "w-[92px]"}`}
+      data-compact={compact || undefined}
       data-beacon-phase={beaconPhase}
       onClick={handleBeaconClick}
     />
@@ -351,7 +438,7 @@ export function Wordmark({ large = false }: { readonly large?: boolean }) {
 
 /** Every screen's top bar: the same height, the title first. */
 export const HEADER =
-  "flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-ink-200 bg-white px-3 py-1.5 sm:px-4 max-[360px]:gap-x-1 max-[360px]:px-2 dark:border-ink-800 dark:bg-ink-950/60";
+  "flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-ink-100/70 bg-white px-3 py-1.5 sm:min-h-13 sm:px-4 max-[360px]:gap-x-1 max-[360px]:px-2 dark:border-ink-800 dark:bg-ink-950";
 
 export const LIST_PANEL =
   "divide-y divide-ink-200/75 overflow-hidden rounded-xl border border-ink-200 bg-white shadow-2xs dark:divide-ink-800 dark:border-ink-800 dark:bg-ink-950/70";
@@ -377,20 +464,20 @@ export function Disclosure({ label, detail, children }: {
 }
 
 export const PAGE_TITLE =
-  "page-title font-sans text-[17px] leading-tight font-semibold tracking-[-0.01em] max-[360px]:text-[15px] sm:text-lg";
+  "page-title font-sans text-base leading-tight font-bold tracking-[-0.01em] max-[360px]:text-[15px] sm:text-lg";
 
 /** Keep a filter trigger compact even when it sits beside a text input. */
 export const FILTER_SELECT =
   "max-w-full border-ink-200 bg-white px-2 py-1 text-xs font-medium text-ink-700 shadow-2xs hover:border-ink-300 hover:bg-ink-50 hover:text-ink-900 sm:px-2.5 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-200 dark:hover:border-ink-600 dark:hover:text-white";
 
 export const SEGMENT_GROUP =
-  "inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-ink-100 p-0.5 text-xs ring-1 ring-ink-200 ring-inset dark:bg-ink-950/60 dark:ring-ink-700/70";
+  "inline-flex max-w-full flex-wrap items-center gap-0.5 text-xs sm:text-[13px]";
 
 export function segmentClass(active: boolean) {
-  return `inline-flex h-5 items-center justify-center gap-1 rounded-md px-1.5 font-medium transition-colors sm:px-2.5 ${
+  return `inline-flex h-6 items-center justify-center gap-1 rounded-md px-1.5 transition-colors sm:px-2.5 ${
     active
-      ? "bg-white text-ink-950 shadow-xs ring-1 ring-ink-300/60 dark:bg-ink-700 dark:text-white dark:ring-ink-600"
-      : "text-ink-600 hover:bg-white/60 hover:text-ink-950 dark:text-ink-300 dark:hover:bg-ink-800 dark:hover:text-white"
+      ? "bg-ink-50 font-semibold text-signal-800 dark:bg-ink-800 dark:text-signal-200"
+      : "font-medium text-ink-500 hover:bg-ink-50 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-800 dark:hover:text-white"
   }`;
 }
 

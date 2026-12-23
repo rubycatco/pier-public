@@ -128,7 +128,8 @@ function stepSidebar(step: SidebarStep): boolean {
   const href = row?.getAttribute("href");
   if (row === undefined || href === null || href === undefined) return true;
   pageFocusHold.hold(href);
-  navigateHash(href, "push");
+  // Follow the same link as a click, including the Board badge's filter reset.
+  row.click();
   row.focus();
   return true;
 }

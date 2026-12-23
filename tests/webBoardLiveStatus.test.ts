@@ -413,8 +413,6 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       expect(await liveSlot(taskB.ref).count()).toBe(0);
       expect((await card(taskB.ref).textContent()) ?? "").not.toContain("Nothing set to bring it back");
     } finally {
-      // A poll may still be inside a `route.fetch()` handler: closing the context under it is an unhandled error (T-372).
-      await page.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   }, 35_000);
@@ -536,7 +534,6 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await card(handed.ref).locator(".overview-status").click();
       await page.waitForURL(`**/#/board?task=${handed.ref}`);
     } finally {
-      await page.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   }, 35_000);

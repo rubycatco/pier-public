@@ -15,20 +15,20 @@ describeWeb("Device appearance", () => {
       const control = page.getByRole("group", { name: "Appearance" });
       const choice = (name: string) => control.getByRole("button", { name });
       const scheme = () => page.evaluate("getComputedStyle(document.body).colorScheme");
-      const water = () => page.locator(".sidebar-wharf").evaluate((el) =>
-        el.ownerDocument.defaultView?.getComputedStyle(el).getPropertyValue("--wharf-boat"));
+      const water = () => page.locator(".sidebar-rail").evaluate((el) =>
+        el.ownerDocument.defaultView?.getComputedStyle(el).backgroundColor);
       expect(await choice("System").getAttribute("aria-pressed")).toBe("true");
-      expect(await water()).toContain("launch-day");
+      expect(await water()).toBe("rgb(23, 57, 86)");
       await choice("Dark").click();
       expect(await scheme()).toBe("dark");
-      expect(await water()).toContain("launch-night");
+      expect(await water()).toBe("rgb(7, 19, 36)");
       expect(await page.locator(".sidebar-harbor").evaluate((el) =>
         el.ownerDocument.defaultView?.getComputedStyle(el, "::after").backgroundImage)).toContain("harbor-night");
       await page.getByRole("button", { name: "Time zone" }).click();
       const field = page.getByRole("searchbox", { name: "Search time zones" });
       expect(await field.evaluate((el) => el.ownerDocument.defaultView?.getComputedStyle(el).colorScheme)).toBe("dark");
       expect(await page.getByRole("dialog").evaluate((el) =>
-        el.ownerDocument.defaultView?.getComputedStyle(el).backgroundColor)).toBe("rgb(30, 57, 85)");
+        el.ownerDocument.defaultView?.getComputedStyle(el).backgroundColor)).toBe("rgb(24, 50, 76)");
       await page.keyboard.press("Escape");
 
       // Hold back the app entirely to inspect the head script's first paint.
@@ -45,7 +45,7 @@ describeWeb("Device appearance", () => {
       expect(await scheme()).toBe("light");
       await page.reload();
       expect(await choice("Light").getAttribute("aria-pressed")).toBe("true");
-      expect(await water()).toContain("launch-day");
+      expect(await water()).toBe("rgb(23, 57, 86)");
       await choice("System").click();
       expect(await scheme()).toBe("dark");
       await page.emulateMedia({ colorScheme: "light" });

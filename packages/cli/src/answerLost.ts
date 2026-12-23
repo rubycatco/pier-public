@@ -60,7 +60,6 @@ export function whereToLook(command: string, args: readonly string[]): string | 
       return verb === "stop" ? "pier runs" : verb === "ask" ? null : undefined;
     case "watch":
     case "attach":
-    case "consult":
       return null;
     default:
       return undefined;

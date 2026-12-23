@@ -1,8 +1,7 @@
 /**
- * The two columns of the Board's Decisions view on a wide desk (T-1181): the request on the left, the reply and the
- * other requests on the right. The reader may drag the line between them; the reply column's width is kept across
- * visits, as the side panel's is. The bounds are those of `.decision-layout` in `ui/boardViews.css`, which are in
- * `rem`: `rem` is the root font size in pixels, 16 unless the reader changed it.
+ * On a wide desk the Board puts sources or the queue on the left and the reply on the right (T-1181).
+ * Dragging the divider saves the reply width across visits. The bounds in `.decision-layout` in
+ * `ui/boardViews.css` use rem units, relative to the reader's root font size.
  */
 
 import { createWidthStore } from "../paneResize.ts";
@@ -19,6 +18,8 @@ export const minDecisionSide = (rem: number): number => Math.round(22 * rem);
 const keptForRequest = (rem: number): number => 21 * rem;
 /** The reply column's default share of the row (`minmax(22rem, 35.5%)`). */
 const DEFAULT_RATIO = 0.355;
+/** A request with no primary source shares the larger column with its answers. */
+const WITH_QUEUE = 0.62;
 /** One arrow key moves the line as far as it moves the side panel's. */
 export const DECISION_SPLIT_STEP = 32;
 
@@ -33,8 +34,8 @@ export function clampDecisionSide(width: number, room: DecisionRoom): number {
 }
 
 /** The reply column's width as drawn: the reader's choice if any, else the default share. */
-export function decisionSideWidth(room: DecisionRoom, chosen: number | undefined): number {
-  return clampDecisionSide(chosen ?? room.row * DEFAULT_RATIO, room);
+export function decisionSideWidth(room: DecisionRoom, chosen: number | undefined, queueFirst = false): number {
+  return clampDecisionSide(chosen ?? room.row * (queueFirst ? WITH_QUEUE : DEFAULT_RATIO), room);
 }
 
 /** Kept in pixels; the room clamps it, so the store only refuses what no screen could show. */

@@ -23,6 +23,13 @@ export const DAEMON_CONNECT_PATH = "/daemon/connect";
 /** Either side sends `ping` this often and gives up on a connection that stays silent for three intervals. */
 export const HEARTBEAT_INTERVAL_MS = 15_000;
 
+/**
+ * How long a Run lasts with no word from its daemon: the server then ends it, and a Run's process that no daemon is
+ * connected to stops itself. One constant for both, as a change to only one would leave a process running past the end
+ * of its Run, or stop it before.
+ */
+export const RUN_LEASE_MS = 10 * 60_000;
+
 /** What a delivery shows a Run of one conversation, so the daemon's proxy can answer the Freshness Gate for it. */
 export interface DeliveredMessages {
   readonly conversation_id: string;
@@ -447,9 +454,6 @@ export const STEER_FEATURE = "steer";
 /** The most `steered` or `steering` one `run:turn_end` lists; more are left out, to be listed again by a later delivery. */
 export const STEERS_PER_END = 100;
 
-/** A daemon that says this in `runner:ready` sends `runner:drain` while it is paused (T-737). */
-export const DRAIN_REPORT_FEATURE = "drain_report";
-
 /**
  * Why a Run keeps a paused daemon from coming to rest: a turn running, input on its way to the runtime or waiting for
  * its next turn, tasks the runtime runs on its own between turns, or anything else (a side question, being stopped).
@@ -794,7 +798,7 @@ export interface RunnerDrainingFrame {
 
 /**
  * While its runner is paused, which of the daemon's Runs keep it from coming to rest, and why; sent when that changes
- * and every `DRAIN_REPORT_EVERY_MS`, by a daemon with `DRAIN_REPORT_FEATURE`. Empty `busy`: it is at rest.
+ * and every `DRAIN_REPORT_EVERY_MS` (T-737). Empty `busy`: it is at rest.
  */
 export interface RunnerDrainFrame {
   readonly type: "runner:drain";

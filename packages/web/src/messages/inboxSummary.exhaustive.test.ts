@@ -27,7 +27,6 @@ import {
   sidebarActionIndicator,
   titleAttentionCount,
   type SidebarActionIndicator,
-  type SidebarActionOptions,
 } from "./inboxSummary.ts";
 
 const CAP = 99;
@@ -169,33 +168,14 @@ function* everyInbox(): Generator<{ readonly inbox: InboxResponse; readonly gene
   }
 }
 
-const OPTION_VALUES: readonly (boolean | undefined)[] = [undefined, false, true];
-const EVERY_OPTIONS: readonly (SidebarActionOptions | undefined)[] = [
-  undefined,
-  ...OPTION_VALUES.flatMap((open) =>
-    OPTION_VALUES.map(
-      (showPassiveDot): SidebarActionOptions => ({
-        ...(open === undefined ? {} : { open }),
-        ...(showPassiveDot === undefined ? {} : { showPassiveDot }),
-      }),
-    ),
-  ),
-];
-
 // --- The reference, written from the contract ---
 
 const NONE: SidebarActionIndicator = { kind: "none" };
 
-/** `Board` and `Docs` rows: the count of items waiting on the person, else an opted-in dot while closed. */
-function referenceAction(
-  summary: InboxGroupSummary | undefined,
-  options: SidebarActionOptions | undefined,
-): SidebarActionIndicator {
-  if (summary === undefined) return NONE;
-  if (summary.needs_me >= 1) return { kind: "count", count: summary.needs_me, capped: summary.needs_me_capped };
-  const dotWanted = options?.showPassiveDot === true;
-  const pageOpen = options?.open === true;
-  return dotWanted && !pageOpen && summary.has_unread ? { kind: "dot" } : NONE;
+/** `Board` and `Docs` rows: the count of items waiting on the person, else nothing. */
+function referenceAction(summary: InboxGroupSummary | undefined): SidebarActionIndicator {
+  if (summary === undefined || summary.needs_me < 1) return NONE;
+  return { kind: "count", count: summary.needs_me, capped: summary.needs_me_capped };
 }
 
 /** Unread messages in followed threads: the server's summary when it sends one, else this page's entries. */
@@ -262,42 +242,10 @@ function sameFactsWithSummaries(entries: readonly InboxEntry[]): {
 
 // --- The tests ---
 
-describe("sidebarActionIndicator over every summary and option", () => {
-  it("matches the reference on all 110 reachable inputs", () => {
-    let checked = 0;
-    for (const summary of GROUPS) {
-      for (const options of EVERY_OPTIONS) {
-        const actual = options === undefined ? sidebarActionIndicator(summary) : sidebarActionIndicator(summary, options);
-        expect(actual, JSON.stringify({ summary, options })).toEqual(referenceAction(summary, options));
-        checked += 1;
-      }
-    }
-    expect(checked).toBe(110);
-  });
-
-  it("never hides items waiting on the person, whatever the page and dot options", () => {
-    for (const summary of groupSummaries(REACHABLE_COUNTS)) {
-      if (summary.needs_me === 0) continue;
-      for (const options of EVERY_OPTIONS) {
-        expect(sidebarActionIndicator(summary, options), JSON.stringify({ summary, options })).toEqual({
-          kind: "count",
-          count: summary.needs_me,
-          capped: summary.needs_me_capped,
-        });
-      }
-    }
-  });
-
-  it("gives the same result when the options are left out as when they hold their defaults", () => {
-    for (const summary of GROUPS) {
-      const explicit = sidebarActionIndicator(summary, { open: false, showPassiveDot: false });
-      expect(sidebarActionIndicator(summary)).toEqual(explicit);
-      expect(sidebarActionIndicator(summary, {})).toEqual(explicit);
-      expect(sidebarActionIndicator(summary, { open: false })).toEqual(explicit);
-      expect(sidebarActionIndicator(summary, { showPassiveDot: false })).toEqual(explicit);
-      // Without the dot opted in, an open page changes nothing either.
-      expect(sidebarActionIndicator(summary, { open: true })).toEqual(explicit);
-    }
+describe("sidebarActionIndicator over every summary", () => {
+  it("matches the reference on all 11 reachable inputs", () => {
+    for (const summary of GROUPS) expect(sidebarActionIndicator(summary), JSON.stringify(summary)).toEqual(referenceAction(summary));
+    expect(GROUPS).toHaveLength(11);
   });
 });
 
@@ -348,7 +296,7 @@ describe("unread threads, the attention flag and the title count over every inbo
         [boardWaits, inbox.board],
         [docsWaits, inbox.docs],
       ] as const) {
-        const row = sidebarActionIndicator(group, { open: true });
+        const row = sidebarActionIndicator(group);
         if (waits !== (row.kind === "count")) missed.push(`row: ${JSON.stringify({ group, row })}`);
       }
 

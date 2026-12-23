@@ -1,7 +1,6 @@
 /**
  * Channels: creating and renaming one, who is in it, archiving it (conversations/channelArchive.ts), listing them,
- * setting a channel's guide (conversations/guides.ts), the repositories it follows (conversations/channelRepos.ts) and its
- * advisors (conversations/channelAdvisors.ts).
+ * setting a channel's guide (conversations/guides.ts) and the repositories it follows (conversations/channelRepos.ts).
  *
  * These routes come after the `/api/*` sign-in, so each has an actor.
  */
@@ -10,7 +9,6 @@ import type { Hono } from "hono";
 
 import {
   addChannelMembersBodySchema,
-  channelAdvisorsBodySchema,
   channelReposBodySchema,
   channelsQuerySchema,
   createChannelBodySchema,
@@ -21,7 +19,6 @@ import {
 } from "@pier/shared/core";
 import type {
   ArchiveChannelResponse,
-  ChannelAdvisorsResponse,
   ChannelGuideResponse,
   ChannelMembershipResponse,
   ChannelReposResponse,
@@ -32,7 +29,6 @@ import type {
 
 import { addToChannel, channelMembers, createChannel, removeFromChannel } from "../admin.ts";
 import { requireOwner, requireOwnerOrAdminAgent } from "../auth/permissions.ts";
-import { setChannelAdvisors } from "../conversations/channelAdvisors.ts";
 import { archiveChannel, unarchiveChannel } from "../conversations/channelArchive.ts";
 import { renameChannel } from "../conversations/channelNames.ts";
 import { setChannelRepos } from "../conversations/channelRepos.ts";
@@ -45,10 +41,9 @@ import { beforeParsing, jsonBody, valid, type Env } from "./requestHelpers.ts";
 
 export function serveChannels(
   app: Hono<Env>,
-  { db, now, panels, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded }: {
+  { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded }: {
     readonly db: DbPool;
     readonly now: () => Date;
-    readonly panels?: AppDependencies["panels"];
     readonly onMessageSent: AppDependencies["onMessageSent"];
     readonly onChannelRenamed: AppDependencies["onChannelRenamed"];
     readonly onChannelsChanged: AppDependencies["onChannelsChanged"];
@@ -76,16 +71,6 @@ export function serveChannels(
         onChannelsChanged?.();
       }
       return c.json(response satisfies ChannelReposResponse);
-    }
-    // And the channel's advisors for `pier consult`, the owner only (T-1386).
-    if (typeof body === "object" && body !== null && "advisors" in body) {
-      const { advisors } = valid(parseWith(channelAdvisorsBodySchema, body));
-      const { response, event } = await db.transaction((tx) => setChannelAdvisors(tx, c.var.actor, { channel: c.req.param("name"), advisors }));
-      if (event !== undefined) {
-        onMessageSent?.(event);
-        onChannelsChanged?.();
-      }
-      return c.json(response satisfies ChannelAdvisorsResponse);
     }
     const { name } = valid(parseWith(renameChannelBodySchema, body));
     const { event, ...channel } = await db.transaction((tx) => renameChannel(tx, c.var.actor, { channel: c.req.param("name"), name }));
@@ -143,9 +128,8 @@ export function serveChannels(
     return c.json({ channel: `#${channel}`, removed, members } satisfies ChannelMembershipResponse);
   });
   app.post("/api/channels/:id/archive", beforeParsing(requireOwner), async (c) => {
-    const { channel, endedRuns, stoppedPanelRuns, event } = await db.transaction((tx) => archiveChannel(tx, c.var.actor, c.req.param("id"), now()));
+    const { channel, endedRuns, event } = await db.transaction((tx) => archiveChannel(tx, c.var.actor, c.req.param("id"), now()));
     for (const run of endedRuns) onRunEnded?.(run);
-    if (stoppedPanelRuns !== undefined && stoppedPanelRuns.length > 0) panels?.stopRuns(stoppedPanelRuns, "ended");
     if (event !== undefined) {
       onMessageSent?.(event);
       onChannelArchivedChanged?.(channel.id);

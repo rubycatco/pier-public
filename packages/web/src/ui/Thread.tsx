@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ActorDto, MessageDto, TaskDto } from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
+import { fingerTriggerTitle } from "../agents/fingerCard.ts";
 import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { resolveThreadAddresses } from "../channels/channelAddress.ts";
 import type { CodeFold } from "../messages/CodeBlock.tsx";
@@ -35,6 +36,7 @@ import { isPlainLeftClick, navigateHash, threadTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 import { threadsKey } from "./useThreadPreviews.ts";
 import {
+  ALERT,
   Avatar,
   ChannelIcon,
   CHIP,
@@ -42,6 +44,7 @@ import {
   Icon,
   ICON_BUTTON,
   LINK,
+  MESSAGE_ROW,
   PierMark,
   TONE,
   Working,
@@ -49,6 +52,7 @@ import {
 } from "./bits.tsx";
 import { ImageSizesContext } from "./Attachments.tsx";
 import { AboveComposer } from "./AboveComposer.tsx";
+import { MemberFingerPopover } from "./MemberFingerCard.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { Tip, type MenuAction } from "./kit.tsx";
@@ -377,7 +381,7 @@ export function Thread({
 
   const head =
     liveRootMessage === undefined ? undefined : (
-      <div>
+      <>
         <RootMessage
           message={liveRootMessage}
           sender={actors.get(liveRootMessage.sender_id)}
@@ -398,7 +402,6 @@ export function Thread({
             className="flex items-center gap-3 px-4 pt-4 pb-2 text-xs font-semibold text-ink-700 select-none dark:text-ink-300"
           >
             <span className="tabular-nums">{repliesHeading.text}</span>
-            <span aria-hidden="true" className="h-px flex-1 bg-ink-200/80 dark:bg-ink-800" />
           </div>
         ) : (
           <p
@@ -408,7 +411,7 @@ export function Thread({
             {repliesHeading.text}
           </p>
         )}
-      </div>
+      </>
     );
 
   const composerPlaceholder = formatThreadComposerPlaceholder(
@@ -419,7 +422,7 @@ export function Thread({
   const content = missing ? (
     <p className={PAGE_NOTICE}>{channel} has no message {seq}.</p>
   ) : failure !== null ? (
-    <p role="alert" className="m-auto p-4 text-sm break-words text-red-700 dark:text-red-400">
+    <p role="alert" className={`m-auto p-4 ${ALERT}`}>
       {messageOf(failure)}
     </p>
   ) : timeline.data === undefined || head === undefined ? (
@@ -613,18 +616,31 @@ function RootMessage({
   return (
     <div
       data-thread-root-card={message.conv_seq}
-      className="group flex gap-2.5 border-b border-ink-200/80 px-3 py-4 sm:gap-3 sm:px-4 dark:border-ink-800 bg-white dark:bg-ink-950/60"
+      className={`group ${MESSAGE_ROW.row} px-3 pt-4 sm:px-4 @3xl/messages:px-6`}
     >
       {message.by_server ? (
-        <PierMark className="mx-2 size-5" />
+        <span className={MESSAGE_ROW.mark}><PierMark className="size-5" /></span>
       ) : (
-        <Avatar handle={message.sender_handle} agent={agent} seed={sender?.avatar_seed} runtime={sender?.runtime} />
+        <Avatar handle={message.sender_handle} agent={agent} size="message" seed={sender?.avatar_seed} runtime={sender?.runtime} />
       )}
-      <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <span className="min-w-0 text-[15px] leading-5 font-semibold break-words">
-            {message.by_server ? "Pier server" : sender?.display_name ?? message.sender_handle}
-          </span>
+      <div className={MESSAGE_ROW.words}>
+        <p className={MESSAGE_ROW.byline}>
+          {message.by_server ? (
+            <span className={MESSAGE_ROW.name}>Pier server</span>
+          ) : (
+            <MemberFingerPopover
+              handle={message.sender_handle}
+              actor={sender}
+              fallbackKind={agent ? "agent" : "human"}
+              triggerProps={{
+                "data-finger-trigger": message.sender_handle,
+                title: fingerTriggerTitle({ handle: message.sender_handle, display_name: sender?.display_name }),
+                className: `${MESSAGE_ROW.name} cursor-pointer rounded text-left underline-offset-2 outline-signal-500 hover:underline focus-visible:outline-offset-2`,
+              }}
+            >
+              {sender?.display_name ?? message.sender_handle}
+            </MemberFingerPopover>
+          )}
           {!message.by_server && agent && <span className="sr-only">Agent</span>}
           <MessageTime at={message.created_at} />
           {onLocateRoot !== undefined ? (
@@ -642,7 +658,7 @@ function RootMessage({
             </span>
           )}
         </p>
-        <div className="message-prose mt-1">
+        <div className="message-prose">
           <Markdown chat text={message.content} mentions={markdownMentions} codeFold={ROOT_CODE_FOLD} />
         </div>
         {originTasks !== undefined && originTasks.length > 0 && (

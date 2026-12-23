@@ -36,7 +36,7 @@ import {
   RunNotFoundError,
 } from "../errors.ts";
 import { isUuid } from "../ids.ts";
-import { consultRunFields } from "./consultFields.ts";
+import { panelConclusionOf } from "./materials.ts";
 
 /** Validates the `review` Task label value (`review=pr` only) and checks initiator authorization. */
 export function checkReviewLabelPermission(input: {
@@ -100,6 +100,7 @@ export async function loadPanelDto(
       openFindings: panels.openFindings,
       resolvedFindings: panels.resolvedFindings,
       messageSeq: settledMsg.convSeq,
+      messageMetadata: settledMsg.metadata,
       createdAt: panels.createdAt,
       deadlineAt: panels.deadlineAt,
       settledAt: panels.settledAt,
@@ -130,13 +131,6 @@ export async function loadPanelDto(
       failureReason: panelRuns.failureReason,
       startedAt: panelRuns.startedAt,
       endedAt: panelRuns.endedAt,
-      ordinal: panelRuns.ordinal,
-      session: panelRuns.session,
-      inputTokens: panelRuns.inputTokens,
-      inputNewTokens: panelRuns.inputNewTokens,
-      cacheReadTokens: panelRuns.cacheReadTokens,
-      cacheWriteTokens: panelRuns.cacheWriteTokens,
-      outputTokens: panelRuns.outputTokens,
     })
     .from(panelRuns)
     .leftJoin(runners, eq(runners.id, panelRuns.runnerId))
@@ -163,10 +157,11 @@ export async function loadPanelDto(
         : { reason: r.failureReason }),
     started_at: r.startedAt.toISOString(),
     ended_at: r.endedAt?.toISOString() ?? null,
-    ...(row.subject.kind === "question" ? consultRunFields(row.subject, r) : {}),
   }));
 
   const archivedAt = row.conversationArchivedAt ?? row.rootArchivedAt;
+  // Kept on the card alone (findings.ts).
+  const card = row.messageMetadata === null ? undefined : panelConclusionOf(row.messageMetadata);
   return {
     id: row.id,
     kind: row.kind,
@@ -186,6 +181,8 @@ export async function loadPanelDto(
     models,
     ...(row.openFindings === null ? {} : { open_findings: row.openFindings }),
     ...(row.resolvedFindings === null ? {} : { resolved_findings: row.resolvedFindings }),
+    ...(card?.recorded_findings === undefined ? {} : { recorded_findings: card.recorded_findings }),
+    ...(card?.scope_question === undefined ? {} : { scope_question: card.scope_question }),
     message_seq: row.messageSeq ?? null,
     created_at: row.createdAt.toISOString(),
     deadline_at: row.deadlineAt.toISOString(),

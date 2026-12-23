@@ -4,13 +4,22 @@ import { createActor, joinConversation } from "../packages/server/src/db/testing
 import type { TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
+// CI runs a failed test once more, on the same database. So each attempt has names of its own, all of one length, as the
+// layout is what they are for.
+let attempts = 0;
+const attempt = () => String(++attempts).padStart(2, "0");
+/** What the first test asked: an attempt closes what the one before it left, as it counts and measures its own seven. */
+const asked: string[] = [];
+
 describeWeb("Desktop Board requests (T-1096)", () => {
   it("keeps the full question beside one-click answers and separates a Later answer from the reminder", { timeout: 60_000 }, async ({
     web: { api, browser, server, signIn, workspace: { agent, owner } },
   }) => {
     const note = "When should we switch to the new export format? We have checked the sample output and can switch today or wait for the next scheduled run. The switch affects all reports.";
+    for (const ref of asked.splice(0)) await api("PATCH", `/api/tasks/${ref}`, { status: "canceled" });
     for (let i = 1; i <= 7; i++) {
       const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: `Choose the export date for group ${i}`, assignee: agent.handle });
+      asked.push(task.ref);
       await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
       await api("PATCH", `/api/tasks/${task.ref}`, {
         status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: note,
@@ -52,16 +61,20 @@ describeWeb("Desktop Board requests (T-1096)", () => {
       expect(await current.getByText("Preset replies send immediately.").isVisible()).toBe(true);
       const first = (await current.getByRole("button", { name: "Answer: Today" }).boundingBox())!;
       const second = (await later.boundingBox())!;
-      expect(first.y + first.height).toBeLessThan(second.y);
-      expect(second.y + second.height).toBeLessThan((await current.getByRole("button", { name: "Other…" }).boundingBox())!.y);
+      // Rows one under the other, each to be tapped anywhere.
+      expect(first.y + first.height).toBeLessThanOrEqual(second.y);
+      expect(second.y + second.height).toBeLessThanOrEqual((await current.getByRole("button", { name: "Other…" }).boundingBox())!.y);
       expect((await reminder.boundingBox())!.y).toBeLessThan((await question.boundingBox())!.y);
-      expect((await question.boundingBox())!.x).toBeLessThan((await later.boundingBox())!.x);
+      // The question starts the answer column. Its choices follow directly below.
+      const promptBox = (await question.boundingBox())!;
+      expect(promptBox.y + promptBox.height).toBeLessThanOrEqual(first.y);
+      expect(promptBox.x).toBe(first.x);
       await reminder.click();
       await page.getByRole("menuitem", { name: "1 hour" }).waitFor();
       await page.keyboard.press("Escape");
       await later.click();
       await page.locator(`[data-decision="${next}"]`).waitFor();
-      expect(await page.getByRole("navigation", { name: "Other requests" }).getByRole("button").count()).toBe(5);
+      expect(await page.getByRole("navigation", { name: "Decision queue" }).getByRole("button").count()).toBe(5);
       await page.getByRole("button", { name: "Overview", exact: true }).click();
       await expect.poll(() => rows.count()).toBe(6);
       const { task } = await api<TaskResponse>("GET", `/api/tasks/${ref}`);
@@ -76,14 +89,16 @@ describeWeb("Desktop Board requests (T-1096)", () => {
   }) => {
     const { channelName, owner, runnerId } = workspace;
     // A long name, two Homes, so each line names its own, one of them long, and a reply on each, so each has an unread count.
+    const nth = attempt();
+    const planning = `harbour-release-plans-${nth}`;
     const agent = await database.db.transaction(async (tx) => {
-      const made = await createActor(tx, "agent", { handle: "release-captain", defaultRunnerId: runnerId, runtime: "claude" });
+      const made = await createActor(tx, "agent", { handle: `release-lead-${nth}`, defaultRunnerId: runnerId, runtime: "claude" });
       await joinConversation(tx, workspace.channelId, made.id);
       return made;
     });
-    await api("POST", "/api/channels", { name: "harbour-release-planning", private: false, members: [agent.handle] });
+    await api("POST", "/api/channels", { name: planning, private: false, members: [agent.handle] });
     const refs: string[] = [];
-    for (const home of ["#harbour-release-planning", `#${channelName}`]) {
+    for (const home of [`#${planning}`, `#${channelName}`]) {
       const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Group the board by assignee or by status by default?", assignee: agent.handle, home });
       await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
       await api("PATCH", `/api/tasks/${task.ref}`, {
@@ -156,7 +171,7 @@ describeWeb("Desktop Board requests (T-1096)", () => {
             }
           }
           if (tiers === 1) {
-            expect(line.height, label).toBeLessThanOrEqual(32);
+            expect(line.height, label).toBeLessThanOrEqual(36);
             lefts.push([who.x, question.x, status.x, home.x, since.x + since.width].map(Math.round));
           } else {
             // Where the column is narrow, the Task has a line of its own between the question and who asks.
@@ -174,7 +189,8 @@ describeWeb("Desktop Board requests (T-1096)", () => {
           await requests.locator("li").filter({ has: page.locator(`[data-task-card="${refs[0]}"]`) }).locator(".overview-primary").click();
           await page.locator(`[data-decision="${refs[0]}"]`).waitFor();
           await page.getByRole("button", { name: "Overview", exact: true }).click();
-          await requests.waitFor();
+          // Decisions is a `requests` section too, so only the lines say that the overview is back.
+          for (const ref of refs) await requests.locator(`[data-task-card="${ref}"]`).waitFor();
         }
         // The one that has waited longest, wherever it is in the list, opens from the title of what waits (T-1192).
         const listed = await requests.locator("[data-task-card]").evaluateAll((links) => links.map((link) => link.getAttribute("data-task-card") ?? ""));
@@ -192,7 +208,8 @@ describeWeb("Desktop Board requests (T-1096)", () => {
   it("keeps a long note and a long Home in Upcoming inside their line at every width (T-1536)", { timeout: 60_000 }, async ({
     web: { api, browser, server, signIn, workspace: { agent, channelName, owner } },
   }) => {
-    await api("POST", "/api/channels", { name: "harbour-provider-letters", private: false, members: [agent.handle] });
+    const letters = `harbour-provider-mail-${attempt()}`;
+    await api("POST", "/api/channels", { name: letters, private: false, members: [agent.handle] });
     const make = async (home: string, waiting: object) => {
       const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Move payments to the new provider", assignee: agent.handle, home });
       await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
@@ -201,9 +218,9 @@ describeWeb("Desktop Board requests (T-1096)", () => {
     };
     const note = "The provider sends its confirmation by letter, which takes two working days, and the account opens on the day after it is signed and sent back.";
     const refs = [
-      await make("#harbour-provider-letters", { waiting_on: "external", waiting_note: note }),
+      await make(`#${letters}`, { waiting_on: "external", waiting_note: note }),
       await make(`#${channelName}`, { waiting_on: "external", waiting_note: note }),
-      await make("#harbour-provider-letters", { waiting_on: "answer", waiting_for: owner.handle, waiting_note: note }),
+      await make(`#${letters}`, { waiting_on: "answer", waiting_for: owner.handle, waiting_note: note }),
     ];
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 900 } });
     try {
@@ -214,6 +231,8 @@ describeWeb("Desktop Board requests (T-1096)", () => {
       await page.locator(`[data-desk-section="requests"] [data-task-card="${refs[2]}"]`).click();
       await page.getByRole("button", { name: `Later: put off ${refs[2]}` }).click();
       await page.getByRole("menuitem", { name: "1 hour" }).click();
+      // Leaving the page sooner could cut the request off.
+      await page.locator(`[data-decision="${refs[2]}"]`).waitFor({ state: "detached" });
       await page.goto("about:blank");
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
       const upcoming = page.locator('[data-desk-section="upcoming"]');

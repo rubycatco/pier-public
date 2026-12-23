@@ -6,6 +6,8 @@
 import {
   parseRef,
   type PanelConclusionDto,
+  type PanelFindingBasis,
+  type PanelFindingStatus,
   type PanelModelRunDto,
   type PanelRunStatus,
   type PanelSubjectDto,
@@ -38,11 +40,33 @@ export interface SourceView {
   readonly unfetched: readonly string[];
 }
 
-export type BadgeTone = "emerald" | "amber" | "rose" | "neutral" | "sea";
+export type BadgeTone = "emerald" | "amber" | "neutral" | "sea";
 
 export interface Badge {
   readonly label: string;
   readonly tone: BadgeTone;
+}
+
+export const FINDING_TONE = {
+  open: "amber",
+  resolved: "emerald",
+  recorded: "neutral",
+} as const satisfies Record<PanelFindingStatus, BadgeTone>;
+
+export const FINDING_BASIS = {
+  task: "Task requirement",
+  regression: "Regression",
+  rule: "Project rule",
+  safety: "Safety",
+} as const satisfies Record<PanelFindingBasis, string>;
+
+/** The card gives the scope question its own line. Remove only the sentence inserted after the counts by findings.ts. */
+export function cardSummary({ kind, summary, scope_question }: Pick<PanelConclusionDto, "kind" | "summary" | "scope_question">): string {
+  if (kind !== "review" || scope_question === undefined) return summary;
+  const { round, ask } = scope_question;
+  const reminder = ` — Round ${round} still found new blocking problems: ask ${ask} about the scope before fixing more.`;
+  const separator = summary.indexOf(" — ");
+  return separator >= 0 && summary.startsWith(reminder, separator) ? summary.replace(reminder, " —") : summary;
 }
 
 /** Where a reference in the source line opens: a Doc's page, or the message in its conversation. */
@@ -114,7 +138,7 @@ export function sourceView(kind: PanelConclusionDto["kind"], subject: Exclude<Pa
 /** The verdict at the head of a card: a review's, or a discussion's when it failed. */
 export function cardBadge(panel: Pick<PanelConclusionDto, "kind" | "status" | "verdict">): Badge | undefined {
   if (panel.kind === "review") return verdictBadge(panel.verdict ?? (panel.status === "failed" ? "error" : undefined));
-  return panel.status === "failed" ? { label: "Failed", tone: "rose" } : undefined;
+  return panel.status === "failed" ? { label: "Failed", tone: "amber" } : undefined;
 }
 
 function verdictBadge(verdict: PanelVerdict | undefined): Badge | undefined {
@@ -124,7 +148,7 @@ function verdictBadge(verdict: PanelVerdict | undefined): Badge | undefined {
     case "findings":
       return { label: "Findings", tone: "amber" };
     case "error":
-      return { label: "Error", tone: "rose" };
+      return { label: "Error", tone: "amber" };
     case undefined:
       return undefined;
   }
@@ -138,9 +162,9 @@ export function runStatusBadge(status: PanelRunStatus): Badge | undefined {
     case "running":
       return { label: "Running", tone: "sea" };
     case "failed":
-      return { label: "Failed", tone: "rose" };
+      return { label: "Failed", tone: "amber" };
     case "timed_out":
-      return { label: "Timed out", tone: "rose" };
+      return { label: "Timed out", tone: "amber" };
     case "aborted":
       return { label: "Stopped", tone: "neutral" };
     case "unavailable":

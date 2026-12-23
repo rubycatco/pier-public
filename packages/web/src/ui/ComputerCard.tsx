@@ -404,7 +404,7 @@ function RuntimeControl({ runner, runtime, off, assigned }: {
                 New messages for <strong>{confirm.map((handle) => `@${handle}`).join(", ")}</strong> will wait until you turn {name} back on or move {confirm.length === 1 ? "this agent" : "these agents"}.
               </p>
             )}
-            <p>Work already sent can finish. Pier will send no new work to {name} here, including consults, reviews and side questions.</p>
+            <p>Work already sent can finish. Pier will send no new work to {name} here, including reviews and side questions.</p>
           </div>
         </ModalDialog>
       )}

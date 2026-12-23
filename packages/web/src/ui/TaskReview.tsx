@@ -25,7 +25,7 @@ import {
   taskRepos,
   type ReviewSubject,
 } from "../panels/reviewRequest.ts";
-import { FIELD, FIELD_HELP, GROUP_LABEL, INLINE_QUIET_BUTTON, PRIMARY_BUTTON, Working } from "./bits.tsx";
+import { ALERT_TEXT, FIELD, FIELD_HELP, GROUP_LABEL, INLINE_QUIET_BUTTON, PRIMARY_BUTTON, Working } from "./bits.tsx";
 import { POP, Select, SURFACE } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
@@ -225,7 +225,7 @@ function ReviewForm({
           </button>
         </span>
         {problem !== undefined && (
-          <p role="alert" className="text-xs break-words text-red-700 dark:text-red-400">
+          <p role="alert" className={`text-xs break-words ${ALERT_TEXT}`}>
             {problem}
           </p>
         )}

@@ -16,6 +16,8 @@ export interface DocPassage {
   readonly start: number;
   /** It is drawn in a code block, which the text alone does not always tell (indented, or fenced in a list). */
   readonly code?: boolean | undefined;
+  /** Include the column names in the brief while keeping the unmodified row as the append target. */
+  readonly header?: string | undefined;
 }
 
 interface SourceDoc {
@@ -45,7 +47,7 @@ export function docTaskSource(doc: SourceDoc, passage?: DocPassage): DocTaskSour
   return {
     ...common,
     title: titleOfPassage(passage.quote),
-    brief: docPassageSource(doc.ref, doc.content, passage.quote, passage.start),
+    brief: docPassageSource(doc.ref, doc.content, passage.header ? passage.header + "\n" + passage.quote : passage.quote, passage.start),
     quote: passage.quote,
     canAppend: doc.status === "working" && passage.code !== true && taskLinkPoint(doc.content, passage.quote).ok,
   };

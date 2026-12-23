@@ -188,13 +188,19 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
       await sidebar.locator("[data-mobile-conversations-header]").waitFor();
       await sidebar.locator("[data-mobile-active-section]").waitFor();
 
-      // 1. The wide filter and Reorder share the top bar. The one Runs count sits above the list; Threads is a tab of the
-      // bottom bar, not a row here (T-1207).
+      // 1. Runs shares the active heading even when the number of active conversations differs from the run count.
       const headerBox = await sidebar.locator("[data-mobile-conversations-header]").boundingBox();
       expect(headerBox?.height).toBe(56);
       const workingPill = sidebar.locator("[data-mobile-working-pill]");
       await workingPill.waitFor();
-      expect((await workingPill.textContent())?.trim()).toBe("2 working");
+      expect((await workingPill.textContent())?.trim()).toBe("2 runs");
+      const heading = sidebar.getByRole("heading", { name: "Active conversations" });
+      await heading.waitFor();
+      const headingBox = (await heading.boundingBox())!;
+      const linkBox = (await workingPill.boundingBox())!;
+      expect(Math.abs(headingBox.y + headingBox.height / 2 - linkBox.y - linkBox.height / 2)).toBeLessThan(1);
+      expect(linkBox.height).toBeGreaterThanOrEqual(44);
+      expect(await workingPill.getAttribute("aria-label")).toContain("in this workspace");
       expect(await workingPill.getAttribute("href")).toBe("#/runs");
       expect(await sidebar.locator('a[href="#/threads"]').count()).toBe(0);
 
@@ -218,6 +224,11 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
       expect(activeHrefs).toContain("#/c/dev");
       // Agent busy on a Task (0 unread in DM) does NOT pollute Active.
       expect(activeHrefs).not.toContain(`#/dm/${taskBusyAgent.handle}`);
+
+      expect(await activeSection.locator('a[href="#/c/dogfooding"]').getByRole("img", { name: "Pinned" }).count()).toBe(1);
+      expect(await activeSection.locator('a[href="#/c/alerts"] [data-pier-icon="lock"]').count()).toBe(1);
+      const gull = activeSection.locator('a[href="#/c/dev"] .mobile-sigil');
+      expect(await gull.evaluate('(icon) => getComputedStyle(icon, "::after").backgroundImage')).not.toBe("none");
 
       const alertsText = (await activeSection.locator('a[href="#/c/alerts"]').textContent()) ?? "";
       expect(alertsText).toContain(`@${alertAgent.handle}:`);
@@ -281,17 +292,19 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
       // 4. Quiet rows reserve room for one preview so the list does not move when it arrives.
       const sectionHeaderBox = await sidebar.locator('button[data-sidebar-section="channels"]').boundingBox();
       expect(sectionHeaderBox?.height).toBe(40);
-      const quietRowBox = await sidebar.locator('#sidebar-section-channels a[href="#/c/ops"]').boundingBox();
-      expect(quietRowBox?.height).toBe(60);
+      const quietRow = sidebar.locator('#sidebar-section-channels a[href="#/c/ops"]');
+      expect((await quietRow.boundingBox())?.height).toBe(56);
 
       // 5. Verify zero horizontal overflow & valid >=16px inputs without iOS zoom.
       await assertMobileFit("Mobile conversation list");
       await page.setViewportSize({ width: 320, height: 568 });
+      expect((await quietRow.boundingBox())?.height).toBe(52);
       await assertGrid(2);
       await assertMobileFit("Narrow phone with long handles", 320);
       // A pasted URL with no spaces must leave the empty state and the full-search link on screen.
       await filterInput.fill("https://example.com/" + "x".repeat(200));
       await sidebar.locator("[data-mobile-search-link]").waitFor();
+      expect(await sidebar.locator(".mobile-fishing").isVisible()).toBe(true);
       await assertMobileFit("Long filter with no matches", 320);
       await filterInput.press("Escape");
       await grid.waitFor();
@@ -306,6 +319,15 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
 
       await sidebar.getByRole("button", { name: "Clear filter" }).click();
       await sidebar.locator("[data-mobile-active-section]").waitFor();
+
+      // The return from Runs reuses the list's history entry and keeps the expanded grid.
+      const entries = await page.evaluate<number>("history.length");
+      await workingPill.tap();
+      await page.waitForURL("**/#/runs");
+      await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
+      await page.getByRole("link", { name: "Back to all conversations" }).tap();
+      await grid.waitFor();
+      expect(await page.evaluate<number>("history.length")).toBe(entries + 1);
 
       // 7. Tapping an avatar tile in the DM grid opens that DM directly.
       await grid.locator(`a[data-mobile-dm-tile="${taskBusyAgent.handle}"]`).tap();

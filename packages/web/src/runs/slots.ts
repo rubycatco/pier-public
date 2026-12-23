@@ -267,8 +267,6 @@ export interface AgentSharedPoolSummary {
 }
 
 export interface AgentWorkSnapshot {
-  /** Slots this agent holds right now (`starting` + `running` only; `idle` holds 0). */
-  readonly slotsHeld: number;
   /** Concise status count for the section header, e.g. `"2 at work · 1 waiting"` or `"Idle"`. */
   readonly headline: string;
   /** Shared `(computer, runtime)` slot pool this agent draws from, when `runner_name` and `runtime` are set. */
@@ -367,7 +365,6 @@ export function buildAgentWorkSnapshot({
   }
 
   return {
-    slotsHeld: atWork.length,
     headline: buildHeadline(atWork.length, myQueued.length, idle.length),
     pool,
     atWork,

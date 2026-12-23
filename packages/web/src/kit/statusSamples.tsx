@@ -7,6 +7,7 @@ import {
   ActionBadge,
   AgentTag,
   ALERT,
+  ALERT_TEXT,
   Avatar,
   ChannelIcon,
   CHIP,
@@ -19,7 +20,10 @@ import {
   GROUP_ROWS,
   Icon,
   LINK,
+  LIST_CHOICE,
   LIST_PANEL,
+  MESSAGE_ROW,
+  METER_FILL,
   OUTLINE_BUTTON,
   PAGE_NOTICE,
   PierMark,
@@ -34,6 +38,7 @@ import {
   Wordmark,
   Working,
 } from "../ui/bits.tsx";
+import { RowTime } from "../ui/MessageBody.tsx";
 import { MENU_ITEM, ModalDialog, MoreMenu, POP, reportFailure, SURFACE } from "../ui/kit.tsx";
 import { computerDevice } from "../manage/computerDevice.ts";
 import type { KitSection } from "./KitSamples.tsx";
@@ -55,10 +60,10 @@ function StatusRowsSample() {
     <div className={`${GROUP_ROWS} w-full`}>
       <div className={STATUS_ROW}>
         <span className="font-mono text-[11px] font-semibold tabular-nums">T-42</span>
-        <span className="inline-flex text-amber-800 dark:text-amber-300"><Icon name="alert" monochrome className="size-3.5" /></span>
+        <span className="inline-flex font-semibold text-you"><Icon name="alert" monochrome className="size-3.5" /></span>
         <span className="min-w-0 truncate font-semibold">bob</span>
-        <span className="min-w-0 truncate text-amber-800 dark:text-amber-300">asks you: Which release?</span>
-        <span className="text-[11px] tabular-nums text-amber-800 dark:text-amber-300">2h</span>
+        <span className="min-w-0 truncate font-semibold text-you">asks you: Which release?</span>
+        <span className="text-[11px] font-semibold tabular-nums text-you">2h</span>
       </div>
       <div className={STATUS_ROW}>
         <span className="font-mono text-[11px] font-semibold tabular-nums">T-1536</span>
@@ -73,6 +78,47 @@ function StatusRowsSample() {
         <span />
         <span className="min-w-0 truncate">No owner yet</span>
         <span className="text-[11px] tabular-nums">3d</span>
+      </div>
+    </div>
+  );
+}
+
+function MessageRowsSample() {
+  return (
+    <div className="@container/messages w-full space-y-2 text-xs">
+      <div className={MESSAGE_ROW.row}>
+        <span className={MESSAGE_ROW.mark}><Avatar handle="bob" agent size="message" runtime="claude" /></span>
+        <div className={MESSAGE_ROW.words}>
+          <div className={MESSAGE_ROW.byline}>
+            <span className={MESSAGE_ROW.name}>bob</span>
+            <RowTime at="2026-12-20T14:55:00Z" />
+            <span className={MESSAGE_ROW.unread}>New</span>
+          </div>
+          <p className="text-sm">The phone screenshots are ready.</p>
+          <div className={MESSAGE_ROW.branches}>
+            <div className="flex pb-1">
+              <a href="#MESSAGE_ROW" className={`${MESSAGE_ROW.reply} ${MESSAGE_ROW.read} flex-1`}>
+                1 reply
+                <Icon name="next" monochrome className="absolute top-3.5 right-2 size-3 -translate-y-1/2 text-ink-500 dark:text-ink-400" />
+              </a>
+            </div>
+            <a href="#STATUS_ROW" className={MESSAGE_ROW.progress}>
+              <span className="inline-flex text-working"><Icon name="working" monochrome className="size-3.5" /></span>
+              <span className="font-mono text-[11px] font-semibold tabular-nums">T-42</span>
+              <span className="min-w-0 truncate font-semibold">bob</span>
+              <span className="min-w-0 truncate">checking the narrowest size</span>
+              <span className="text-[11px] tabular-nums">12m</span>
+            </a>
+          </div>
+        </div>
+      </div>
+      <div className={`${MESSAGE_ROW.row} py-1`}>
+        <span className={MESSAGE_ROW.mark}><Icon name="check" className="size-4" /></span>
+        <div className={`${MESSAGE_ROW.words} flex items-baseline gap-2`}>
+          <span className="min-w-0">T-42 is done</span>
+          <RowTime at="2026-12-20T15:31:00Z" />
+        </div>
+        <span className={MESSAGE_ROW.menu}><Icon name="more" /></span>
       </div>
     </div>
   );
@@ -186,6 +232,13 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
         sample: <p className={PAGE_NOTICE}>This Doc was deleted or you cannot see it.</p>,
       },
       {
+        name: "ALERT_TEXT",
+        from: "ui/bits.tsx",
+        use: "The color of ALERT for words of another size, or for a mark beside them.",
+        code: `<p role="alert" className={\`text-xs \${ALERT_TEXT}\`}>{why}</p>`,
+        sample: <span className={`text-xs ${ALERT_TEXT}`}>Run failed, retrying at 18:40</span>,
+      },
+      {
         name: "ALERT",
         from: "ui/bits.tsx",
         use: "Why something failed, next to the form or list it is about. Keep the way to try again beside it.",
@@ -249,7 +302,7 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
         sample: (
           <>
             <UnreadBadge unread={{ count: 3, capped: false, mentioned: false }} />
-            <UnreadBadge unread={{ count: 2, capped: false, mentioned: true }} />
+            <UnreadBadge unread={{ count: 2, capped: false, mentioned: true }} compact />
             <UnreadBadge unread={{ count: 99, capped: true, mentioned: false }} />
             <UnreadBadge unread={{ count: 5, capped: false, mentioned: false }} unit="new" />
           </>
@@ -258,13 +311,12 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       {
         name: "ActionBadge",
         from: "ui/bits.tsx",
-        use: "What waits on the reader on Board or Docs: a count, or a quiet dot for activity that asks nothing.",
+        use: "What waits on the reader on Board or Docs: a count.",
         code: `<ActionBadge indicator={{ kind: "count", count: 2, capped: false }} label="Decisions" />`,
         sample: (
           <>
             <ActionBadge indicator={{ kind: "count", count: 2, capped: false }} label="Decisions" />
-            <ActionBadge indicator={{ kind: "count", count: 9, capped: true }} />
-            <ActionBadge indicator={{ kind: "dot" }} />
+            <ActionBadge indicator={{ kind: "count", count: 9, capped: true }} compact label="Decisions" />
           </>
         ),
       },
@@ -289,23 +341,55 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
         ),
       },
       {
+        name: "LIST_CHOICE",
+        from: "ui/bits.tsx",
+        use: "Select an item to open beside a list. Mark the open item with aria-current.",
+        code: '<a className={LIST_CHOICE} href={href} aria-current={selected || undefined}>…</a>',
+        sample: (
+          <div className="w-full">
+            <span className={LIST_CHOICE} aria-current="true">Choose the download size</span>
+            <a className={LIST_CHOICE} href="#MESSAGE_ROW">Review the screenshots</a>
+          </div>
+        ),
+      },
+      {
         name: "STATUS_ROW",
         from: "ui/bits.tsx",
-        use: "How something stands, on one line: number, mark, who, what, age. All five cells every time, so that rows line up.",
+        use: "A short progress note under the message that led to the Task. Give it the reference, mark, assignee, progress and age.",
         code: `<div className={STATUS_ROW}><span>T-42</span><Icon name="clock" /><Who handle="bob" /><span className="min-w-0 truncate">back 15:25</span><span>12m</span></div>`,
         sample: <StatusRowsSample />,
       },
       {
+        name: "MESSAGE_ROW",
+        from: "ui/bits.tsx",
+        use: "Keep the name and time above the text. A new portrait starts a paragraph. Use `branches` to connect a framed reply and progress links to their source in an `@container/messages`.",
+        code: '<li className={MESSAGE_ROW.row}><span className={MESSAGE_ROW.mark}><Avatar handle="bob" agent size="message" /></span><div className={MESSAGE_ROW.words}><div className={MESSAGE_ROW.byline}><span className={MESSAGE_ROW.name}>bob</span><RowTime at={at} /></div>…</div></li>',
+        sample: <MessageRowsSample />,
+      },
+      {
+        name: "METER_FILL",
+        from: "ui/bits.tsx",
+        use: "The filled part of a bar that shows how much of a limit is used: normal, high, and full, the darkest.",
+        code: '<div className={METER_FILL[level]} style={{ width: "82%" }} />',
+        sample: (
+          <>
+            {(Object.keys(METER_FILL) as (keyof typeof METER_FILL)[]).map((level) => (
+              <span key={level} className={`${CHIP} ${TONE.neutral} gap-1`}><span className={`size-3.5 rounded-sm ${METER_FILL[level]}`} />{level}</span>
+            ))}
+          </>
+        ),
+      },
+      {
         name: "GROUP_HEADING",
         from: "ui/bits.tsx",
-        use: "The title of a group of rows, on a band as wide as they are. The rows go under it in GROUP_ROWS.",
+        use: "The title and count of a group of rows. The rows go under it in GROUP_ROWS.",
         code: `<h2 className={GROUP_HEADING}>Waiting <span className="text-[13px] font-medium">2</span></h2>`,
         sample: <h2 className={`${GROUP_HEADING} w-full`}>Waiting <span className="text-[13px] font-medium">2</span></h2>,
       },
       {
         name: "GROUP_ROWS",
         from: "ui/bits.tsx",
-        use: "The rows under a GROUP_HEADING: hairlines and no box. A list that stands alone takes LIST_PANEL.",
+        use: "Space the rows under a GROUP_HEADING. A list that stands alone takes LIST_PANEL.",
         code: `<ul className={GROUP_ROWS}><li>…</li></ul>`,
         sample: (
           <ul className={`${GROUP_ROWS} w-full`}>
@@ -324,8 +408,8 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       {
         name: "TONE",
         from: "ui/bits.tsx",
-        use: "The few tones a CHIP comes in: sea for in motion, signal for what asks for attention.",
-        code: `TONE.neutral | TONE.signal | TONE.sea | TONE.amber | TONE.rose | TONE.emerald`,
+        use: "The few tones a CHIP comes in: sea for in motion, amber for what went wrong, stopped or runs low, emerald for done. What waits on the reader has no chip: its words are `text-you`.",
+        code: `TONE.neutral | TONE.signal | TONE.sea | TONE.amber | TONE.emerald`,
         sample: (
           <>
             {(Object.keys(TONE) as (keyof typeof TONE)[]).map((tone) => (
@@ -499,6 +583,7 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
         code: `<Wordmark />`,
         sample: (
           <>
+            <Wordmark compact />
             <Wordmark />
             <Wordmark large />
           </>

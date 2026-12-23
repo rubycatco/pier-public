@@ -56,7 +56,8 @@ export interface EventSocketOptions {
    * The server refused the token. The socket does not try again, unless it signed in with the page's key and the
    * same person signed in again meanwhile: then it tries once under the new key.
    */
-  onUnauthenticated(): void;
+  onUnauthenticated(key?: string): void;
+  sessionKey?(): string | undefined;
   readonly open?: (url: string, listener: SocketListener) => SocketLike;
   /** A connection that says nothing for this long is taken for dead. The server sends a heartbeat every 15 seconds. */
   readonly silenceMs?: number;
@@ -206,11 +207,22 @@ export function connectEvents(options: EventSocketOptions): EventSocket {
     const say = (frame: WebClientFrame): void => current.send(JSON.stringify(frame));
     // Read as the upgrade request goes out with the cookie of that moment, not once it opened: a renewal in between
     // would pair the new key with the old cookie. The old sign-in still holds until it ends, so the old key works.
-    const sentKey = options.token === undefined ? loadSessionKey() : undefined;
+    const sentKey = options.token === undefined ? (options.sessionKey ?? loadSessionKey)() : undefined;
+    if (options.sessionKey && sentKey === undefined) {
+      options.onUnauthenticated();
+      return;
+    }
     const sentBy = sentKey === undefined ? undefined : loadSessionActor()?.id;
+    const active = (): boolean => {
+      if (closed || socket !== current) return false;
+      if (!options.sessionKey || options.sessionKey() !== undefined) return true;
+      drop();
+      options.onUnauthenticated(sentKey);
+      return false;
+    };
     const current: SocketLike = open(options.url, {
       opened() {
-        if (closed || socket !== current) return;
+        if (!active()) return;
         const sessionKey = sentKey;
         try {
           say(
@@ -225,7 +237,7 @@ export function connectEvents(options: EventSocketOptions): EventSocket {
         }
       },
       said(data) {
-        if (closed || socket !== current) return;
+        if (!active()) return;
         heard();
         const frame = serverFrame(data);
         if (frame === undefined) return;
@@ -267,7 +279,7 @@ export function connectEvents(options: EventSocketOptions): EventSocket {
           void signedInAgainSince(sentKey, sentBy).then((again) => {
             if (closed || socket !== undefined || retryTimer !== undefined) return;
             if (again) connect();
-            else options.onUnauthenticated();
+            else options.onUnauthenticated(sentKey);
           });
           return;
         }

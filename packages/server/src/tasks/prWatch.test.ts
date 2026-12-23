@@ -14,6 +14,7 @@ import { apiClient, type ApiClient } from "../http/testing.ts";
 import { composeDelivery } from "../runs/composeDelivery.ts";
 import { acknowledgeDeliveries } from "../runs/runLifecycle.ts";
 import { findNeeds } from "../runs/wake.ts";
+import { createLiveReleases, type LiveReleases, type RuntimeRelease } from "../release.ts";
 import { recordPrResults, resultsOf, startPrWatch, watchOnce } from "./prWatch.ts";
 import type { TaskPrs } from "./taskPrs.ts";
 
@@ -696,6 +697,11 @@ describe("stopping", () => {
   }, 20_000);
 });
 
+/** What a merge says, and what it adds where Pier can be expected to see the release. */
+const merged = (name: string, commit = "86f61be") => `${name} merged as ${commit}. If that was all of T-1's work: pier task done T-1 "…"`;
+const alsoLive = (number: number) =>
+  `. To see it live first, end your turn instead of polling: Pier wakes you here when it sees it go live. If only that is left and it takes over 30 minutes: pier task block T-1 --on external --reason "PR #${number} goes live"`;
+
 describe("the words", () => {
   it("say what a review found, and what to do once merged", () => {
     const watched = { asked_at: "2026-12-10T15:01:00.000Z", marks: [{ pr: "rubycatco/pier#210", key: "watching", head: HEAD, asked_at: "2026-12-10T15:00:00.000Z" }] };
@@ -704,6 +710,32 @@ describe("the words", () => {
     expect(review(null)).toEqual(["rubycatco/pier#210: Codex code review at 6f5f4fc is done."]);
     // Merged: its checks and reviews are no news any more.
     expect(resultsOf(pr({ state: "merged", checks: passed }), "T-1", { asked_at: watched.asked_at, marks: [] }).map((each) => each.key)).toEqual([`merged:${HEAD}`]);
+  });
+
+  it("say of a merge that the release wakes too, only where Pier can be expected to see it", () => {
+    const release: RuntimeRelease = {
+      build: { commit: NEXT },
+      repo: "RubyCatCo/pier",
+      previous_commit: null,
+      added_pr_count: 0,
+      pull_requests: [{ number: 200, commit: MERGE, notes: [] }],
+      checkpoints: {},
+    };
+    const live = createLiveReleases(release);
+    live.setOthers(new Map([["acme/shop", new Map([[`12:${MERGE}`, true]])]]));
+    const words = (overrides: Partial<PrStatusDto>, known: LiveReleases | undefined = live.current()) =>
+      resultsOf(pr({ state: "merged", merge_commit: MERGE, ...overrides }), "T-1", { asked_at: "2026-12-10T15:01:00.000Z", marks: [] }, undefined, known).map((each) => each.content);
+
+    // Its own repository, and another with a deployment seen: not live yet.
+    expect(words({})).toEqual([merged("rubycatco/pier#210") + alsoLive(210)]);
+    expect(words({ repo: "Acme/Shop", number: 13 })).toEqual([merged("Acme/Shop#13") + alsoLive(13)]);
+    // Live already, so no release to come tells of it.
+    expect(words({ number: 200 })).toEqual([merged("rubycatco/pier#200")]);
+    expect(words({ repo: "acme/shop", number: 12 })).toEqual([merged("acme/shop#12")]);
+    // No deployment seen of that repository, no merge commit to look for, or nothing known.
+    expect(words({ repo: "acme/blog" })).toEqual([merged("acme/blog#210")]);
+    expect(words({ merge_commit: undefined })).toEqual([merged("rubycatco/pier#210", "6f5f4fc")]);
+    expect(resultsOf(pr({ state: "merged", merge_commit: MERGE }), "T-1", { asked_at: "2026-12-10T15:01:00.000Z", marks: [] }).map((each) => each.content)).toEqual([merged("rubycatco/pier#210")]);
   });
 
   it("count the checks GitHub listed, and say a pass after a failure is one again", () => {

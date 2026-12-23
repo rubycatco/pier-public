@@ -36,7 +36,7 @@ function Row({ row, me, timeZone }: { readonly row: OutcomeRow; readonly me: str
       <div className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs ${MUTED}`}>
         {task.assignee !== null && <Who handle={task.assignee} />}
         {row.waits !== undefined && (
-          <span className={row.group === "you" ? "font-medium text-amber-700 dark:text-amber-300" : undefined} title={row.waits.note ?? undefined}>
+          <span className={row.group === "you" ? "font-semibold text-you" : undefined} title={row.waits.note ?? undefined}>
             {waitsLabel(row.waits, me)}
           </span>
         )}

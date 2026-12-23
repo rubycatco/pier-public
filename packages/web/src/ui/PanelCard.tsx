@@ -14,7 +14,10 @@ import { panelRuntimeName } from "../panels/livePanels.ts";
 import {
   absenceReason,
   cardBadge,
+  cardSummary,
   cardTitle,
+  FINDING_BASIS,
+  FINDING_TONE,
   runStatusBadge,
   sourceHref,
   sourceView,
@@ -22,7 +25,7 @@ import {
   type SourceRef,
   type SourceView,
 } from "../panels/panelCard.ts";
-import { CHIP, Icon, LINK, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
+import { ALERT_TEXT, CHIP, Icon, LINK, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 import { useSession } from "./session.ts";
 import { PlaceLink } from "./TaskLink.tsx";
@@ -77,7 +80,7 @@ function PanelResult({ panel, title, source }: { readonly panel: PanelConclusion
         )}
       </header>
       <p data-panel-summary className="mt-2 leading-snug break-words text-ink-900 dark:text-ink-100">
-        {panel.summary}
+        {cardSummary(panel)}
       </p>
       {panel.kind === "discuss" ? (
         <DiscussAnswers models={panel.models} />
@@ -200,10 +203,12 @@ function Labelled({ label, data, children }: { readonly label: string; readonly 
   );
 }
 
-/** Open findings first, each with its reproduction; what the last round's findings came to, and the analysis, folded. */
+/** Keep the scope question and open findings visible. Recorded and resolved findings and the analysis start folded. */
 function ReviewResult({ panel }: { readonly panel: PanelConclusionDto }) {
   const open = panel.open_findings ?? [];
+  const recorded = panel.recorded_findings ?? [];
   const resolved = panel.resolved_findings ?? [];
+  const scope = panel.scope_question;
   return (
     <>
       <ul aria-label="Reviewers" className="mt-2 space-y-1 text-xs">
@@ -214,6 +219,14 @@ function ReviewResult({ panel }: { readonly panel: PanelConclusionDto }) {
           </li>
         ))}
       </ul>
+      {scope !== undefined && (
+        <p role="note" data-panel-scope className={`mt-2.5 flex items-start gap-1.5 text-xs leading-5 font-medium ${ALERT_TEXT}`}>
+          <Icon name="alert" className="mt-0.5 size-3.5 shrink-0" />
+          <span className="min-w-0 wrap-anywhere">
+            Round {scope.round} raised new blocking issues. Before fixing more, ask @{scope.ask} whether to narrow the scope.
+          </span>
+        </p>
+      )}
       {open.length > 0 && (
         <section aria-label="Open findings" className="mt-2.5">
           <h4 className={LABEL}>Open findings ({open.length})</h4>
@@ -223,6 +236,15 @@ function ReviewResult({ panel }: { readonly panel: PanelConclusionDto }) {
             ))}
           </ol>
         </section>
+      )}
+      {recorded.length > 0 && (
+        <Fold show={`Recorded, not blocking (${recorded.length})`} hide="Hide recorded findings">
+          <ol aria-label="Recorded findings" className="space-y-2">
+            {recorded.map((finding) => (
+              <Finding key={finding.id} finding={finding} />
+            ))}
+          </ol>
+        </Fold>
       )}
       {resolved.length > 0 && (
         <Fold show={`Show what was resolved since the last review (${resolved.length})`} hide="Hide what was resolved">
@@ -251,7 +273,7 @@ function ReviewResult({ panel }: { readonly panel: PanelConclusionDto }) {
 function ConsultResult({ panel, subject }: { readonly panel: PanelConclusionDto; readonly subject: ConsultSubjectDto }) {
   const summary = (
     <p data-panel-summary className="min-w-0 leading-snug wrap-anywhere text-ink-900 dark:text-ink-100">
-      {panel.status === "failed" && <span className={`${CHIP} ${TONE.rose} mr-1.5`}>Failed</span>}
+      {panel.status === "failed" && <span className={`${CHIP} ${TONE.amber} mr-1.5`}>Failed</span>}
       {panel.summary}
     </p>
   );
@@ -293,9 +315,16 @@ function ConsultResult({ panel, subject }: { readonly panel: PanelConclusionDto;
 function Finding({ finding }: { readonly finding: PanelFindingDto }) {
   return (
     <li data-panel-finding={finding.id} data-panel-finding-status={finding.status} className="flex min-w-0 gap-2">
-      <span className={`${CHIP} ${finding.status === "open" ? TONE.amber : TONE.emerald} mt-px shrink-0 self-start font-mono`}>{finding.id}</span>
+      <span className={`${CHIP} ${TONE[FINDING_TONE[finding.status]]} mt-px shrink-0 self-start font-mono`}>{finding.id}</span>
       <div className="min-w-0 flex-1">
         <p className="leading-snug break-words text-ink-900 dark:text-ink-100">{finding.summary}</p>
+        {(finding.basis || finding.citation) && (
+          <p data-panel-citation className={`mt-1 wrap-anywhere ${NOTE}`}>
+            {finding.basis && <span className="font-semibold">{FINDING_BASIS[finding.basis]}</span>}
+            {finding.basis && finding.citation && " · "}
+            {finding.citation}
+          </p>
+        )}
         {finding.repro != null && finding.repro !== "" && (
           <p className="mt-1 text-xs">
             <span className="font-medium text-ink-600 dark:text-ink-300">Repro </span>

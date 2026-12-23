@@ -284,8 +284,16 @@ describe("managing computers, agents and channels from the web page", () => {
       channels: ["design"],
       archived_at: null,
     });
+    // Another tab can switch runtime even after the page has checked it. Refuse the whole save under the row lock.
+    const stale = await api.call(owner(), "PATCH", "/api/agents/reef", {
+      body: { model: "claude-opus-5-5", if_runtime: "claude", runner: "air", role: "admin" },
+    });
+    expect(stale.error?.message).toContain("runtime changed");
+    const after = await api.call<ManagedAgentsResponse>(owner(), "GET", "/api/agents");
+    expect(after.body.agents.find((a) => a.handle === "reef")).toEqual(changed.body.agents.find((a) => a.handle === "reef"));
+
     // Each is changed on its own: clearing the model leaves the effort as it was.
-    const cleared = await api.call<ManagedAgentsResponse>(owner(), "PATCH", "/api/agents/reef", { body: { model: null } });
+    const cleared = await api.call<ManagedAgentsResponse>(owner(), "PATCH", "/api/agents/reef", { body: { model: null, if_runtime: "codex" } });
     expect(cleared.body.agents.find((a) => a.handle === "reef")).toMatchObject({ model: null, effort: "high" });
     const both = await api.call<ManagedAgentsResponse>(owner(), "PATCH", "/api/agents/reef", { body: { effort: null } });
     expect(both.body.agents.find((a) => a.handle === "reef")).toMatchObject({ model: null, effort: null });

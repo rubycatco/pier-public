@@ -49,7 +49,7 @@ describe("agentMemory helpers", () => {
     });
     expect(describeMemoryBudget(4_800, 4_000)).toMatchObject({
       barPercent: 100,
-      tone: "rose",
+      tone: "amber",
       overLimit: true,
     });
   });

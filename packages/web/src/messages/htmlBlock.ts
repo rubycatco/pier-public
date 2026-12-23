@@ -44,7 +44,8 @@ export function htmlFrameDocument({ start, head, body }: InertPage, theme: Frame
 }
 
 /** Elements that only load or lead elsewhere, or speak for the document: none of them can do anything in the frame. */
-const LEFT_OUT = new Set(["base", "meta", "link", "script", "noscript", "iframe", "frame", "frameset", "object", "embed", "portal", "fencedframe"]);
+// A template owns a separate fragment that the walk below cannot visit. Leave it out before the frame parses it.
+const LEFT_OUT = new Set(["template", "base", "meta", "link", "script", "noscript", "iframe", "frame", "frameset", "object", "embed", "portal", "fencedframe"]);
 const SVG = "http://www.w3.org/2000/svg";
 const MATHML = "http://www.w3.org/1998/Math/MathML";
 

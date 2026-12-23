@@ -14,7 +14,9 @@ const row = (page: Page, seq: number): Locator => page.locator(`li[data-conv-seq
 async function expectHighlight(message: Locator, tldr: string): Promise<void> {
   const summary = message.locator(".message-prose b");
   expect(await summary.innerText()).toBe(tldr);
-  expect(await summary.evaluate((node) => node.ownerDocument.defaultView!.getComputedStyle(node).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
+  // By weight alone, with no fill (T-1538).
+  const style = await summary.evaluate((node) => { const { backgroundColor, fontWeight } = node.ownerDocument.defaultView!.getComputedStyle(node); return { backgroundColor, bold: Number(fontWeight) >= 600 }; });
+  expect(style).toEqual({ backgroundColor: "rgba(0, 0, 0, 0)", bold: true });
 }
 
 async function expectFull(message: Locator, tldr: string): Promise<void> {

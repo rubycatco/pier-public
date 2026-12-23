@@ -50,7 +50,7 @@ import { answerLost, ApiError, connect, UsageError, type Client } from "./api.ts
 import { atMost, conversationTarget, noArguments, parseArgs } from "./arguments.ts";
 import { lostAnswerNote } from "./answerLost.ts";
 import { attach, download } from "./attachments.ts";
-import { dropDraft, loadDraft, saveDraft, stateDirectory } from "./drafts.ts";
+import { dropDraft, loadDraft, saveDraft, stateDirectory, type Draft } from "./drafts.ts";
 import { formatRecorded } from "./recorded.ts";
 import { formatActors, formatAllRefs, formatNewRefsFooter, formatRefsFooter, formatChannels, formatCreatedChannel, formatGuide, formatMembership, formatRenamed, formatInbox, formatLogEntry, formatMembers, formatMessages, formatRunLogs, formatRuns, formatSearch, formatSideAnswer, formatWatch, withJoined, withNotWoken } from "./format.ts";
 import { DEBUG_HELP, debugCommand } from "./debug.ts";
@@ -60,7 +60,6 @@ import { agentsCommand, runnersCommand } from "./manage.ts";
 import { TASK_HELP, taskCommand } from "./task.ts";
 import { USAGE_HELP, usageCommand } from "./usage.ts";
 import { formatVersionReport, versionReport } from "./version.ts";
-import { consultCommand } from "./consult.ts";
 import { wakeCommand } from "./wake.ts";
 
 const EXIT = { done: 0, failed: 1, usage: 2, heldBack: 3 } as const;
@@ -508,6 +507,18 @@ function sentAs(target: string, seq: number): string {
   return `Sent to ${target} as ${thread === undefined ? "message" : "reply"} ${messageLabel(seq, thread)}.`;
 }
 
+/** Drops the draft a sent message leaves behind. Failing to is said beside the receipt, and does not make the send a failure. */
+function forgetSent(directory: string, target: string, draft: Draft): void {
+  try {
+    dropDraft(directory, target, draft);
+  } catch (error) {
+    process.stderr.write(
+      `pier: The message was sent, but its draft could not be removed (${error instanceof Error ? error.message : String(error)}). ` +
+        `Do not send it again; to remove the draft: pier send '${target}' --discard-draft\n`,
+    );
+  }
+}
+
 async function send({ client, env, show }: Context, args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
@@ -532,11 +543,12 @@ async function send({ client, env, show }: Context, args: string[]): Promise<num
     return EXIT.done;
   }
 
+  // The draft this message is, or is sent in place of. One kept while this is on its way is another message's.
+  const draft = loadDraft(directory, target);
   let content: string;
   if (values["send-draft"]) {
-    const draft = loadDraft(directory, target);
     if (draft === undefined) throw new UsageError(`There is no draft for ${target}.`);
-    content = draft;
+    content = draft.content;
   } else {
     content = words.length > 0 ? words.join(" ") : await standardInput();
   }
@@ -547,8 +559,9 @@ async function send({ client, env, show }: Context, args: string[]): Promise<num
       content,
       ...(values.force ? { force: true } : {}),
     });
-    dropDraft(directory, target);
+    // The receipt first: whatever becomes of the draft, the message was sent.
     show(sent, (response) => withNotWoken(withJoined(sentAs(target, response.message.conv_seq), response), response));
+    if (draft !== undefined) forgetSent(directory, target, draft);
     return EXIT.done;
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== "UNSEEN_MESSAGES") throw error;
@@ -574,7 +587,6 @@ const COMMANDS: Record<Exclude<PierCommand, "daemon">, (context: Context, args: 
   bg,
   read,
   send,
-  consult: consultCommand,
   wake: wakeCommand,
   task: taskCommand,
   doc: docCommand,

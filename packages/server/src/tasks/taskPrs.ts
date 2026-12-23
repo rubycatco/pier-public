@@ -11,7 +11,7 @@
  * (packages/daemon/src/workspaces/taskPrs.ts). Open ones refuse the change with `409 PR_NOT_MERGED`, listing their
  * links and the command to use, `pier task block T-n --on answer --for @<whoever merges>`; the Task, its worktrees
  * and its downstream dependencies are left as they were. Merged pull requests and those closed on GitHub do not
- * block. When the check cannot be made (a daemon offline, `gh` failing, or no answer within
+ * block. When the check cannot be made (a daemon offline or just connected, `gh` failing, or no answer within
  * `PR_ANSWER_TIMEOUT_MS`, 45 seconds), the change is refused with `409 PR_CHECK_FAILED` and the caller is asked to
  * try again later. A daemon declares that it can be asked with `task_prs` (`TASK_PRS_FEATURE`) in the `features`
  * of `runner:ready`; an older daemon without it lets the Task complete, and the record states that its pull requests
@@ -24,6 +24,8 @@ import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 
 import {
+  PR_ANSWER_TIMEOUT_MS,
+  PR_WATCH_ANSWER_TIMEOUT_MS,
   pullRequestLinks,
   RELEASE_WATCH_FEATURE,
   REPO_PULLS_FEATURE,
@@ -74,7 +76,10 @@ export const workspaceKey = (runnerId: string, repoPath: string): string => `${r
 export interface TaskPrs {
   /** Asks the runner's daemon. Rejects when it is not connected, does not answer in time, or disconnects. */
   ask(runnerId: string, request: Omit<Extract<ServerFrame, { type: "task:prs_request" }>, "type" | "request_id">): Promise<TaskPrsFrame>;
-  /** Whether the runner's daemon is connected and can be asked. Undefined when it is not connected. */
+  /**
+   * Whether the runner's daemon reads pull requests, by what it said when it connected (`ready`). Undefined when it is
+   * not connected, or has yet to say: only a daemon that says it cannot is one from before the check.
+   */
   canAsk(runnerId: string): boolean | undefined;
   /** Asks the runner's daemon how the pull requests of these Tasks stand (T-209). Rejects as `ask` does. */
   watch(runnerId: string, request: Omit<TaskPrWatchRequestFrame, "type" | "request_id">): Promise<TaskPrWatchFrame>;
@@ -104,11 +109,6 @@ interface Waiting {
   readonly reject: (error: Error) => void;
 }
 
-/** A little longer than a daemon gives `gh` for each of its readings. */
-export const PR_ANSWER_TIMEOUT_MS = 45_000;
-/** How long a daemon may take to read the watched Tasks' pull requests: several readings, and less than the time between two. */
-export const PR_WATCH_ANSWER_TIMEOUT_MS = 100_000;
-
 export function createTaskPrs({
   send,
   isRunnerOnline,
@@ -121,7 +121,8 @@ export function createTaskPrs({
   readonly watchTimeoutMs?: number;
 }): TaskPrs {
   const waiting = new Map<string, Waiting>();
-  const able = new Set<string>();
+  /** What each connected daemon said of itself; none yet for one that has just connected. */
+  const able = new Map<string, boolean>();
   const watching = new Set<string>();
   const releasing = new Set<string>();
   const pulling = new Set<string>();
@@ -149,7 +150,7 @@ export function createTaskPrs({
   return {
     ask: (runnerId, asked) =>
       request<TaskPrsFrame>(runnerId, "task:prs", (requestId) => ({ type: "task:prs_request", request_id: requestId, ...asked }), timeoutMs),
-    canAsk: (runnerId) => (isRunnerOnline(runnerId) ? able.has(runnerId) : undefined),
+    canAsk: (runnerId) => (isRunnerOnline(runnerId) ? able.get(runnerId) : undefined),
     watch: (runnerId, asked) =>
       request<TaskPrWatchFrame>(runnerId, "task:pr_watch", (requestId) => ({ type: "task:pr_watch_request", request_id: requestId, ...asked }), watchTimeoutMs),
     canWatch: (runnerId) => isRunnerOnline(runnerId) && watching.has(runnerId),
@@ -160,8 +161,7 @@ export function createTaskPrs({
       request<RepoPullsFrame>(runnerId, "repo:pulls", (requestId) => ({ type: "repo:pulls_request", request_id: requestId, ...asked }), watchTimeoutMs),
     repoPullsReaders: () => [...pulling].filter((runnerId) => isRunnerOnline(runnerId)).toSorted(),
     ready(runnerId, features) {
-      if (features?.includes(TASK_PRS_FEATURE) === true) able.add(runnerId);
-      else able.delete(runnerId);
+      able.set(runnerId, features?.includes(TASK_PRS_FEATURE) === true);
       if (features?.includes(TASK_PR_WATCH_FEATURE) === true) watching.add(runnerId);
       else watching.delete(runnerId);
       if (features?.includes(RELEASE_WATCH_FEATURE) === true) releasing.add(runnerId);
@@ -230,7 +230,7 @@ export async function checkPrsBeforeDone(
     runnerIds.map(async (runnerId): Promise<PrCheck> => {
       const able = taskPrs.canAsk(runnerId);
       const where = `the daemon on ${nameOf(runnerId)}, which holds ${ref}'s worktree`;
-      if (able === undefined) return { kind: "failed", reason: `${where}, is not connected, so ${ref}'s pull requests cannot be read` };
+      if (able === undefined) return { kind: "failed", reason: `${where}, is not ready, so ${ref}'s pull requests cannot be read` };
       if (!able) return { kind: "not_checked", reason: `${where}, is too old to read pull requests` };
       const mine = held.filter((each) => each.runnerId === runnerId);
       try {

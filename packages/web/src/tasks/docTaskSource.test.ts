@@ -17,6 +17,16 @@ const draft = (source: ReturnType<typeof docTaskSource>, change: Partial<DocTask
 });
 
 describe("a New Task from a passage of a Doc", () => {
+  it("keeps the header in a table quote while linking the Task to just the chosen row", () => {
+    const header = "| Item | Owner |\n| --- | --- |";
+    const row = "| Plan | Ada |";
+    const table = header + "\n| Draft | Ada |\n" + row;
+    const source = docTaskSource({ ...doc, content: table }, { quote: row, start: table.indexOf(row), header });
+    expect(source.brief).toBe("> From D-7:\n>\n> | Item | Owner |\n> | --- | --- |\n> | Plan | Ada |\n\n");
+    expect(source.canAppend).toBe(true);
+    expect(source.quote).toBe(row);
+  });
+
   it("starts with the Doc's Home, the passage's line as title, a quoted source and a ticked box", () => {
     const quote = "从 Doc 段落原地建 Task，自动带";
     const source = docTaskSource(doc, { quote, start: content.indexOf(quote) });

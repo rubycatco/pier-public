@@ -1,24 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 
-import type { MeResponse } from "@pier/shared/protocol";
+import type { LoginResponse, MeResponse } from "@pier/shared/protocol";
 
-import { ApiError, createApi, signIn, signOut } from "./api/client.ts";
-import { clearPersistedDocCommentDrafts } from "./docs/docCommentDrafts.ts";
-import { clearPersistedDocEditDrafts } from "./docs/docEditDrafts.ts";
+import { ApiError, createApi } from "./api/client.ts";
+import { endSignIn, rememberSignIn, signIn } from "./api/signIn.ts";
 import { emailLinkOf } from "./emailLink.ts";
-import { clearPersistedDrafts } from "./messages/drafts.ts";
 import { isTransientServerError } from "./pwa/connectivity.ts";
 import { pageReleaseTracker } from "./release.ts";
+import { serverClock } from "./serverClock.ts";
 import {
-  clearSessionKey,
-  clearToken,
-  loadSessionActor,
-  loadSessionKey,
-  loadToken,
-  saveSessionActor,
-  type SessionActorHint,
+  clearToken, loadSessionActor, loadSessionKey, loadToken, SESSION_KEY, type SessionActorHint,
 } from "./session.ts";
-import { clearPersistedTaskFormDrafts } from "./tasks/taskFormDrafts.ts";
+import { ALERT, PRIMARY_BUTTON } from "./ui/bits.tsx";
 import { createLazyComponent, LazySlot } from "./ui/LazySlot.tsx";
 import { Login } from "./ui/Login.tsx";
 import { OfflineDraftShell } from "./ui/OfflineDraftShell.tsx";
@@ -26,106 +19,110 @@ import { Workspace } from "./ui/Workspace.tsx";
 
 const LazyEmailLinkPage = createLazyComponent(async () => (await import("./ui/EmailLinkPage.tsx")).EmailLinkPage);
 
-/** `refused`: the server stopped accepting the sign-in. */
-export type SignOutReason = "asked" | "refused";
-
-type Actor = MeResponse["actor"];
+export type SignOutReason = "asked" | "refused" | "changed";
+export type LeavePage = (reason: SignOutReason, key: string, actorId: string) => void;
 
 type BootState =
-  | { readonly kind: "checking" }
+  | { readonly kind: "checking"; readonly cold?: boolean }
+  | { readonly kind: "leaving" }
+  | { readonly kind: "failed"; readonly sessionKey: string | undefined }
   | { readonly kind: "signed_out"; readonly notice?: string | undefined }
   | { readonly kind: "offline_drafts"; readonly actor: SessionActorHint; readonly sessionKey: string }
-  // `sessionExpiresAt`: when this sign-in ends, as the boot's `/api/me` said; later answers to `["me"]` keep it current.
-  | { readonly kind: "signed_in"; readonly actor: Actor; readonly sessionKey: string | undefined; readonly sessionExpiresAt?: string | undefined };
+  | { readonly kind: "signed_in"; readonly actor: MeResponse["actor"]; readonly sessionKey: string; readonly sessionExpiresAt?: string | undefined };
 
-/**
- * Resolves who the sign-in cookie says is here. A token an earlier version of
- * the page kept in this browser is traded for the cookie once, then forgotten.
- *
- * When `/api/me` fails with a transient network or gateway error while a bound
- * `SessionActorHint` exists, returns `offline_drafts` so the user can view and
- * edit local drafts without mounting the live workspace or assuming server access.
- */
-async function resolveInitialBoot(): Promise<BootState> {
-  const stored = loadToken();
-  if (stored !== undefined) {
-    clearToken();
-    await signIn({ token: stored }).catch(() => undefined);
-  }
-  const previousHint = loadSessionActor();
+/** A different key always starts a fresh check. Only a cold start can fall back to this key's own offline drafts. */
+async function checkSignIn(key: string | undefined, cold: boolean): Promise<BootState> {
   try {
-    // As the hint's person: refused while another tab renews, it waits and asks again under the new key.
-    const { actor, session_expires_at: sessionExpiresAt } = await createApi(undefined, { actorId: previousHint?.id }).me();
-    if (previousHint !== undefined && previousHint.id !== actor.id) {
-      clearPersistedDrafts(previousHint.id);
-      clearPersistedTaskFormDrafts(previousHint.id);
-      clearPersistedDocEditDrafts(previousHint.id);
-      clearPersistedDocCommentDrafts(previousHint.id);
-    }
-    saveSessionActor(actor);
-    return { kind: "signed_in", actor, sessionKey: loadSessionKey(), sessionExpiresAt };
+    const me = await createApi(undefined).me();
+    if (key === undefined) return { kind: "signed_out" };
+    if (!(await rememberSignIn(key, me))) return { kind: "checking" };
+    return { kind: "signed_in", actor: me.actor, sessionKey: key, sessionExpiresAt: me.session_expires_at };
   } catch (error) {
-    if (error instanceof ApiError && error.code === "UNAUTHENTICATED") {
-      if (previousHint !== undefined) {
-        clearPersistedDrafts(previousHint.id);
-        clearPersistedTaskFormDrafts(previousHint.id);
-        clearPersistedDocEditDrafts(previousHint.id);
-        clearPersistedDocCommentDrafts(previousHint.id);
-      }
-      clearSessionKey();
+    if (loadSessionKey() !== key) return { kind: "checking" };
+    const actor = loadSessionActor();
+    const expired = actor?.expiresAt !== undefined && Date.parse(actor.expiresAt) <= serverClock.now();
+    if (expired || (error instanceof ApiError && error.code === "UNAUTHENTICATED")) {
+      if (key !== undefined) await endSignIn(key);
       return { kind: "signed_out" };
     }
-    const sessionKey = loadSessionKey();
-    if (isTransientServerError(error) && previousHint !== undefined && sessionKey !== undefined) {
-      return { kind: "offline_drafts", actor: previousHint, sessionKey };
+    if (isTransientServerError(error)) {
+      if (key === undefined) return { kind: "signed_out" };
+      if (cold && actor !== undefined) return { kind: "offline_drafts", actor, sessionKey: key };
     }
-    return {
-      kind: "signed_out",
-      notice: error instanceof Error ? error.message : String(error),
-    };
+    return { kind: "failed", sessionKey: key };
   }
 }
 
 export function App() {
-  const [state, setState] = useState<BootState>({ kind: "checking" });
+  const [state, setState] = useState<BootState>({ kind: "checking", cold: true });
   // A link from an email opens its own page, whoever is signed in here.
   const [emailLink, setEmailLink] = useState(() => emailLinkOf(window.location.hash));
   useEffect(() => {
     // The address the link opened, not the current one: the workspace may have rewritten an unknown route already.
-    // A newer link replaces the one shown; any other change of route leaves it.
     const opened = (event: HashChangeEvent): void => setEmailLink((shown) => emailLinkOf(new URL(event.newURL).hash) ?? shown);
     window.addEventListener("hashchange", opened);
     return () => window.removeEventListener("hashchange", opened);
   }, []);
 
+  const recheck = useCallback(() => setState({ kind: "checking" }), []);
+
   useEffect(() => {
+    if (state.kind !== "checking") return;
     let cancelled = false;
-    void resolveInitialBoot().then((resolved) => {
+    const run = async (): Promise<void> => {
+      // Trade the API token saved by older versions for the cookie once.
+      const stored = loadToken();
+      if (stored !== undefined) {
+        clearToken();
+        await signIn({ token: stored }).catch(() => undefined);
+      }
+      if (cancelled) return;
+      const key = loadSessionKey();
+      const resolved = await checkSignIn(key, state.cold === true);
       if (cancelled) return;
       if (resolved.kind === "signed_out") {
-        void createApi(undefined)
-          .version()
-          .then((info) => pageReleaseTracker.observe(info), () => undefined);
+        void createApi(undefined).version().then(info => pageReleaseTracker.observe(info), () => undefined);
       }
       setState(resolved);
-    });
-    return () => {
-      cancelled = true;
     };
-  }, []);
+    void run();
+    return () => { cancelled = true; };
+  }, [state]);
 
-  const signedIn = useCallback((who: Actor) => {
-    saveSessionActor(who);
-    setState({ kind: "signed_in", actor: who, sessionKey: loadSessionKey() });
-  }, []);
+  useEffect(() => {
+    // Workspace can keep uploads and editors alive across a verified renewal by the same person.
+    if (state.kind === "signed_in" || state.kind === "leaving") return;
+    const changed = (): void => {
+      if (state.kind === "checking" || loadSessionKey() !== (state.kind === "signed_out" ? undefined : state.sessionKey)) recheck();
+    };
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key === null || event.key === SESSION_KEY) changed();
+    };
+    window.addEventListener("storage", onStorage);
+    if (state.kind !== "checking") changed();
+    if (state.kind === "failed") window.addEventListener("online", recheck);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("online", recheck);
+    };
+  }, [recheck, state]);
 
-  const signedOut = useCallback((reason: SignOutReason) => {
-    void signOut();
-    setState({
-      kind: "signed_out",
-      notice: reason === "refused" ? "You were signed out. Sign in again to continue." : undefined,
+  const signedIn = useCallback(({ actor, session_key: sessionKey, session_expires_at: sessionExpiresAt }: LoginResponse) => {
+    if (sessionKey !== loadSessionKey()) return recheck();
+    setState({ kind: "signed_in", actor, sessionKey, sessionExpiresAt });
+  }, [recheck]);
+
+  const leave = useCallback<LeavePage>((reason, key, actorId) => {
+    if (reason === "changed") return recheck();
+    setState({ kind: "leaving" });
+    void endSignIn(key, reason === "asked" ? actorId : undefined).then(() => {
+      if (loadSessionKey() !== undefined) return recheck();
+      setState({
+        kind: "signed_out",
+        notice: reason === "refused" ? "You were signed out. Sign in again to continue." : undefined,
+      });
     });
-  }, []);
+  }, [recheck]);
 
   if (emailLink !== undefined) {
     return (
@@ -135,40 +132,39 @@ export function App() {
     );
   }
 
-  if (state.kind === "checking") {
+  if (state.kind === "checking" || state.kind === "leaving") {
+    return <div className="flex h-full items-center justify-center p-8 text-center text-sm text-ink-500">Loading…</div>;
+  }
+
+  if (state.kind === "failed") {
     return (
-      <div className="flex h-full items-center justify-center p-8 text-center text-sm text-ink-500">
-        Loading…
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
+        <p role="alert" className={ALERT}>Could not check your sign-in. Please try again.</p>
+        <button type="button" className={PRIMARY_BUTTON} onClick={recheck}>Try again</button>
       </div>
     );
   }
 
-  if (state.kind === "signed_out") {
-    return <Login notice={state.notice} onSignedIn={signedIn} />;
-  }
+  if (state.kind === "signed_out") return <Login notice={state.notice} onSignedIn={signedIn} />;
 
   if (state.kind === "offline_drafts") {
     return (
       <OfflineDraftShell
-        key={`offline:${state.actor.id}:${state.sessionKey}`}
         actor={state.actor}
         sessionKey={state.sessionKey}
-        onOnlineVerified={signedIn}
-        onActorSwitched={signedIn}
-        onSignedOut={signedOut}
+        onReconnect={signedIn}
+        onLeave={leave}
       />
     );
   }
 
-  // Keyed by both actor and session key so another sign-in (even as the same actor) recreates session-bound stores.
   return (
     <Workspace
-      key={`${state.actor.id}:${state.sessionKey ?? ""}`}
+      key={state.sessionKey}
       initialActor={state.actor}
       sessionKey={state.sessionKey}
       sessionExpiresAt={state.sessionExpiresAt}
-      onActorChanged={signedIn}
-      onSignOut={signedOut}
+      onLeave={leave}
     />
   );
 }

@@ -2,11 +2,11 @@ import { Fragment, type ReactNode } from "react";
 
 import type { MessageDto } from "@pier/shared/protocol";
 
-import type { canceledReminder, FollowEnd, FollowOutcome, FollowStart, FollowUp } from "../messages/followUps.ts";
+import { outcomeRowText, type canceledReminder, type FollowEnd, type FollowOutcome, type FollowStart, type FollowUp } from "../messages/followUps.ts";
 import { roughSpan } from "../messages/handoff.ts";
 import { formatFullDateTime, formatMessageTime } from "../time.ts";
-import { Icon } from "./bits.tsx";
-import { MessageTime } from "./MessageBody.tsx";
+import { Icon, MESSAGE_ROW } from "./bits.tsx";
+import { MessageTime, RowTime } from "./MessageBody.tsx";
 import { ChannelActivityButton, HandoffJump, JumpDown, later } from "./TaskUpdates.tsx";
 import { Who, WhoText } from "./Who.tsx";
 
@@ -154,10 +154,10 @@ function FollowUpRequest({ start, follow, message, said }: {
   const reason = start.kind === "wake" ? start.reason : "";
   return (
     <>
-      <span aria-hidden="true" className="flex w-9 shrink-0 justify-center pt-0.5 text-ink-500 dark:text-ink-300">
+      <span aria-hidden="true" className={`${MESSAGE_ROW.mark} pt-0.5 text-ink-500 dark:text-ink-300`}>
         <Icon name={start.kind === "wake" ? "clock" : "task"} className="size-4" />
       </span>
-      <div className="min-w-0 flex-1 wrap-anywhere">
+      <div className={`${MESSAGE_ROW.words} wrap-anywhere`}>
         <div className="flex items-baseline gap-2 leading-5">
           <p data-follow={start.kind} className="min-w-0 break-words">
             <span className="font-medium text-ink-500 dark:text-ink-400"><Who handle={message.sender_handle} /></span> {lead(start, said)}
@@ -168,7 +168,7 @@ function FollowUpRequest({ start, follow, message, said }: {
               </Fragment>
             ))}
           </p>
-          <span className="ml-auto whitespace-nowrap"><MessageTime at={message.created_at} /></span>
+          <RowTime at={message.created_at} />
         </div>
         {reason !== "" && <p title={reason} className={`line-clamp-2 whitespace-pre-line ${QUIET_TEXT}`}>{reason}</p>}
       </div>
@@ -182,25 +182,19 @@ function FollowUpMarker({ request, message, said }: {
   readonly message: MessageDto;
   readonly said: string;
 }) {
-  // The return's reason is on its request's row, and when it was due or set on that row's: this row has its own time.
-  const text = said
-    .replace(/(\(wake \d+\)):[\s\S]*$/, "$1")
-    .replace(/^is back, as it said at [^()]+ \(/, "is back (")
-    .replace(/^(called off (?:its|@\S+'s) return) at [^()]+ \(/, "$1 (")
-    .replace(/ Nothing holds this up now\.$/, "");
   const span = roughSpan(request.at, message.created_at);
   return (
     <>
-      <span aria-hidden="true" className="flex w-9 shrink-0 justify-center pt-0.5 text-ink-400 dark:text-ink-500">
+      <span aria-hidden="true" className={`${MESSAGE_ROW.mark} pt-0.5 text-ink-400 dark:text-ink-500`}>
         <Icon name="backlink" className="size-3.5" />
       </span>
-      <div className="flex min-w-0 flex-1 items-baseline gap-2 leading-5">
+      <div className={`${MESSAGE_ROW.words} flex items-baseline gap-2 leading-5`}>
         <HandoffJump to={request} className="min-w-0 break-words text-ink-600 dark:text-ink-300">
-          <span className="font-medium text-ink-500 dark:text-ink-400"><Who handle={message.sender_handle} /></span> <WhoText text={text} />{" "}
+          <span className="font-medium text-ink-500 dark:text-ink-400"><Who handle={message.sender_handle} /></span> <WhoText text={outcomeRowText(said)} />{" "}
           <Icon name="send" className="inline size-3" />{" "}
           <span className={QUIET_TEXT}>· {request.kind === "wake" ? `${span} after it was set` : `${span} after it was needed`}</span>
         </HandoffJump>
-        <span className="ml-auto whitespace-nowrap"><MessageTime at={message.created_at} /></span>
+        <RowTime at={message.created_at} />
       </div>
     </>
   );

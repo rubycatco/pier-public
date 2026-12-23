@@ -3,9 +3,10 @@
  * and has not yet cleaned up. Nothing else is stored; what a Run is and whether
  * it is live is the server's to say.
  *
- * The file exists for one case: the daemon died without stopping its Runs. The
- * next daemon reads the ids left behind and kills what remains of them. A Run is
- * written here before any of its processes starts, and removed after they are gone.
+ * The file exists for the next daemon: Runs go on in processes of their own when
+ * one stops or dies. The next reads the ids left behind, and takes each Run over or
+ * kills what remains of it (host/runProcesses.ts). A Run is written here before any
+ * of its processes starts, and removed after they are gone and its reports are kept.
  */
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -42,6 +43,9 @@ async function readRunIds(file: string): Promise<string[]> {
   console.warn(`${file} is not readable as a list of Runs; processes of earlier Runs may still be running.`);
   return [];
 }
+
+/** The Runs the file lists now, read and nothing more: for `pier daemon upgrade`, which runs beside the daemon. */
+export const readActiveRunIds = (pierHome: string): Promise<string[]> => readRunIds(join(pierHome, "active-runs.json"));
 
 export async function loadActiveRuns(pierHome: string): Promise<ActiveRuns> {
   const file = join(pierHome, "active-runs.json");

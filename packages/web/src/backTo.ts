@@ -41,9 +41,6 @@ export function pushedFrom(state: unknown): string | undefined {
 /** The accessible name of a back control that returns to `from`. */
 export const backLabelFor = (from: string): string => returnLabel(from) ?? "Back";
 
-/** True when a list at `from` should open its rows with `openFrom`. */
-export const isReturnableList = (from: string): boolean => RETURNABLE.has(from) || isOverview(from);
-
 /** Opens `href` from `from`, so the opened page's back control returns to it. */
 export function openFrom(href: string, from: string): void {
   navigateHash(href, "push", { pierBack: from });

@@ -11,16 +11,18 @@
  *   takes the Task over while it still works there.
  * - A process of another version is asked to stop its Run once at rest, so that the next delivery resumes the
  *   session in this version.
- * - Each report is acknowledged once `persisted` says the frame made of it is kept where the next daemon finds it.
+ * - Each report is acknowledged once `persisted` says the frame made of it is kept where the next daemon finds it,
+ *   which is tried again until it is: a process that has stopped waits for that to exit.
  * - The process asks here for what the machine's Runs share: the agent's memory, `pier bg`, the sign-in gate.
- * - Once a process has gone, everything still carrying its Run's id is killed (`processSweep.ts`), and its
- *   directory removed.
+ * - Once a process has gone, everything still carrying its Run's id is killed (`processSweep.ts`), again and again
+ *   while some of it outlives that (`leftovers.ts`), and its directory removed.
+ * - A Run whose stop is asked for has a limit to end by, whatever it does not answer, and its Task's next Run waits
+ *   for it from then on.
  */
 
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rm } from "node:fs/promises";
-import { connect, type Socket } from "node:net";
+import { mkdir, readFile, rm } from "node:fs/promises";
+import type { Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -32,11 +34,12 @@ import type { BackgroundProcesses } from "../../background/backgroundProcesses.t
 import { runnerDigest } from "../../link/runnerDigest.ts";
 import type { ServerRelease } from "../../release/pierVersions.ts";
 import type { LoginGate } from "../../runtime/loginGate.ts";
-import type { RuntimeDriver, RuntimeKind } from "../../runtime/runtimeSession.ts";
+import type { RuntimeKind } from "../../runtime/runtimeSession.ts";
 import { signalSandboxAvailable } from "../../runtime/signalSandbox.ts";
-import { settleTaskWorktree } from "../../workspaces/taskWorktree.ts";
+import { settleTaskWorktree, type SettledWorktree } from "../../workspaces/taskWorktree.ts";
 import { loadActiveRuns } from "../activeRuns.ts";
 import { findRunProcesses, killRunProcesses } from "../processSweep.ts";
+import { taskOrder } from "../taskOrder.ts";
 import { pruneTranscripts } from "../transcripts.ts";
 import {
   agentMemories,
@@ -50,33 +53,40 @@ import {
 } from "../runSupervisor.ts";
 import type { DeliveryResult, SteerResult } from "../runSessionTypes.ts";
 import {
-  HOST_PROTOCOLS,
   line,
-  readMessages,
   type DaemonCall,
   type FromProcess,
   type ProcessCall,
-  type RunProcessConfig,
   type RunProcessRecord,
   type RunProcessState,
   type ToProcess,
 } from "./hostProtocol.ts";
-import { processRecordPath, startRunProcess, unsentPath, type RunProcess } from "./runProcess.ts";
+import { createLeftovers } from "./leftovers.ts";
+import { spawnRunProcess, type LaunchRunProcess } from "./launchRunProcess.ts";
+import { reachRunProcess, readRecord, type Reached } from "./reachRunProcess.ts";
+import { unsentPath } from "./runProcess.ts";
 
-/** How long a process may take to listen once started, and a connection to say hello. */
+/** How long a process may take to listen once started. */
 const READY_WITHIN_MS = 30_000;
-const HELLO_WITHIN_MS = 5_000;
 /** How long a switch of a sign-in waits for each Run's process to say it knows, before it says how it went. */
 const LOGIN_TOLD_WITHIN_MS = 2_000;
-/** How long stopping a Run may take before what is left of it is killed. */
-const STOP_WITHIN_MS = 60_000;
+const STOP_LIMITS = {
+  /** How long a Run may take to end from when its stop is first asked for, before what is left of it is killed. */
+  stopMs: 60_000,
+  /**
+   * The same for one still starting then, which has `stopMs` once it has started. Its Task's worktree may be being set
+   * up, for up to four minutes (workspaces/taskWorktree.ts): cut short, it would be left half set up for good.
+   */
+  stopStartingMs: 6 * 60_000,
+  /** How long a Task's next Run waits for what an earlier one left running, before it is refused. */
+  leftoversMs: 60_000,
+};
+/** How long to wait before trying again to keep what Runs reported: twice as long each time, up to the longest. */
+const KEEP_AGAIN_MS = { first: 1_000, longest: 30_000 };
 /** How long closing waits for what Runs asked to be done and answered, such as a background process being recorded. */
 const SERVED_WITHIN_MS = 10_000;
 
-/** Starts a Run's process for `config`; tests start one in this process instead. */
-export type LaunchRunProcess = (config: RunProcessConfig) => void;
-
-export interface RunProcessesOptions extends Omit<RunSupervisorOptions, "loginOf" | "inRunProcess" | "debug" | "background"> {
+export interface RunProcessesOptions extends Omit<RunSupervisorOptions, "loginOf" | "debug" | "background"> {
   readonly version: string;
   readonly buildSha?: string | undefined;
   /** The daemon's own sign-in gates (runtime/loginGate.ts). */
@@ -94,20 +104,29 @@ export interface RunProcessesOptions extends Omit<RunSupervisorOptions, "loginOf
   readonly orphanLimitMs?: number;
   /** Tests only: the module a Run's process loads its scripted runtime from. */
   readonly driverModule?: string;
+  /** Tests only: shorter limits. */
+  readonly stopLimits?: Partial<typeof STOP_LIMITS>;
 }
 
 export interface RunProcesses extends RunSupervisor {
+  /** Runs an earlier daemon left behind that could not be taken over: ended, with what they left running, as this one started. */
+  readonly recoveredRunIds: readonly string[];
+  /**
+   * Removes a closed Task's worktree unless something in it would be lost.
+   * Undefined, and nothing done, while a Run of that Task is running here, or something one left.
+   */
+  settleWorkspace(workspace: { readonly taskRef: string; readonly repoPath: string; readonly path: string }): Promise<SettledWorktree | undefined>;
+  /**
+   * The Run is to stop, and `stop` follows once what came before for it is done: from now on it has so long to end,
+   * and its Task's next Run waits for that. What came before may never be done, such as a delivery it does not answer.
+   */
+  stopAsked(runId: string): void;
+  /** Leaves every Run running in its process, for the next daemon to take over: it stops none, as `RunSupervisor.close` does. */
+  close(): Promise<void>;
   /** The `delivery_seq` of the last delivery the Run's process received. */
   receivedThrough(runId: string): number;
   /** The server welcomed the daemon: it may run another release now. */
   welcomed(): void;
-}
-
-/** A Run's process that answered its hello. `listen` hears what it said next, from the first word after the hello. */
-interface Reached {
-  readonly socket: Socket;
-  readonly hello: Extract<FromProcess, { type: "hello" }>;
-  listen(onMessage: (message: FromProcess) => void): void;
 }
 
 interface Attached {
@@ -119,72 +138,27 @@ interface Attached {
   readonly record: RunProcessRecord;
   socket: Socket | undefined;
   state: RunProcessState;
-  /** The last report handed on. */
+  /** The last report handed on, and the last the process was told is kept. */
   seenThrough: number;
+  ackedThrough: number;
+  /** Reports are being kept, to be acknowledged. */
+  acknowledging: boolean;
   stopped: boolean;
   stopping: boolean;
+  /** It did not end in time and is being killed: a connection that breaks now is not made again. */
+  cut: boolean;
   readonly calls: Map<number, { resolve(value: unknown): void; reject(error: Error): void }>;
   nextCall: number;
-  /** Sign-in opens under way for the process, held until it says it opened. */
+  /** Sign-in opens the process asked for, waiting or under way, each with what ends it: held until it says it opened. */
   readonly opens: Map<string, () => void>;
   readonly gone: Promise<void>;
   markGone(): void;
 }
 
+/** What `serve` settles with for a call whose connection went meanwhile, when the process asks it again over the next. */
+const NOT_ANSWERED = Symbol("not answered");
+
 const isRunId = (id: string): boolean => /^[0-9a-f-]{36}$/i.test(id);
-
-/** The daemon's environment for a Run's process: without its own `PIER_*`, with the Run's id so that a sweep finds it. */
-function processEnvironment(runId: string): NodeJS.ProcessEnv {
-  return { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("PIER_"))), PIER_RUN_ID: runId };
-}
-
-/** Starts `node <entry>` for the Run, in a process group of its own, writing to the daemon's log. */
-function spawnRunProcess(entry: string, logPath: string): LaunchRunProcess {
-  return (config) => {
-    void (async () => {
-      const log = await open(logPath, "a", 0o600);
-      try {
-        // The daemon's own flags, such as its memory limit, but not a debugger's port.
-        const flags = process.execArgv.filter((flag) => !flag.startsWith("--inspect"));
-        const child = spawn(process.execPath, [...flags, entry], {
-          detached: true,
-          stdio: ["pipe", log.fd, log.fd],
-          env: processEnvironment(config.spec.runId),
-        });
-        child.stdin?.end(JSON.stringify(config));
-        child.on("error", (error) => console.error(`Run ${config.spec.runId}: its process could not start.`, error));
-        child.unref();
-      } finally {
-        await log.close();
-      }
-    })().catch((error: unknown) => console.error(`Run ${config.spec.runId}: its process could not start.`, error));
-  };
-}
-
-/** The Run processes `runInThisProcess` started that have not ended. */
-const inThisProcess = new Set<Promise<RunProcess | undefined>>();
-
-/** Runs each Run's process in this one, the same in every other way: for tests, with their scripted runtimes. */
-export function runInThisProcess(loadDriver?: (kind: RuntimeKind) => Promise<RuntimeDriver>): LaunchRunProcess {
-  return (config) => {
-    const started: Promise<RunProcess | undefined> = startRunProcess({
-      config,
-      ...(loadDriver === undefined ? {} : { loadDriver }),
-      onExit: () => void inThisProcess.delete(started),
-    }).catch((error: unknown) => {
-      console.error(`Run ${config.spec.runId}: its process could not start.`, error);
-      inThisProcess.delete(started);
-      return undefined;
-    });
-    inThisProcess.add(started);
-  };
-}
-
-/** Tests: ends the Runs `runInThisProcess` left running, as SIGTERM to their processes would. */
-export async function endRunsInThisProcess(): Promise<void> {
-  await Promise.all([...inThisProcess].map(async (started) => (await started)?.terminate()));
-  inThisProcess.clear();
-}
 
 /**
  * Ends the Runs left running in their processes when no daemon is to take them over, as `pier daemon uninstall`
@@ -233,14 +207,6 @@ async function readUnsent(pierHome: string, runId: string, runner: string): Prom
   return left.runner === runner && Array.isArray(left.events) ? left.events : undefined;
 }
 
-async function readRecord(pierHome: string, runId: string): Promise<RunProcessRecord | undefined> {
-  try {
-    return JSON.parse(await readFile(processRecordPath(pierHome, runId), "utf8")) as RunProcessRecord;
-  } catch {
-    return undefined;
-  }
-}
-
 export async function startRunProcesses(options: RunProcessesOptions): Promise<RunProcesses> {
   const { pierHome } = options;
   if (options.launch === undefined && options.processEntry === undefined) throw new Error("Runs' processes need an entry or a launch.");
@@ -260,13 +226,19 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
   });
   const notes = new Map<string, MaintenanceNote>();
   const attached = new Map<string, Attached>();
-  /** Runs being started here: their processes may not be listening yet. */
-  const starting = new Set<string>();
+  /** Runs being started here, from when that is asked, with when that is over, well or not: their processes may not be listening yet. */
+  const starting = new Map<string, { readonly taskRef: string | undefined; readonly done: Promise<void> }>();
+  const limits = { ...STOP_LIMITS, ...options.stopLimits };
   let draining = false;
   let closed = false;
+  const closing = new AbortController();
+  /** Waits, or until the daemon closes, which it does not keep from exiting. */
+  const pause = (ms: number): Promise<void> => sleep(ms, undefined, { ref: false, signal: closing.signal }).catch(() => undefined);
   let sideQuestions = 0;
   const lostRunIds: string[] = [];
-  /** Work on Runs whose processes went, which closing waits for: it writes in the daemon's home. */
+  /** What Runs left running that a sweep did not end at once. */
+  const leftovers = createLeftovers({ killGraceMs: options.killGraceMs, pause, closed: () => closed });
+  /** Work on Runs whose processes went, and on keeping what Runs reported, which closing waits for. */
   const tidying = new Set<Promise<unknown>>();
   const tidy = (work: Promise<unknown>): void => {
     tidying.add(work);
@@ -279,16 +251,7 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
   const runner = runnerDigest(options.runnerToken);
 
   /** What is done to a Task's worktrees and the start of its Runs happens one thing at a time. */
-  const workByTask = new Map<string, Promise<unknown>>();
-  const inTaskOrder = <T>(taskRef: string, work: () => Promise<T>): Promise<T> => {
-    const done = (workByTask.get(taskRef) ?? Promise.resolve()).then(work);
-    const settled = done.catch(() => undefined);
-    workByTask.set(taskRef, settled);
-    void settled.then(() => {
-      if (workByTask.get(taskRef) === settled) workByTask.delete(taskRef);
-    });
-    return done;
-  };
+  const inTaskOrder = taskOrder();
 
   const send = (run: Attached, message: ToProcess): void => {
     if (run.socket !== undefined && !run.socket.destroyed) run.socket.write(line(message));
@@ -302,8 +265,37 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
       send(run, { type: "call", id, call: daemonCall });
     });
 
+  /** Settles true once every frame made of a report so far is kept, however often that must be tried; false once closing. */
+  const untilKept = async (runId: string): Promise<boolean> => {
+    for (let wait = KEEP_AGAIN_MS.first; ; wait = Math.min(wait * 2, KEEP_AGAIN_MS.longest)) {
+      try {
+        await options.persisted?.();
+        return true;
+      } catch (error) {
+        if (wait === KEEP_AGAIN_MS.first) console.error(`Run ${runId}: keeping what it reported failed; trying again until it works.`, error);
+      }
+      await pause(wait);
+      if (closed) return false;
+    }
+  };
+
+  /** Tells the process which of its reports are kept: each Run on its own, so that none waits for another's. */
+  const acknowledge = async (run: Attached): Promise<void> => {
+    if (run.acknowledging) return;
+    run.acknowledging = true;
+    try {
+      while (run.ackedThrough < run.seenThrough) {
+        const through = run.seenThrough;
+        if (!(await untilKept(run.runId))) return;
+        run.ackedThrough = through;
+        send(run, { type: "ack", through });
+      }
+    } finally {
+      run.acknowledging = false;
+    }
+  };
+
   /** Hands a report on, then acknowledges it once the frame made of it is kept. */
-  let acks: Promise<void> = Promise.resolve();
   const handOn = (run: Attached, seq: number, event: RunEvent): void => {
     // Once the daemon is closing, the process keeps what it reports for the next one.
     if (closed || seq <= run.seenThrough) return;
@@ -312,26 +304,58 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
       run.stopped = true;
       // The server may start the Task's next Run as soon as it hears of this stop, also of one the Run made itself
       // (its idle limit, a retirement): that start waits until this process has gone and what it left is swept.
-      if (run.taskRef !== undefined) {
-        void inTaskOrder(run.taskRef, () => untilGone(run)).catch((error: unknown) => console.error(`Run ${run.runId}: waiting for its process to go failed.`, error));
-      }
+      if (run.taskRef !== undefined) stopAsked(run.runId);
     }
     options.onEvent(run.runId, event);
-    acks = acks
-      .then(() => options.persisted?.())
-      .then(() => send(run, { type: "ack", through: seq }))
-      .catch((error: unknown) => console.error(`Run ${run.runId}: keeping its report failed; it is reported again.`, error));
+    tidy(acknowledge(run));
+  };
+  /** What a process says it has reported and heard nothing of, in its hello: handed on if it was not, and acknowledged if it was. */
+  const handOnUnheard = (run: Attached, events: Reached["hello"]["events"]): void => {
+    for (const { seq, event } of events) handOn(run, seq, event);
+    if (events.length === 0 || closed) return;
+    // An acknowledgement may have gone with the connection before.
+    run.ackedThrough = 0;
+    tidy(acknowledge(run));
   };
 
-  /** Settles once a stopping Run's process has gone and what it left is swept; killed when it takes too long. */
-  const untilGone = async (run: Attached): Promise<void> => {
-    const late = sleep(STOP_WITHIN_MS, "late" as const, { ref: false });
-    // A closing daemon leaves the process to the next one.
-    if ((await Promise.race([run.gone.then(() => "gone" as const), late])) === "gone" || closed) return;
-    console.error(`Run ${run.runId}: its process did not end within ${STOP_WITHIN_MS / 1_000} seconds; killing it.`);
-    await killRunProcesses(run.runId, options.killGraceMs === undefined ? {} : { graceMs: options.killGraceMs });
+  /** The Runs whose stop was asked for, from the first time until they are gone, each with what calls its limit off. */
+  const stopsAsked = new Map<string, AbortController>();
+  const stopOver = (runId: string): void => {
+    stopsAsked.get(runId)?.abort();
+    stopsAsked.delete(runId);
+  };
+  /**
+   * A stop is wanted: the Run has so long to end, whatever it does not answer, and its Task's next Run waits until it
+   * has. Asked again, also by a server that comes back and no longer knows the Run, it changes nothing.
+   */
+  const stopAsked = (runId: string): void => {
+    if (closed || stopsAsked.has(runId)) return;
+    const over = new AbortController();
+    stopsAsked.set(runId, over);
+    const taskRef = (attached.get(runId) ?? starting.get(runId))?.taskRef;
+    if (taskRef !== undefined) void inTaskOrder(taskRef, async () => attached.get(runId)?.gone);
+    tidy(endLate(runId, over.signal));
+  };
+  const endLate = async (runId: string, signal: AbortSignal): Promise<void> => {
+    const wait = (ms: number): Promise<void> => sleep(ms, undefined, { ref: false, signal });
+    const start = starting.get(runId)?.done;
+    try {
+      await (start === undefined ? wait(limits.stopMs) : Promise.race([start.then(() => wait(limits.stopMs)), wait(limits.stopStartingMs)]));
+      // Nothing to kill before its process answers, which it does soon or not at all.
+      while (!attached.has(runId) && starting.has(runId)) await wait(1_000);
+    } catch {
+      // It ended in time, or the daemon is closing and leaves it to the next one.
+      return;
+    }
+    const run = attached.get(runId);
+    if (run === undefined) return;
+    console.error(`Run ${runId}: it did not end in time after it was asked to stop; killing it.`);
+    run.cut = true;
+    // Still connected: told to end as SIGTERM tells it, it may yet report how it stopped.
+    await killRunProcesses(runId, options.killGraceMs === undefined ? {} : { graceMs: options.killGraceMs }).catch((error: unknown) =>
+      console.error(`Run ${runId}: killing it failed.`, error),
+    );
     run.socket?.destroy();
-    await run.gone;
   };
 
   /** Calls from Runs' processes being served, which closing waits for. */
@@ -370,14 +394,23 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
       case "login_open": {
         const gate = options.loginOf?.(asked.runtime);
         if (gate === undefined) return 0;
-        return new Promise<number>((resolve, reject) => {
+        return new Promise<unknown>((resolve, reject) => {
+          let over = false;
+          let opened: (() => void) | undefined;
+          // Known from before its turn comes: a connection that goes while a switch holds it back takes it along.
+          run.opens.set(asked.token, () => {
+            over = true;
+            opened?.();
+            resolve(NOT_ANSWERED);
+          });
           gate
             .open(
               () =>
-                new Promise<void>((opened) => {
+                new Promise<void>((done) => {
+                  if (over) return done();
                   // No switch begins while this open is under way.
+                  opened = done;
                   resolve(0);
-                  run.opens.set(asked.token, opened);
                 }),
             )
             .catch(reject);
@@ -421,7 +454,9 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
         // Once closing, a call is left to the next daemon, which the process asks again.
         if (closed) break;
         const work = serve(run, message.call).then(
-          (value) => send(run, { type: "answer", id: message.id, ok: true, value: value ?? null }),
+          (value) => {
+            if (value !== NOT_ANSWERED) send(run, { type: "answer", id: message.id, ok: true, value: value ?? null });
+          },
           (error: unknown) => send(run, { type: "answer", id: message.id, ok: false, message: error instanceof Error ? error.message : String(error) }),
         );
         serving.add(work);
@@ -435,83 +470,28 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
   };
 
   /**
-   * Connects to a Run's process and says hello: its answer, or why there is none. What the process says after its
-   * hello, even in the same packet (the calls it still waits on, a report), is kept for `listen`, by the same parser.
+   * What is left of a Run whose process has gone: killed, removed, and the Run reported stopped if it was not. Settles
+   * once it was looked for and killed: what outlives that is seen to on its own (`leftovers.ts`). Of a Run of another
+   * pairing, `silent`, nothing is sent to this daemon's server.
    */
-  const reach = (record: RunProcessRecord): Promise<Reached | { refused: string }> =>
-    new Promise((resolve) => {
-      const socket = connect(record.port, "127.0.0.1");
-      socket.setNoDelay(true);
-      let answered = false;
-      let heard: ((message: FromProcess) => void) | undefined;
-      const early: FromProcess[] = [];
-      const done = (result: Awaited<ReturnType<typeof reach>>): void => {
-        if (answered) return;
-        answered = true;
-        clearTimeout(timer);
-        if ("refused" in result) socket.destroy();
-        resolve(result);
-      };
-      const timer = setTimeout(() => done({ refused: "it did not answer" }), HELLO_WITHIN_MS);
-      socket.on("error", (error) => done({ refused: error.message }));
-      socket.on("close", () => done({ refused: "it closed the connection" }));
-      socket.on("connect", () => socket.write(line({ type: "hello", secret: record.secret, protocols: HOST_PROTOCOLS, version: options.version })));
-      readMessages<FromProcess>(
-        socket,
-        (message) => {
-          if (answered) {
-            if (heard === undefined) early.push(message);
-            else heard(message);
-          } else if (message.type === "hello" && message.run_id === record.run_id) {
-            const listen = (onMessage: (message: FromProcess) => void): void => {
-              heard = onMessage;
-              for (const each of early.splice(0)) onMessage(each);
-            };
-            done({ socket, hello: message, listen });
-          } else {
-            done({ refused: message.type === "refused" ? message.reason : "it said something else" });
-          }
-        },
-        (reason) => {
-          if (answered) socket.destroy();
-          else done({ refused: reason });
-        },
-      );
-    });
-
-  /** What is left of a Run whose process has gone: killed, removed, and the Run reported stopped if it was not. */
-  const cleanUp = async (runId: string, stoppedAlready: boolean): Promise<void> => {
-    const { survivors } = await killRunProcesses(runId, options.killGraceMs === undefined ? {} : { graceMs: options.killGraceMs });
-    if (survivors.length > 0) console.error(`Run ${runId}: processes ${survivors.join(", ")} survived SIGKILL.`);
-    const unsent = await readUnsent(pierHome, runId, runner);
-    if (unsent === undefined) {
-      console.info(`Run ${runId}: it worked for another runner; nothing it left is sent.`);
-      await rm(join(pierHome, "runs", runId), { recursive: true, force: true });
-      await activeRuns.remove(runId);
-      return;
+  const cleanUp = async (runId: string, { taskRef, stopped = false, silent = false }: { taskRef?: string | undefined; stopped?: boolean; silent?: boolean } = {}): Promise<void> => {
+    const { clean, done } = await leftovers.sweep(runId, taskRef);
+    const unsent = silent ? undefined : await readUnsent(pierHome, runId, runner);
+    if (unsent === undefined && !silent) console.info(`Run ${runId}: it worked for another runner; nothing it left is sent.`);
+    for (const event of unsent ?? []) options.onEvent(runId, event);
+    if (unsent !== undefined && !stopped && !unsent.some((event) => event.kind === "stopped")) {
+      options.onEvent(runId, { kind: "stopped", reason: "failed", usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } });
     }
-    let stopped = stoppedAlready;
-    for (const event of unsent) {
-      if (event.kind === "stopped") stopped = true;
-      options.onEvent(runId, event);
-    }
-    if (!stopped) options.onEvent(runId, { kind: "stopped", reason: "failed", usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } });
-    // What it left is removed once its reports are kept: at the start, that is once the daemon has its link.
-    const removed = Promise.resolve(options.persisted?.())
-      .then(async () => {
+    // Removed once nothing of it runs and its reports are kept: at the start, that is once the daemon has its link.
+    const removed = Promise.all([done, unsent === undefined || untilKept(runId)])
+      .then(async ([gone, kept]) => {
+        if (!gone || !kept) return;
         await rm(join(pierHome, "runs", runId), { recursive: true, force: true });
         await activeRuns.remove(runId);
       })
       .catch((error: unknown) => console.error(`Run ${runId}: removing what was left of it failed.`, error));
     tidy(removed);
-  };
-
-  /** A Run of another pairing: killed, and what it left removed, with nothing of it sent to this daemon's server. */
-  const forget = async (runId: string): Promise<void> => {
-    const { survivors } = await killRunProcesses(runId, options.killGraceMs === undefined ? {} : { graceMs: options.killGraceMs });
-    if (survivors.length > 0) console.error(`Run ${runId}: processes ${survivors.join(", ")} survived SIGKILL.`);
-    await rm(join(pierHome, "runs", runId), { recursive: true, force: true });
-    await activeRuns.remove(runId);
+    if (unsent === undefined && clean) await removed;
   };
 
   /** A switch of a runtime's sign-in is told to the processes of its Runs at once, before it says how it went. */
@@ -547,8 +527,11 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
       socket,
       state: hello.state,
       seenThrough: 0,
+      ackedThrough: 0,
+      acknowledging: false,
       stopped: false,
       stopping: false,
+      cut: false,
       calls: new Map(),
       nextCall: 1,
       opens: new Map(),
@@ -558,15 +541,24 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
     attached.set(run.runId, run);
     watchLogin(run.runtime);
     socket.on("error", () => undefined);
-    socket.on("close", () => tidy(lost(run, socket)));
+    socket.on("close", () => dropped(run, socket));
     // The reports in the hello come before any it sent after it: acknowledged up to a number, none may be skipped.
-    for (const { seq, event } of hello.events) handOn(run, seq, event);
+    handOnUnheard(run, hello.events);
     listen((message) => fromProcess(run, message));
     // Either way: a process taken over may still hold the pause of the daemon before.
     send(run, { type: "draining", on: draining });
     return run;
   };
 
+  /**
+   * Its Task's next Run waits until the process is found to be there after all, or what it left is swept: the server
+   * may hear that a delivery was lost, and start that Run, before either.
+   */
+  const dropped = (run: Attached, socket: Socket): void => {
+    const seenTo = lost(run, socket);
+    tidy(seenTo);
+    if (run.taskRef !== undefined && !closed) void inTaskOrder(run.taskRef, () => seenTo);
+  };
   /** The connection to a Run's process closed: it went, or this daemon is closing. */
   const lost = async (run: Attached, socket: Socket): Promise<void> => {
     if (run.socket !== socket) return;
@@ -576,24 +568,27 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
     for (const opened of run.opens.values()) opened();
     run.opens.clear();
     if (closed) return;
-    // Loopback connections do not drop: one that did and answers again is the same process.
-    const again = await reach(run.record);
-    if ("socket" in again && closed) again.socket.end();
-    else if ("socket" in again) {
-      run.socket = again.socket;
-      again.socket.on("error", () => undefined);
-      again.socket.on("close", () => tidy(lost(run, again.socket)));
-      run.state = again.hello.state;
-      // The reports in the hello come before any it sent after it.
-      for (const { seq, event } of again.hello.events) handOn(run, seq, event);
-      again.listen((message) => fromProcess(run, message));
-      return;
+    // Loopback connections do not drop: one that did and answers again is the same process, unless it was cut off.
+    const again = run.cut ? undefined : await reachRunProcess(run.record, options.version);
+    if (again !== undefined && "socket" in again) {
+      if (!closed && !run.cut) {
+        run.socket = again.socket;
+        again.socket.on("error", () => undefined);
+        again.socket.on("close", () => dropped(run, again.socket));
+        run.state = again.hello.state;
+        // The reports in the hello come before any it sent after it.
+        handOnUnheard(run, again.hello.events);
+        again.listen((message) => fromProcess(run, message));
+        return;
+      }
+      again.socket.end();
     }
     if (closed) return;
     // Still among the Runs until what it left is swept: a stop of it then waits for that in its Task's order, and so
     // does the Task's next start, and its worktree is not settled meanwhile.
-    await cleanUp(run.runId, run.stopped).catch((error: unknown) => console.error(`Run ${run.runId}: cleaning up after its process failed.`, error));
+    await cleanUp(run.runId, { taskRef: run.taskRef, stopped: run.stopped }).catch((error: unknown) => console.error(`Run ${run.runId}: cleaning up after its process failed.`, error));
     attached.delete(run.runId);
+    stopOver(run.runId);
     run.markGone();
   };
 
@@ -601,7 +596,7 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
   const takeOverLeftBehind = async (): Promise<void> => {
     for (const runId of activeRuns.leftBehind) {
       const record = isRunId(runId) ? await readRecord(pierHome, runId) : undefined;
-      const reached = record === undefined ? { refused: "it left no record" } : await reach(record);
+      const reached = record === undefined ? { refused: "it left no record" } : await reachRunProcess(record, options.version);
       if (record !== undefined && "socket" in reached) {
         const { hello } = reached;
         if (hello.server_url !== options.serverUrl || hello.runner !== runner) {
@@ -609,7 +604,7 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
           // its reports, and what it asks would go nowhere. Its messages go to a new Run of this daemon's.
           console.info(`Run ${runId}: it works for another server or runner than this daemon; ending it, and sending nothing of it.`);
           reached.socket.destroy();
-          await forget(runId);
+          await cleanUp(runId, { silent: true });
           continue;
         }
         if (!hello.state.started) {
@@ -617,7 +612,7 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
           // may give the Task to a new Run, so nothing of it may go on.
           console.info(`Run ${runId}: it was still starting; ending what is left of it.`);
           reached.socket.destroy();
-          await cleanUp(runId, false);
+          await cleanUp(runId, { taskRef: hello.task_ref });
           lostRunIds.push(runId);
           continue;
         }
@@ -629,7 +624,7 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
         continue;
       }
       console.info(`Run ${runId}: its process cannot be taken over (${"refused" in reached ? reached.refused : ""}); ending what is left of it.`);
-      await cleanUp(runId, false);
+      await cleanUp(runId);
       lostRunIds.push(runId);
     }
   };
@@ -645,73 +640,77 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
     return known?.state === "known" ? { server: known.value } : {};
   };
 
+  const start = (spec: RunSpec): Promise<void> => {
+    const { runId, taskRef } = spec;
+    if (attached.has(runId) || starting.has(runId)) return Promise.reject(new Error(`Run ${runId} is already running here.`));
+    const started = taskRef === undefined ? startRun(spec) : inTaskOrder(taskRef, () => startRun(spec));
+    const over = (): void => void starting.delete(runId);
+    starting.set(runId, { taskRef, done: started.then(over, over) });
+    // Its stop was asked for while the daemon still prepared this: anew, now that its Task is known.
+    const asked = stopsAsked.has(runId);
+    if (asked) stopOver(runId);
+    if (asked) stopAsked(runId);
+    return started;
+  };
   const startRun = async (spec: RunSpec): Promise<void> => {
     const { runId } = spec;
-    if (attached.has(runId) || starting.has(runId)) throw new Error(`Run ${runId} is already running here.`);
-    starting.add(runId);
+    if (spec.taskRef !== undefined) await leftovers.cleared(spec.taskRef, limits.leftoversMs);
+    // Recorded before any process exists, so that a crash from here on leaves a trace.
+    await activeRuns.add(runId);
+    await mkdir(join(pierHome, "runs", runId), { recursive: true, mode: 0o700 });
+    const gate = options.loginOf?.(spec.runtime);
+    launch({
+      serverUrl: options.serverUrl,
+      runnerToken: options.runnerToken,
+      pierHome,
+      cliEntry: options.cliEntry,
+      version: options.version,
+      buildSha: options.buildSha,
+      ...knownServer(),
+      spec,
+      idleLimitMs: spec.idleLimitMs ?? options.idleLimitMs,
+      killGraceMs: options.killGraceMs,
+      memoryTidyRestMs: options.memoryTidyRestMs,
+      login: gate !== undefined,
+      orphanLimitMs: options.orphanLimitMs,
+      driverModule: options.driverModule,
+    });
+    let reached: Awaited<ReturnType<typeof reachRunProcess>> = { refused: "it did not start listening" };
+    let record: RunProcessRecord | undefined;
+    for (const until = Date.now() + READY_WITHIN_MS; Date.now() < until; await sleep(25)) {
+      record = await readRecord(pierHome, runId);
+      if (record === undefined) continue;
+      reached = await reachRunProcess(record, options.version);
+      break;
+    }
+    if (record === undefined || !("socket" in reached)) {
+      await cleanUp(runId, { taskRef: spec.taskRef, stopped: true });
+      throw new Error(`The Run's process could not be reached: ${"refused" in reached ? reached.refused : "no record"}.`);
+    }
+    const run = attach(record, reached);
     try {
-      // Recorded before any process exists, so that a crash from here on leaves a trace.
-      await activeRuns.add(runId);
-      await mkdir(join(pierHome, "runs", runId), { recursive: true, mode: 0o700 });
-      const gate = options.loginOf?.(spec.runtime);
-      launch({
-        serverUrl: options.serverUrl,
-        runnerToken: options.runnerToken,
-        pierHome,
-        cliEntry: options.cliEntry,
-        version: options.version,
-        buildSha: options.buildSha,
-        ...knownServer(),
-        spec,
-        idleLimitMs: spec.idleLimitMs ?? options.idleLimitMs,
-        killGraceMs: options.killGraceMs,
-        memoryTidyRestMs: options.memoryTidyRestMs,
-        login: gate !== undefined,
-        orphanLimitMs: options.orphanLimitMs,
-        driverModule: options.driverModule,
-      });
-      let reached: Awaited<ReturnType<typeof reach>> = { refused: "it did not start listening" };
-      let record: RunProcessRecord | undefined;
-      for (const until = Date.now() + READY_WITHIN_MS; Date.now() < until; await sleep(25)) {
-        record = await readRecord(pierHome, runId);
-        if (record === undefined) continue;
-        reached = await reach(record);
-        break;
-      }
-      if (record === undefined || !("socket" in reached)) {
-        await cleanUp(runId, true);
-        throw new Error(`The Run's process could not be reached: ${"refused" in reached ? reached.refused : "no record"}.`);
-      }
-      const run = attach(record, reached);
-      try {
-        await call(run, { kind: "start" });
-      } catch (error) {
-        // The process ends on its own; what is left of it goes with it.
-        run.stopped = true;
-        throw error;
-      }
-    } finally {
-      starting.delete(runId);
+      await call(run, { kind: "start" });
+    } catch (error) {
+      // The process ends on its own; what is left of it goes with it.
+      run.stopped = true;
+      throw error;
     }
   };
 
-  /** In its Task's order, so that the Task's next Run starts only once this one's process has gone. */
-  const stop = (runId: string, reason: Parameters<RunSupervisor["stop"]>[1]): Promise<void> => {
-    const taskRef = attached.get(runId)?.taskRef;
-    return taskRef === undefined ? stopNow(runId, reason) : inTaskOrder(taskRef, () => stopNow(runId, reason));
-  };
-  const stopNow = async (runId: string, reason: Parameters<RunSupervisor["stop"]>[1]): Promise<void> => {
+  const stop = async (runId: string, reason: Parameters<RunSupervisor["stop"]>[1]): Promise<void> => {
+    stopAsked(runId);
+    await starting.get(runId)?.done;
     const run = attached.get(runId);
-    if (run === undefined) return;
+    if (run === undefined) return stopOver(runId);
     run.stopping = true;
     await call(run, { kind: "stop", reason }).catch(() => undefined);
-    await untilGone(run);
+    await run.gone;
   };
 
   return {
     recoveredRunIds: lostRunIds,
 
-    start: (spec) => (spec.taskRef === undefined ? startRun(spec) : inTaskOrder(spec.taskRef, () => startRun(spec))),
+    start,
 
     async deliver(runId, delivery, shows = []): Promise<DeliveryResult> {
       const run = attached.get(runId);
@@ -770,11 +769,12 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
     },
 
     stop,
+    stopAsked,
 
     settleWorkspace: ({ taskRef, repoPath, path }) =>
       inTaskOrder(taskRef, async () => {
         // A Task that was taken up again is working there.
-        if ([...attached.values()].some((run) => run.taskRef === taskRef)) return undefined;
+        if ([...attached.values()].some((run) => run.taskRef === taskRef) || leftovers.holds(taskRef)) return undefined;
         return settleTaskWorktree({ pierHome, taskRef, repoPath, path });
       }),
 
@@ -784,15 +784,15 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
       for (const run of attached.values()) send(run, { type: "welcomed" });
     },
 
-    /** Leaves every Run running in its process, for the next daemon to take over. */
     async close() {
       if (closed) return;
       closed = true;
+      closing.abort();
+      for (const runId of stopsAsked.keys()) stopOver(runId);
       for (const unwatch of loginWatches) unwatch();
-      // What a Run asked is done and answered before its connection goes: a background process it started is
-      // recorded for the next daemon, which would otherwise be asked again and start another.
+      // What a Run asked is done and answered before its connection goes: a background process it started is recorded
+      // for the next daemon, and the Run hears of it, rather than that nobody knows whether it was started.
       await Promise.race([Promise.allSettled(serving), sleep(SERVED_WITHIN_MS, undefined, { ref: false })]);
-      await acks;
       while (tidying.size > 0) await Promise.allSettled(tidying);
       for (const run of attached.values()) run.socket?.end();
     },

@@ -69,7 +69,7 @@ export function sidePaneSectionClass({
   readonly hasCustomWidth: boolean;
 }): string {
   const base =
-    "min-h-0 min-w-0 w-full flex-1 flex-col bg-ink-50 outline-none focus-visible:outline-none max-lg:max-w-full max-lg:overflow-x-hidden lg:flex-none lg:border-l lg:border-ink-200 dark:bg-ink-900 lg:dark:border-ink-800";
+    "min-h-0 min-w-0 w-full flex-1 flex-col bg-white outline-none focus-visible:outline-none max-lg:max-w-full max-lg:overflow-x-hidden lg:flex-none lg:border-l lg:border-ink-200 dark:bg-ink-900 lg:dark:border-ink-800";
   const overlay =
     "lg:absolute lg:inset-y-0 lg:right-0 lg:z-30 lg:shadow-[-8px_0_36px_rgb(51_28_48/0.11),0_6px_12px_rgb(51_28_48/0.06)] lg:dark:border-ink-700 lg:dark:shadow-[-8px_0_40px_rgb(0_0_0/0.42),0_4px_12px_rgb(0_0_0/0.3)]";
   const width = maximized ? "lg:w-[90%] lg:min-w-80 lg:max-w-[90%]"

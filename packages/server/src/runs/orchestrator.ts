@@ -20,7 +20,7 @@
  * for people to see, and a record of what it did and what waits (wakeTraces.ts); no pass reads either.
  *
  * Passes and daemon frames are handled one at a time, in arrival order. That is enough because one server process
- * owns all Runs: the only one, or the primary of several, its writes fenced on its term (ha/, T-849).
+ * owns all Runs.
  */
 
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
@@ -30,8 +30,10 @@ import {
   AT_WORK_RUN_STATUSES,
   DEFAULT_TASK_SLOTS,
   isRunAtWork,
+  RUN_LEASE_MS,
   type ActiveRunStatus,
   type MessageDto,
+  type RunDeliverFrame,
   type RunEventFrame,
   type RunnerDrainingFrame,
   type RunnerDrainFrame,
@@ -39,6 +41,7 @@ import {
   type RunnerResponse,
   type RunnerReadyFrame,
   type RunReceivedFrame,
+  type RunStartFrame,
   type RunStoppedFrame,
   type RunTurnEndFrame,
   type RunSteerRefusedFrame,
@@ -55,6 +58,7 @@ import {
 import { operations, timeTick } from "../slowOperations.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import { isFollowedByChoice } from "../conversations/readState.ts";
+import type { DaemonConnection } from "../daemon/daemonHub.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockChannelArchiveShared } from "../db/locks.ts";
 import { runnerKeyOf } from "../actors/handles.ts";
@@ -65,7 +69,6 @@ import { carriedBy, composeDelivery, type Delivery } from "./composeDelivery.ts"
 import { disabledRuntimesOf, slotCounter } from "./runnerConfig.ts";
 import { createRunActivityRegistry, type RunActivityRegistry } from "./runActivity.ts";
 import { liftPause, pauseColumns, pauseOf, protocolsOf, setPause, speaksWith, type LiftOutcome, type PauseChange, type PauseOutcome, type PauseToLift } from "./runnerPause.ts";
-import { announceInterrupt, interruptForUpgrade, runnerNameOf, type Announced, type InterruptRefusal, type Interrupted, type PausedRunner } from "./upgradeInterrupt.ts";
 import { createWaitingWakesRegistry, detailOf, sourcesOf, waitingFor, waitsFor, type WaitCause, type WaitingWake, type WaitingWakesRegistry } from "./waitingWakes.ts";
 import { forgetSettled } from "../obligations/owed.ts";
 import { recallUnanswered } from "../obligations/recall.ts";
@@ -140,7 +143,7 @@ export interface OrchestratorConfig extends FailurePolicy, LimitPolicy {
 }
 
 export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
-  leaseMs: 10 * 60_000,
+  leaseMs: RUN_LEASE_MS,
   reconcileIntervalMs: 5_000,
   wakeDepthLimit: DEFAULT_WAKE_DEPTH_LIMIT,
   defaultTaskSlots: DEFAULT_TASK_SLOTS,
@@ -174,6 +177,9 @@ export interface OrchestratorOptions {
   readonly onTraced?: () => void;
 }
 
+/** What the daemon says again on its next connection unless a `runner:welcome` answered it: a welcome must mean it was recorded. */
+const SAID_AGAIN: ReadonlySet<string> = new Set<OrchestratorFrame["type"]>(["runner:ready", "run:turn_start", "run:turn_end", "run:stopped"]);
+
 type OrchestratorFrame =
   | RunnerReadyFrame
   | RunnerDrainingFrame
@@ -195,7 +201,11 @@ export interface RunnerDrain {
 }
 
 export interface Orchestrator {
-  handleFrame(runnerId: string, frame: OrchestratorFrame): Promise<void>;
+  /**
+   * Handles a frame after those before it. `connection` is the one it came on, given up when the frame is one the
+   * daemon sends again and could not be recorded; left out, it is taken to last until `runnerDisconnected`.
+   */
+  handleFrame(runnerId: string, frame: OrchestratorFrame, connection?: DaemonConnection): Promise<void>;
   runnerDisconnected(runnerId: string): void;
   /**
    * Pauses the runner (runnerPause.ts). Its daemon, if connected, is told after every frame already sent it,
@@ -217,10 +227,6 @@ export interface Orchestrator {
   runtimeEnabled(runnerId: string, runtime: string): boolean;
   /** While the runner is paused, which Runs its daemon last said keep it from coming to rest; undefined when it has not said. */
   drainOf(runnerId: string): RunnerDrain | undefined;
-  /** For the upgrade that paused the runner: announces that its busy Task Runs are stopped after `minutes` (upgradeInterrupt.ts). */
-  announceUpgradeInterrupt(runnerId: string, pauseId: string, minutes: number): Promise<Announced | { readonly kind: InterruptRefusal }>;
-  /** For the upgrade that paused the runner: stops the announced Runs that are due, all or none (upgradeInterrupt.ts). */
-  interruptForUpgrade(runnerId: string, pauseId: string): Promise<Interrupted | { readonly kind: InterruptRefusal }>;
   /** The runner's runtime was switched to another account (runtimeAccounts.ts): its old account's waits end, in order with its frames. */
   accountSwitched(runnerId: string, runtime: string): Promise<void>;
   /** Only daemons that report a default can apply the owner's idle limit. */
@@ -337,7 +343,8 @@ export function createOrchestrator({
    * (`runner:draining`), whether it speaks a protocol version of the server's, and its pause (runnerPause.ts).
    */
   // `drain`: its daemon's last `runner:drain` for the pause it is under now, on this connection (T-737).
-  const readyRunners = new Map<string, { disabled: readonly string[]; draining: boolean; speaks: boolean; idleDefault: number | undefined; freshSession: boolean; steers: boolean; pause: RunnerPauseDto | undefined; pauseKnown: boolean; drain?: RunnerDrain | undefined }>();
+  type ReadyRunner = { disabled: readonly string[]; draining: boolean; speaks: boolean; idleDefault: number | undefined; freshSession: boolean; steers: boolean; pause: RunnerPauseDto | undefined; pauseKnown: boolean; drain?: RunnerDrain | undefined };
+  const readyRunners = new Map<string, ReadyRunner>();
   let queue: Promise<unknown> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
   let passWaiting = false;
@@ -389,13 +396,6 @@ export function createOrchestrator({
   };
 
   const leaseFrom = (now: Date): Date => new Date(now.getTime() + config.leaseMs);
-  /** The runner as an upgrade's request finds it: paused by that upgrade, with its daemon's report for that pause. */
-  const pausedForUpgrade = async (runnerId: string, pauseId: string): Promise<PausedRunner | InterruptRefusal> => {
-    const runner = readyRunners.get(runnerId);
-    if (runner?.pause?.id !== pauseId || runner.pause.by !== "upgrade") return "not_paused";
-    if (runner.drain?.pauseId !== pauseId) return "no_report";
-    return { runnerId, runnerName: await runnerNameOf(db, runnerId), pauseId, busy: runner.drain.busy };
-  };
   /** Why the runner takes no work now, if it does not: paused while connected (and by whom), or away, shutting down and the like. */
   const notTakingWork = (runnerId: string): WaitCause | undefined => {
     const runner = readyRunners.get(runnerId);
@@ -410,6 +410,20 @@ export function createOrchestrator({
   /** Whether a turn of `runtime` on the runner may be steered into (T-1462): as a notice may reach it, by a daemon that says `steer`. */
   const steersInto = (runnerId: string, runtime: string | null): boolean =>
     acceptsRuns(runnerId) && readyRunners.get(runnerId)?.steers === true && (runtime === null || runtimeEnabled(runnerId, runtime));
+
+  /**
+   * Sends on the connection the runner said it was `ready` on, and on no later one, where the daemon has said how things
+   * stand before this could reach it. False when that connection is gone.
+   */
+  const sendWhileReady = (runnerId: string, ready: ReadyRunner | undefined, ...frames: readonly ServerFrame[]): boolean => {
+    if (ready === undefined || readyRunners.get(runnerId) !== ready) return false;
+    if (frames.every((frame) => send(runnerId, frame))) return true;
+    // Closing, and about to be reported gone: it takes nothing more.
+    readyRunners.delete(runnerId);
+    return false;
+  };
+  const failUnsent = (runId: string): Promise<void> =>
+    failRun(runId, "a delivery to it was lost with the connection", { countsAsFailure: false, code: "delivery_lost", by: "server" });
 
   // --- One pass ---
 
@@ -575,6 +589,7 @@ export function createOrchestrator({
     if (runtime === null || runnerId === null) return wait({ reason: "no_runner" });
     const notTaking = notTakingWork(runnerId);
     if (notTaking !== undefined) return wait(notTaking);
+    const ready = readyRunners.get(runnerId);
     const now = config.now();
     const forTask = need.taskId !== null;
     const full = await slots.full(runnerId, runtime, forTask);
@@ -687,9 +702,9 @@ export function createOrchestrator({
     const idle = slots.take(runnerId, runtime, forTask);
     onRunsChanged?.();
 
-    send(runnerId, {
+    const start: RunStartFrame = {
       type: "run:start",
-      ...(idle === null || readyRunners.get(runnerId)?.idleDefault === undefined ? {} : { idle_stop_minutes: idle }),
+      ...(idle === null || ready?.idleDefault === undefined ? {} : { idle_stop_minutes: idle }),
       run_id: run.id,
       // The handle its directory and memory are kept under on runners: the first it had.
       agent_handle: runnerKeyOf(run.names),
@@ -700,8 +715,8 @@ export function createOrchestrator({
       ...(resume === undefined ? {} : { resume }),
       ...(task === undefined ? {} : { task_ref: taskRef(task.taskNumber) }),
       ...(task?.labels[TASK_REPO_LABEL] === undefined ? {} : { repo: task.labels[TASK_REPO_LABEL] }),
-    });
-    sendDelivery(runnerId, run.id, delivery);
+    };
+    const told = sendWhileReady(runnerId, ready, start, deliveryFrame(run.id, delivery));
     await traces.record([
       {
         step: "run_started",
@@ -720,7 +735,9 @@ export function createOrchestrator({
         },
       },
     ]);
-    return undefined;
+    if (told) return undefined;
+    await failUnsent(run.id);
+    return wait({ reason: "runner_offline", runnerId });
   }
 
   async function deliverInto(
@@ -732,6 +749,7 @@ export function createOrchestrator({
   ): Promise<Served> {
     const notTaking = notTakingWork(run.runnerId);
     if (notTaking !== undefined) return wait(notTaking);
+    const ready = readyRunners.get(run.runnerId);
     const conversationId = run.targetConversationId;
     // A new session is shown how the Task or the Doc stands, as the first one of a Run is.
     const deliveryFor = (sessionStart?: SessionStart) =>
@@ -747,7 +765,7 @@ export function createOrchestrator({
     // begin the turn in a new one, which it does only when nothing of the old one's is running. Nothing held for the
     // turn in flight: the Run is idle, and a delivery that waits for its turn goes with it.
     let freshSession = false;
-    const daemonHeeds = readyRunners.get(run.runnerId)?.freshSession === true;
+    const daemonHeeds = ready?.freshSession === true;
     if (startsTurn && delivery.onlyEveryWakes && run.pending[conversationId] === undefined && daemonHeeds && tooLargeForEveryWakes(run.lastContextTokens, config.freshSession)) {
       const anew = await deliveryFor("fresh_cold");
       if (anew?.onlyEveryWakes === true) [delivery, freshSession] = [anew, true];
@@ -790,7 +808,7 @@ export function createOrchestrator({
     if (startsTurn && agent.runtime !== null) slots.take(run.runnerId, agent.runtime, forTask);
     if (startsTurn) onRunsChanged?.();
 
-    sendDelivery(run.runnerId, run.id, delivery, { freshSession });
+    const told = sendWhileReady(run.runnerId, ready, deliveryFrame(run.id, delivery, { freshSession }));
     if (freshSession) console.info(`@${agent.handle}: a new session asked of Run ${run.id}: woken only by its own --every wake, context ${run.lastContextTokens} tokens`);
     await traces.record([
       {
@@ -809,22 +827,11 @@ export function createOrchestrator({
         },
       },
     ]);
-    return undefined;
-  }
-
-  function sendDelivery(runnerId: string, runId: string, delivery: Delivery, { freshSession = false } = {}): void {
-    send(runnerId, {
-      type: "run:deliver",
-      run_id: runId,
-      mode: "inline",
-      // The messages themselves: never to be dropped in favour of an earlier notice.
-      urgent: true,
-      text: delivery.text,
-      seen: delivery.seen,
-      delivery_seq: deliverySeqOf(delivery.pending),
-      guide: delivery.guide,
-      ...(freshSession ? { fresh_session: true as const } : {}),
-    });
+    // A Run in a turn is left as it is: that turn may have ended, or end, well, and its end comes before the
+    // `runner:ready` by which the delivery is found lost. Ended now, it would have its turn done again.
+    if (told || !startsTurn) return undefined;
+    await failUnsent(run.id);
+    return wait({ reason: "runner_offline", runnerId: run.runnerId });
   }
 
   /**
@@ -1062,13 +1069,7 @@ export function createOrchestrator({
     // messages count as handed over. The Run is ended; the next pass gives them to a new one.
     if (receivedThrough !== undefined) {
       for (const run of await selectLiveRuns(eq(runs.runnerId, runnerId))) {
-        if (lastDeliverySeq(run.pending) > (receivedThrough[run.id] ?? 0)) {
-          await failRun(run.id, "a delivery to it was lost with the connection", {
-            countsAsFailure: false,
-            code: "delivery_lost",
-            by: "server",
-          });
-        }
+        if (lastDeliverySeq(run.pending) > (receivedThrough[run.id] ?? 0)) await failUnsent(run.id);
       }
     }
 
@@ -1080,9 +1081,11 @@ export function createOrchestrator({
           .from(panelRuns)
           .where(and(eq(panelRuns.runnerId, runnerId), eq(panelRuns.status, "running")))
       : [];
+    // Gone meanwhile: a welcome would answer the next connection, for frames of it that are still to be recorded.
+    if (readyRunners.get(runnerId) !== ready) return;
     const liveAtWork = new Set(live.filter((run) => isRunAtWork(run.status)).map((run) => run.id));
     if (runActivity.reconcileRunner(runnerId, liveAtWork, runActivities)) onRunsChanged?.();
-    send(runnerId, {
+    sendWhileReady(runnerId, ready, {
       type: "runner:welcome",
       live_run_ids: live.map((run) => run.id),
       ...(supportsPanels ? { live_panel_run_ids: livePanels.map((r) => r.id) } : {}),
@@ -1479,11 +1482,13 @@ export function createOrchestrator({
   }
 
   return {
-    handleFrame(runnerId, frame) {
+    handleFrame(runnerId, frame, connection) {
       if (stopped) return Promise.resolve();
-      return inOrder(async () => {
+      const handle = async (): Promise<void> => {
         switch (frame.type) {
           case "runner:ready":
+            // Its connection went while it waited its turn: the daemon says on the next one how things stand.
+            if (connection?.isCurrent() === false) break;
             await runnerReady(runnerId, frame);
             requestPassInBackground();
             break;
@@ -1525,6 +1530,15 @@ export function createOrchestrator({
             break;
           default:
             frame satisfies never;
+        }
+      };
+      return inOrder(async () => {
+        try {
+          await handle();
+        } catch (error) {
+          // Before the next in the queue, which may be the `runner:ready` whose welcome would say this was recorded.
+          if (SAID_AGAIN.has(frame.type)) connection?.giveUp();
+          throw error;
         }
       });
     },
@@ -1568,27 +1582,6 @@ export function createOrchestrator({
     runtimeEnabled,
     acceptsWork: acceptsRuns,
     drainOf: (runnerId) => readyRunners.get(runnerId)?.drain,
-    announceUpgradeInterrupt(runnerId, pauseId, minutes) {
-      return inOrder(async () => {
-        const runner = await pausedForUpgrade(runnerId, pauseId);
-        if (typeof runner === "string") return { kind: runner };
-        return announceInterrupt(db, runner, new Date(config.now().getTime() + minutes * 60_000), (workroomId) => onConversationUpdated?.(workroomId));
-      });
-    },
-    interruptForUpgrade(runnerId, pauseId) {
-      return inOrder(async () => {
-        const runner = await pausedForUpgrade(runnerId, pauseId);
-        if (typeof runner === "string") return { kind: runner };
-        const ended: EndedRun[] = [];
-        const outcome = await interruptForUpgrade(db, runner, config.now(), { wakeDepthLimit: config.wakeDepthLimit, ended: (run) => ended.push(run), told: (id) => onConversationUpdated?.(id) });
-        for (const run of ended) {
-          runActivity.clear(run.id);
-          send(run.runnerId, { type: "run:stop", run_id: run.id, reason: "ended" });
-        }
-        if (ended.length > 0) onRunsChanged?.();
-        return outcome;
-      });
-    },
     accountSwitched(runnerId, runtime) {
       return inOrder(async () => {
         if (await db.transaction((tx) => clearLimit(tx, credentialKeyOf(runnerId, runtime)))) onRunsChanged?.();
@@ -1640,6 +1633,21 @@ export function createOrchestrator({
       timer = undefined;
       await queue;
     },
+  };
+}
+
+function deliveryFrame(runId: string, delivery: Delivery, { freshSession = false } = {}): RunDeliverFrame {
+  return {
+    type: "run:deliver",
+    run_id: runId,
+    mode: "inline",
+    // The messages themselves: never to be dropped in favour of an earlier notice.
+    urgent: true,
+    text: delivery.text,
+    seen: delivery.seen,
+    delivery_seq: deliverySeqOf(delivery.pending),
+    guide: delivery.guide,
+    ...(freshSession ? { fresh_session: true as const } : {}),
   };
 }
 

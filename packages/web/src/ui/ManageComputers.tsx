@@ -15,7 +15,7 @@ import {
   installScriptCommand,
 } from "../manage/cliInstall.ts";
 import { COMPUTERS_HASH, navigateHash } from "../routes.ts";
-import { ALERT, BackLink, CHIP, FIELD, HEADER, PAGE_TITLE, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
+import { ALERT_TEXT, ALERT, BackLink, CHIP, FIELD, HEADER, PAGE_TITLE, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
 import { saveBlobAs } from "./ImagePreview.tsx";
 import { reportFailure } from "./kit.tsx";
 import { messageOf, useRunners, useSession } from "./session.ts";
@@ -53,8 +53,8 @@ export function Computers({
   const runnersList = runnersQuery.data?.runners;
 
   const sectionSummary = useMemo(
-    () => buildComputersSectionSummary({ runners: runnersList, runs, queued }),
-    [runnersList, runs, queued],
+    () => buildComputersSectionSummary({ runners: runnersList, queued }),
+    [runnersList, queued],
   );
 
   const closeAdd = useCallback(() => {
@@ -233,7 +233,7 @@ function AddComputer({ initialCode, onDone }: { readonly initialCode: string; on
             <span className="font-mono">{machine}</span> is waiting to be added.
           </span>
         ) : (
-          <span className="text-red-700 dark:text-red-400">{messageOf(waiting.error)}</span>
+          <span className={ALERT_TEXT}>{messageOf(waiting.error)}</span>
         )}
       </p>
 

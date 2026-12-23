@@ -45,6 +45,16 @@ function options(log = new DebugLog(() => AT)) {
 }
 
 describe("answerDebugReport", () => {
+  it("tells every agent here that the sandbox of its Runs is open, after what went wrong in its own (T-1604)", async () => {
+    const log = new DebugLog(() => AT);
+    log.noteRun(RUN, { handle: "scout", runtime: "claude" });
+    log.recordSandboxOpen();
+    log.record(RUN, "start_failed");
+    const report = JSON.parse((await answerDebugReport(request({}, ok()), options(log))).body as string) as DebugReport;
+    expect(report.errors.map((error) => error.code)).toEqual(["start_failed", "sandbox_open"]);
+    expect(log.errorsOf("ada").map((error) => error.code)).toEqual(["sandbox_open"]);
+  });
+
   it("adds versions and the daemon's codes to the server's part", async () => {
     const log = new DebugLog(() => AT);
     log.noteRun(RUN, { handle: "scout", runtime: "claude" });

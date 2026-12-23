@@ -4,7 +4,98 @@ import { expect } from "vitest";
 import type { DocCommentResponse, DocResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
-describeWeb("Comparing a changed Doc quote", () => {
+describeWeb("Doc comment replies and changes to quoted text", () => {
+  it("keeps a reply visible when the thread is resolved elsewhere and restores it until sent or discarded", async ({ web }) => {
+    const { api, browser, server, signIn } = web;
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Replies", content: "A review." });
+    const path = `/api/docs/${doc.ref}/comments`;
+    const { comment: first } = await api<DocCommentResponse>("POST", path, { body: "Check the date." });
+    const { comment: second } = await api<DocCommentResponse>("POST", path, { body: "Check the title." });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/d/${doc.ref}`, { waitUntil: "networkidle" });
+      const pane = page.locator("#doc-comments");
+      const thread = (number: number) => pane.locator(`#doc-comment-${number}`);
+      const reply = (number: number) => pane.getByLabel(`Reply to comment ${number}`);
+      await thread(first.number).getByRole("button", { name: "Reply", exact: true }).click();
+      await reply(first.number).fill("Still writing.");
+      await api("PATCH", `${path}/${first.number}`, { resolved: true });
+      await pane.getByText("1 open", { exact: true }).waitFor();
+      expect(await reply(first.number).isVisible()).toBe(true);
+      expect(await reply(first.number).inputValue()).toBe("Still writing.");
+      expect(await page.evaluate('document.activeElement?.getAttribute("aria-label")')).toBe(`Reply to comment ${first.number}`);
+      await thread(second.number).getByRole("button", { name: "Reply", exact: true }).click();
+      await reply(second.number).fill("Another draft.");
+      await api("PATCH", `${path}/${second.number}`, { resolved: true });
+      await pane.getByText("0 open", { exact: true }).waitFor();
+      await page.reload({ waitUntil: "networkidle" });
+      await pane.getByText("0 open", { exact: true }).waitFor();
+      expect(await reply(first.number).inputValue()).toBe("Still writing.");
+      expect(await reply(second.number).inputValue()).toBe("Another draft.");
+      await thread(second.number).getByRole("button", { name: "Cancel reply" }).click();
+      await page.route(`**${path}`, async route => {
+        if (route.request().method() === "POST") await route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "Try later." } } });
+        else await route.fallback();
+      });
+      const send = thread(first.number).getByRole("button", { name: "Send", exact: true });
+      await send.click();
+      await pane.getByRole("alert").filter({ hasText: "Try later." }).waitFor();
+      expect(await reply(first.number).inputValue()).toBe("Still writing.");
+      await page.unroute(`**${path}`);
+      await send.click();
+      await thread(first.number).getByText("Still writing.", { exact: true }).waitFor();
+      await page.reload({ waitUntil: "networkidle" });
+      await pane.getByText("1 open", { exact: true }).waitFor();
+      expect(await pane.locator('input[aria-label^="Reply to comment"]').count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  }, 90_000);
+
+  it("rechecks comments on an uncertain send and keeps the draft without posting it twice", async ({ web }) => {
+    const { api, browser, server, signIn } = web;
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Timeout", content: "Please review." });
+    const path = `/api/docs/${doc.ref}/comments`;
+    await api("POST", path, { body: "Ready?" });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    const release = Promise.withResolvers<void>();
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/d/${doc.ref}`, { waitUntil: "networkidle" });
+      const pane = page.locator("#doc-comments");
+      const box = pane.getByLabel("New comment");
+      await box.fill("My comment.");
+      let sent = 0;
+      let checked = 0;
+      await page.route(url => url.pathname === path, async route => {
+        if (route.request().method() === "POST") {
+          sent++;
+          await release.promise;
+          await route.abort().catch(() => undefined);
+        } else {
+          if (sent) checked++;
+          await route.continue();
+        }
+      });
+      // Shorten the actual deadline for this page while the response is held back.
+      await page.evaluate(`{
+        const timeout = AbortSignal.timeout.bind(AbortSignal);
+        AbortSignal.timeout = ms => timeout(ms === 30000 ? 1000 : ms);
+      }`);
+      await pane.getByRole("button", { name: "Comment", exact: true }).click();
+      await pane.getByRole("alert").filter({ hasText: "may have been posted" }).waitFor({ timeout: 10_000 });
+      await expect.poll(() => checked).toBeGreaterThan(0);
+      expect(await box.inputValue()).toBe("My comment.");
+      expect(sent).toBe(1);
+    } finally {
+      release.resolve();
+      await context.close();
+    }
+  }, 60_000);
+
   for (const phone of [false, true]) {
     it(`opens the original edit from a comment on ${phone ? "a phone" : "desktop"} and keeps replies intact`, async ({ web }) => {
       const { api, browser, server, signIn, workspace } = web;

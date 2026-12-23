@@ -260,7 +260,7 @@ describeWeb("Responding from Activity", () => {
       try {
         const response = await route.fetch();
         const body = (await response.json()) as InboxResponse;
-        await route.fulfill({ response, json: { ...body, requests: [{ message: { ...asked, request }, target: thread, counted_unread: false }] } });
+        await route.fulfill({ response, json: { ...body, requests: [{ message: { ...asked, request }, target: thread }] } });
       } catch {
         // The page closed while it asked.
       }

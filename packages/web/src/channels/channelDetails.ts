@@ -4,6 +4,7 @@
  */
 
 import {
+  DOCS_LISTED_CAP,
   summarizeThreadTopic,
   TASK_REF_PATTERN,
   taskNumberOf,
@@ -27,9 +28,6 @@ import {
 import { asksAnAgent, mergeTasksById, waitsOnMe } from "../tasks/board.ts";
 import { shortLine, type ShortLine, type ShortLineOptions } from "../tasks/shortLine.ts";
 import type { BoardViewState } from "../tasks/taskFormDrafts.ts";
-
-/** Maximum number of visible Docs returned by `GET /api/docs` (`MAX_DOCS_LISTED` on the server). */
-export const DOCS_LISTED_CAP = 200;
 
 /** Maximum number of threads returned by `GET /api/conversations/:target/threads` (`MAX_THREADS_LISTED` on the server). */
 export const THREADS_LISTED_CAP = 500;
@@ -106,7 +104,6 @@ export interface ChannelThreadItem {
   readonly replyLabel: string;
   readonly unread: { readonly count: number; readonly capped: boolean; readonly mentioned: boolean } | undefined;
   readonly working: ThreadWorkingSummary | undefined;
-  readonly open: boolean;
 }
 
 export interface ChannelActiveThreadsResult {
@@ -387,14 +384,12 @@ export function channelActiveThreads({
   timelineMessages = [],
   inboxBySeq = new Map(),
   runsBySeq = new Map(),
-  openThreadSeq,
 }: {
   readonly channelTarget: string;
   readonly listedThreads: readonly ThreadsResponse["threads"][number][];
   readonly timelineMessages?: readonly MessageDto[] | undefined;
   readonly inboxBySeq?: ReadonlyMap<number, Pick<InboxEntry, "unread" | "unread_capped" | "mentioned" | "topic">> | undefined;
   readonly runsBySeq?: ReadonlyMap<number, ThreadWorkingSummary> | undefined;
-  readonly openThreadSeq?: number | undefined;
 }): ChannelActiveThreadsResult {
   const normalized = channelTarget.startsWith("#") ? channelTarget : `#${channelTarget}`;
   const truncated = listedThreads.length >= THREADS_LISTED_CAP;
@@ -413,7 +408,6 @@ export function channelActiveThreads({
   }
   for (const seq of inboxBySeq.keys()) seqSet.add(seq);
   for (const seq of runsBySeq.keys()) seqSet.add(seq);
-  if (openThreadSeq !== undefined && messageBySeq.has(openThreadSeq)) seqSet.add(openThreadSeq);
 
   const ranked: { readonly tier: number; readonly item: ChannelThreadItem }[] = [];
 
@@ -423,16 +417,15 @@ export function channelActiveThreads({
     const counts = resolveThreadCounts(listed, rootMessage ?? {});
     const inbox = inboxBySeq.get(seq);
     const working = runsBySeq.get(seq);
-    const open = seq === openThreadSeq;
     const rawUnread = Math.max(0, inbox?.unread ?? 0);
 
-    // Exclude read, idle projection/event-only threads (`chatReplies === 0`) unless actively open.
-    if (counts.chatReplies === 0 && rawUnread === 0 && working === undefined && !open) {
+    // Exclude read, idle projection/event-only threads (`chatReplies === 0`).
+    if (counts.chatReplies === 0 && rawUnread === 0 && working === undefined) {
       continue;
     }
 
     const shownUnread =
-      !open && rawUnread > 0
+      rawUnread > 0
         ? { count: rawUnread, capped: inbox?.unread_capped === true, mentioned: inbox?.mentioned === true }
         : undefined;
 
@@ -456,9 +449,7 @@ export function channelActiveThreads({
         ? `${counts.chatReplies} ${counts.chatReplies === 1 ? "reply" : "replies"}`
         : counts.totalEntries > 0
           ? `${counts.totalEntries} ${counts.totalEntries === 1 ? "update" : "updates"}`
-          : open && working === undefined
-            ? "Open"
-            : "Working";
+          : "Working";
 
     const tier =
       shownUnread?.mentioned === true
@@ -479,7 +470,6 @@ export function channelActiveThreads({
         replyLabel,
         unread: shownUnread,
         working,
-        open,
       },
     });
   }

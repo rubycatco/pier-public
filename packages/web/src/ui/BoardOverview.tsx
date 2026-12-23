@@ -53,7 +53,7 @@ function TaskLine({ row, section, settings }: { readonly row: OverviewRow; reado
       ) : busy ? (
         <>busy in <PlaceLink className="relative underline" href={DOC_REF_PATTERN.test(busy) ? hashForDoc(busy) : hashForTarget(busy)}>{busy}</PlaceLink>, then here</>
       ) : (
-        <>{ball.kind === "pr" && <Icon name="pr" className="mr-1 inline size-[13px]" />}{status}</>
+        <>{(ball.kind === "pr" || tone === "failed") && <Icon name={tone === "failed" ? "close" : "pr"} className="mr-1 inline size-[13px]" />}{status}</>
       )}
     </span>
   );
@@ -65,7 +65,7 @@ function TaskLine({ row, section, settings }: { readonly row: OverviewRow; reado
         <div className={answer ? "overview-subject overview-secondary" : "overview-subject"}>
           <a href={hashForTarget(ref)} data-task-card={ref} title={task.title}
             aria-current={selected ? "true" : undefined}
-            className={inbox?.unread ? "font-medium" : undefined}
+            className={answer ? undefined : inbox?.unread ? "font-bold" : "font-semibold"}
             ref={(node) => settings.onRegisterCard(ref, node)}
             onClick={(event) => {
               if (!isPlainLeftClick(event)) return;
@@ -77,7 +77,7 @@ function TaskLine({ row, section, settings }: { readonly row: OverviewRow; reado
           {!upcoming && homeAndBadge}
         </div>
         {!upcoming && next}
-        <span className="overview-who" title={who ? `@${who}` : undefined}>{who ? <Who handle={who} /> : "Nobody"}</span>
+        <span className="overview-who" title={who ? `@${who}` : undefined}>{who ? <Who handle={who} size="line" /> : "Nobody"}</span>
         {upcoming ? <span className="overview-state">{state}{next}</span> : state}
         {upcoming && homeAndBadge}
         <span className="overview-since">

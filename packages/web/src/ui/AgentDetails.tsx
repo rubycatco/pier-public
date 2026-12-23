@@ -21,6 +21,7 @@ import { AgentMcp } from "./AgentMcp.tsx";
 import { AgentMemory } from "./AgentMemory.tsx";
 import { AgentAvatarButton } from "./AgentSettingsForm.tsx";
 import { AgentRunsSection, AgentUsageSection, useAgentUsageController } from "./AgentUsage.tsx";
+import { AgentWakes } from "./AgentWakes.tsx";
 import {
   AgentTag,
   ALERT,
@@ -324,6 +325,8 @@ function DetailsBody({
                 onSetUp={canEdit ? editHere : undefined}
               />
 
+              <AgentWakes handle={agent.handle} />
+
               {/* 3. Runtime & Machine Configuration, edited here by the owner (T-840) */}
               <AgentConfiguration
                 ref={configurationRef}
@@ -515,7 +518,7 @@ function LiveWorkRunCard({
     <li className="rounded-xl border border-ink-200 bg-white px-3 py-3 dark:border-ink-800 dark:bg-ink-950/60">
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm break-words">
         {entry.status === "running" && <Working label={`@${handle} is working`} />}
-        <span className={`${CHIP} ${entry.status === "running" ? TONE.sea : TONE.amber}`}>
+        <span className={`${CHIP} ${TONE.sea}`}>
           {entry.status === "running" ? "working" : "starting"}
         </span>
         <span className={`${CHIP} ${TONE.neutral}`}>{entry.forTask ? "Task" : "Conversation"}</span>

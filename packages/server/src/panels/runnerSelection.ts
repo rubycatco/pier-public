@@ -17,7 +17,7 @@ import { asc, eq, inArray, sql } from "drizzle-orm";
 import {
   ACTIVE_RUN_STATUSES,
   REVIEW_PANEL_RUNTIMES,
-  type IsolatedPanelRuntime,
+  type ReviewPanelRuntime,
   type RuntimeCatalogDto,
 } from "@pier/shared/protocol";
 
@@ -29,14 +29,14 @@ import { credentialKeyOf } from "../runs/credentialLimits.ts";
 
 export type SelectedPanelSlot =
   | {
-      readonly runtime: IsolatedPanelRuntime;
+      readonly runtime: ReviewPanelRuntime;
       readonly available: true;
       readonly runnerId: string;
       readonly runnerName: string;
       readonly defaultModel: string | null;
     }
   | {
-      readonly runtime: IsolatedPanelRuntime;
+      readonly runtime: ReviewPanelRuntime;
       readonly available: false;
       readonly reason: string;
     };
@@ -51,7 +51,7 @@ function defaultModelOf(catalog: Extract<RuntimeCatalogDto, { readonly status: "
   return catalog.models.find((m) => m.default === true)?.id ?? catalog.models[0]?.id ?? null;
 }
 
-export function heterogeneousRuntimesFor(assigneeRuntime: string | null): readonly IsolatedPanelRuntime[] {
+export function heterogeneousRuntimesFor(assigneeRuntime: string | null): readonly ReviewPanelRuntime[] {
   if (assigneeRuntime === "claude") return ["codex"];
   if (assigneeRuntime === "codex") return ["claude"];
   return ["codex", "claude"];
@@ -61,7 +61,7 @@ export async function inspectPanelRuntimes(
   executor: DbPool | DbTx,
   env: RunnerEnvironment,
   now: Date,
-): Promise<ReadonlyMap<IsolatedPanelRuntime, SelectedPanelSlot>> {
+): Promise<ReadonlyMap<ReviewPanelRuntime, SelectedPanelSlot>> {
   const allRunners = await executor
     .select({
       id: runners.id,
@@ -98,7 +98,7 @@ export async function inspectPanelRuntimes(
   }
   const limitByKey = new Map(activeLimits.map((row) => [row.key, row]));
 
-  const results = new Map<IsolatedPanelRuntime, SelectedPanelSlot>();
+  const results = new Map<ReviewPanelRuntime, SelectedPanelSlot>();
   for (const runtime of REVIEW_PANEL_RUNTIMES) {
     const candidates: { runnerId: string; runnerName: string; defaultModel: string | null; load: number }[] = [];
     const reasons: string[] = [];

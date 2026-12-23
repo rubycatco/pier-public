@@ -22,6 +22,7 @@ import {
   matchesBoardFilters,
   mergeTasksById,
   OPEN_TASKS_FETCHED,
+  waitsOnMe,
   type AssigneeFilterValue,
   type BoardFocus,
   type HomeFilterValue,
@@ -32,7 +33,7 @@ import { boardDependencies } from "../tasks/boardDependencies.ts";
 import { boardBackground } from "../tasks/boardBackground.ts";
 import { boardHome } from "../tasks/newTask.ts";
 import { outcomeOptionLabel, outcomeOptions } from "../tasks/outcome.ts";
-import { ReturningBackLink, Icon, PAGE_TITLE, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, ReturningBackLink, Icon, PAGE_TITLE, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { reportFailure, Select, type SelectOption } from "./kit.tsx";
 import {
   messageOf,
@@ -270,14 +271,18 @@ export function Board({
       return arrangeBoard({ ...sources, open: mergeTasksById(allOpenTasks.filter(ofIt), openOfIt), closed: closedOfIt, now: minute });
     }
     const filters = { assignee, home: homeFilter };
-    const sourceOpen = (onlyNotInBuild ? [] : onlyMine ? waitingOnMe : allOpenTasks).filter((task) =>
+    // Overview can open a request before the waiting list arrives. Keep it selectable until that list takes over.
+    const requests = onlyMine && waiting.data === undefined
+      ? allOpenTasks.filter((task) => waitsOnMe(task, sources.me))
+      : waitingOnMe;
+    const sourceOpen = (onlyNotInBuild ? [] : onlyMine ? requests : allOpenTasks).filter((task) =>
       matchesBoardFilters(task, filters),
     );
     const sourceClosed = (onlyMine ? [] : onlyNotInBuild ? undeployedTasks : closed.data.tasks).filter((task) =>
       matchesBoardFilters(task, filters),
     );
     return arrangeBoard({ ...sources, open: sourceOpen, closed: sourceClosed, now: minute });
-  }, [minute, open.data, sources, allOpenTasks, closed.data, awaitingUndeployed, onlyMine, onlyNotInBuild, waitingOnMe, undeployedTasks, assignee, homeFilter, outcome, scopedTasks]);
+  }, [minute, open.data, sources, allOpenTasks, closed.data, awaitingUndeployed, onlyMine, onlyNotInBuild, waiting.data, waitingOnMe, undeployedTasks, assignee, homeFilter, outcome, scopedTasks]);
 
   // Grouping the overview changes only how it arranges work, not its filters or tabs.
   const tabbed = outcome === undefined && effectiveFocus === "all";
@@ -519,9 +524,9 @@ export function Board({
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <div ref={primaryPaneRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-ink-50 dark:bg-ink-950">
-          <header className="shrink-0 border-ink-200 bg-white border-b dark:border-ink-800 dark:bg-ink-900">
-            <div className="flex min-h-11 flex-wrap items-center gap-x-2 px-3 max-[360px]:gap-x-1 max-[360px]:px-2 sm:py-1 @min-[40rem]:px-5">
+        <div className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-white dark:bg-ink-900">
+          <header className="shrink-0 bg-white dark:bg-ink-950">
+            <div className="flex min-h-11 flex-wrap items-center gap-x-2 px-3 max-[360px]:gap-x-1 max-[360px]:px-2 sm:min-h-13 sm:py-1 @min-[40rem]:px-5">
               <ReturningBackLink {...(onlyMine ? { href: overviewHref, label: "Back to Overview" } : {})}><Icon name="back" className="size-4.5" /></ReturningBackLink>
               {home === undefined ? <h1 className={`${PAGE_TITLE} ${phone ? "flex-1" : "mr-2 shrink-0"}`}>Board</h1> : <ChannelViewHeading channel={home} current="board" allHref={allChannelsHref} />}
               <BoardHeaderActions
@@ -543,7 +548,7 @@ export function Board({
               />
             </div>
             {home !== undefined && <ChannelViewPhoneLine channel={home} current="board" allHref={allChannelsHref} inHeader />}
-            <div id="board-filters" className={`${showFilters ? "flex" : "hidden"} flex-wrap items-center gap-1.5 px-3 max-[360px]:px-2 max-sm:pb-2 sm:border-t sm:border-ink-200 sm:py-1 dark:sm:border-ink-800 @min-[40rem]:px-5`}>
+            <div id="board-filters" className={`${showFilters ? "flex" : "hidden"} flex-wrap items-center gap-1.5 px-3 max-[360px]:px-2 max-sm:pb-2 sm:border-t sm:border-ink-100 sm:py-1 dark:sm:border-ink-800 @min-[40rem]:px-5`}>
               <div className="flex min-w-0 items-center gap-1.5 max-sm:flex-1 sm:max-w-full">
                 {outcomeChoices.length > 1 && (
                   <Select
@@ -652,7 +657,7 @@ export function Board({
             <p className="m-auto text-sm text-ink-500">Loading…</p>
           ) : (
             <div className="m-auto flex flex-col items-center gap-3 p-4 text-center">
-              <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+              <p role="alert" className={ALERT}>
                 {messageOf(failure)}
               </p>
               <button

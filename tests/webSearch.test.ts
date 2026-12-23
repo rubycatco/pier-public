@@ -53,6 +53,17 @@ describeWeb("Search in WebKit", () => {
       expect(await messageRow.innerText()).toContain(`@${workspace.owner.handle}`);
       expect(await messageRow.locator("mark").allInnerTexts()).toEqual(["fly", "部署"]);
 
+      // Safari can finish composition before it delivers the Escape that dismissed its candidate window.
+      await page.evaluate(`(() => {
+        const el = document.querySelector("[data-search-input]");
+        el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+        el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+        const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+        Object.defineProperty(escape, "keyCode", { value: 229 });
+        el.dispatchEvent(escape);
+      })()`);
+      expect(await input.inputValue()).toBe("fly 部署");
+
       // The order is in the fragment too.
       await page.getByRole("button", { name: "Newest" }).click();
       await page.waitForFunction('location.hash.endsWith("&sort=newest")');

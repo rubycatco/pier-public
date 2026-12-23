@@ -2,7 +2,7 @@
  * Transactional creation of manual (`pier task review`) and automatic (`review=pr`) Task review panels (T-1229).
  */
 
-import { and, asc, desc, eq, or, sql } from "drizzle-orm";
+import { and, desc, eq, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import { REVIEW_OUTPUT_JSON_SCHEMA } from "@pier/shared/core";
@@ -24,7 +24,7 @@ import {
 
 import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
-import type { DbPool, DbTx } from "../db/client.ts";
+import type { DbPool } from "../db/client.ts";
 import {
   actors,
   conversations,
@@ -59,6 +59,7 @@ import {
 } from "./materials.ts";
 import { loadPanelDto, requireTaskReviewInitiator } from "./panelView.ts";
 import { selectHeterogeneousReviewSlot, type RunnerEnvironment } from "./runnerSelection.ts";
+import { loadTaskContext } from "./taskContext.ts";
 
 export interface PreparedCodeMaterial {
   readonly repoKey: string;
@@ -75,17 +76,6 @@ export interface PreparedCodeMaterial {
 
 const docHome = alias(conversations, "panel_tx_doc_home");
 const taskHome = alias(conversations, "panel_tx_task_home");
-
-async function loadTaskBriefText(tx: DbTx, workroomId: string): Promise<string> {
-  const rows = await tx
-    .select({ seq: messages.convSeq, handle: actors.handle, content: messages.content })
-    .from(messages)
-    .innerJoin(actors, eq(actors.id, messages.senderId))
-    .where(eq(messages.conversationId, workroomId))
-    .orderBy(asc(messages.convSeq))
-    .limit(5);
-  return rows.map((r) => `[${r.seq}] @${r.handle}: ${r.content}`).join("\n\n");
-}
 
 export async function createManualReviewInTx(
   db: DbPool,
@@ -113,6 +103,7 @@ export async function createManualReviewInTx(
         title: tasks.title,
         status: tasks.status,
         assigneeId: tasks.assigneeId,
+        createdBy: tasks.createdBy,
         workroomId: tasks.workroomConversationId,
         homeId: taskHome.id,
         roomArchivedAt: conversations.archivedAt,
@@ -183,7 +174,7 @@ export async function createManualReviewInTx(
         : await tx.select({ runtime: actors.runtime }).from(actors).where(eq(actors.id, task.assigneeId));
     const slot = await selectHeterogeneousReviewSlot(tx, runnerEnv, assignee?.runtime ?? null, currentNow);
     const guide = await loadChannelGuideForPanel(tx, input.actor.id, task.workroomId);
-    const briefText = await loadTaskBriefText(tx, task.workroomId);
+    const { text: briefText, refs: quoted } = await loadTaskContext(tx, task);
 
     let subject: PanelSubjectDto;
     let subjectKind: "plan_message" | "plan_doc" | "code";
@@ -302,7 +293,7 @@ export async function createManualReviewInTx(
       input.actor.id,
       task.homeId,
       `${briefText}\n\n${subjectKind === "code" ? "" : materialBody}`,
-      new Set([ref, ...(guide === null ? [] : [guide.ref.doc]), ...(subject.kind === "plan_doc" ? [subject.doc_ref] : [])]),
+      new Set([ref, ...quoted, ...(guide === null ? [] : [guide.ref.doc]), ...(subject.kind === "plan_doc" ? [subject.doc_ref] : [])]),
     );
 
     const { prompt, subject: persistedSubject } = composeReviewPrompt({
@@ -312,6 +303,7 @@ export async function createManualReviewInTx(
       subject,
       guide,
       carriedFindings: carried.carriedFindings,
+      recordedFindings: carried.recordedFindings,
       materialBody,
       incrementalBody,
       expandedRefs,
@@ -439,6 +431,7 @@ export async function createAutoPrReviewInTx(
         title: tasks.title,
         status: tasks.status,
         assigneeId: tasks.assigneeId,
+        createdBy: tasks.createdBy,
         workroomId: tasks.workroomConversationId,
         labels: tasks.labels,
         homeId: taskHome.id,
@@ -516,7 +509,7 @@ export async function createAutoPrReviewInTx(
     const slot = await selectHeterogeneousReviewSlot(tx, runnerEnv, assignee.runtime, currentNow);
     const ref = taskRef(task.number);
     const guide = await loadChannelGuideForPanel(tx, assignee.id, task.workroomId);
-    const briefText = await loadTaskBriefText(tx, task.workroomId);
+    const { text: briefText, refs: quoted } = await loadTaskContext(tx, task);
     const urls = extractExternalUrls([briefText]);
     const subject: PanelSubjectDto = {
       kind: "code",
@@ -538,7 +531,7 @@ export async function createAutoPrReviewInTx(
       assignee.id,
       task.homeId,
       briefText,
-      new Set([ref, ...(guide === null ? [] : [guide.ref.doc])]),
+      new Set([ref, ...quoted, ...(guide === null ? [] : [guide.ref.doc])]),
     );
     const { prompt, subject: persistedSubject } = composeReviewPrompt({
       taskRef: ref,
@@ -547,6 +540,7 @@ export async function createAutoPrReviewInTx(
       subject,
       guide,
       carriedFindings: carried.carriedFindings,
+      recordedFindings: carried.recordedFindings,
       materialBody: input.diff,
       incrementalBody: input.incrementalDiff,
       expandedRefs,

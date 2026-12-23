@@ -11,6 +11,15 @@ export const DISPLAY_TIME_ZONE_STORAGE_KEY = "pier.displayTimeZone";
 
 export type TimeZoneStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
+type StorageListener = (event: { readonly key: string | null }) => void;
+/** What is used of the window, if there is one: `tests/` reads this module too, without the browser's types. */
+const browser = globalThis as {
+  readonly window?: {
+    addEventListener?(type: "storage", listener: StorageListener): void;
+    removeEventListener?(type: "storage", listener: StorageListener): void;
+  };
+};
+
 const MAX_TIME_ZONE_LENGTH = 100;
 const MAX_CACHED_FORMATTERS = 256;
 const MS_PER_DAY = 86_400_000;
@@ -159,7 +168,7 @@ export function createDisplayTimeZoneStore(options: {
     notify();
   };
 
-  const onStorage = (event: StorageEvent): void => {
+  const onStorage: StorageListener = (event) => {
     if (event.key !== null && event.key !== DISPLAY_TIME_ZONE_STORAGE_KEY) return;
     reloadFromStorage();
   };
@@ -186,24 +195,10 @@ export function createDisplayTimeZoneStore(options: {
     subscribe(listener) {
       const wasEmpty = listeners.size === 0;
       listeners.add(listener);
-      if (
-        wasEmpty &&
-        listenWindowStorage &&
-        typeof window !== "undefined" &&
-        typeof window.addEventListener === "function"
-      ) {
-        window.addEventListener("storage", onStorage);
-      }
+      if (wasEmpty && listenWindowStorage) browser.window?.addEventListener?.("storage", onStorage);
       return () => {
         listeners.delete(listener);
-        if (
-          listeners.size === 0 &&
-          listenWindowStorage &&
-          typeof window !== "undefined" &&
-          typeof window.removeEventListener === "function"
-        ) {
-          window.removeEventListener("storage", onStorage);
-        }
+        if (listeners.size === 0 && listenWindowStorage) browser.window?.removeEventListener?.("storage", onStorage);
       };
     },
   };
@@ -398,12 +393,30 @@ export function formatTime(iso: string, now: Date = new Date(), timeZone?: strin
 
 /** The first message of an older day can appear without a day divider, including a thread root. */
 export function formatMessageTime(iso: string, now: Date = new Date(), timeZone?: string): string {
+  const { date, clock } = messageTimeParts(iso, now, timeZone);
+  return date === undefined ? clock : `${date} · ${clock}`;
+}
+
+/** The two parts of `formatMessageTime`, for a place that sets them apart. No date for today. */
+export function messageTimeParts(iso: string, now: Date = new Date(), timeZone?: string): { readonly date?: string; readonly clock: string } {
   const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return iso;
+  if (Number.isNaN(at.getTime())) return { clock: iso };
   const clock = formatHourMinute(iso, timeZone);
-  if (sameCalendarDay(at, now, timeZone)) return clock;
+  if (sameCalendarDay(at, now, timeZone)) return { clock };
   const date = cachedDateTimeFormat(undefined, { timeZone: resolveTimeZone(timeZone), month: "short", day: "numeric" });
-  return `${date.format(at)} · ${clock}`;
+  return { date: date.format(at), clock };
+}
+
+/** Estimate the space a short date takes beside an activity. CJK characters are wider. */
+const DATE_COLUMN = { px: 44, letter: 6, wideLetter: 10 };
+
+/** The date of `messageTimeParts` for a narrow column: `Dec 21`, or in numbers in a language whose short month is too long for it. */
+export function columnDate(iso: string, timeZone?: string, locale?: string): string {
+  const at = new Date(iso);
+  const write = (month: "short" | "numeric") => cachedDateTimeFormat(locale, { timeZone: resolveTimeZone(timeZone), month, day: "numeric" }).format(at);
+  const short = write("short");
+  const px = [...short].reduce((sum, letter) => sum + (letter > "\u2e80" ? DATE_COLUMN.wideLetter : DATE_COLUMN.letter), 0);
+  return px <= DATE_COLUMN.px ? short : write("numeric");
 }
 
 /** Deterministic 24-hour `HH:mm` timestamp in `timeZone` for compact gutters and activity rows. */
@@ -438,19 +451,6 @@ export function formatClockSeconds(iso: string, timeZone?: string): string {
     minute: "2-digit",
     second: "2-digit",
   }).format(at);
-}
-
-/** Second-precision timestamp for trace timelines: `HH:MM:SS` today, `MMM D, HH:MM:SS` on earlier days. */
-export function formatTraceTime(iso: string, now: Date = new Date(), timeZone?: string): string {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return iso;
-  const tz = resolveTimeZone(timeZone);
-  return cachedDateTimeFormat(
-    undefined,
-    sameCalendarDay(at, now, tz)
-      ? { timeZone: tz, hour: "2-digit", minute: "2-digit", second: "2-digit" }
-      : { timeZone: tz, month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" },
-  ).format(at);
 }
 
 /** Full date, time with seconds, and short time zone label in `timeZone` (for hover tooltips). */

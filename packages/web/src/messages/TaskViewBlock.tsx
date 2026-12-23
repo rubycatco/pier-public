@@ -6,13 +6,13 @@ import { groupTaskView, parseTaskView, TASK_VIEW_LIMIT, type TaskDto, type TaskV
 import { hashForTarget, navigateHash } from "../routes.ts";
 import { cardFor } from "../tasks/board.ts";
 import { Card } from "../ui/BoardCard.tsx";
-import { segmentClass, SEGMENT_GROUP } from "../ui/bits.tsx";
+import { ALERT_TEXT, segmentClass, SEGMENT_GROUP } from "../ui/bits.tsx";
 import { PaneContext, widePaneLayout } from "../ui/PaneContext.ts";
 import { messageOf, useDisplayTimeZone, useNow, useSession } from "../ui/session.ts";
 import { useLiveWork } from "../ui/useLiveWork.ts";
 
 /**
- * A `pier-view` block (T-705, a trial; `taskView.ts` in the shared protocol) shown as the Tasks it selects,
+ * A `pier-view` block (T-705; `taskView.ts` in the shared protocol) shown as the Tasks it selects,
  * live, in Board cards that answer nothing: a Task is answered on its own page. What is wrong with the block, or
  * that nothing matches, is said under its source. Notes go after the code, never before it: text before the code
  * in the block would shift every quote of its source (`docSelection.ts`). `code` is the block as code.
@@ -66,7 +66,7 @@ function Noted({ code, note, tone }: { readonly code: ReactNode; readonly note: 
   return (
     <figure className="task-view" data-task-view-block>
       {code}
-      <p data-task-view className={`mt-1 text-sm ${tone === "error" ? "text-red-700 dark:text-red-300" : "text-ink-500 dark:text-ink-300"}`}>
+      <p data-task-view className={`mt-1 text-sm ${tone === "error" ? ALERT_TEXT : "text-ink-500 dark:text-ink-300"}`}>
         {note}
       </p>
     </figure>

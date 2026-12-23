@@ -16,7 +16,6 @@ import {
 
 import { PORTRAIT_NAMES } from "../pixel/portraitNames.ts";
 import { queryRefresherOf, refreshActorQueries } from "../sync/queryRefresh.ts";
-import { saveSessionActor } from "../session.ts";
 import { ALERT, Avatar, GROUP_LABEL, Icon, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { ModalDialog } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
@@ -69,7 +68,6 @@ export function AvatarPickerDialog({
       if (agent === undefined) {
         const updated = await api.updateMe({ avatar_seed: choice });
         queries.setQueryData<MeResponse>(["me"], (old) => ({ ...old, ...updated }));
-        saveSessionActor(updated.actor);
       } else {
         await api.updateAgent(handle, { avatar_seed: agentChoice ?? null });
       }

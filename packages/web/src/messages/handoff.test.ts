@@ -77,7 +77,7 @@ describe("pairHandoffs", () => {
   });
 
   it("does not pair a reply with a request that one it cannot show replaced", () => {
-    const content = "gave it to @marlow; waits for a person's approval from @ada: Merge version two?";
+    const content = "now needs T-5 first; waits for a person's approval from @ada: Merge version two?";
     const pairs = pairHandoffs([
       row(2, "keel", "in progress → waiting; waits for a person's approval from @ada: Merge version one?"),
       { seq: 3, handle: "keel", at: "2026-12-14T10:03:00Z", wait: parseTaskWait(content), content },
@@ -90,6 +90,24 @@ describe("pairHandoffs", () => {
       { seq: 3, handle: "keel", at: "2026-12-14T10:03:00Z", wait: undefined, content: "renamed to: what waits for an answer" },
       row(4, "ada", "answered: this; waiting → in progress"),
     ]).get(4)?.request?.seq).toBe(2);
+  });
+
+  it("pairs a reply with the request asked anew as the Task was handed on (T-1599)", () => {
+    const pairs = pairHandoffs([
+      row(2, "keel", "in progress → waiting; waits for a person's approval from @ada: Merge version one?"),
+      row(3, "keel", "gave it to @marlow; waits for a person's approval from @ada: Merge version one?"),
+      row(4, "ada", "approved: Merge version one?; waiting → in progress"),
+    ]);
+    expect(pairs.get(2)?.ended).toMatchObject({ seq: 3, why: "replaced" });
+    expect(pairs.get(3)?.reply).toMatchObject({ seq: 4, kind: "approved" });
+  });
+
+  it("ends a request whose Task is put back to be started (T-1599)", () => {
+    const pairs = pairHandoffs([
+      row(2, "keel", "in progress → waiting; waits for an answer from @ada: Which one?"),
+      row(3, "ada", "waiting → todo"),
+    ]);
+    expect(pairs.get(2)).toEqual({ ended: { seq: 3, at: "2026-12-14T10:03:00Z", why: "moved_on" } });
   });
 
   it("does not pair across a wait on something outside Pier", () => {

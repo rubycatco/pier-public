@@ -18,7 +18,7 @@ import { statusLabel } from "../tasks/board.ts";
 import { citedItems, type CitedItem } from "../tasks/decisionContext.ts";
 import { decisionExcerpts, otherCitations } from "../tasks/decisionExcerpts.ts";
 import { waitingHeading } from "../tasks/waitingPrompt.ts";
-import { ICON_BUTTON, Icon, OUTLINE_BUTTON } from "./bits.tsx";
+import { ICON_BUTTON, Icon, OUTLINE_BUTTON, QUESTION_BOX } from "./bits.tsx";
 import { CitedMessageCard, CitedOtherCard, ExcerptCards, messageQuery, MUTED, SECTION_TITLE } from "./DecisionContextCards.tsx";
 import { SURFACE } from "./kit.tsx";
 import { MessageTime } from "./MessageBody.tsx";
@@ -48,10 +48,10 @@ function RequestCard({ task, note }: { readonly task: TaskDto; readonly note: st
   return (
     <div
       data-decision-request={task.ref}
-      className="min-w-0 rounded-xl bg-signal-50/60 px-4 py-3 ring-1 ring-signal-600/25 ring-inset dark:bg-signal-950/35 dark:ring-signal-400/30"
+      className={`min-w-0 ${QUESTION_BOX.others}`}
     >
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <WhoText text={waitingHeading(task)} className="font-semibold text-signal-800 dark:text-signal-200" />
+        <WhoText text={waitingHeading(task)} className="font-semibold text-ink-800 dark:text-ink-100" />
         {task.waiting_since !== null && <MessageTime at={task.waiting_since} />}
       </p>
       {note && (
@@ -132,7 +132,6 @@ function Dock({ taskRef }: { readonly taskRef: string }) {
   return (
     <TaskWaitingBox
       task={task}
-      asking={actions.asking}
       mayDecide={mayDecide}
       answerable={answerable}
       deciding={actions.deciding}

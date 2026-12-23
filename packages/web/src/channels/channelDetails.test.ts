@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { DOCS_LISTED_CAP } from "@pier/shared/protocol";
 import type { ActorDto, CredentialLimitDto, DocDto, MessageDto, RunDto, TaskDto } from "@pier/shared/protocol";
 
 import {
@@ -9,7 +10,6 @@ import {
   channelActiveThreads,
   channelVisibilityCopy,
   deriveAgentLiveStatus,
-  DOCS_LISTED_CAP,
   describeChannelAttention,
   formatChannelAttentionCounts,
   partitionChannelMembers,

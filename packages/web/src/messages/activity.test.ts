@@ -275,6 +275,14 @@ describe("buildTimelineItems", () => {
     });
   });
 
+  it("counts a Doc's archiving among its updates (T-1599)", () => {
+    const folded = buildTimelineItems(
+      [makeMessage(1, "event", "Settled D-2 at version 4"), makeMessage(2, "event", "Archived D-2"), makeMessage(3, "event", "D-2 is working again")],
+      { newFrom: undefined, myHandle: "marlow", tasksByRef: new Map() },
+    );
+    expect(folded.map((item) => (item.kind === "activity_group" ? item.summary : item.kind))).toEqual(["3 Doc updates"]);
+  });
+
   it("folds consecutive Doc version events with version range and never crosses the unread divider", () => {
     const docEvents = [
       makeMessage(1, "event", "Changed D-2 to version 10: Tighten intro"),

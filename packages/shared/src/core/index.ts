@@ -16,7 +16,6 @@ export * from "./sidebar.ts";
 export * from "./api.ts";
 export * from "./manage.ts";
 export * from "./panels.ts";
-export * from "./consult.ts";
 export * from "./tasks.ts";
 export * from "./parse.ts";
 export * from "./frames.ts";

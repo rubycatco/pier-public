@@ -19,19 +19,35 @@ export interface ReportRow {
   readonly content: string;
 }
 
-/**
- * The report a `projection` message holds: the opening of the result or the question, or the Task's title when nobody
- * wrote any. Undefined for the one at creation, which says nothing of how the work went.
- */
-export function taskReportOf(row: ReportRow): TaskReportDto | undefined {
+/** A `projection` message taken apart: how the Task stood, its title, and what was written of it, `""` when nothing was. */
+export interface ReportParts extends Pick<TaskReportDto, "task_ref" | "status" | "waiting_on"> {
+  readonly title: string;
+  readonly detail: string;
+}
+
+/** Undefined for the report at creation, which says nothing of how the work went. */
+export function reportPartsOf(row: Omit<ReportRow, "seq">): ReportParts | undefined {
   const { task_ref: ref, task_status: status } = row;
   if (ref === null || (status !== "done" && status !== "canceled" && status !== "waiting")) return undefined;
   const [headline = "", ...rest] = row.content.split("\n");
   const where = status === "waiting" && rest.at(-1) === whereToAnswer(ref);
-  const detail = (where ? rest.slice(0, -1) : rest).join("\n").replace(/^\s*TL;DR:\s+(?=.)/i, "");
-  const title = headline.slice(headline.indexOf(": ") + 2);
-  const text = summarizeThreadTopic(detail, REPORT_CHARS) ?? summarizeThreadTopic(title, REPORT_CHARS) ?? "";
-  const report = { seq: Number(row.seq), task_ref: ref, text };
-  if (status !== "waiting") return { ...report, status };
-  return { ...report, status, waiting_on: /^\S+ waits for a person's approval: /.test(headline) ? "approval" : "answer" };
+  const parts = {
+    task_ref: ref,
+    title: headline.slice(headline.indexOf(": ") + 2),
+    detail: (where ? rest.slice(0, -1) : rest).join("\n").trim(),
+  };
+  if (status !== "waiting") return { ...parts, status };
+  return { ...parts, status, waiting_on: /^\S+ waits for a person's approval: /.test(headline) ? "approval" : "answer" };
+}
+
+/**
+ * The report a `projection` message holds: the opening of the result or the question, or the Task's title when nobody
+ * wrote any. Undefined for the one at creation.
+ */
+export function taskReportOf(row: ReportRow): TaskReportDto | undefined {
+  const parts = reportPartsOf(row);
+  if (parts === undefined) return undefined;
+  const { title, detail, ...report } = parts;
+  const words = detail.replace(/^\s*TL;DR:\s+(?=.)/i, "");
+  return { seq: Number(row.seq), ...report, text: summarizeThreadTopic(words, REPORT_CHARS) ?? summarizeThreadTopic(title, REPORT_CHARS) ?? "" };
 }

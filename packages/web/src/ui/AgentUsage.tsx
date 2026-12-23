@@ -51,11 +51,11 @@ import { AskButton, AskPanel, useAsked } from "./SideQuestion.tsx";
 import { messageOf, useAgentUsage, useNow } from "./session.ts";
 
 const STATUS_TONE = {
-  starting: TONE.amber,
+  starting: TONE.sea,
   running: TONE.sea,
   idle: TONE.neutral,
   stopped: TONE.neutral,
-  failed: TONE.rose,
+  failed: TONE.amber,
   fenced: TONE.neutral,
 } as const;
 

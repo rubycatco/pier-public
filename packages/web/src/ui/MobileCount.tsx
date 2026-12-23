@@ -2,8 +2,8 @@ import { describeMobileUnread, type MobileUnread } from "../mobileSidebar.ts";
 
 const TONES = {
   unread: "bg-ink-800 text-white dark:bg-ink-200 dark:text-ink-950",
-  mention: "bg-red-600 text-white",
-  action: "bg-signal-700 text-white dark:bg-signal-300 dark:text-ink-950",
+  mention: "bg-you text-on-you",
+  action: "bg-you text-on-you",
 };
 
 /** Tabs and DM tiles include the count in their own accessible name. Only full rows need a separate label. */

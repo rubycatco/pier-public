@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 
+import { RequestTimeout } from "../api/client.ts";
 import {
   EMPTY_DOC_COMMENT_DRAFT,
   isEmptyDocCommentDraft,
@@ -7,6 +8,13 @@ import {
 } from "../docs/docCommentDrafts.ts";
 import { checkQuote, type QuoteCheck } from "../docs/docPage.ts";
 import { messageOf, useSession } from "./session.ts";
+
+/** Comments have no idempotency key. Keep the draft and look for the post before suggesting another send. */
+export function commentFailure(error: unknown, refresh: () => Promise<void>): string {
+  if (!(error instanceof RequestTimeout)) return messageOf(error);
+  void refresh().catch(() => undefined);
+  return "The request timed out. Your comment may have been posted. Check the thread before sending it again.";
+}
 
 /** The one unsent new comment of a Doc, as the popup beside a selection and the comments pane both edit and post it. */
 export interface DocCommentDraftState {
@@ -62,7 +70,7 @@ export function useDocCommentDraft(docRef: string, content: string, refresh: () 
       await refresh().catch(() => undefined);
       return true;
     } catch (failure) {
-      setError(messageOf(failure));
+      setError(commentFailure(failure, refresh));
       return false;
     } finally {
       setBusy(false);
@@ -73,3 +81,42 @@ export function useDocCommentDraft(docRef: string, content: string, refresh: () 
 
   return { draft, quote, canSubmit, busy, error, update, submit, discard };
 }
+
+/** A reply with text belongs to the Doc and thread. An open but empty editor belongs only to this visit. */
+export function useDocReplies(docRef: string) {
+  const { docCommentDrafts: store } = useSession();
+  const revision = useSyncExternalStore(store.subscribe, store.getRevision);
+  const saved = useMemo(() => (revision >= 0 ? store.children(docRef) : new Map<string, DocCommentDraft>()), [store, docRef, revision]);
+  const [opened, setOpened] = useState<ReadonlySet<number>>(new Set());
+  const writing = (number: number) => opened.has(number) || saved.has(String(number));
+  const forThread = (number: number) => {
+    const key = `${docRef}:${number}`;
+    const snapshot = saved.get(String(number));
+    const start = () => setOpened(current => new Set(current).add(number));
+    const clear = () => {
+      if (snapshot !== undefined) store.clear(key, snapshot);
+    };
+    return {
+      writing: writing(number),
+      autoFocus: opened.has(number),
+      text: snapshot?.body ?? "",
+      start,
+      edit(text: string) {
+        if (!opened.has(number)) start();
+        if (text === "") clear();
+        else store.set(key, { ...EMPTY_DOC_COMMENT_DRAFT, body: text });
+      },
+      finish() {
+        clear();
+        setOpened(current => {
+          const next = new Set(current);
+          next.delete(number);
+          return next;
+        });
+      },
+    };
+  };
+  return { writing, forThread };
+}
+
+export type DocReplies = ReturnType<typeof useDocReplies>;

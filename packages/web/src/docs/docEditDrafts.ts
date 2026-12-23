@@ -3,12 +3,13 @@
  * `baseVersion` the editor started from so resuming after others publish newer
  * versions runs through the existing three-way merge and conflict choices rather
  * than overwriting their blocks. Persisted per `actor.id` in `localStorage` and
- * cleared alongside message and Task drafts on sign-out, session expiry, or
+ * cleared alongside message and Task drafts on sign-out or
  * account switches.
  */
 
-import type { DraftStorage, DraftStoreOptions } from "../messages/drafts.ts";
-import { clearPersistedDocDrafts, createDocDraftStore, defaultBrowserStorage, type DocDraftStore } from "./docDraftStore.ts";
+import { DOC_EDIT_DRAFT_STORAGE_PREFIX } from "../draftStorage.ts";
+import type { DraftStoreOptions } from "../messages/drafts.ts";
+import { createDocDraftStore, type DocDraftStore } from "./docDraftStore.ts";
 
 export interface DocEditDraft {
   readonly baseVersion: number;
@@ -20,16 +21,7 @@ interface PersistedDocEditDraft {
   readonly content: string;
 }
 
-export const DOC_EDIT_DRAFT_STORAGE_PREFIX = "pier.docEditDrafts.";
 export const docEditDraftStorageKey = (actorId: string): string => `${DOC_EDIT_DRAFT_STORAGE_PREFIX}${actorId}`;
-
-export function clearPersistedDocEditDrafts(
-  actorId: string,
-  storage: DraftStorage | undefined = defaultBrowserStorage(),
-): void {
-  if (actorId === "") return;
-  clearPersistedDocDrafts(docEditDraftStorageKey(actorId), storage);
-}
 
 export const sameDocEditDraft = (left: DocEditDraft, right: DocEditDraft): boolean =>
   left.baseVersion === right.baseVersion && left.content === right.content;

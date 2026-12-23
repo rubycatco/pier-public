@@ -2,11 +2,11 @@ import { useState } from "react";
 
 import { hashForTarget } from "../routes.ts";
 import type { BoardBackground, BoardProcess, RowBackground } from "../tasks/boardBackground.ts";
-import { Icon, LINK, LIST_PANEL } from "./bits.tsx";
+import { ALERT_TEXT, Icon, LINK, LIST_PANEL } from "./bits.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 import { Who } from "./Who.tsx";
 
-const FAILED = "font-semibold text-rose-700 dark:text-rose-300";
+const FAILED = `font-semibold ${ALERT_TEXT}`;
 const MUTED = "text-ink-600 dark:text-ink-300";
 const FOCUS = "rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-500";
 

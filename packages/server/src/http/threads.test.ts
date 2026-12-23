@@ -143,6 +143,12 @@ describe("replying in a thread", () => {
     expect(summaries?.[2]).toEqual({
       seq: reported.conv_seq, target: `${channel}:${reported.conv_seq}`, replies: 2, chat_replies: 0, last_reply_at: null, repliers: [],
       latest_replies: [], latest_report: { seq: 2, task_ref: task.ref, status: "done", text: "Done, nothing to discuss." },
+      conclusion: {
+        answers: [{
+          seq: 2, by: agent.handle, at: expect.any(String), line: "Done, nothing to discuss.", whole: true, report: { task_ref: task.ref, status: "done" },
+        }],
+        pending: false,
+      },
     });
     // The threads' replies are as unread as before.
     expect((await api.inbox(owner, "?kind=thread")).body.entries.find((entry) => entry.conversation.target === busyThread)?.unread).toBe(unreadBefore);

@@ -102,6 +102,12 @@ describe("a Task's line under the message it was made from", () => {
     `);
   });
 
+  it("distinguishes a finished Task from a canceled one on a closed line", () => {
+    for (const status of ["done", "canceled"] as const) {
+      expect(shortLine(task(1, { status }), seen())).toMatchObject({ tone: "closed", mark: status });
+    }
+  });
+
   it("calls a done Task live only when the build says so", () => {
     const pr = { repo: "org/app", number: 1, merge_commit: "abcdef", url: "https://example.com/1" };
     expect(read(task(1, { status: "done", merged_prs: [{ ...pr, deployed: true }] }))).toBe("Done · Live");

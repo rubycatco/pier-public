@@ -34,13 +34,12 @@ import { AccountMenuItems, LIVENESS } from "./Sidebar.tsx";
 
 function describeActionIndicator(indicator: SidebarActionIndicator): string | undefined {
   if (indicator.kind === "none") return undefined;
-  if (indicator.kind === "dot") return "unread activity";
   return `${indicator.count}${indicator.capped ? " or more" : ""} ${
     indicator.count === 1 ? "item needs" : "items need"
   } your attention`;
 }
 
-const TAB = "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden pt-[min(var(--safe-bottom),0.25rem)] transition-colors select-none focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none";
+const TAB = "relative isolate flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden pt-[min(var(--safe-bottom),0.25rem)] transition-colors select-none focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none";
 
 function tabTone(open: boolean): string {
   if (open) return "font-bold text-signal-700 dark:text-signal-300";
@@ -49,9 +48,6 @@ function tabTone(open: boolean): string {
 
 function CompactActionPill({ indicator }: { readonly indicator: SidebarActionIndicator }) {
   if (indicator.kind === "none") return null;
-  if (indicator.kind === "dot") {
-    return <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-ink-400 dark:bg-ink-500" />;
-  }
   return <MobileCount tone="action" count={indicator.count} capped={indicator.capped} />;
 }
 
@@ -68,7 +64,7 @@ function MobileTabContents({
 }) {
   return (
     <>
-      {open && <span data-tab-indicator aria-hidden="true" className="absolute inset-x-3 top-0 h-0.5 rounded-b-full bg-signal-500" />}
+      {open && <span data-tab-indicator aria-hidden="true" className="absolute inset-x-1 inset-y-0.5 -z-1 rounded-md bg-sidebar-open min-[375px]:inset-x-2" />}
       <span aria-hidden="true" className="@container/tab relative flex h-4 w-full items-center justify-center">
         <Icon name={sigil} className={`size-4 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-400 dark:text-ink-500"}`} />
         {/* Only the space before a wide count shrinks. The icon stays over the middle of its label. */}
@@ -176,9 +172,7 @@ export function MobileBottomNav({
   const activeTab = mobileNavActiveTab(place);
   // The same count as the desktop sidebar's Threads entry: threads with unread replies, the one open now left out.
   const threadsMark = threadsEntryMark(useThreadInbox().data?.entries, openTarget);
-  const docsAction = sidebarActionIndicator(inboxResponse?.docs, {
-    open: place?.kind === "docs" || place?.kind === "doc",
-  });
+  const docsAction = sidebarActionIndicator(inboxResponse?.docs);
   const channelsSummary = useMemo(
     () =>
       summarizeMobileChannelsTab({
@@ -220,7 +214,7 @@ export function MobileBottomNav({
     <nav
       aria-label="Workspace"
       data-mobile-bottom-nav=""
-      className="shrink-0 border-t border-ink-200 bg-ink-100/90 pb-[var(--safe-bottom)] backdrop-blur-xs md:hidden dark:border-ink-800 dark:bg-ink-950/95"
+      className="on-sky shrink-0 border-t border-sidebar-line bg-sidebar pb-[var(--safe-bottom)] md:hidden"
     >
       <div className="flex h-10 items-stretch">
         <MobileNavLink

@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type { WakeDto } from "@pier/shared/protocol";
 
-import { placeLabel, repeatingWakesByAgent, ruleWords, untilDue, wakePlace } from "./repeatingWakes.ts";
+import { placeLabel, repeatingWakesFor, ruleWords, untilDue, wakePlace } from "./repeatingWakes.ts";
 
-function wake(number: number, agent: string, dueAt: string, every: string | null): WakeDto {
+function wake(number: number, agent: string, dueAt: string, every?: string | null): WakeDto {
   return {
     number,
     agent_handle: agent,
@@ -12,23 +12,22 @@ function wake(number: number, agent: string, dueAt: string, every: string | null
     due_at: dueAt,
     reason: "Look again",
     created_at: "2026-12-07T20:00:00.000Z",
-    every,
+    ...(every === undefined ? {} : { every }),
   };
 }
 
-describe("repeatingWakesByAgent", () => {
-  it("groups the repeating wakes by agent, each agent's soonest first, and leaves out those that come due once", () => {
-    const groups = repeatingWakesByAgent([
+describe("repeatingWakesFor", () => {
+  it("lists only this agent's repeating wakes, soonest first, even when some rules are missing", () => {
+    const wakes = [
       wake(1, "scout", "2026-12-08T03:00:00.000Z", "6h"),
       wake(2, "bob", "2026-12-08T09:00:00.000Z", "day@09:00"),
       wake(3, "scout", "2026-12-08T01:00:00.000Z", "1h"),
       wake(4, "bob", "2026-12-08T00:30:00.000Z", null),
-    ]);
-    expect(groups.map(({ agent, wakes }) => [agent, wakes.map((each) => each.number)])).toEqual([
-      ["bob", [2]],
-      ["scout", [3, 1]],
-    ]);
-    expect(repeatingWakesByAgent([wake(5, "bob", "2026-12-08T00:30:00.000Z", null)])).toEqual([]);
+      wake(5, "sam", "2026-12-08T01:30:00.000Z"),
+    ];
+    expect(repeatingWakesFor(wakes, "scout").map((each) => each.number)).toEqual([3, 1]);
+    expect(repeatingWakesFor(wakes, "bob").map((each) => each.number)).toEqual([2]);
+    expect(repeatingWakesFor(wakes, "sam")).toEqual([]);
   });
 });
 

@@ -22,7 +22,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
@@ -42,6 +42,14 @@ import { readTail } from "./outputTail.ts";
 export class BackgroundRefusal extends Error {
   override readonly name = "BackgroundRefusal";
 }
+
+/** The daemon asked to start a process went before it answered: the command may have run, so it is not asked again (T-1598). */
+export class BackgroundAnswerLost extends Error {
+  override readonly name = "BackgroundAnswerLost";
+}
+
+/** Where a background process writes what it says. */
+export const backgroundLogPath = (pierHome: string, agentHandle: string, name: string): string => join(pierHome, "bg", agentHandle, `${name}.log`);
 
 export interface BackgroundStart {
   readonly name: string;
@@ -241,11 +249,12 @@ export async function startBackgroundProcesses(options: BackgroundOptions): Prom
       }
       // pier bg sends where it was run from; any other directory would depend on where the daemon happens to run.
       if (!isAbsolute(cwd)) throw new BackgroundRefusal(`Give the working directory as an absolute path, not "${cwd}".`);
-      if (cwd.length > BACKGROUND_LIMITS.pathLength || join(directory, agentHandle, `${name}.log`).length > BACKGROUND_LIMITS.pathLength) {
+      const logPath = backgroundLogPath(options.pierHome, agentHandle, name);
+      if (cwd.length > BACKGROUND_LIMITS.pathLength || logPath.length > BACKGROUND_LIMITS.pathLength) {
         throw new BackgroundRefusal(`The working directory is too long: at most ${BACKGROUND_LIMITS.pathLength} characters.`);
       }
       // Each description is bounded, so the whole list fits one frame however many start at once.
-      const description = JSON.stringify({ id: randomUUID(), name, agent_handle: agentHandle, run_id: runId, command, cwd, pid: 2 ** 31, started_at: new Date().toISOString(), log_path: join(directory, agentHandle, `${name}.log`) });
+      const description = JSON.stringify({ id: randomUUID(), name, agent_handle: agentHandle, run_id: runId, command, cwd, pid: 2 ** 31, started_at: new Date().toISOString(), log_path: logPath });
       if (Buffer.byteLength(description) > BACKGROUND_LIMITS.descriptionBytes) {
         throw new BackgroundRefusal(`The command and its directory come to more than ${BACKGROUND_LIMITS.descriptionBytes} bytes; put a long command in a script.`);
       }
@@ -257,9 +266,7 @@ export async function startBackgroundProcesses(options: BackgroundOptions): Prom
       starting.add(key);
       const startedAt = new Date().toISOString();
       try {
-        const logDirectory = join(directory, agentHandle);
-        await mkdir(logDirectory, { recursive: true, mode: 0o700 });
-        const logPath = join(logDirectory, `${name}.log`);
+        await mkdir(dirname(logPath), { recursive: true, mode: 0o700 });
         const id = randomUUID();
         // A file of its own, moved over the log of the last process of this name once the command runs: a question
         // about that one never reads what this one writes, and a command that cannot start leaves its log as it was.

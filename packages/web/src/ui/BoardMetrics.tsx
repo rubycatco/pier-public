@@ -83,7 +83,7 @@ export function BoardMetrics({ figures, onShowClosed }: {
     <section aria-labelledby="board-today" data-board-metrics className="@min-[46rem]/desk:flex">
       {/* Between the two widths the strip has no room for the word. */}
       <h2 id="board-today" className={`${GROUP_HEADING} @min-[46rem]/desk:sr-only @min-[56rem]/desk:not-sr-only @min-[56rem]/desk:p-2 @min-[56rem]/desk:content-center`}>Today</h2>
-      <div className={`${GROUP_ROWS} @min-[46rem]/desk:flex @min-[46rem]/desk:min-w-0 @min-[46rem]/desk:flex-1 @min-[46rem]/desk:divide-y-0 @min-[46rem]/desk:bg-ink-100/70 @min-[46rem]/desk:dark:bg-ink-800`}>
+      <div className={`${GROUP_ROWS} @min-[46rem]/desk:flex @min-[46rem]/desk:min-w-0 @min-[46rem]/desk:flex-1`}>
         <Figure label="Asked of you" value={countText(asks.today)} note={<>Avg. wait {waitText(waitMs.today)}{usually(waitText(waitMs.before))}</>} />
         <Figure label="Tasks done" value={countText(done.today)} usual={countText(done.before)} note={`${countText(merged.today)} ${merged.today === 1 ? "PR" : "PRs"} merged`} />
         <Figure

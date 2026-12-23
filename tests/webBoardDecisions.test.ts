@@ -1,3 +1,4 @@
+import type { Page } from "playwright";
 import { expect } from "vitest";
 
 import { conversationMembers } from "../packages/server/src/db/schema.ts";
@@ -5,6 +6,10 @@ import { createActor } from "../packages/server/src/db/testing.ts";
 import type { AskOwnerResponse, AttachmentResponse, DocResponse, ReadMessagesResponse, SendMessageResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 import { buildSolidPng } from "./web/png.ts";
+
+// Only the leading reference identifies a Task. A generated agent handle can also contain e.g. “t-5”.
+const queuedTask = (page: Page, ref: string) =>
+  page.getByRole("navigation", { name: "Decision queue" }).getByRole("button", { name: new RegExp(`^${ref}\\b`) });
 
 describeWeb("Board decisions (T-1100)", () => {
   it("advances to a heading after Enter and keeps an approval draft closed until explicitly resumed", { timeout: 45_000 }, async ({
@@ -28,7 +33,7 @@ describeWeb("Board decisions (T-1100)", () => {
       await page.locator(`[data-task-card="${approval}"]`).click();
       await page.getByRole("button", { name: "With note…", exact: true }).click();
       await page.getByRole("textbox", { name: "Note with the approval" }).fill("Keep this draft.");
-      await page.getByRole("navigation", { name: "Other requests" }).getByRole("button").click();
+      await page.getByRole("navigation", { name: "Decision queue" }).getByRole("button").click();
       const current = page.locator(`[data-decision="${question}"]`);
       await current.getByRole("button", { name: "Answer…", exact: true }).click();
       const box = current.getByRole("textbox", { name: "Answer" });
@@ -127,20 +132,25 @@ describeWeb("Board decisions (T-1100)", () => {
       });
       await page.getByRole("button", { name: "Answer: Ship" }).click();
       expect((await sending).postDataJSON()).toMatchObject({ waiting_event_id: a.waiting_event_id });
-      const queue = page.getByRole("navigation", { name: "Other requests" });
-      await queue.getByRole("button").filter({ hasText: c.ref }).click();
+      const queue = page.getByRole("navigation", { name: "Decision queue" });
+      await queuedTask(page, c.ref).click();
       const current = page.locator(`[data-decision="${c.ref}"]`);
       await current.locator("[data-waiting-option]:enabled").first().waitFor();
       release.resolve();
-      await queue.getByRole("button").filter({ hasText: a.ref }).waitFor({ state: "detached" });
-      expect(await queue.textContent()).toContain(b.ref);
+      await queuedTask(page, a.ref).waitFor({ state: "detached" });
+      expect(await queue.getByText(b.ref, { exact: true }).count()).toBe(1);
       await current.getByRole("button", { name: "Other…" }).click();
       const box = current.getByRole("textbox", { name: "Answer" });
       await box.fill("Please keep my answer.");
       await page.route(`**/api/tasks/${c.ref}/answer`, (route) => route.fulfill({ status: 409, json: { code: "TASK_CONFLICT", message: "Try again." } }));
+      let reread = false;
+      page.on("request", req => {
+        if (req.method() === "GET" && new URL(req.url()).pathname === `/api/tasks/${c.ref}`) reread = true;
+      });
       const failed = page.waitForResponse(`**/api/tasks/${c.ref}/answer`);
       await box.press("Enter");
       expect((await failed).status()).toBe(409);
+      await expect.poll(() => reread).toBe(true);
       await current.locator("textarea:not([readonly])").waitFor();
       expect(await box.inputValue()).toBe("Please keep my answer.");
       await api("PATCH", `/api/tasks/${c.ref}`, {
@@ -149,6 +159,9 @@ describeWeb("Board decisions (T-1100)", () => {
       await current.getByText("Asked again").waitFor();
       expect(await box.count()).toBe(0);
       expect(await current.getByRole("button", { name: "Continue reply" }).count()).toBe(0);
+      await current.getByRole("button", { name: "Answer…", exact: true }).click();
+      expect(await box.inputValue()).toBe("Please keep my answer.");
+      await box.press("Escape");
       const next = page.getByRole("button", { name: "Next request" });
       await page.keyboard.press((await next.isEnabled()) ? "j" : "k");
       await page.locator(`[data-decision="${b.ref}"]`).waitFor();
@@ -158,7 +171,7 @@ describeWeb("Board decisions (T-1100)", () => {
     }
   });
 
-  it("lets the reader drag the line between the request and the reply, and keeps it until reset (T-1181)", { timeout: 60_000 }, async ({
+  it("lets the reader drag the line between the queue and the reply, and keeps it until reset (T-1181)", { timeout: 60_000 }, async ({
     web: { api, browser, server, signIn, workspace: { owner, agent } },
   }) => {
     const refs: string[] = [];
@@ -199,25 +212,32 @@ describeWeb("Board decisions (T-1100)", () => {
         await page.mouse.move(x + by, y, { steps: 4 });
         await page.mouse.up();
       };
-      const initial = Math.max(352, Math.round(row * 0.355));
+      const queue = layout.getByRole("navigation", { name: "Decision queue" });
+      expect(await queue.locator('[aria-current="true"]').innerText()).toContain(first);
+      expect((await queue.boundingBox())!.x).toBeLessThan((await layout.locator(".decision-answer").boundingBox())!.x);
+      // Focus reaches the answer before the queue. WebKit on macOS uses Option+Tab to include buttons.
+      await page.locator(".decision-top h2").focus();
+      await page.keyboard.press(process.platform === "darwin" ? "Alt+Tab" : "Tab");
+      expect(await layout.locator(".decision-answer :focus").count()).toBe(1);
+      const initial = Math.round(row * 0.62);
       await width(initial);
       expect(await handle.getAttribute("aria-valuemax")).toBe(String(row - 336));
 
       // A drag takes the focus from the approval's note, so Enter afterwards resets the line instead of approving.
       await page.getByRole("button", { name: "With note…", exact: true }).click();
       await page.getByRole("textbox", { name: "Note with the approval" }).focus();
-      await drag(-200);
-      await width(initial + 200);
+      await drag(-64);
+      await width(initial + 64);
       expect(await page.evaluate("document.activeElement.getAttribute('role')")).toBe("separator");
       await page.keyboard.press("Enter");
       await width(initial);
       expect(decided).toEqual([]);
       expect((await api<TaskResponse>("GET", `/api/tasks/${first}`)).task.status).toBe("waiting");
 
-      // Left widens the reply; the request takes what is left and never less than 320px.
-      await drag(-200);
-      await width(initial + 200);
-      expect(await request()).toBe(row - 16 - (initial + 200));
+      // Left widens the reply; the queue takes what is left and never less than 320px.
+      await drag(-64);
+      await width(initial + 64);
+      expect(await request()).toBe(row - 16 - (initial + 64));
       await drag(-2000);
       await width(row - 336);
       expect(await request()).toBe(320);
@@ -239,31 +259,32 @@ describeWeb("Board decisions (T-1100)", () => {
       await width(initial);
 
       // The width holds for the next request and after a reload.
-      await drag(-120);
-      await width(initial + 120);
-      await page.getByRole("navigation", { name: "Other requests" }).getByRole("button").filter({ hasText: next }).click();
+      await drag(-80);
+      await width(initial + 80);
+      await queuedTask(page, next).click();
       await page.locator(`[data-decision="${next}"]`).waitFor();
-      await width(initial + 120);
+      await width(initial + 80);
       await page.reload();
       await page.getByRole("button", { name: /^Decisions/, pressed: true }).waitFor();
       await handle.waitFor();
-      await width(initial + 120);
+      await width(initial + 80);
 
       // With a larger root font size the bounds grow with the stylesheet's rem, and the keys start from what is drawn.
       await page.evaluate("document.documentElement.style.fontSize = '20px'");
       await handle.press("Enter");
       await expect.poll(() => handle.getAttribute("aria-valuemin")).toBe("440");
       const large = await layout.evaluate((element) => element.clientWidth);
-      await width(Math.max(440, Math.round(large * 0.355)));
+      await width(Math.round(large * 0.62));
       await handle.press("ArrowLeft");
-      await width(Math.max(440, Math.round(large * 0.355)) + 32);
+      await width(Math.min(Math.round(large * 0.62) + 32, large - 420));
       await handle.press("Enter");
       await page.evaluate("document.documentElement.style.fontSize = ''");
 
       // A desk too narrow for two columns stacks them and hides the line.
       await page.setViewportSize({ width: 900, height: 803 });
       await expect.poll(() => handle.isVisible()).toBe(false);
-      await expect.poll(async () => (await request()) - (await reply())).toBe(0);
+      await expect.poll(async () => (await request()) - (await layout.locator(".decision-answer").boundingBox())!.width).toBe(0);
+      expect((await queue.boundingBox())!.y).toBeGreaterThan((await layout.locator(".decision-answer").boundingBox())!.y);
       expect(decided).toEqual([]);
     } finally {
       await context.close();
@@ -325,7 +346,7 @@ describeWeb("Board decisions (T-1100)", () => {
       expect(await choice.getAttribute("aria-checked")).toBe("false");
 
       // The next request cites the same Doc directly. It starts folded even after opening the first copy.
-      await page.getByRole("navigation", { name: "Other requests" }).getByRole("button").filter({ hasText: note }).click();
+      await queuedTask(page, note).click();
       await page.locator(`[data-decision="${note}"]`).waitFor();
       await show.waitFor();
       expect(await cited.textContent()).toContain("First steps.");
@@ -365,14 +386,14 @@ describeWeb("Board decisions (T-1100)", () => {
       for (const path of ["board", `t/${task.ref}`]) {
         await page.goto(`${server.url}/#/${path}`);
         if (path === "board") await page.locator(`[data-task-card="${task.ref}"]`).click();
-        const answers = page.getByRole("radiogroup", { name: "Is the list right?" });
+        const answers = page.getByRole("group", { name: "Is the list right?", exact: true });
         await answers.waitFor();
         const last = page.getByText("Step 60", { exact: true });
         const bottom = async () => { const box = (await answers.boundingBox())!; return box.y + box.height; };
         // In view before the details are read, and under their last line once they are.
         expect((await last.boundingBox())!.y).toBeGreaterThan(800);
         expect(await bottom()).toBeLessThanOrEqual(800);
-        await answers.getByRole("radio", { name: "Yes" }).click({ trial: true });
+        await answers.getByRole("button", { name: "Yes" }).click({ trial: true });
         await last.scrollIntoViewIfNeeded();
         await answers.evaluate((element) => element.scrollIntoView({ block: "end" }));
         expect(await bottom()).toBeLessThanOrEqual(800);
@@ -551,7 +572,7 @@ describeWeb("Board decisions (T-1100)", () => {
       await page.goto(`${server.url}/#/board`);
       await page.getByRole("group", { name: "Board view" }).getByRole("button").nth(1).click();
       if (!(await page.locator(`[data-decision="${task.ref}"]`).count())) {
-        await page.getByRole("navigation", { name: "Other requests" }).getByRole("button").filter({ hasText: task.ref }).click();
+        await queuedTask(page, task.ref).click();
       }
       const reply = page.locator(`[data-decision="${task.ref}"] .decision-answer`);
       await reply.getByRole("button", { name: "Ask a follow-up…" }).waitFor();

@@ -72,7 +72,7 @@ describe("the computer map", () => {
 describe("the map's marks", () => {
   const limit = { runtime: "codex", failure: "rate_limited", until: "2026-12-14T15:00:00Z" } as CredentialLimitDto;
   const items = [
-    { key: "quota-claude", text: "Claude weekly quota used up", tone: "rose" as const },
+    { key: "quota-claude", text: "Claude weekly quota used up", tone: "amber" as const },
     { key: "quota-pi", text: "Pi 12% left this week", tone: "amber" as const },
     { key: "disk", text: "Disk 93% full", tone: "amber" as const },
     { key: "daemon", text: "Daemon out of date", tone: "neutral" as const },
@@ -90,7 +90,7 @@ describe("the map's marks", () => {
     const { computer: own, runtimes } = place(true, ["claude", "codex", "pi"]);
     expect(own.map((item) => item.text)).toEqual(["Disk 93% full", "Daemon out of date", "Over lowered cap"]);
     expect([...runtimes].map(([runtime, marks]) => [runtime, marks.map((mark) => [mark.text, mark.tone, mark.title])])).toEqual([
-      ["claude", [["Weekly quota used up", "rose", "Resets in 2h"]]],
+      ["claude", [["Weekly quota used up", "amber", "Resets in 2h"]]],
       ["pi", [["12% left this week", "amber", undefined]]],
       ["codex", [["Rate limited until 15:00", "amber", undefined]]],
     ]);
@@ -138,10 +138,10 @@ describe("a computer's card", () => {
     const marks = cardMarks({
       computer: [
         { key: "memory", text: "Memory 95% used", tone: "amber" }, { key: "disk", text: "Disk 93% full", tone: "amber" },
-        { key: "daemon", text: "Daemon out of date", tone: "neutral" }, { key: "quota-pi", text: "Pi weekly quota used up", tone: "rose" },
+        { key: "daemon", text: "Daemon out of date", tone: "neutral" }, { key: "quota-pi", text: "Pi weekly quota used up", tone: "amber" },
       ],
       runtimes: new Map([["codex", [
-        { key: "quota-codex", text: "Weekly quota used up", tone: "rose" as const },
+        { key: "quota-codex", text: "Weekly quota used up", tone: "amber" as const },
         { key: "limit-codex", text: "Rate limited until 15:00", tone: "amber" as const },
       ]]]),
     });

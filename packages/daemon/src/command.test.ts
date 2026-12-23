@@ -9,6 +9,7 @@ import type { Build } from "./build.ts";
 import { daemonCommand, type DaemonCommandOptions } from "./command.ts";
 import { PLIST_MARK, plistProgram, renderPlist } from "./service/launchd.ts";
 import type { ServiceManager } from "./service/serviceManager.ts";
+import { readService } from "./service/services.ts";
 import { environmentFileOf, parseEnvironmentFile, renderEnvironmentFile, renderUnit, unitProgram } from "./service/systemd.ts";
 import { startMarkOf } from "./background/backgroundProcesses.ts";
 import { claimHome, pidPath, runningDaemon } from "./service/pidFile.ts";
@@ -276,6 +277,35 @@ describe("pier daemon", () => {
     expect((await stat(launchd.plistPath)).mode & 0o777).toBe(0o600);
   });
 
+  it.each(["launchd", "systemd"] as const)("install again, on %s, takes this shell's PATH and keeps the variables named before, unless named anew", async (kind) => {
+    const pierHome = join(root, "home");
+    await mkdir(pierHome);
+    await writeFile(join(pierHome, "runner.json"), SAVED_RUNNER);
+    const installed = await fakePackage(join(root, "global", "pier"), "0.1.0");
+    const service = fakeLaunchd(join(root, kind === "launchd" ? "agent.plist" : "pier-daemon.service"), kind);
+    const options = { build: packagedBuild(installed), platform: kind === "launchd" ? ("darwin" as const) : ("linux" as const), service };
+    const first = { PIER_HOME: pierHome, PATH: "/bin", ANTHROPIC_API_KEY: "sk-first", PIER_IDLE_STOP_MINUTES: "30", PIER_URL: "https://pier.example" };
+    const before = await runCommand(["install", "ANTHROPIC_API_KEY", "PIER_IDLE_STOP_MINUTES"], first, options);
+    expect(before.code).toBe(0);
+    expect(before.out).not.toContain("Kept");
+
+    const again = await runCommand(["install"], { PIER_HOME: pierHome, PATH: "/bin:/opt/codex/bin", ANTHROPIC_API_KEY: "sk-unnamed" }, options);
+    expect(again.code).toBe(0);
+    // PIER_URL is install's own to take, from this shell: one that is gone is not kept.
+    expect((await readService(service))?.environment).toEqual({
+      PATH: "/bin:/opt/codex/bin",
+      PIER_HOME: pierHome,
+      ANTHROPIC_API_KEY: "sk-first",
+      PIER_IDLE_STOP_MINUTES: "30",
+    });
+    expect(again.out).toContain("Kept the variables named before: ANTHROPIC_API_KEY, PIER_IDLE_STOP_MINUTES.");
+    expect(again.out).not.toContain("sk-");
+
+    const anew = await runCommand(["install", "ANTHROPIC_API_KEY"], { PIER_HOME: pierHome, PATH: "/bin", ANTHROPIC_API_KEY: "sk-second" }, options);
+    expect((await readService(service))?.environment).toMatchObject({ ANTHROPIC_API_KEY: "sk-second", PIER_IDLE_STOP_MINUTES: "30" });
+    expect(anew.out).toContain("Kept the variables named before: PIER_IDLE_STOP_MINUTES.");
+  });
+
   it("install will not replace a service it did not write, such as a checkout's, unless told to", async () => {
     const pierHome = join(root, "home");
     await mkdir(pierHome);
@@ -284,7 +314,8 @@ describe("pier daemon", () => {
     const launchd = fakeLaunchd(join(root, "agent.plist"));
     await writeFile(
       launchd.plistPath,
-      "<plist><dict><key>ProgramArguments</key><array><string>/bin/node</string><string>/src/pier/packages/daemon/src/main.ts</string></array></dict></plist>",
+      "<plist><dict><key>ProgramArguments</key><array><string>/bin/node</string><string>/src/pier/packages/daemon/src/main.ts</string></array>" +
+        "<key>EnvironmentVariables</key><dict><key>ELSEWHERE</key><string>x</string></dict></dict></plist>",
     );
     const options = { build: packagedBuild(installed), platform: "darwin" as const, service: launchd };
 
@@ -298,6 +329,8 @@ describe("pier daemon", () => {
     const replaced = await runCommand(["install", "--replace"], { PIER_HOME: pierHome }, options);
     expect(replaced.code).toBe(0);
     expect(launchd.calls).toEqual(["lint", "bootout", "bootstrap"]);
+    // Nobody named that service's variables to install.
+    expect((await readService(launchd))?.environment).not.toHaveProperty("ELSEWHERE");
   });
 
   it("install will not start a daemon beside one that runs on the same home otherwise", async () => {

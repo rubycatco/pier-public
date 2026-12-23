@@ -96,7 +96,7 @@ function AskInTask({ task }: { readonly task: TaskDto }) {
     return () => observer.disconnect();
   }, [asking, visualHeightPx]);
   return (
-    <div ref={block} className="mt-2.5 border-t border-signal-600/15 pt-2 dark:border-signal-400/20">
+    <div ref={block} className="mt-2.5 border-t border-ink-200 pt-2 dark:border-ink-800">
       {asking ? (
         <>
           <Composer

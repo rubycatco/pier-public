@@ -10,7 +10,9 @@
  *     and nothing in hand, for a while. At most `waitMs`; past that, say what is still open, lift the pause, and
  *     change nothing.
  *     A daemon whose Runs run in processes of their own (`keeps_runs`, T-1138) is quiet once it has handed on all it
- *     was given, whatever its Runs are doing: they go on, and the next daemon takes them over.
+ *     was given, whatever its Runs are doing: they go on, and the next daemon takes them over. A version from before
+ *     that (no `dist/run.js` in its package) cannot take them over, and kills what `active-runs.json` lists as it
+ *     starts: such a daemon is changed to one only while no Run is open, on the server or here (`runsInTheWay`).
  *     At rest, an older daemon that drains stops its Runs while it is still connected, and the server ends them as
  *     stopped, which leaves their sessions to be resumed. At most `stopMs`; past that, say what the server holds
  *     open, lift the pause, and change nothing: the old daemon was never stopped.
@@ -18,7 +20,7 @@
  *     with anything still open on the server (it was killed, or is too old to stop its Runs first and they did not
  *     end within `stopMs`), the new version is not started: the old one is, and the pause is lifted once the
  *     server has a `runner:ready` from it again. One that does not come back leaves the computer paused. The Runs
- *     of a daemon that keeps them stay open on the server: the new version reports them as its own.
+ *     of a daemon that keeps them stay open on the server when the new version takes them over, as its own.
  *  5. Point `current` at the new version and start the service. The pause holds meanwhile.
  *  6. Once the server has a `runner:ready` newer than the old daemon's last, from this version and commit, while
  *     this upgrade's pause still holds, lift the pause. When none comes in time, point `current` back, start the
@@ -53,30 +55,20 @@ export type PauseAnswer =
   /** The server is older than pauses: it cannot hold the runner while it changes version. */
   | { readonly kind: "unsupported" };
 
-/** The server's answer to announcing, under this upgrade's pause, that busy Task Runs are stopped after a while (T-737). */
-export type AnnounceAnswer =
-  | { readonly kind: "announced"; readonly interrupt_at: string; readonly announced: readonly string[]; readonly blocking: readonly string[] }
-  | { readonly kind: "not_paused" | "no_report" | "unsupported" };
-
-/** The server's answer to stopping what was announced and is due: all of it, or nothing and what blocks. */
-export type InterruptAnswer =
-  | { readonly kind: "interrupted"; readonly stopped: readonly string[] }
-  | { readonly kind: "blocked"; readonly blocking: readonly string[] }
-  | { readonly kind: "not_paused" | "no_report" | "unsupported" };
-
 export interface UpgradePorts {
   /** What the server knows of this runner now. */
   describe(): Promise<RunnerSelfResponse>;
   pause(id: string, reason: string): Promise<PauseAnswer>;
-  /** Asks the server to announce that what keeps the daemon busy is stopped after `minutes`. */
-  announce(id: string, minutes: number): Promise<AnnounceAnswer>;
-  /** Asks the server to stop what was announced and is due. */
-  interrupt(id: string): Promise<InterruptAnswer>;
   /** Lifts this upgrade's pause; nothing when it is gone already. */
   resume(id: string): Promise<void>;
-  /** Fetches the package to install, checks it, and installs it into a version directory; returns that directory. */
-  prepare(): Promise<{ readonly versionDirectory: string; readonly report: SelfReport; readonly offered: OfferedPackage | undefined }>;
+  /**
+   * Fetches the package to install, checks it, and installs it into a version directory; returns that directory, and
+   * whether the version takes over Runs that run in processes of their own (its package has `dist/run.js`, T-1138).
+   */
+  prepare(): Promise<{ readonly versionDirectory: string; readonly report: SelfReport; readonly offered: OfferedPackage | undefined; readonly takesOver: boolean }>;
   readDrainStatus(): Promise<DrainStatus | undefined>;
+  /** The Runs `active-runs.json` lists: whose processes a daemon started here and has not yet seen gone. */
+  activeRunIds(): Promise<readonly string[]>;
   /** Whether the process that wrote a drain record still runs, as the same process. */
   isAlive(pid: number, startMark: string | null): Promise<boolean>;
   currentVersion(): Promise<string | undefined>;
@@ -116,11 +108,6 @@ export interface UpgradeLimits {
   /** How long a daemon that writes no drain record must look quiet from the server before it counts as quiet. */
   readonly quietFromServerMs: number;
   readonly pollMs: number;
-  /**
-   * `--interrupt-after`: how long busy Task Runs are given, once announced, before the server is asked to stop them
-   * (T-737). Absent: nothing is stopped, and the upgrade waits as long as `waitMs`.
-   */
-  readonly interruptAfterMs?: number | undefined;
 }
 
 export const UPGRADE_LIMITS: UpgradeLimits = {
@@ -136,7 +123,8 @@ export type UpgradeOutcome =
   /** `stillPaused`: the server could not be told to lift the pause; the new version runs, and the computer takes work once a person resumes it. */
   | { readonly kind: "upgraded"; readonly from: string | undefined; readonly to: string; readonly stillPaused?: string }
   | { readonly kind: "already"; readonly version: string }
-  | { readonly kind: "refused"; readonly reason: string }
+  /** `stillPaused`: refused once it had paused the computer, whose pause the server could not be told to lift. */
+  | { readonly kind: "refused"; readonly reason: string; readonly stillPaused?: string }
   /** The old version came to no rest in time and goes on taking work; nothing changed. */
   | { readonly kind: "timed_out"; readonly busy: readonly string[]; readonly stillPaused?: string }
   /**
@@ -194,11 +182,26 @@ const leftOpen = (seen: RunnerSelfResponse, keepsRuns = false): string[] => [
   ...(seen.in_flight.limit_resets > 0 ? [`${seen.in_flight.limit_resets} limit reset(s) not yet answered`] : []),
 ];
 
+/**
+ * The Runs a version that cannot take them over would end (T-1138): every one open on the server, idle or not, and
+ * every one whose processes `active-runs.json` says may still run here.
+ */
+async function runsInTheWay(ports: UpgradePorts, seen: RunnerSelfResponse): Promise<string[]> {
+  const open = new Set(seen.runs.map((run) => run.id));
+  const here = (await ports.activeRunIds()).filter((id) => !open.has(id));
+  return [...leftOpen({ ...seen, in_flight: { side_questions: 0, limit_resets: 0 } }), ...here.map((id) => `Run ${id}: its processes may still run here`)];
+}
+
+/** Why a version that cannot take Runs over is not changed to now, and what to do. */
+const cannotTakeOver = (version: string, open: readonly string[]): string =>
+  `${version} cannot take over Runs that are running (it is older than Runs in processes of their own), and changing to it now would end these:\n  ${open.join("\n  ")}\n` +
+  "Wait until every Run on this computer has ended, stopping those that stay idle, then upgrade again; resume the computer first if it was paused on the Computers page.";
+
 export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRADE_LIMITS): Promise<UpgradeOutcome> {
   const { clock, print } = ports;
   const before = await ports.describe();
 
-  const { versionDirectory, report, offered } = await ports.prepare();
+  const { versionDirectory, report, offered, takesOver } = await ports.prepare();
   if (offered !== undefined) {
     if (report.sha !== offered.gitSha || !(report.version === offered.version || report.version.startsWith(`${offered.version}+`))) {
       return { kind: "refused", reason: `The package says it is ${report.version} of ${report.sha ?? "no commit"}, not ${offered.version} of ${offered.gitSha} as the server offers it.` };
@@ -223,7 +226,7 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
 
   // No daemon at all, as the server and this home see it: nothing to wait for, and no Run to cut short.
   if (service === "none" && !before.runner.online && !(await ports.daemonRunning())) {
-    return startWhereNothingRuns(ports, { versionDirectory, report, previous, from, baseline: before.runner.connected_at, limits });
+    return startWhereNothingRuns(ports, { versionDirectory, report, takesOver, previous, from, baseline: before.runner.connected_at, limits });
   }
 
   const pauseId = `upgrade-${randomUUID()}`;
@@ -292,7 +295,6 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
   try {
     // --- 3. The old version comes to rest and, when it can, stops its Runs while it is still connected. ---
     print(`Paused this computer on the server; waiting for its daemon to finish what it is doing (at most ${Math.round(limits.waitMs / 60_000)} minutes).`);
-    const interruption = limits.interruptAfterMs === undefined ? undefined : interruptAfter(ports, pauseId, limits.interruptAfterMs);
     const waitUntil = clock.now() + limits.waitMs;
     let quietFromServerSince: number | undefined;
     let lastBusy: string[] = [];
@@ -315,6 +317,11 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
         if (ours) {
           recordedProcess = { pid: status.pid, startMark: status.start_mark };
           lastBusy = describeBusy(status);
+          // A daemon that keeps its Runs, changing to a version that cannot take them over: not while any is open.
+          if (status.keeps_runs === true && !takesOver) {
+            const open = await runsInTheWay(ports, seen);
+            if (open.length > 0) throw new Stop({ kind: "refused", reason: cannotTakeOver(report.version, open) });
+          }
           // A daemon that writes no `released` stops no Runs before it goes: the server is asked after it went.
           if (seen.runner.online && status.quiet && status.released !== false) {
             released = status.released === true;
@@ -332,7 +339,6 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
           quietFromServerSince = undefined;
         }
       }
-      if (interruption !== undefined && seen !== undefined && seen.runner.online) await interruption.step();
       if (clock.now() >= waitUntil) {
         const away = gone === undefined || gone.runner.online ? [] : [`the daemon has not been connected since ${new Date(offlineSince ?? clock.now()).toISOString()}`];
         const unanswered = gone === undefined ? ["the server did not answer"] : ["the daemon said nothing of how it stands"];
@@ -360,6 +366,12 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
     // --- 4. The old version goes; nothing it began may be left open on the server. ---
     // Each wait above ends on an answer from the server, which this starts from.
     baseline = gone.runner.connected_at;
+    // Its Runs stay open only for a version that takes them over: looked at again, last, before anything is stopped.
+    const handsOver = keepsRuns && takesOver;
+    if (keepsRuns && !takesOver) {
+      const open = await runsInTheWay(ports, gone);
+      if (open.length > 0) throw new Stop({ kind: "refused", reason: cannotTakeOver(report.version, open) });
+    }
     // Called off in the last poll of a wait, whose answers came all the same (T-419): nothing is stopped.
     if (!ports.beyondCallingOff()) throw new CalledOff();
     if (service !== "none") {
@@ -394,12 +406,12 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
     // A daemon that closes says its Runs stopped as it goes; one that was killed says nothing, and what it left
     // the server cannot be told by a new version: the old one comes back instead.
     const endedBy = clock.now() + limits.stopMs;
-    while (leftOpen(gone, keepsRuns).length > 0 && clock.now() < endedBy) {
+    while (leftOpen(gone, handsOver).length > 0 && clock.now() < endedBy) {
       await clock.sleep(limits.pollMs);
       gone = (await look()) ?? gone;
     }
     baseline = gone.runner.connected_at;
-    const open = leftOpen(gone, keepsRuns);
+    const open = leftOpen(gone, handsOver);
     if (open.length > 0) {
       print(`The old daemon went with these still open on the server, so ${report.version} is not started:\n  ${open.join("\n  ")}`);
       const reconnected = await bringBack(ports, { from, previous, service, old, baseline, limits, pointBack: false });
@@ -473,12 +485,15 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
  * computer is paused all the same until the server is seen to have the new version, so that one which connected
  * unseen holds no turn when it is stopped again. When it does not connect, it is stopped, `current` points back where
  * it was, which leaves nothing running, as before, and the pause is lifted. An owner's pause is left as it is.
+ * Runs a daemon that died left running go on in their processes, and the server holds them open for a while: a version
+ * that cannot take them over is started only once there are none.
  */
 async function startWhereNothingRuns(
   ports: UpgradePorts,
   {
     versionDirectory,
     report,
+    takesOver,
     previous,
     from,
     baseline,
@@ -486,6 +501,7 @@ async function startWhereNothingRuns(
   }: {
     versionDirectory: string;
     report: SelfReport;
+    takesOver: boolean;
     previous: string | undefined;
     from: string | undefined;
     baseline: string | null;
@@ -512,6 +528,20 @@ async function startWhereNothingRuns(
     if (previous !== undefined) await ports.pointCurrent(ports.versionDirectory(previous)).catch(() => {});
     if (ours) await liftPause(ports, pauseId, limits);
   };
+  if (!takesOver) {
+    // Asked once paused, so that no Run starts after: one lost answer leaves the computer as it was.
+    const open = await ports
+      .describe()
+      .then((seen) => runsInTheWay(ports, seen))
+      .catch(async (error: unknown) => {
+        if (ours) await liftPause(ports, pauseId, limits);
+        throw error;
+      });
+    if (open.length > 0) {
+      const lifted = !ours || (await liftPause(ports, pauseId, limits));
+      return { kind: "refused", reason: cannotTakeOver(report.version, open), ...(lifted ? {} : { stillPaused: pauseId }) };
+    }
+  }
   if (!ports.beyondCallingOff()) {
     if (ours) await liftPause(ports, pauseId, limits);
     throw new CalledOff();
@@ -543,59 +573,6 @@ const lasted = (ms: number): string => {
   const seconds = Math.max(0, Math.round(ms / 1_000));
   return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")} s`;
 };
-
-/**
- * `--interrupt-after`, one step per poll of the wait (T-737): each poll has the server announce, in each busy Task's
- * workroom, that its Run is stopped after `afterMs`. It says so once per Run and keeps the first time, so a Run that
- * becomes busy in a Task later (one answering a side question at first, say) is announced then, with a time of its own.
- * Once the first of those times has come, it also asks the server to stop them, each poll while something it cannot
- * stop, or a Run not yet due, still blocks. Once the server answered that it stopped them, nothing more is asked. An
- * answer that is lost may have stopped them all the same: the server ends each Run once, and says so in its Task,
- * whether or not this command heard it.
- */
-function interruptAfter(ports: UpgradePorts, pauseId: string, afterMs: number): { step(): Promise<void> } {
-  const { clock, print } = ports;
-  const minutes = afterMs / 60_000;
-  let dueAt: number | undefined;
-  let done = false;
-  let lastAnnounced = "";
-  let lastBlocking = "";
-  return {
-    async step() {
-      if (done) return;
-      const told = await ports.announce(pauseId, minutes).catch(() => undefined);
-      if (told?.kind === "unsupported") {
-        print("The server cannot stop busy Runs for an upgrade: waiting for them as without --interrupt-after.");
-        done = true;
-        return;
-      }
-      if (told?.kind === "announced") {
-        dueAt ??= clock.now() + afterMs;
-        const text = told.announced.toSorted().join(" ");
-        if (text !== lastAnnounced) {
-          print(`Announced in ${told.announced.length} Task(s): what is still busy when its time comes, from ${told.interrupt_at.slice(11, 16)} UTC, is stopped then.`);
-          if (told.blocking.length > 0) print(`Not to be stopped, and waited for:\n  ${told.blocking.join("\n  ")}`);
-        }
-        lastAnnounced = text;
-      }
-      if (dueAt === undefined || clock.now() < dueAt) return;
-      const answer = await ports.interrupt(pauseId).catch((error: unknown) => {
-        print(`Asking the server to stop what is due failed (${error instanceof Error ? error.message : String(error)}); it may have stopped them all the same, and is asked again.`);
-        return undefined;
-      });
-      if (answer?.kind === "interrupted") {
-        print(answer.stopped.length === 0 ? "Nothing was left to stop." : `Stopped ${answer.stopped.length} Run(s); each is told in its Task, and taken up again once the computer takes work.`);
-        done = true;
-      } else if (answer?.kind === "blocked") {
-        const text = answer.blocking.join("\n  ");
-        if (text !== lastBlocking) print(`Nothing stopped yet, while these keep the computer busy:\n  ${text}`);
-        lastBlocking = text;
-      } else if (answer?.kind === "unsupported") {
-        done = true;
-      }
-    },
-  };
-}
 
 /** Whether the server's last `runner:ready` came after `baseline`. */
 const isNewer = (connectedAt: string | null, baseline: string | null): boolean =>

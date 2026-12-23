@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
   useContext,
@@ -14,8 +14,6 @@ import {
 import {
   type ActorDto,
   type DocCommentDto,
-  type DocConflictDetails,
-  type DocContentResponse,
   type DocDto,
 } from "@pier/shared/protocol";
 
@@ -24,6 +22,7 @@ import { discussionOf, openDiscussion } from "../docs/discussion.ts";
 import { knownDocFolders } from "../docs/docsIndex.ts";
 import type { DocEditDraft } from "../docs/docEditDrafts.ts";
 import {
+  checkQuote,
   describeDocCommentsToggle,
   docCommentsPaneStore,
   draftsOf,
@@ -32,11 +31,8 @@ import {
   hasUnsavedDocDraft,
   holdsComment,
   isCommentSubmitChord,
-  resolutionsFor,
   shouldShowMastheadTitle,
   threadsOf,
-  withChoices,
-  type ConflictChoice,
   type DocCommentsBadgeTone,
   type QuoteCheck,
   type Thread,
@@ -45,12 +41,14 @@ import {
   activeTocSlugFromTops,
   createDocReadingScope,
   extractDocOutline,
+  parseDoc,
   findHeadingForSectionParam,
   resolveCommentAnchor,
   type DocHeading,
   type DocOutline,
   type OpenAnchoredComment,
 } from "../docs/toc.ts";
+import { clearPassage, pendingPassage, quotedBlock, subscribePassage } from "../docs/passageLink.ts";
 import { landDocSection, sectionLandingNote } from "../docs/sectionLanding.ts";
 import { selectedQuote } from "../docs/docSelection.ts";
 import { useCommentPassageMarks } from "./useCommentPassageMarks.ts";
@@ -61,13 +59,11 @@ import { Markdown, preloadRichBlocks, type DocReadingOptions } from "../messages
 import { detailHash, paneRoute } from "../paneRoute.ts";
 import { InsidePane, usePaneCovered } from "./PaneContext.ts";
 import { ACTIVITY_HASH, DOCS_HASH, INBOX_HASH, hashForDoc, hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
-import { AttachButton, useAttach } from "./Attachments.tsx";
 import {
   AgentTag,
   ALERT,
   BackLink,
   CHIP,
-  DANGER_BUTTON,
   FIELD,
   formatTime,
   HEADER,
@@ -83,19 +79,22 @@ import {
   UnreadBadge,
   PAGE_NOTICE,
 } from "./bits.tsx";
+import { docBlocks, firstVisibleBlock, type EditPoint, type Span } from "../docs/docBlocks.ts";
+import { Editing, prepareDocEditor } from "./DocEditing.tsx";
+import { docComponents } from "./DocMarkdown.tsx";
+import { revealFold } from "./DocFolds.tsx";
 import { DocChanges } from "./DocChanges.tsx";
 import { DocCommentChange } from "./DocCommentChange.tsx";
 import { DocCommentComposer } from "./DocCommentComposer.tsx";
 import { DocSelectionComments } from "./DocSelectionComments.tsx";
 import { useDocNewTask } from "./DocNewTask.tsx";
-import { useDocCommentDraft, type DocCommentDraftState } from "./useDocCommentDraft.ts";
+import { commentFailure, useDocCommentDraft, useDocReplies, type DocCommentDraftState, type DocReplies } from "./useDocCommentDraft.ts";
 import { MoveDocDialog } from "./DocFolder.tsx";
 import { DocMastheadMeta, type DocMastheadMetaProps } from "./DocMastheadMeta.tsx";
 import { DocSideToc, DocTopToc } from "./DocToc.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { MoreMenu, reportFailure, type MenuAction } from "./kit.tsx";
+import { MoreMenu, reportFailure, toasts, type MenuAction } from "./kit.tsx";
 import { OutcomeProgress } from "./OutcomeProgress.tsx";
-import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { ReferencedIn } from "./References.tsx";
 import { useMentions } from "./Mentions.tsx";
 import {
@@ -112,8 +111,6 @@ import {
 } from "./session.ts";
 import { Who } from "./Who.tsx";
 
-// CodeMirror is most of the page's code: fetched the first time someone edits.
-const DocEditor = createLazyComponent(async () => (await import("./DocEditor.tsx")).DocEditor);
 // A Doc's Task views and html blocks draw with it, not a moment after.
 preloadRichBlocks();
 
@@ -130,12 +127,14 @@ const subscribeDocCommentsCollapsed = (listener: () => void): (() => void) => do
 const getDocCommentsCollapsed = (): boolean => docCommentsPaneStore.isCollapsed();
 
 interface ActiveHighlight {
+  readonly row?: Span | undefined;
   readonly blockId?: string | undefined;
   readonly headingSlug?: string | undefined;
   readonly commentNumber?: number | undefined;
 }
 
 interface ActiveEditingSession {
+  readonly point: EditPoint;
   readonly base: number;
   readonly initial: string;
   /** The published `content` of `base` when known; `undefined` when resuming a draft from an older Doc version. */
@@ -157,7 +156,7 @@ export function DocPage({
   /** The heading the link named with `section` (`D-46 §7「4. 提议」`): it wins over the number (T-556). */
   readonly heading?: string | undefined;
 }) {
-  const { api, docDrafts, me } = useSession();
+  const { api, docDrafts, docCommentDrafts, me } = useSession();
   const { isDocPinned, togglePin, effectiveDocs } = useDocPins();
   const folders = useMemo(() => knownDocFolders(effectiveDocs), [effectiveDocs]);
   const actors = useActors().data?.actors;
@@ -165,9 +164,14 @@ export function DocPage({
     () => new Map((actors ?? []).map((actor) => [actor.handle, actor])),
     [actors],
   );
-  const draftRevision = useSyncExternalStore(docDrafts.subscribe, docDrafts.getRevision);
   const queries = useQueryClient();
   const [editing, setEditing] = useState<ActiveEditingSession | undefined>();
+  // The editor already owns its draft. Subscribing to its own writes would
+  // make React rebuild the page for every keystroke.
+  const draftRevision = useSyncExternalStore(docDrafts.subscribe, editing ? () => 0 : docDrafts.getRevision);
+  const [preview, setPreview] = useState<string>();
+  const [dirty, setDirty] = useState(false);
+  const move = useRef<((point: EditPoint) => void) | undefined>(undefined);
   /** The earlier version the Changes view compares with; none while the text shows. */
   const [changesFrom, setChangesFrom] = useState<number>();
   /** The Doc as of the changes drawn last: what the reader has seen while they show. */
@@ -233,7 +237,13 @@ export function DocPage({
 
   const doc = useDoc(docRef);
   const docInbox = useDocInbox();
-  const readingShownOnScreen = pageVisible && editing === undefined && doc.data !== undefined;
+  // The PUT returns a version, but only the next GET contains the merged text.
+  // Keep this lower bound in the session cache even if the writer leaves during the PUT.
+  const savedKey = ["savedDocVersion", docRef];
+  const savedVersion = useQuery<number>({ queryKey: savedKey, queryFn: skipToken, initialData: 0 });
+  const awaitingText = (savedVersion.data ?? 0) > (doc.data?.doc.version ?? 0);
+  const reading = !awaitingText && (editing === undefined || (!dirty && editing.base === doc.data?.doc.version));
+  const readingShownOnScreen = pageVisible && reading && doc.data !== undefined;
   // While Changes show, a new version counts as seen once its changes are drawn, not while they load or fail.
   const shownDoc = readingShownOnScreen ? (changesFrom === undefined ? doc.data.doc : changesShown) : undefined;
   const commentsShownOnScreen = readingShownOnScreen && commentsVisible;
@@ -366,9 +376,12 @@ export function DocPage({
     card.scrollIntoView({ block: "nearest" });
   }, [commentsCollapsed, comments.data, doc.data, landingComment]);
 
-  const content = doc.data?.content ?? "";
+  const content = preview ?? editing?.initial ?? doc.data?.content ?? "";
   const all = comments.data?.comments ?? NO_COMMENTS;
-  const outline = useMemo(() => extractDocOutline(content), [content]);
+  const { outline, sourceBlocks } = useMemo(() => {
+    const root = parseDoc(content);
+    return { outline: extractDocOutline(content, root), sourceBlocks: docBlocks(content, root) };
+  }, [content]);
   const landing = useMemo(() => landDocSection(outline.headings, content, section, sectionHeading), [outline.headings, content, section, sectionHeading]);
   const [landingNoteHidden, setLandingNoteHidden] = useState<string | undefined>(undefined);
   const landingNote = doc.data === undefined ? undefined : sectionLandingNote(landing);
@@ -386,15 +399,16 @@ export function DocPage({
     [all, content],
   );
   const readingScope = useMemo(
-    () => createDocReadingScope(outline, openAnchoredComments),
-    [outline, openAnchoredComments],
+    () => createDocReadingScope(outline, openAnchoredComments, sourceBlocks),
+    [outline, openAnchoredComments, sourceBlocks],
   );
 
-  const inText = editing === undefined && changesFrom === undefined;
+  const inText = reading && changesFrom === undefined;
   useCommentPassageMarks(articleRef, openAnchoredComments, readingScope, content, activeComment, inText);
 
   const syncProseSelection = useCallback(() => {
     const prose = proseRef.current;
+    if (window.getSelection()?.anchorNode?.parentElement?.closest(".cm-content")) return;
     setSelection(prose === null ? undefined : selectedQuote(prose, window.getSelection(), readingScope, content));
   }, [readingScope, content]);
 
@@ -439,7 +453,9 @@ export function DocPage({
     const articleScrolls = articleOverflow === "auto" || articleOverflow === "scroll";
     const scroller = articleScrolls ? article : wrap;
     const scrollerRect = scroller.getBoundingClientRect();
-    const elementRect = element.getBoundingClientRect();
+    revealFold(element);
+    const shown = element.closest("[data-doc-covered]") ? article.querySelector(".doc-editor") ?? element : element;
+    const elementRect = shown.getBoundingClientRect();
     const topTocEl = wrap.querySelector<HTMLElement>(".doc-toc-top");
     const topTocOffset =
       !articleScrolls && topTocEl !== null && getComputedStyle(topTocEl).display !== "none"
@@ -476,18 +492,33 @@ export function DocPage({
     [changeSection, doc.data?.doc.ref, docRef, flashHighlight, outline.headings, scrollTargetIntoReadingView, phone, commentsVisible, setCommentsCollapsed],
   );
 
+  const incoming = useSyncExternalStore(subscribePassage, pendingPassage);
   // Scroll to `?section=` on initial Doc load, reload, or incoming thread navigation without re-yanking on background refetches.
   useLayoutEffect(() => {
-    if (doc.data === undefined || editing !== undefined) return;
+    if (doc.data === undefined || !reading) return;
     const key = `${doc.data.doc.ref}:${section ?? ""}:${sectionHeading ?? ""}`;
-    if (appliedRouteSectionRef.current === key) return;
-    if (section === undefined) {
+    const passage = incoming?.href === hashForDoc(docRef, section, sectionHeading) ? incoming : undefined;
+    if (!passage && appliedRouteSectionRef.current === key) return;
+    if (section === undefined && !passage) {
       appliedRouteSectionRef.current = key;
       return;
     }
     // A link to a section, followed while Changes show: back to the text first, and this runs again once it is there.
     if (changesFrom !== undefined) return showChanges(undefined);
     const target = landing === undefined || landing.kind === "lost" ? undefined : landing.heading;
+    if (passage && pendingPassage() === passage) {
+      clearPassage();
+      const hit = !landing || landing.kind === "found" ? quotedBlock(content, sourceBlocks, landing?.number, passage.source) : undefined;
+      const id = hit && readingScope.findBlockId(hit.from, hit.to);
+      const leaf = id && articleRef.current?.querySelector<HTMLElement>(`[data-doc-block="${id}"]`);
+      if (leaf && id) {
+        appliedRouteSectionRef.current = key;
+        scrollTargetIntoReadingView(leaf, "center");
+        flashHighlight({ blockId: id, row: hit?.type === "tableRow" ? hit : undefined });
+        return;
+      }
+      toasts.add({ title: "Could not match the quoted passage uniquely." });
+    }
     if (target === undefined) {
       appliedRouteSectionRef.current = key;
       return;
@@ -510,20 +541,20 @@ export function DocPage({
       return () => cancelAnimationFrame(raf);
     }
     return undefined;
-  }, [doc.data, editing, scrollTargetIntoReadingView, section, sectionHeading, landing, changesFrom, showChanges]);
+  }, [doc.data, reading, scrollTargetIntoReadingView, section, sectionHeading, landing, changesFrom, showChanges, incoming, docRef, content, sourceBlocks, readingScope, flashHighlight]);
 
   // Let section links work before comments arrive. A fresh response can open a review after the jump.
   useLayoutEffect(() => {
     if (wideOpen !== undefined || !comments.isFetchedAfterMount || comments.isFetching) return;
-    const open = comments.data !== undefined && hasPendingDocComments(comments.data);
+    const open = comments.data !== undefined && (hasPendingDocComments(comments.data) || docCommentDrafts.children(docRef).size > 0);
     if (open && sideBySide && !savedCollapsed && !showForVisit) rememberPassage();
     setWideOpen(open);
-  }, [wideOpen, comments.isFetchedAfterMount, comments.isFetching, comments.data, sideBySide, savedCollapsed, showForVisit, rememberPassage]);
+  }, [wideOpen, docCommentDrafts, docRef, comments.isFetchedAfterMount, comments.isFetching, comments.data, sideBySide, savedCollapsed, showForVisit, rememberPassage]);
 
   // Passive scroll-spy: updates ToC highlight without touching browser history or location.hash.
   useEffect(() => {
     const wrap = scrollWrapRef.current;
-    if (wrap === null || editing !== undefined || !outline.showToc) return;
+    if (wrap === null || !outline.showToc) return;
 
     let rafId = 0;
     const measure = (): void => {
@@ -546,7 +577,7 @@ export function DocPage({
 
       const tops = outline.toc.flatMap((item) => {
         const element = articleRef.current?.querySelector<HTMLElement>(`#${CSS.escape(item.domId)}`) ?? null;
-        return element === null ? [] : [{ slug: item.slug, top: element.getBoundingClientRect().top - visibleTop }];
+        return element === null || element.hasAttribute("data-doc-folded") ? [] : [{ slug: item.slug, top: element.getBoundingClientRect().top - visibleTop }];
       });
 
       if (atBottom && pinnedSlugRef.current !== undefined) {
@@ -656,9 +687,11 @@ export function DocPage({
   const docReading = useMemo<DocReadingOptions>(
     () => ({
       scope: readingScope,
+      components: docComponents,
       omittedLeadingH1Slug: outline.omittedLeadingH1Slug,
       copiedSlug,
       highlightedBlockId: highlight?.blockId,
+      highlightedRow: highlight?.row,
       highlightedHeadingSlug: highlight?.headingSlug,
       onCopySectionLink,
       onSelectComment: onSelectCommentBadge,
@@ -666,6 +699,7 @@ export function DocPage({
     [
       copiedSlug,
       highlight?.blockId,
+      highlight?.row,
       highlight?.headingSlug,
       onCopySectionLink,
       onSelectCommentBadge,
@@ -675,9 +709,14 @@ export function DocPage({
   );
 
   const refresh = useCallback((): Promise<void> => queries.invalidateQueries({ queryKey: ["docs"] }), [queries]);
-  const newComment = useDocCommentDraft(docRef, content, refresh);
-  const newTask = useDocNewTask(doc.data?.doc, content);
-  const closeEditor = useCallback(() => setEditing(undefined), []);
+  const newComment = useDocCommentDraft(docRef, doc.data?.content ?? "", refresh);
+  const newTask = useDocNewTask(doc.data?.doc, doc.data?.content ?? "");
+  const closeEditor = useCallback(() => {
+    setSelection(undefined);
+    setEditing(undefined);
+    setDirty(false);
+    setPreview(undefined);
+  }, []);
 
   if (doc.data === undefined) {
     return (
@@ -695,23 +734,30 @@ export function DocPage({
 
   const { doc: info, blocks } = doc.data;
   void draftRevision;
-  const storedDraft = docDrafts.get(info.ref);
+  const storedDraft = editing ? undefined : docDrafts.get(info.ref);
   const unsavedDraft = hasUnsavedDocDraft(storedDraft, info.version, content) ? storedDraft : undefined;
 
-  const enterEditing = (): void => {
+  const enterEditing = (point = firstVisibleBlock(proseRef.current, readingScope)): void => {
+    if (awaitingText) return;
+    if (editing) {
+      move.current?.(point);
+      return;
+    }
     showChanges(undefined);
     setTopTocOpen(false);
     if (phone) setCommentsCollapsed(true);
     const saved = docDrafts.get(info.ref);
     if (saved !== undefined && saved.baseVersion === info.version && saved.content === content) {
       docDrafts.clear(info.ref, saved);
-      setEditing({ base: info.version, initial: content, baseline: content, restoredDraft: undefined });
+      setEditing({ point, base: info.version, initial: content, baseline: content, restoredDraft: undefined });
       return;
     }
+    setDirty(saved !== undefined);
     setEditing(
       saved === undefined
-        ? { base: info.version, initial: content, baseline: content, restoredDraft: undefined }
+        ? { point, base: info.version, initial: content, baseline: content, restoredDraft: undefined }
         : {
+            point: { pos: 0 },
             base: saved.baseVersion,
             initial: saved.content,
             baseline: info.version === saved.baseVersion ? content : undefined,
@@ -754,7 +800,7 @@ export function DocPage({
   const actions: MenuAction[] = [
     ...(phone && canPin ? [{ label: pinned ? "Unpin" : "Pin", onSelect: handleTogglePin }] : []),
     ...(discussion.visible ? [] : [{ label: "Start discussion", onSelect: () => openDiscussion(info.ref) }]),
-    ...(editing === undefined
+    ...(reading
       ? [
           { label: "Move", handsOffFocus: true, onSelect: () => setMoving(true) },
           ...(info.status === "settled"
@@ -772,7 +818,7 @@ export function DocPage({
   const moreMenu = (
     <MoreMenu triggerRef={moreButtonRef} label={`More actions for ${info.ref}`} align="end" actions={actions} />
   );
-  const inToc = phone && outline.showToc && editing === undefined;
+  const inToc = phone && outline.showToc;
   const commentsButton = (
     <button
       ref={commentsButtonRef}
@@ -797,7 +843,7 @@ export function DocPage({
   );
 
   const activeTocItem = outline.toc.find((item) => item.slug === activeSlug);
-  const liveQuoteCheck = editing === undefined ? selection : undefined;
+  const liveQuoteCheck = reading ? selection : undefined;
 
   return (
     <>
@@ -843,8 +889,8 @@ export function DocPage({
           )}
           {!inToc && commentsButton}
           {phone && moreMenu}
-          {editing === undefined && (
-            <button type="button" className={PRIMARY_BUTTON} onClick={enterEditing}>
+          {editing === undefined && !awaitingText && (
+            <button type="button" className={PRIMARY_BUTTON} onClick={() => enterEditing()}>
               {unsavedDraft !== undefined && (
                 <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-amber-400" />
               )}
@@ -863,6 +909,16 @@ export function DocPage({
           onMove={(folder) => api.updateDoc(info.ref, { folder }).then(refresh)}
         />
       )}
+      {awaitingText && !editing && (
+        <div className="flex items-center gap-2 px-4 py-2 text-sm">
+          {doc.isFetching ? <span role="status">Saved. Loading the latest text…</span> : (
+            <>
+              <span role="alert" className={ALERT}>Saved. The latest text could not be loaded.</span>
+              <button type="button" className={OUTLINE_BUTTON} onClick={() => void doc.refetch()}>Retry</button>
+            </>
+          )}
+        </div>
+      )}
       {landingNote !== undefined && landingNoteHidden !== landingNote && editing === undefined && (
         // Outside the scrolling text, so it stays in view where the link landed (T-556).
         <p role="status" data-doc-section-note="" className="flex items-start gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-100">
@@ -879,94 +935,112 @@ export function DocPage({
       >
         <div
           ref={scrollWrapRef}
-          data-review={(sideBySide && commentsVisible && editing === undefined) || undefined}
+          data-review={(sideBySide && commentsVisible) || undefined}
           className="doc-reader relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden"
         >
-          {editing === undefined ? (
-            <>
-              {outline.showToc && (
-                <DocTopToc
-                  toc={outline.toc}
-                  activeItem={activeTocItem}
-                  comments={inToc ? commentsButton : null}
-                  open={topTocOpen}
-                  onToggle={() => {
-                    if (phone && commentsVisible) setCommentsCollapsed(true);
-                    setTopTocOpen((now) => !now);
-                  }}
-                  onSelect={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true }))}
-                />
-              )}
-              <div className="doc-reader-body mx-auto flex w-full min-w-0 max-w-[76.5rem] flex-col md:min-h-0 md:flex-1">
-                {outline.showToc && (
-                  <DocSideToc
-                    toc={outline.toc}
-                    activeSlug={activeSlug}
-                    onSelect={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true }))}
-                  />
-                )}
-                <article
-                  ref={articleRef}
-                  data-doc-article
-                  aria-label={`Text of ${info.ref}`}
-                  className="min-w-0 px-4 py-3 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-6 md:py-[18px] min-[72rem]:px-8"
-                  onMouseUp={syncProseSelection}
-                  onKeyUp={syncProseSelection}
-                >
-                  <DocMasthead
-                    info={info}
-                    blocks={blocks}
-                    actorsByHandle={actorsByHandle}
-                    // Earlier versions are for the owner's comparison on the page, as a quoted passage's change is.
-                    view={info.version > 1 && me.kind === "human" && me.role === "owner" ? (changesFrom === undefined ? "text" : "changes") : undefined}
-                    onView={(view) => showChanges(view === "changes" ? info.version - 1 : undefined)}
-                    showTitle={shouldShowMastheadTitle(content, outline)}
-                    unsavedDraft={unsavedDraft}
-                    onResumeDraft={enterEditing}
-                    onDiscardDraft={() => {
-                      if (unsavedDraft !== undefined) docDrafts.clear(info.ref, unsavedDraft);
-                    }}
-                  />
-                  {!inside && <OutcomeProgress docRef={info.ref} />}
-                  {changesFrom !== undefined ? (
-                    <DocChanges
-                      current={doc.data}
-                      base={changesFrom}
-                      onBase={showChanges}
-                      outline={outline}
-                      onShown={setChangesShown}
-                      onShowInText={(start, end) => inTextThen(() => onJumpToQuote(start, end))}
-                    />
-                  ) : content === "" ? (
-                    <p className="text-sm text-ink-500">The Doc is empty. Edit it to write the first version.</p>
-                  ) : (
-                    <div ref={proseRef} className="doc-prose">
-                      <Markdown text={content} breaks={false} docReading={docReading} />
-                    </div>
-                  )}
-                  <footer data-doc-colophon className="doc-print-colophon">
-                    {formatDocPrintColophon(info)}
-                  </footer>
-                  <ReferencedIn refText={info.ref} className="mx-auto mt-12 max-w-[43rem] border-t border-ink-200/80 pt-3 print:hidden dark:border-ink-800" />
-                </article>
-              </div>
-              <DocSelectionComments
-                docRef={info.ref}
-                content={content}
-                outline={outline}
-                state={newComment}
-                selection={liveQuoteCheck}
-                phone={phone}
-                paneVisible={commentsVisible}
-                articleRef={articleRef}
-                blockOf={readingScope.findBlockId}
-                revealBlock={revealBlock}
-                openPane={openNewComment}
-                onTask={newTask}
+          {outline.showToc && (
+            <DocTopToc
+              toc={outline.toc}
+              activeItem={activeTocItem}
+              comments={inToc ? commentsButton : null}
+              open={topTocOpen}
+              onToggle={() => {
+                if (phone && commentsVisible) setCommentsCollapsed(true);
+                setTopTocOpen((now) => !now);
+              }}
+              onSelect={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true }))}
+            />
+          )}
+          <div className="doc-reader-body mx-auto flex w-full min-w-0 max-w-[76.5rem] flex-col md:min-h-0 md:flex-1">
+            {outline.showToc && (
+              <DocSideToc
+                toc={outline.toc}
+                activeSlug={activeSlug}
+                onSelect={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true }))}
               />
-            </>
-          ) : (
+            )}
+            <article
+              ref={articleRef}
+              data-doc-article
+              aria-label={`Text of ${info.ref}`}
+              className="min-w-0 px-4 py-3 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-6 md:py-[18px] min-[72rem]:px-8"
+              onMouseUp={syncProseSelection}
+              onKeyUp={syncProseSelection}
+            >
+              <DocMasthead
+                info={info}
+                blocks={blocks}
+                actorsByHandle={actorsByHandle}
+                // Earlier versions are for the owner's comparison on the page, as a quoted passage's change is.
+                view={reading && info.version > 1 && me.kind === "human" && me.role === "owner" ? (changesFrom === undefined ? "text" : "changes") : undefined}
+                onView={(view) => {
+                  if (editing) closeEditor();
+                  showChanges(view === "changes" ? info.version - 1 : undefined);
+                }}
+                showTitle={shouldShowMastheadTitle(content, outline)}
+                unsavedDraft={awaitingText ? undefined : unsavedDraft}
+                onResumeDraft={() => enterEditing()}
+                onDiscardDraft={() => {
+                  if (unsavedDraft !== undefined) docDrafts.clear(info.ref, unsavedDraft);
+                }}
+              />
+              {!inside && <OutcomeProgress docRef={info.ref} />}
+              {changesFrom !== undefined ? (
+                <DocChanges
+                  current={doc.data}
+                  base={changesFrom}
+                  onBase={showChanges}
+                  outline={outline}
+                  onShown={setChangesShown}
+                  onShowInText={(start, end) => inTextThen(() => onJumpToQuote(start, end))}
+                />
+              ) : content === "" && !editing ? (
+                <p className="text-sm text-ink-500">The Doc is empty. Edit it to write the first version.</p>
+              ) : (
+                <div ref={proseRef} className="doc-prose">
+                  <Markdown text={content} breaks={false} docReading={docReading} />
+                </div>
+              )}
+              <footer data-doc-colophon className="doc-print-colophon">
+                {formatDocPrintColophon(info)}
+              </footer>
+              <ReferencedIn refText={info.ref} className="mx-auto mt-12 max-w-[43rem] border-t border-ink-200/80 pt-3 print:hidden dark:border-ink-800" />
+            </article>
+          </div>
+          <DocSelectionComments
+            enabled={inText}
+            prose={proseRef}
+            scope={readingScope}
+            canEditBlock={!awaitingText && (editing !== undefined || (unsavedDraft === undefined && info.status === "working"))}
+            onEdit={enterEditing}
+            onPrepare={prepareDocEditor}
+            docRef={info.ref}
+            content={content}
+            outline={outline}
+            state={newComment}
+            selection={liveQuoteCheck}
+            phone={phone}
+            paneVisible={commentsVisible}
+            articleRef={articleRef}
+            blockOf={readingScope.findBlockId}
+            revealBlock={revealBlock}
+            openPane={openNewComment}
+            onTask={newTask}
+          />
+          {editing && (
             <Editing
+              live={{
+                prose: proseRef,
+                scope: readingScope,
+                point: editing.point,
+                move,
+                onPreview: setPreview,
+                onSelection: (from, to) => {
+                  if (reading) setSelection(from === to ? undefined : checkQuote(content.slice(from, to), content, from));
+                },
+              }}
+              onDirty={setDirty}
+              dirty={dirty}
               key={editing.base}
               doc={doc.data}
               base={editing.base}
@@ -975,7 +1049,10 @@ export function DocPage({
               restoredDraft={editing.restoredDraft}
               drafts={drafts.length}
               onClose={closeEditor}
-              onRefresh={refresh}
+              onSaved={(version) => {
+                queries.setQueryData<number>(savedKey, (previous) => Math.max(previous ?? 0, version));
+                return refresh();
+              }}
             />
           )}
         </div>
@@ -992,7 +1069,7 @@ export function DocPage({
           commentBoxRef={commentBoxRef}
           liveQuote={liveQuoteCheck}
           newComment={newComment}
-          editing={editing !== undefined}
+          editing={!reading}
           highlightedCommentNumber={highlight?.commentNumber}
           activeCommentNumber={activeComment}
           landingComment={landingComment}
@@ -1050,271 +1127,12 @@ function DocMasthead({
       {showTitle && (
         <p
           data-doc-masthead-title
-          className="mt-4 border-b border-ink-200 pb-4 font-reading text-[1.5rem] leading-[1.3] text-balance font-semibold tracking-[-0.01em] break-words text-ink-950 sm:text-[2rem] dark:border-ink-800 dark:text-ink-50"
+          className="mt-3 font-reading text-xl leading-snug text-balance font-bold tracking-[-0.01em] break-words text-ink-950 dark:text-ink-50"
         >
           {info.title}
         </p>
       )}
     </div>
-  );
-}
-
-type Refusal =
-  | { readonly kind: "conflict"; readonly details: DocConflictDetails }
-  | { readonly kind: "settled"; readonly message: string }
-  | { readonly kind: "other"; readonly message: string };
-
-interface EditingProps {
-  readonly doc: DocContentResponse;
-  /** The version the editor started from. */
-  readonly base: number;
-  readonly initial: string;
-  /** The published text of `base` when known; `undefined` when resuming an older version's draft. */
-  readonly baseline: string | undefined;
-  readonly restoredDraft: DocEditDraft | undefined;
-  /** How many draft comments of the user's are saved with the text. */
-  readonly drafts: number;
-  onClose(): void;
-  onRefresh(): Promise<void>;
-}
-
-/** The editor, and what came of saving: the server merges what others changed meanwhile, or says where it could not. */
-function Editing({ doc, base, initial, baseline, restoredDraft, drafts, onClose, onRefresh }: EditingProps) {
-  const { api, docDrafts } = useSession();
-  const text = useRef(initial);
-  const lastRecorded = useRef<DocEditDraft | undefined>(restoredDraft);
-  const mountedRef = useRef(true);
-  const cancelButtonRef = useRef<HTMLButtonElement>(null);
-  const pendingFocusCancelRef = useRef(false);
-  const inserter = useRef<((markdown: string) => void) | undefined>(undefined);
-  const files = useAttach(doc.doc.ref);
-  const [saving, setSaving] = useState(false);
-  const [dirty, setDirty] = useState(() => baseline === undefined || initial !== baseline);
-  const [confirmingCancel, setConfirmingCancel] = useState(false);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const keepEditing = useCallback(() => {
-    pendingFocusCancelRef.current = true;
-    setConfirmingCancel(false);
-  }, []);
-
-  useEscapeLayer(confirmingCancel && !saving, keepEditing, "overlay");
-
-  useLayoutEffect(() => {
-    if (confirmingCancel || !pendingFocusCancelRef.current) return;
-    pendingFocusCancelRef.current = false;
-    cancelButtonRef.current?.focus({ preventScroll: true });
-  }, [confirmingCancel]);
-
-  // So the two never overlap: no attaching while saving, no saving while a file is uploading. A link that
-  // arrived after the text was sent would be dropped, its file uploaded but in no Doc.
-  const attach = async (picked: File[]): Promise<void> => {
-    if (saving) return;
-    const markdown = await files.attach(picked);
-    if (markdown !== undefined) inserter.current?.(markdown);
-  };
-  const waiting = saving || files.busy;
-  const [refusal, setRefusal] = useState<Refusal | undefined>();
-  const [choices, setChoices] = useState<(ConflictChoice | undefined)[]>([]);
-
-  const handleChange = (next: string): void => {
-    text.current = next;
-    const nextDirty = baseline === undefined || next !== baseline;
-    if (nextDirty) {
-      const entry: DocEditDraft = { baseVersion: base, content: next };
-      docDrafts.set(doc.doc.ref, entry);
-      lastRecorded.current = entry;
-    } else if (lastRecorded.current !== undefined) {
-      docDrafts.clear(doc.doc.ref, lastRecorded.current);
-      lastRecorded.current = undefined;
-    }
-    setDirty(nextDirty);
-    setConfirmingCancel(false);
-  };
-
-  const discardChanges = (): void => {
-    docDrafts.clear(doc.doc.ref, { baseVersion: base, content: text.current });
-    lastRecorded.current = undefined;
-    onClose();
-  };
-
-  // What the writer has already confirmed goes with every later try: a Doc both settled and in conflict
-  // is refused for one, then the other, and each answer must survive the other's retry.
-  const confirmed = useRef<{ reopen?: boolean; resolutions?: ReturnType<typeof resolutionsFor> }>({});
-  const save = (extra: { reopen?: boolean; resolutions?: ReturnType<typeof resolutionsFor> } = {}): void => {
-    // Choices add up: a conflict settled by an earlier try is not shown again, but still needs its choice.
-    const resolutions = withChoices(confirmed.current.resolutions ?? [], extra.resolutions ?? []);
-    confirmed.current = { ...confirmed.current, ...extra, ...(resolutions.length === 0 ? {} : { resolutions }) };
-    const submitted: DocEditDraft = { baseVersion: base, content: text.current };
-    setConfirmingCancel(false);
-    setSaving(true);
-    api
-      .submitDoc(doc.doc.ref, { base_version: base, content: submitted.content, publish_drafts: true, ...confirmed.current })
-      .then(
-        () => {
-          docDrafts.clear(doc.doc.ref, submitted);
-          void onRefresh();
-          if (mountedRef.current) onClose();
-        },
-        (failure: unknown) => {
-          if (!mountedRef.current) return;
-          if (failure instanceof ApiError && failure.code === "DOC_CONFLICT") {
-            const details = failure.body as DocConflictDetails;
-            setChoices(details.conflicts.map(() => undefined));
-            setRefusal({ kind: "conflict", details });
-          } else if (failure instanceof ApiError && failure.code === "DOC_SETTLED") {
-            setRefusal({ kind: "settled", message: failure.message });
-          } else {
-            setRefusal({ kind: "other", message: messageOf(failure) });
-          }
-        },
-      )
-      .finally(() => {
-        if (mountedRef.current) setSaving(false);
-      });
-  };
-
-  return (
-    <div className="flex min-h-[70vh] flex-col md:min-h-0 md:flex-1">
-      {doc.doc.version > base && (
-        <p role="status" className="bg-amber-100 px-4 py-1.5 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-          {doc.doc.ref} changed while you were editing (it is at version {doc.doc.version}). Saving merges your changes with those.
-        </p>
-      )}
-      <LazySlot resetKey={`doc-editor:${doc.doc.ref}`} label="the editor" loadingLabel="Loading the editor…">
-        <DocEditor
-          initial={initial}
-          label={`Text of ${doc.doc.ref}`}
-          onChange={handleChange}
-          onFiles={(picked) => void attach(picked)}
-          inserter={inserter}
-          readOnly={saving}
-        />
-      </LazySlot>
-      {refusal?.kind === "conflict" && (
-        <Conflicts
-          details={refusal.details}
-          choices={choices}
-          onChoose={(index, choice) => setChoices((now) => now.map((old, at) => (at === index ? choice : old)))}
-        />
-      )}
-      {refusal?.kind === "settled" && (
-        <p role="alert" className={`${ALERT} px-4 pt-2`}>
-          {doc.doc.ref} is settled. Save anyway to change it; it then is working again.
-        </p>
-      )}
-      {refusal?.kind === "other" && (
-        <p role="alert" className={`${ALERT} px-4 pt-2`}>
-          {refusal.message}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
-        {refusal?.kind === "conflict" ? (
-          <button
-            type="button"
-            className={PRIMARY_BUTTON}
-            disabled={waiting || choices.some((choice) => choice === undefined)}
-            onClick={() => save({ resolutions: resolutionsFor(refusal.details.conflicts, choices) })}
-          >
-            Save with these choices
-          </button>
-        ) : refusal?.kind === "settled" ? (
-          <button type="button" className={PRIMARY_BUTTON} disabled={waiting} onClick={() => save({ reopen: true })}>
-            Save anyway
-          </button>
-        ) : (
-          <button type="button" className={PRIMARY_BUTTON} disabled={waiting} onClick={() => save()}>
-            {drafts === 0 ? "Save" : `Save and publish ${drafts} ${drafts === 1 ? "comment" : "comments"}`}
-          </button>
-        )}
-        {confirmingCancel ? (
-          <div role="group" aria-label="Confirm discarding changes" className="flex flex-wrap items-center gap-2">
-            <span className="text-sm text-ink-700 dark:text-ink-200">Discard unsaved changes?</span>
-            <button type="button" className={DANGER_BUTTON} disabled={saving} onClick={discardChanges}>
-              Discard changes
-            </button>
-            <button type="button" className={OUTLINE_BUTTON} disabled={saving} onClick={keepEditing}>
-              Keep editing
-            </button>
-          </div>
-        ) : (
-          <button
-            ref={cancelButtonRef}
-            type="button"
-            className={QUIET_BUTTON}
-            disabled={saving}
-            onClick={() => {
-              if (!dirty) {
-                onClose();
-                return;
-              }
-              setConfirmingCancel(true);
-            }}
-          >
-            Cancel
-          </button>
-        )}
-        <AttachButton busy={files.busy} disabled={saving} onFiles={(picked) => void attach(picked)} />
-        {saving && <span className="text-sm text-ink-500">Saving…</span>}
-        {files.problem !== undefined && (
-          <span role="alert" className={ALERT}>
-            {files.problem}
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
-interface ConflictsProps {
-  readonly details: DocConflictDetails;
-  readonly choices: readonly (ConflictChoice | undefined)[];
-  onChoose(index: number, choice: ConflictChoice): void;
-}
-
-/** Each place both sides changed, theirs beside the user's, to keep one of. */
-function Conflicts({ details, choices, onChoose }: ConflictsProps) {
-  return (
-    <section aria-label="Conflicts" className="max-h-[50%] overflow-y-auto border-b border-ink-200 px-4 py-3 dark:border-ink-800">
-      <p role="alert" className="text-sm font-medium">
-        Nothing was saved. Since you started, others changed {details.conflicts.length === 1 ? "a place" : `${details.conflicts.length} places`} you changed too.
-        Choose which to keep in each; the rest of both is kept.
-      </p>
-      <ol className="mt-3 space-y-4">
-        {details.conflicts.map((conflict, index) => (
-          <li key={`${index}:${conflict.theirs}`}>
-            <p className="text-xs break-words text-ink-500">It was: {conflict.base === "" ? "(nothing)" : conflict.base}</p>
-            <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
-              {(
-                [
-                  ["theirs", `Keep theirs (${conflict.their_authors.map((handle) => `@${handle}`).join(", ")})`, conflict.theirs],
-                  ["yours", "Keep yours", conflict.yours],
-                ] as const
-              ).map(([side, label, text]) => (
-                <label
-                  key={side}
-                  className={`flex cursor-pointer flex-col gap-1 rounded-md border p-2 text-sm ${
-                    choices[index] === side ? "border-signal-600 ring-1 ring-signal-600" : "border-ink-300 dark:border-ink-700"
-                  }`}
-                >
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-ink-600 dark:text-ink-300">
-                    <input type="radio" name={`conflict-${index}`} checked={choices[index] === side} onChange={() => onChoose(index, side)} />
-                    {label}
-                  </span>
-                  <span className="font-mono text-xs break-words whitespace-pre-wrap">{text === "" ? "(removed)" : text}</span>
-                </label>
-              ))}
-            </div>
-          </li>
-        ))}
-      </ol>
-    </section>
   );
 }
 
@@ -1373,26 +1191,47 @@ function Comments({
 
   const threads = threadsOf(comments);
   const open = threads.filter((thread) => thread.root.state === "published" && thread.root.resolved === null);
-  const resolved = threads.filter((thread) => thread.root.resolved !== null);
+  const replies = useDocReplies(docRef);
+  // Keep the same keyed card in place while someone types, even after the last open thread is resolved.
+  const visibleThreads = threads.filter(({ root }) => root.state === "published" && (root.resolved === null || replies.writing(root.number)));
+  const resolved = threads.filter(({ root }) => root.resolved !== null && !replies.writing(root.number));
   // Shown in the same render as the comments, so the page can scroll to it (pendingCommentScrollRef).
   const showResolved = resolvedChoice ?? (landingComment !== undefined && resolved.some((thread) => holdsComment(thread, landingComment)));
   const draftThreads = threads.filter((thread) => thread.root.state === "draft");
   const drafts = draftsOf(comments).length;
 
-  const act = (work: Promise<unknown>, after?: () => void): void => {
+  const act = (work: Promise<unknown>, onReplied?: () => void): void => {
     setBusy(true);
     setError(undefined);
     work
       .then(() => {
-        after?.();
+        onReplied?.();
         return refresh();
       })
-      .catch((failure: unknown) => setError(messageOf(failure)))
+      .catch((failure: unknown) => setError(onReplied === undefined ? messageOf(failure) : commentFailure(failure, refresh)))
       .finally(() => setBusy(false));
   };
 
   const offer = liveQuote === undefined ? undefined : docSelectionOffer(liveQuote, newComment.draft);
   const kept = newComment.draft;
+
+  const renderThread = (thread: Thread) => (
+    <ThreadView
+      key={thread.root.number}
+      docRef={docRef}
+      thread={thread}
+      reply={replies.forThread(thread.root.number)}
+      actorsByHandle={actorsByHandle}
+      outline={outline}
+      busy={busy}
+      editing={editing}
+      highlighted={highlightedCommentNumber === thread.root.number}
+      active={activeCommentNumber !== undefined && holdsComment(thread, activeCommentNumber)}
+      onJumpToQuote={onJumpToQuote}
+      onJumpToSection={onJumpToSection}
+      act={act}
+    />
+  );
 
   const displayedOpenCount = loading ? fallbackOpenCount : open.length;
 
@@ -1430,22 +1269,7 @@ function Comments({
             )}
           </div>
         )}
-        {[...draftThreads, ...open].map((thread) => (
-          <ThreadView
-            key={thread.root.number}
-            docRef={docRef}
-            thread={thread}
-            actorsByHandle={actorsByHandle}
-            outline={outline}
-            busy={busy}
-            editing={editing}
-            highlighted={highlightedCommentNumber === thread.root.number}
-            active={activeCommentNumber !== undefined && holdsComment(thread, activeCommentNumber)}
-            onJumpToQuote={onJumpToQuote}
-            onJumpToSection={onJumpToSection}
-            act={act}
-          />
-        ))}
+        {[...draftThreads, ...visibleThreads].map(renderThread)}
         {loading ? (
           <p className="text-sm text-ink-500 dark:text-ink-400">Loading comments…</p>
         ) : loadError !== null ? (
@@ -1453,30 +1277,14 @@ function Comments({
             {messageOf(loadError)}
           </p>
         ) : (
-          open.length === 0 && drafts === 0 && <p className="text-sm text-ink-500">No open comments.</p>
+          visibleThreads.length === 0 && drafts === 0 && <p className="text-sm text-ink-500">No open comments.</p>
         )}
         {resolved.length > 0 && (
           <button type="button" className={QUIET_BUTTON} onClick={() => setShowResolved(!showResolved)}>
             {showResolved ? "Hide" : "Show"} {resolved.length} resolved
           </button>
         )}
-        {showResolved &&
-          resolved.map((thread) => (
-            <ThreadView
-              key={thread.root.number}
-              docRef={docRef}
-              thread={thread}
-              actorsByHandle={actorsByHandle}
-              outline={outline}
-              busy={busy}
-              editing={editing}
-              highlighted={highlightedCommentNumber === thread.root.number}
-              active={activeCommentNumber !== undefined && holdsComment(thread, activeCommentNumber)}
-              onJumpToQuote={onJumpToQuote}
-              onJumpToSection={onJumpToSection}
-              act={act}
-            />
-          ))}
+        {showResolved && resolved.map(renderThread)}
       </div>
       {error !== undefined && (
         <p role="alert" className={`${ALERT} mx-3 mb-2 text-xs`}>
@@ -1519,6 +1327,7 @@ function Comments({
 }
 
 interface ThreadViewProps {
+  readonly reply: ReturnType<DocReplies["forThread"]>;
   readonly docRef: string;
   readonly thread: Thread;
   readonly actorsByHandle: ReadonlyMap<string, ActorDto>;
@@ -1529,10 +1338,11 @@ interface ThreadViewProps {
   readonly active: boolean;
   onJumpToQuote(start: number, end: number): void;
   onJumpToSection(slug: string): void;
-  act(work: Promise<unknown>, after?: () => void): void;
+  act(work: Promise<unknown>, onReplied?: () => void): void;
 }
 
 function ThreadView({
+  reply,
   docRef,
   thread,
   actorsByHandle,
@@ -1546,7 +1356,6 @@ function ThreadView({
   act,
 }: ThreadViewProps) {
   const { api } = useSession();
-  const [reply, setReply] = useState<string | undefined>();
   const { root, replies } = thread;
   const anchor = root.anchor;
   const isResolved = root.resolved !== null;
@@ -1640,9 +1449,9 @@ function ThreadView({
       })}
       {root.state === "published" && (
         <div className="mt-2 flex flex-wrap items-center gap-1">
-          {reply === undefined ? (
+          {!reply.writing ? (
             <>
-              <button type="button" className={`${QUIET_BUTTON} px-2 py-1 text-xs`} onClick={() => setReply("")}>
+              <button type="button" className={`${QUIET_BUTTON} px-2 py-1 text-xs`} onClick={reply.start}>
                 Reply
               </button>
               <button
@@ -1657,12 +1466,13 @@ function ThreadView({
           ) : (
             <ReplyForm
               docRef={docRef}
-              reply={reply}
-              setReply={setReply}
+              reply={reply.text}
+              autoFocus={reply.autoFocus}
+              setReply={reply.edit}
               busy={busy}
               label={`Reply to comment ${root.number}`}
-              onCancel={() => setReply(undefined)}
-              onSubmit={() => act(api.comment(docRef, { body: reply.trim(), reply_to: root.number }), () => setReply(undefined))}
+              onCancel={reply.finish}
+              onSubmit={() => act(api.comment(docRef, { body: reply.text.trim(), reply_to: root.number }), reply.finish)}
             />
           )}
         </div>
@@ -1672,6 +1482,7 @@ function ThreadView({
 }
 
 interface ReplyFormProps {
+  readonly autoFocus: boolean;
   readonly docRef: string;
   readonly reply: string;
   setReply(reply: string): void;
@@ -1681,7 +1492,7 @@ interface ReplyFormProps {
   onSubmit(): void;
 }
 
-function ReplyForm({ docRef, reply, setReply, busy, label, onCancel, onSubmit }: ReplyFormProps) {
+function ReplyForm({ docRef, autoFocus, reply, setReply, busy, label, onCancel, onSubmit }: ReplyFormProps) {
   const box = useRef<HTMLInputElement>(null);
   const mentions = useMentions(docRef, box, reply, setReply, busy);
   useEscapeLayer(!busy && reply === "", onCancel, "overlay");
@@ -1699,7 +1510,7 @@ function ReplyForm({ docRef, reply, setReply, busy, label, onCancel, onSubmit }:
         {...mentions.fieldProps}
         ref={box}
         aria-label={label}
-        autoFocus
+        autoFocus={autoFocus}
         readOnly={busy}
         className={`${FIELD} flex-1`}
         value={reply}

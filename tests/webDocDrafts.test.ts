@@ -12,7 +12,7 @@
  * 4. Saving clears the draft only when the stored `{ baseVersion, content }` still matches the
  *    submitted snapshot (leaving after clicking Save and typing newer text B before A's response
  *    returns preserves B), and concurrent tabs editing different Docs preserve both drafts.
- * 5. Sign-out, session expiration (`401 UNAUTHENTICATED`), and account switches wipe persisted
+ * 5. Sign-out and account switches wipe persisted
  *    Doc edit drafts so the next user never sees the previous user's draft.
  */
 
@@ -32,18 +32,8 @@ const getStoredDocDrafts = (page: Page, actorId: string): Promise<string | null>
 
 async function replaceEditorText(page: Page, docRef: string, nextText: string): Promise<void> {
   const selector = `.cm-content[aria-label="Text of ${docRef}"]`;
-  const editor = page.locator(selector);
-  await editor.waitFor();
-  await page.evaluate(`(() => {
-    const el = document.querySelector(${JSON.stringify(selector)});
-    if (!el) throw new Error("Editor missing");
-    el.focus();
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const sel = window.getSelection();
-    sel?.removeAllRanges();
-    sel?.addRange(range);
-  })()`);
+  await page.locator(selector).focus();
+  await page.keyboard.press("ControlOrMeta+a");
   if (nextText === "") {
     await page.keyboard.press("Backspace");
   } else {
@@ -53,7 +43,10 @@ async function replaceEditorText(page: Page, docRef: string, nextText: string): 
 
 async function readEditorText(page: Page, docRef: string): Promise<string> {
   const selector = `.cm-content[aria-label="Text of ${docRef}"]`;
-  await page.locator(selector).waitFor();
+  // The whole source is visible only while selected. Read it with the same
+  // command a writer would use to copy the complete Markdown.
+  await page.locator(selector).focus();
+  await page.keyboard.press("ControlOrMeta+a");
   return (await page.evaluate(`(() => {
     const el = document.querySelector(${JSON.stringify(selector)});
     if (!el) return "";
@@ -162,6 +155,7 @@ describeWeb("Doc body editing drafts, merge base preservation, and Cancel confir
       const savedBody = "# Plan\n\nPublished v2 paragraph.";
       await replaceEditorText(page, docRef, savedBody);
       await page.getByRole("button", { name: /^Save$/ }).click();
+      await page.locator(".doc-editor").waitFor({ state: "detached" });
       await expect.poll(async () => (await article.textContent()) ?? "").toContain("Published v2 paragraph.");
       expect(await getStoredDocDrafts(page, workspace.owner.id)).toBeNull();
     } finally {
@@ -207,6 +201,7 @@ describeWeb("Doc body editing drafts, merge base preservation, and Cancel confir
 
       // Saving submits base_version: 1, cleanly merging both Intro and Footer into v3.
       await page.getByRole("button", { name: /^Save$/ }).click();
+      await page.locator(".doc-editor").waitFor({ state: "detached" });
       await expect.poll(async () => (await article.textContent()) ?? "").toContain("Intro edited in v1 draft.");
       expect((await article.textContent()) ?? "").toContain("Footer updated in v2 by teammate.");
 
@@ -230,8 +225,13 @@ describeWeb("Doc body editing drafts, merge base preservation, and Cancel confir
       await expect.poll(async () => (await page.getByRole("status").textContent()) ?? "").toContain("it is at version 4");
       await page.getByRole("button", { name: /^Save$/ }).click();
       await page.getByRole("region", { name: "Conflicts" }).waitFor();
-      await page.getByRole("radio", { name: "Keep yours" }).check();
+      const mine = page.getByRole("radio", { name: "Keep yours" });
+      await mine.check();
+      await page.locator(".cm-content").focus();
+      await page.keyboard.press("ControlOrMeta+s");
+      expect(await mine.isChecked()).toBe(true);
       await page.getByRole("button", { name: "Save with these choices" }).click();
+      await page.locator(".doc-editor").waitFor({ state: "detached" });
       await expect.poll(async () => (await article.textContent()) ?? "").toContain("Owner v3 draft intro.");
       expect((await article.textContent()) ?? "").toContain("Footer updated in v2 by teammate.");
 
@@ -301,7 +301,7 @@ describeWeb("Doc body editing drafts, merge base preservation, and Cancel confir
     }
   }, 60_000);
 
-  it("clears Doc edit drafts on sign-out, session expiration, and account switches so another user never sees them", async ({ web }) => {
+  it("keeps expired Doc edits until sign-out or another person signs in", async ({ web }) => {
     const { api, browser, server, signIn, workspace } = web;
     const docRef = await createDoc(api, "Account Isolation Spec", "# Shared Doc\n\nPublished body.");
 
@@ -331,7 +331,7 @@ describeWeb("Doc body editing drafts, merge base preservation, and Cancel confir
       });
       await page.reload({ waitUntil: "networkidle" });
       await page.getByRole("button", { name: /API token/i }).waitFor();
-      expect(await getStoredDocDrafts(page, workspace.owner.id)).toBeNull();
+      expect(await getStoredDocDrafts(page, workspace.owner.id)).toContain("Owner secret unsaved draft.");
 
       // Sign in as secondHuman on the same browser: opening Edit shows only the published Doc.
       await page.getByRole("button", { name: /API token/i }).click();
@@ -342,6 +342,8 @@ describeWeb("Doc body editing drafts, merge base preservation, and Cancel confir
       await page.goto(`${server.url}/#/d/${docRef}`);
       await page.getByRole("button", { name: /^Edit$/ }).click();
       expect(await readEditorText(page, docRef)).toBe("# Shared Doc\n\nPublished body.");
+
+      expect(await getStoredDocDrafts(page, workspace.owner.id)).toBeNull();
 
       // Teammate writes a draft and explicitly signs out -> teammate's draft is wiped too.
       await replaceEditorText(page, docRef, "# Shared Doc\n\nTeammate unsaved draft.");

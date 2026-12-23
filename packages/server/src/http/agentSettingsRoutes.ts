@@ -33,7 +33,7 @@ export function serveAgentSettings(
   },
 ): void {
   app.patch("/api/agents/:handle", beforeParsing(requireOwner), async (c) => {
-    const { handle: to, runtime, model, effort, runner, role, description, avatar_seed } = valid(parseWith(updateAgentBodySchema, await jsonBody(c.req)));
+    const { handle: to, runtime, if_runtime, model, effort, runner, role, description, avatar_seed } = valid(parseWith(updateAgentBodySchema, await jsonBody(c.req)));
     const handle = c.req.param("handle");
     const ended = await db.transaction(async (tx) => {
       // Renaming decides who has which handle: its lock before any row (actors/handles.ts).
@@ -41,7 +41,7 @@ export function serveAgentSettings(
       // The move and the runtime first: they lock the agent's Runs before the agent, and changing the model locks the agent.
       const moved = runner === undefined ? [] : (await moveAgent(tx, c.var.actor, { handle, runner })).ended;
       const switched = runtime === undefined ? [] : await setAgentRuntime(tx, c.var.actor, { handle, runtime, model, effort });
-      if (runtime === undefined && (model !== undefined || effort !== undefined)) await setAgentModel(tx, c.var.actor, { handle, model, effort });
+      if (runtime === undefined && (model !== undefined || effort !== undefined)) await setAgentModel(tx, c.var.actor, { handle, model, effort, ifRuntime: if_runtime });
       if (role !== undefined) await setAgentRole(tx, c.var.actor, { handle, role });
       // Saved with the rest or not at all: one Save of the Edit form is one change.
       if (description !== undefined) await setAgentDescription(tx, c.var.actor, handle, description);
@@ -51,8 +51,8 @@ export function serveAgentSettings(
       return [...moved, ...switched];
     });
     for (const run of ended) onRunEnded?.(run);
-    // Open conversations and sidebars show the current profile, including the runtime on agent portraits.
-    if (to !== undefined || description !== undefined || avatar_seed !== undefined || runtime !== undefined) onActorsChanged?.();
+    // The profile, agent settings and channel rosters can all be open on another page.
+    if ([to, description, avatar_seed, runtime, model, effort, role].some(value => value !== undefined)) onActorsChanged?.();
     return c.json(await listManagedAgents(db, c.var.actor));
   });
   app.put("/api/agents/:handle/description", async (c) => {

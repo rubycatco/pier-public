@@ -25,12 +25,17 @@ import type { FetchCause, FirstFetchCause } from "@pier/shared/protocol";
 import { ApiError } from "../api/client.ts";
 import { currentFetchCause, withFetchCause } from "../api/fetchCause.ts";
 
+type RefreshFilter = QueryFilters & {
+  /** A caller comparing the data before and after this refresh needs the follow-up too. */
+  readonly waitForFollowUp?: boolean;
+};
+
 export interface QueryRefresher {
   /**
    * Marks the queries matching `filters` stale and fetches those on screen. Resolves once the ones that were
-   * not already fetching have been fetched; the follow-up of one that was, waits for that fetch and runs on its own.
+   * not already fetching have been fetched; the follow-up of one that was runs on its own unless asked to wait for it.
    */
-  refresh(...filters: QueryFilters[]): Promise<void>;
+  refresh(...filters: RefreshFilter[]): Promise<void>;
 }
 
 export interface QueryRefresherOptions {
@@ -68,7 +73,7 @@ function followUpCause(causes: ReadonlySet<FetchCause | undefined>): FetchCause 
 
 /** Queries a `refresh` asked for, and the cause it was asked under. */
 interface Asked {
-  readonly filters: QueryFilters;
+  readonly filters: RefreshFilter;
   readonly cause: FetchCause | undefined;
 }
 
@@ -143,17 +148,21 @@ export function createQueryRefresher(queries: QueryClient, options: QueryRefresh
 
   const run = async (asked: readonly Asked[]): Promise<void> => {
     const matched = new Map<Query, Set<FetchCause | undefined>>();
+    const waitFor = new Set<Query>();
     for (const { filters, cause } of asked) {
       for (const query of cache.findAll(filters)) {
+        if (filters.waitForFollowUp) waitFor.add(query);
         const causes = matched.get(query) ?? new Set();
         causes.add(cause);
         matched.set(query, causes);
       }
     }
     const now = new Map<FetchCause | undefined, Set<Query>>();
+    const pending: Promise<void>[] = [];
     for (const [query, causes] of matched) {
       if (followUps.has(query) || query.state.fetchStatus !== "idle") {
-        void followUp(query, causes);
+        const next = followUp(query, causes);
+        if (waitFor.has(query)) pending.push(next);
         continue;
       }
       const cause = causes.size === 1 ? [...causes][0] : "batch";
@@ -161,7 +170,8 @@ export function createQueryRefresher(queries: QueryClient, options: QueryRefresh
       picked.add(query);
       now.set(cause, picked);
     }
-    await Promise.all([...now].map(([cause, picked]) => withFetchCause(cause, () => queries.invalidateQueries({ predicate: only(picked) }))));
+    for (const [cause, picked] of now) pending.push(withFetchCause(cause, () => queries.invalidateQueries({ predicate: only(picked) })));
+    await Promise.all(pending);
   };
 
   return {

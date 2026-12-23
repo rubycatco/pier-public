@@ -67,8 +67,8 @@ describe("how requests stand as the page holds them", () => {
 
   it("leaves out of what waits now what the reader put off", () => {
     const listed = [
-      { message: message(1, { request: open }), target: "#general:3", counted_unread: false },
-      { message: message(2, { request: open }), target: "#general:4", counted_unread: false, later_until: "2026-12-18T00:00:00.000Z" },
+      { message: message(1, { request: open }), target: "#general:3" },
+      { message: message(2, { request: open }), target: "#general:4", later_until: "2026-12-18T00:00:00.000Z" },
     ];
     expect(decisionsWaitingNow([], listed).messages.map((each) => each.target)).toEqual(["#general:3"]);
   });
@@ -80,7 +80,7 @@ describe("how requests stand as the page holds them", () => {
       { status: "waiting", waiting_later_until: later },
       { status: "in_progress", waiting_later_until: null },
     ] as const;
-    const requests = [listedRequest(false), listedRequest(true), listedRequest(true, later)];
+    const requests = [listedRequest(), listedRequest(), listedRequest(later)];
     expect(decisionsWaitingNow(tasks, requests)).toEqual({ count: 3, tasks: [tasks[0]], messages: requests.slice(0, 2) });
     expect(decisionsWaitingNow(tasks, undefined).count).toBe(1);
     expect(decisionsWaitingNow(undefined, requests).count).toBe(2);
@@ -97,14 +97,14 @@ describe("how requests stand as the page holds them", () => {
 
   it("counts a request in the badge once, read or not, and not once put off", () => {
     const threads = { unread: 1, unread_capped: false, mentioned: true };
-    expect(inboxAttentionCount({ entries: [], threads, requests: [listedRequest(true)] })).toBe(1);
-    expect(inboxAttentionCount({ entries: [], threads: { ...threads, unread: 0 }, requests: [listedRequest(false)] })).toBe(1);
-    expect(inboxAttentionCount({ entries: [], threads: { ...threads, unread: 0 }, requests: [listedRequest(false, "2026-12-18T00:00:00.000Z")] })).toBe(0);
+    expect(inboxAttentionCount({ entries: [], threads, requests: [listedRequest()] })).toBe(1);
+    expect(inboxAttentionCount({ entries: [], threads: { ...threads, unread: 0 }, requests: [listedRequest()] })).toBe(1);
+    expect(inboxAttentionCount({ entries: [], threads: { ...threads, unread: 0 }, requests: [listedRequest("2026-12-18T00:00:00.000Z")] })).toBe(0);
   });
 });
 
-function listedRequest(counted_unread: boolean, later_until?: string) {
+function listedRequest(later_until?: string) {
   return {
-    message: message(1, { request: open }), target: "#general:3", counted_unread, ...(later_until === undefined ? {} : { later_until }),
+    message: message(1, { request: open }), target: "#general:3", ...(later_until === undefined ? {} : { later_until }),
   };
 }

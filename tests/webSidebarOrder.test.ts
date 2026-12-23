@@ -10,6 +10,7 @@
 import type { Locator, Page } from "playwright";
 import { expect } from "vitest";
 
+import { createActor } from "../packages/server/src/db/testing.ts";
 import type { ChannelsResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
@@ -201,4 +202,29 @@ describeWeb("putting the sidebar in one's own order in WebKit (T-421)", () => {
       await context.close();
     }
   }, 120_000);
+});
+
+describeWeb("Direct message order", () => {
+  it("moves an unread DM by keyboard when there is no fold row", async ({ web }) => {
+    const { browser, api, database, signIn, server, workspace: { agent, owner } } = web;
+    const second = await database.db.transaction(tx => createActor(tx, "human", { role: "member" }));
+    for (const sender of [agent, second]) {
+      await api("POST", `/api/conversations/@${owner.handle}/messages`, { content: "Hello", force: true }, sender.token);
+    }
+    const page = await browser.newPage();
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });
+      const rows = page.locator('nav[aria-label="Conversations"] a[data-sidebar-row][href^="#/dm/"]');
+      const links = () => rows.evaluateAll(items => items.map(row => row.getAttribute("href")));
+      const before = await links();
+      expect(before).toHaveLength(2);
+      expect(await page.locator("button[data-dm-fold]").count()).toBe(0);
+      await rows.first().focus();
+      await page.keyboard.press("ControlOrMeta+Shift+ArrowDown");
+      await expect.poll(links).toEqual(before.toReversed());
+    } finally {
+      await page.context().close();
+    }
+  });
 });

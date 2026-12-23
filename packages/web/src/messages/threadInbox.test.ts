@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import type { InboxEntry } from "@pier/shared/protocol";
 
-import { filterActivityRows, groupActivityRows, listsUnreadThreads, UNREAD_THREADS_FILTER, unreadThreadRows } from "../activityFeed.ts";
+import { filterActivityRows, groupActivityRows, listsUnreadThreads, unreadThreadRows, type ActivityFilter } from "../activityFeed.ts";
 import { threadInboxBySeq, threadsEntryMark, threadUnreadByParent, unreadThreadEntries } from "./threadInbox.ts";
+
+const UNREAD_THREADS: ActivityFilter = { kind: "thread", onlyAttention: true };
 
 function thread(target: string, unread: number, at: string, extra: Partial<InboxEntry> = {}): InboxEntry {
   return {
@@ -66,13 +68,13 @@ describe("unread threads (T-655)", () => {
   });
 
   it("gives Activity one row per unread thread, newest reply first, with nothing pinned above", () => {
-    expect(listsUnreadThreads(UNREAD_THREADS_FILTER)).toBe(true);
+    expect(listsUnreadThreads(UNREAD_THREADS)).toBe(true);
     expect(listsUnreadThreads({ kind: "thread", onlyAttention: false })).toBe(false);
     expect(listsUnreadThreads({ kind: "all", onlyAttention: true })).toBe(false);
 
     const rows = unreadThreadRows(entries, { myHandle: "ada", timeZone: "UTC" });
     expect(rows.every((row) => row.group === undefined)).toBe(true);
-    const groups = groupActivityRows(filterActivityRows(rows, UNREAD_THREADS_FILTER), new Date("2026-12-14T10:00:00.000Z"), "UTC");
+    const groups = groupActivityRows(filterActivityRows(rows, UNREAD_THREADS), new Date("2026-12-14T10:00:00.000Z"), "UTC");
     expect(groups.map((group) => group.key)).not.toContain("requests");
     expect(groups.flatMap((group) => group.rows.map((row) => row.target))).toEqual(["@keel:7", "#dev:12", "#general:3", "#dev:15"]);
   });

@@ -153,7 +153,6 @@ export function saveDocCommentsCollapsed(
 export interface DocCommentsPaneStore {
   isCollapsed(): boolean;
   setCollapsed(collapsed: boolean): void;
-  toggle(): void;
   reloadFromStorage(): void;
   subscribe(listener: () => void): () => void;
 }
@@ -211,11 +210,6 @@ export function createDocCommentsPaneStore(
       const previous = readCurrent();
       writeCurrent(next);
       if (next === previous) return;
-      notify();
-    },
-    toggle() {
-      const next = !readCurrent();
-      writeCurrent(next);
       notify();
     },
     reloadFromStorage() {

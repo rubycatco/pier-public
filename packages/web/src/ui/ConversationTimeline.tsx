@@ -192,7 +192,7 @@ function Canvas({
             placed.stub
               ? "fill-transparent stroke-sky-600 dark:stroke-sky-400"
               : placed.failed
-                ? "fill-rose-500 dark:fill-rose-400"
+                ? "fill-amber-600 dark:fill-amber-400"
                 : placed.runId === selected
                   ? "fill-sky-700 dark:fill-sky-300"
                   : "fill-sky-600 dark:fill-sky-500"

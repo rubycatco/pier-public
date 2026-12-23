@@ -28,7 +28,6 @@ export async function listChannels(
       name: conversations.name,
       former_names: conversations.formerNames,
       githubRepos: conversations.githubRepos,
-      advisors: conversations.advisors,
       target: targetFor(actor.id),
       archivedAt: conversations.archivedAt,
       // Literal SQL: in a select list, Drizzle drops table qualifiers from interpolated columns.

@@ -470,6 +470,20 @@
       "when": 1797886260775,
       "tag": "0066_thread_delete_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1797927218491,
+      "tag": "0067_drop_shared_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1797950183446,
+      "tag": "0068_drop_consult_columns",
+      "breakpoints": true
     }
   ]
 }

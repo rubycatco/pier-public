@@ -170,13 +170,10 @@ export function ReferencesList({
 }) {
   const { query, sources, total } = useRefs(refText, enabled, place);
   const pad = place === undefined ? "px-4" : "pr-4 pl-3";
-  if (query.error !== null) {
-    return (
-      <p role="alert" className={`${pad} py-3 ${ALERT}`}>
-        {messageOf(query.error)}
-      </p>
-    );
-  }
+  const error = query.error === null ? null : (
+    <p role="alert" className={`${pad} py-3 ${ALERT}`}>{messageOf(query.error)}</p>
+  );
+  if (total === undefined && error) return error;
   if (total === undefined) return <p className={`${pad} py-3 text-sm text-ink-500 dark:text-ink-400`}>Loading…</p>;
   if (total === 0) return <p className={`${pad} py-3 text-sm text-ink-500 dark:text-ink-400`}>Nothing mentions {refText} yet.</p>;
   return (
@@ -195,6 +192,7 @@ export function ReferencesList({
           />
         ))}
       </ul>
+      {error}
       {query.hasNextPage && (
         <div className={`flex items-center gap-2 border-t border-ink-200/80 py-2.5 dark:border-ink-700/70 ${pad}`}>
           <button type="button" className={OUTLINE_BUTTON} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>

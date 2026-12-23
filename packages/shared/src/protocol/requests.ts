@@ -67,8 +67,6 @@ export interface InboxRequest {
   readonly message: MessageDto;
   /** Where it was asked, such as `#general:12` or `@ada`. */
   readonly target: string;
-  /** True while it is unread where the inbox counts it already, so a badge does not count it twice. */
-  readonly counted_unread: boolean;
   /** While the caller has put off its conversation (`later.ts`): until when. */
   readonly later_until?: string | undefined;
 }

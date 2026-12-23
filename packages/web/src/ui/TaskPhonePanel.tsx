@@ -34,7 +34,6 @@ export function TaskPhoneStrip({ taskRef }: { readonly taskRef: string }) {
       {showWaiting && (
         <TaskWaitingBox
           task={task}
-          asking={false}
           mayDecide={mayDecide}
           answerable={answerable}
           deciding={deciding}

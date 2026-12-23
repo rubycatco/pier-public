@@ -6,13 +6,13 @@
 
 import type { RunnerDto, RuntimeModelDto } from "@pier/shared/protocol";
 
-export interface Choice {
+interface Choice {
   /** Null: the runtime's default. */
   readonly value: string | null;
   readonly label: string;
 }
 
-export interface Choices {
+interface Choices {
   readonly options: readonly Choice[];
   /** Why there is nothing to choose from beyond the default, when there is a reason to say. */
   readonly note?: string;
@@ -58,19 +58,13 @@ export function effortChoices(runner: RunnerDto | undefined, runtime: string, mo
   const found = offered(runner, runtime);
   if ("note" in found) return { options: keeping([{ value: null, label: DEFAULT }], current) };
   const entry = model === null ? found.models.find((m) => m.default === true) : found.models.find((m) => m.id === model);
-  return effortOptions(entry === undefined ? [] : [entry], current);
-}
-
-/** Several computers can offer the same model. Name a default only when all agree. */
-export function effortOptions(entries: readonly RuntimeModelDto[], current: string | null): Choices {
-  const levels = [...new Set(entries.flatMap((entry) => entry.effort_levels ?? []))];
-  const defaults = new Set(entries.map((entry) => entry.default_effort));
-  const usual = defaults.size === 1 ? entries[0]?.default_effort : undefined;
+  const levels = [...new Set(entry?.effort_levels)];
+  const usual = entry?.default_effort;
   return {
     options: keeping([{ value: null, label: defaultNamed(usual) }, ...levels.map((level) => ({ value: level, label: level }))], current),
     ...(levels.length > 0
       ? {}
-      : { note: entries.length === 0 ? "Pick a model to see the efforts it takes." : "The runtime lists no efforts for this model." }),
+      : { note: entry === undefined ? "Pick a model to see the efforts it takes." : "The runtime lists no efforts for this model." }),
   };
 }
 

@@ -41,8 +41,6 @@ const runnerPauses: RunnerPauses = {
   acceptsWork: () => true,
   changeRuntimeInOrder: (work) => work(),
   drainOf: () => undefined,
-  announceUpgradeInterrupt: () => Promise.reject(new Error("not used")),
-  interruptForUpgrade: () => Promise.reject(new Error("not used")),
   defaultIdleStopMinutes: () => undefined,
   async changePauseInOrder(work) {
     queued += 1;

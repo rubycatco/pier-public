@@ -28,7 +28,7 @@ function Status({ task }: { readonly task: TaskDto | TaskLinkDto }) {
   const text = dependencyStatus(task);
   if (task.status === "backlog" || task.status === "waiting" || task.status === "canceled") {
     return (
-      <span data-wait={task.status === "waiting" || undefined} title={text} className={`${CHIP} min-w-0 max-w-full ${task.status === "canceled" ? TONE.rose : TONE.amber}`}>
+      <span data-wait={task.status === "waiting" || undefined} title={text} className={`${CHIP} min-w-0 max-w-full ${task.status === "canceled" ? TONE.amber : TONE.neutral}`}>
         <WhoText text={text} className="truncate" />
       </span>
     );

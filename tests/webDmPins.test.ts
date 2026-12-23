@@ -188,7 +188,7 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
         `#/dm/${colleague.handle}`,
       ]);
 
-      // Desktop Pinned aligns agent and human avatars with channel icon (16x16), while Direct messages keeps 24x24 tiny avatars.
+      // Desktop keeps one 16px icon column for channels and both kinds of direct messages, pinned or not.
       const measureDesktopRows = (panel: ReturnType<typeof dNav.locator>) =>
         panel.locator("a").evaluateAll((links) =>
           links.map((a) => {
@@ -212,8 +212,10 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
         );
       const dPinnedBoxes = await measureDesktopRows(dPinnedPanel);
       const [dChannelBox, dAgentBox, dHumanBox] = dPinnedBoxes;
-      for (const pinnedDmBox of [dAgentBox, dHumanBox]) {
-        expect(pinnedDmBox).toMatchObject({
+      const dUnpinnedDmBoxes = await measureDesktopRows(dDmsPanel);
+      expect(dUnpinnedDmBoxes.length).toBeGreaterThan(0);
+      for (const dmBox of [dAgentBox, dHumanBox, ...dUnpinnedDmBoxes]) {
+        expect(dmBox).toMatchObject({
           rowHeight: dChannelBox!.rowHeight,
           iconLeft: dChannelBox!.iconLeft,
           iconWidth: 16,
@@ -221,14 +223,6 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
           iconCenterY: dChannelBox!.iconCenterY,
           textLeft: dChannelBox!.textLeft,
           textCenterY: dChannelBox!.textCenterY,
-        });
-      }
-      const dUnpinnedDmBoxes = await measureDesktopRows(dDmsPanel);
-      expect(dUnpinnedDmBoxes.length).toBeGreaterThan(0);
-      for (const unpinnedDmBox of dUnpinnedDmBoxes) {
-        expect(unpinnedDmBox).toMatchObject({
-          iconWidth: 24,
-          iconHeight: 24,
         });
       }
 

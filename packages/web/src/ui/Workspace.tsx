@@ -1,5 +1,5 @@
 import { QueryClientProvider, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type MutableRefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject } from "react";
 
 import {
   DOC_REF_PATTERN,
@@ -11,8 +11,10 @@ import {
   type MeResponse,
 } from "@pier/shared/protocol";
 
-import type { SignOutReason } from "../App.tsx";
+import type { LeavePage, SignOutReason } from "../App.tsx";
 import { createApi, type Api } from "../api/client.ts";
+import { rememberSignIn } from "../api/signIn.ts";
+import { signedInAgainSince } from "../api/signInLock.ts";
 import { withFetchCause } from "../api/fetchCause.ts";
 import { createDocCommentDraftStore, type DocCommentDraftStore } from "../docs/docCommentDrafts.ts";
 import {
@@ -42,7 +44,7 @@ import { useFollowRenamedAgents } from "./followRenamedAgents.ts";
 import { DECISIONS_HASH, hashForTarget, isImplicitRootHash, landAt, navigateHash, streamOf } from "../routes.ts";
 import { boardNavigation } from "../tasks/boardNavigation.ts";
 import { firstScreen } from "../firstScreen.ts";
-import { loadSessionKey, saveSessionActor } from "../session.ts";
+import { loadSessionKey, SESSION_KEY } from "../session.ts";
 import {
   createChannelPinController,
   createSidebarCollapsedStore,
@@ -64,7 +66,7 @@ import {
 import { WorkspacePanes } from "./WorkspacePanes.tsx";
 import { Activity } from "./Activity.tsx";
 import { useCommandSurfaces } from "./CommandHost.tsx";
-import { PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { ImagePreviewProvider } from "./ImagePreview.tsx";
 import { KeyboardShortcutsProvider, ShortcutsDialog } from "./KeyboardShortcuts.tsx";
@@ -74,7 +76,7 @@ import { MobileBottomNav } from "./MobileBottomNav.tsx";
 import { useDeviceNotifications } from "./PushSettings.tsx";
 import { LazySignInNotices } from "./LazyPanels.tsx";
 import { DecisionContextHost } from "./decisionContextOpen.tsx";
-import { followSignInElsewhere, type SignedInPage } from "./signInElsewhere.ts";
+import { useSessionDeadline } from "./useSessionDeadline.ts";
 import { ReleaseDialog, StaleReleaseBanner } from "./ReleaseInfo.tsx";
 import {
   messageOf,
@@ -97,10 +99,9 @@ import { Sidebar } from "./Sidebar.tsx";
 
 export interface WorkspaceProps {
   readonly initialActor: MeResponse["actor"];
-  readonly sessionKey?: string | undefined;
+  readonly sessionKey: string;
   readonly sessionExpiresAt?: string | undefined;
-  onActorChanged(actor: MeResponse["actor"]): void;
-  onSignOut(reason: SignOutReason): void;
+  readonly onLeave: LeavePage;
 }
 
 const newQueryClient = (actor: MeResponse["actor"], ends: string | undefined): QueryClient => {
@@ -110,7 +111,7 @@ const newQueryClient = (actor: MeResponse["actor"], ends: string | undefined): Q
 };
 
 /** Everything a signed-in user sees. */
-export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorChanged, onSignOut }: WorkspaceProps) {
+export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onLeave }: WorkspaceProps) {
   const [queries] = useState(() => newQueryClient(initialActor, sessionExpiresAt));
   const [drafts] = useState(() => createDraftStore({ actorId: initialActor.id, sessionKey }));
   const [taskDrafts] = useState(() => createTaskFormDraftStore({ actorId: initialActor.id, sessionKey }));
@@ -124,7 +125,7 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorC
   const leftRef = useRef(false);
   // The sign-in this page runs under: a new key when the same person signs in again, here or in another tab.
   const signedInKey = useRef(sessionKey);
-  const [, renewed] = useReducer((n: number) => n + 1, 0);
+  const [deadline, setDeadline] = useState({ key: sessionKey, expiresAt: sessionExpiresAt });
   const [channelPins] = useState(() =>
     createChannelPinController({
       getServerPinnedAt: (id, target) => {
@@ -241,43 +242,48 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorC
     }),
   );
 
-  const [detachStores] = useState(() => (clearPersisted: boolean): void => {
-    for (const store of [drafts, taskDrafts, docDrafts, docCommentDrafts]) store.dispose({ clearPersisted });
-    boardView.dispose();
-    channelPins.dispose();
-  });
-  const [switched] = useState(() => (who: MeResponse["actor"]): void => {
-    detachStores(true);
-    saveSessionActor(who);
-    onActorChanged(who);
-  });
   const leave = useCallback(
-    (reason: SignOutReason) => {
+    (reason: SignOutReason, key = signedInKey.current) => {
       if (leftRef.current) return;
       leftRef.current = true;
       connectivityRef.current?.dispose();
-      detachStores(true);
+      for (const store of [drafts, taskDrafts, docDrafts, docCommentDrafts]) store.dispose({ clearPersisted: false });
+      boardView.dispose();
+      channelPins.dispose();
       restoreStaticFavicon(document);
-      onSignOut(reason);
+      onLeave(reason, key, initialActor.id);
     },
-    [detachStores, onSignOut],
+    [boardView, channelPins, docCommentDrafts, docDrafts, drafts, initialActor.id, onLeave, taskDrafts],
   );
-  const refused = useCallback(() => leave("refused"), [leave]);
-  // The same person: the page stays, drafts and their uploads with it. Another person's token: as `onActorChanged`.
-  const signedInAgain = useCallback((who: MeResponse["actor"]) => {
-    if (who.id !== initialActor.id) {
-      connectivityRef.current?.dispose();
-      switched(who);
-      return;
-    }
-    signedInKey.current = loadSessionKey();
-    renewed();
-    void queries.invalidateQueries({ queryKey: ["me"] });
-  }, [initialActor.id, queries, switched]);
+  const refused = useCallback((key?: string) => leave("refused", key), [leave]);
+  const switched = useCallback(() => leave("changed"), [leave]);
   const asked = useCallback(() => leave("asked"), [leave]);
-  // No token: the browser sends the sign-in cookie.
-  const api = useMemo(() => createApi(undefined, { onUnauthenticated: refused, actorId: initialActor.id }), [refused, initialActor.id]);
+  useSessionDeadline(deadline.key, deadline.expiresAt, refused);
+
+  // A refusal always belongs to the key the request sent. The page may already be running under its renewal.
+  const api = useMemo(() => createApi(undefined, {
+    sessionKey,
+    actorId: initialActor.id,
+    onUnauthenticated: refused,
+    onSessionChanged: switched,
+    onVerified: async (key, me) => {
+      if (!(await rememberSignIn(key, me))) throw new Error("This sign-in has changed.");
+      if (me.actor.id !== initialActor.id) return switched();
+      if (me.session_expires_at !== undefined) {
+        setDeadline(old => old.key === key && old.expiresAt === me.session_expires_at ? old : { key, expiresAt: me.session_expires_at });
+      }
+    },
+  }), [refused, switched, initialActor.id, sessionKey]);
   apiRef.current = api;
+
+  const signedInAgain = useCallback(() => {
+    const key = api.sessionKey();
+    if (key === undefined) return switched();
+    if (key === signedInKey.current || leftRef.current) return;
+    signedInKey.current = key;
+    setDeadline({ key, expiresAt: undefined });
+    void queries.invalidateQueries({ queryKey: ["me"] });
+  }, [api, queries, switched]);
 
   const [connectivity] = useState(() =>
     createConnectivityController({
@@ -285,7 +291,6 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorC
       initialBrowserOnline: typeof navigator === "undefined" ? true : navigator.onLine !== false,
       fetchMe: async () => (await api.me()).actor,
       onVerified: (who) => {
-        saveSessionActor(who);
         queries.setQueryData<MeResponse>(["me"], (old) => ({ ...old, actor: who }));
         if (liveRefreshRef.current !== undefined) {
           liveRefreshRef.current();
@@ -302,20 +307,21 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorC
   useEffect(() => {
     const onOnline = (): void => connectivity.setBrowserOnline(true);
     const onOffline = (): void => connectivity.setBrowserOnline(false);
-    const page: SignedInPage = {
-      actor: initialActor,
-      get key() {
-        return signedInKey.current;
-      },
-      api,
-      refused,
-      remount: onActorChanged,
-      stop: () => connectivity.dispose(),
-      signedInAgain: () => signedInAgain(initialActor),
-      detach: () => detachStores(false),
+    const follow = (): void => {
+      const key = signedInKey.current;
+      const current = loadSessionKey();
+      if (current === key) return;
+      if (current === undefined) return switched();
+      // The other tab publishes its key and hint under the sign-in lock. Give it time to finish both.
+      void signedInAgainSince(key, initialActor.id).then(again => {
+        if (leftRef.current || key !== signedInKey.current) return;
+        if (again) signedInAgain();
+        else switched();
+      });
     };
     const onStorage = (event: StorageEvent): void => {
-      if (followSignInElsewhere(event, page)) return;
+      if (event.key === null || (event.key === SESSION_KEY && event.newValue === null)) return switched();
+      if (event.key === SESSION_KEY) return follow();
       if (event.key === draftStorageKey(initialActor.id)) {
         drafts.reloadFromStorage();
       } else if (event.key === taskFormDraftStorageKey(initialActor.id)) {
@@ -328,7 +334,9 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorC
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     window.addEventListener("storage", onStorage);
+    follow();
     const stopResume = installForegroundResume(() => {
+      follow();
       if (typeof navigator !== "undefined") {
         connectivity.setBrowserOnline(navigator.onLine !== false);
       }
@@ -340,16 +348,7 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorC
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("storage", onStorage);
     };
-  }, [api, boardView, channelPins, connectivity, docDrafts, drafts, initialActor, onActorChanged, refused, signedInAgain, sidebarCollapsed, taskDrafts]);
-
-  const handleSignOut = useCallback(() => {
-    connectivity.dispose();
-    asked();
-  }, [asked, connectivity]);
-  const handleRefused = useCallback(() => {
-    connectivity.dispose();
-    refused();
-  }, [connectivity, refused]);
+  }, [connectivity, drafts, initialActor.id, signedInAgain, switched, sidebarCollapsed, taskDrafts]);
 
   return (
     <QueryClientProvider client={queries}>
@@ -365,9 +364,8 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorC
         channelPins={channelPins}
         connectivity={connectivity}
         liveRefreshRef={liveRefreshRef}
-        onActorChanged={onActorChanged}
-        onRefused={handleRefused}
-        onSignOut={handleSignOut}
+        onRefused={refused}
+        onSignOut={asked}
         onSignedInAgain={signedInAgain}
       />
     </QueryClientProvider>
@@ -386,10 +384,9 @@ interface SignedInProps {
   readonly channelPins: ChannelPinController;
   readonly connectivity: ConnectivityController;
   readonly liveRefreshRef: MutableRefObject<(() => void) | undefined>;
-  onActorChanged(actor: MeResponse["actor"]): void;
-  onRefused(): void;
+  onRefused(key?: string): void;
   onSignOut(): void;
-  onSignedInAgain(actor: MeResponse["actor"]): void;
+  onSignedInAgain(): void;
 }
 
 function SignedIn({
@@ -404,7 +401,6 @@ function SignedIn({
   channelPins,
   connectivity,
   liveRefreshRef,
-  onActorChanged,
   onRefused,
   onSignOut,
   onSignedInAgain,
@@ -415,22 +411,6 @@ function SignedIn({
     initialData: { actor: initialActor },
   });
   const actor = me.data?.actor;
-
-  useEffect(() => {
-    if (actor === undefined) return;
-    if (actor.id !== initialActor.id) {
-      drafts.dispose({ clearPersisted: true });
-      taskDrafts.dispose({ clearPersisted: true });
-      docDrafts.dispose({ clearPersisted: true });
-      docCommentDrafts.dispose({ clearPersisted: true });
-      boardView.dispose();
-      channelPins.dispose();
-      saveSessionActor(actor);
-      onActorChanged(actor);
-      return;
-    }
-    saveSessionActor(actor);
-  }, [actor, boardView, channelPins, docCommentDrafts, docDrafts, drafts, initialActor.id, onActorChanged, taskDrafts]);
 
   const subscribeConnectivity = useCallback((notify: () => void) => connectivity.subscribe(notify), [connectivity]);
   const getConnectivity = useCallback(() => connectivity.getSnapshot(), [connectivity]);
@@ -467,7 +447,7 @@ function SignedIn({
           <p className="text-sm text-ink-500">Loading…</p>
         ) : (
           <>
-            <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+            <p role="alert" className={ALERT}>
               {messageOf(me.error)}
             </p>
             <div className="flex gap-2">
@@ -501,7 +481,7 @@ function Shell({
 }: {
   readonly connectivity: ConnectivityController;
   readonly liveRefreshRef: MutableRefObject<(() => void) | undefined>;
-  onRefused(): void;
+  onRefused(key?: string): void;
 }) {
   // Subscribe at the shell root so changing the display time zone (here or in another tab) re-renders every visible timestamp.
   useDisplayTimeZone();
@@ -531,7 +511,7 @@ function Shell({
   const runsList = runsQuery.data?.runs;
   const waitingOnMeQuery = useTasksWaitingOnMe();
   const waitingOnMeTasks = waitingOnMeQuery.data?.tasks;
-  const boardLink = boardNavigation(boardView, waitingOnMeTasks, inbox, place?.kind === "board" && place.home === undefined);
+  const boardLink = boardNavigation(boardView, waitingOnMeTasks, inbox);
   const pageVisible = usePageVisible();
   const attention = inboxAttention(inbox);
   const deviceNotifications = useDeviceNotifications();

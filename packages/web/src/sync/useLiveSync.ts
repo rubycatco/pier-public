@@ -297,7 +297,7 @@ export interface LiveSyncOptions {
 
 /** Keeps what the page shows up to date for as long as the component is mounted. */
 /** Follows the server's events, signed in by the page's cookie. */
-export function useLiveSync(api: Api, onUnauthenticated: () => void, options: LiveSyncOptions = {}): Liveness {
+export function useLiveSync(api: Api, onUnauthenticated: (key?: string) => void, options: LiveSyncOptions = {}): Liveness {
   const queries = useQueryClient();
   const [liveness, setLiveness] = useState<Liveness>("connecting");
   const optionsRef = useRef(options);
@@ -325,6 +325,7 @@ export function useLiveSync(api: Api, onUnauthenticated: () => void, options: Li
     }
 
     const events = connectEvents({
+      sessionKey: api.sessionKey,
       url: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${WEB_SOCKET_PATH}`,
       onReady: () => {
         triggerRefresh({ cause: "ready" });

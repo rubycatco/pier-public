@@ -26,6 +26,30 @@ async function select(page: Page, a: string, i: number, b: string, j: number): P
 }
 
 describeWeb("Quoting a Doc", () => {
+  it("keeps passage marks in both Docs until the side pane closes", { timeout: 60_000 }, async ({ web: { api, browser, server, signIn } }) => {
+    const marked = async (quote: string, link = "") => {
+      const { doc } = await api<DocResponse>("POST", "/api/docs", { title: quote, content: quote + link });
+      await api("POST", `/api/docs/${doc.ref}/comments`, { body: "Review.", quote });
+      return doc.ref;
+    };
+    const other = await marked("Second passage");
+    const main = await marked("First passage", `\n\nSee ${other} too.`);
+    const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/d/${main}`, { waitUntil: "networkidle" });
+      const marks = () => page.evaluate<string[]>(`Array.from(CSS.highlights.get("doc-comment-quote") ?? [], r => r.toString()).sort()`);
+      await expect.poll(marks).toEqual(["First passage"]);
+      await page.locator(".doc-prose").getByRole("link", { name: new RegExp(other) }).click();
+      await page.locator("[data-side-pane] .doc-prose").waitFor();
+      await expect.poll(marks).toEqual(["First passage", "Second passage"]);
+      await page.getByRole("button", { name: `Close ${other}` }).click();
+      await expect.poll(marks).toEqual(["First passage"]);
+    } finally {
+      await page.context().close();
+    }
+  });
+
   it("keeps the submit button in a short comments pane and blocks a quote changed while typing", async ({ web }) => {
     const { api, browser, server, signIn, workspace } = web;
     const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Review", content: review });

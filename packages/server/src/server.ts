@@ -12,10 +12,9 @@ import { getRequestListener } from "@hono/node-server";
 import { DAEMON_CONNECT_PATH, WEB_SOCKET_PATH } from "@pier/shared/protocol";
 
 import { setDeployedCommit, startRequestCounts, timeRequests } from "./slowOperations.ts";
-import type { MemoryRoot } from "./memory/sharedMemory.ts";
-import { twoFactorKeyFile, type TwoFactorKey } from "./auth/twoFactorKey.ts";
+import { twoFactorKeyFile } from "./auth/twoFactorKey.ts";
 import type { EmailSender } from "./email/sender.ts";
-import { createDaemonHub } from "./daemon/daemonHub.ts";
+import { createDaemonHub, type GiveUpWait } from "./daemon/daemonHub.ts";
 import type { DbPool } from "./db/client.ts";
 import type { FileStore } from "./attachments/store.ts";
 import { recordRunnerMachine, recordRuntimeModels } from "./admin.ts";
@@ -59,12 +58,13 @@ export interface ServerOptions {
   readonly wakes?: Partial<Pick<WakeLimits, "maxDelayMs" | "maxTaskDelayMs" | "maxPending">>;
   /** How often daemon and browser connections are pinged. */
   readonly heartbeatMs?: number;
+  /** The wait before a daemon's connection is closed because what it reported could not be recorded (daemon/daemonHub.ts). */
+  readonly daemonGiveUpWait?: GiveUpWait | undefined;
   /** Directory of the built web page. Without it the server is the API alone. */
   readonly webRoot?: string | undefined;
-  /** Local directory or shared repository checkout. Omit to disable memory. */
-  readonly memoryRoot?: MemoryRoot | undefined;
-  /** Sign-in and email link key. Embedded servers may supply a local key path instead. */
-  readonly twoFactorKey?: TwoFactorKey;
+  /** Directory the agents' memory repositories are kept in. Without it the server serves none. */
+  readonly memoryRoot?: string | undefined;
+  /** The file two-factor sign-in's key is kept in (auth/twoFactorKey.ts); without it two-factor sign-in cannot be turned on. */
   readonly twoFactorKeyPath?: string | undefined;
   readonly attachmentsRoot?: string | undefined;
   readonly attachmentStore?: FileStore | undefined;
@@ -95,16 +95,8 @@ export interface PierServer {
   close(): Promise<void>;
 }
 
-/** What a primary of several adds to the server (ha/, T-849). A single server passes none. */
-export interface PrimaryHooks {
-  /** Whether frames may go to daemons now: this process is the primary, by its own clock. */
-  readonly canSend: () => boolean;
-  /** Before a request makes a daemon change its machine: the database still says this process is the primary. */
-  readonly confirm: () => Promise<void>;
-}
-
 /** The server without its listening socket: what answers requests and connections, and the work behind them. */
-export interface PierApp {
+interface PierApp {
   readonly orchestrator: Orchestrator;
   /** Answers an HTTP request. */
   readonly listener: (request: IncomingMessage, response: ServerResponse) => void;
@@ -114,10 +106,6 @@ export interface PierApp {
   start(): void;
   /** From now on `/readyz` fails. */
   drain(): void;
-  /** Requests whose handler has not finished yet, however their connection fares. */
-  inFlight(): number;
-  /** Resolves true once no handler runs, or false when `timeoutMs` passes first. */
-  whenIdle(timeoutMs: number): Promise<boolean>;
   /**
    * Ends what the server does on its own and its connections: background work, daemon and browser connections, the
    * orchestrator. Requests still in flight finish; Runs are left as they are, for the next server.
@@ -125,22 +113,7 @@ export interface PierApp {
   stopWork(): Promise<void>;
 }
 
-/** Wraps the methods named so that each first asks `confirm`. */
-function confirmedBefore<T extends object>(service: T, methods: readonly (keyof T)[], confirm: (() => Promise<void>) | undefined): T {
-  if (confirm === undefined) return service;
-  const wrapped = { ...service };
-  for (const method of methods) {
-    const original = service[method];
-    if (typeof original !== "function") continue;
-    wrapped[method] = (async (...args: unknown[]) => {
-      await confirm();
-      return (original as (...a: unknown[]) => unknown).apply(service, args);
-    }) as T[keyof T];
-  }
-  return wrapped;
-}
-
-export function createPierApp(options: Omit<ServerOptions, "port">, primary?: PrimaryHooks): PierApp {
+function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
   let draining = false;
   const release = options.release ?? loadRelease();
   setDeployedCommit(release?.build.commit);
@@ -150,8 +123,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
   const browsers = createWebHub({ db: options.db, ...heartbeat });
   const daemons = createDaemonHub({
     db: options.db,
-    ...(primary === undefined ? {} : { canSend: primary.canSend }),
-    onFrame: (runnerId, frame) => {
+    onFrame: (runnerId, frame, connection) => {
       if (frame.type === "bg:snapshot") return background.reported(runnerId, frame.processes, frame.ended);
       if (frame.type === "bg:output") return background.answered(runnerId, frame);
       if (frame.type === "run:logs" || frame.type === "run:context" || frame.type === "run:mcp") return runLogs.answered(runnerId, frame);
@@ -200,7 +172,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
           console.error(`Reconciling panels of runner ${runnerId} failed:`, error);
         });
       }
-      orchestrator.handleFrame(runnerId, frame).catch((error: unknown) => {
+      orchestrator.handleFrame(runnerId, frame, connection).catch((error: unknown) => {
         console.error(`Handling ${frame.type} from runner ${runnerId} failed:`, error);
       });
     },
@@ -211,12 +183,13 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
       panels.disconnected(runnerId);
       runtimeUsage.disconnected(runnerId);
       runtimeAccounts.disconnected(runnerId);
-      // A daemon cut off by a restart sends its answers again to whichever server it reaches next (T-849).
+      // A daemon cut off by a restart sends its answers again once the server is back (T-849).
       sideQuestions.disconnected(runnerId, { restarting }).catch((error: unknown) => {
         console.error(`Ending the side questions of runner ${runnerId} failed:`, error);
       });
       orchestrator.runnerDisconnected(runnerId);
     },
+    giveUpWait: options.daemonGiveUpWait,
     ...heartbeat,
   });
   // Shown on the Runs panel and, with the Runs, in conversations, so a change is announced the way a Run's is.
@@ -303,17 +276,20 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     onTaskWake: () => orchestrator.taskChanged(),
     onTraced: tracesChanged,
   });
+  const wakeDepthLimit = options.orchestrator?.wakeDepthLimit ?? DEFAULT_ORCHESTRATOR_CONFIG.wakeDepthLimit;
+  const saidOfPrs = (conversationId: string, wakes: boolean): void => {
+    browsers.conversationUpdated(conversationId);
+    if (wakes) orchestrator.taskChanged();
+  };
   // What became of the Tasks' pull requests, said in their workrooms as the daemons that hold them read it, and sooner
   // when GitHub says something changed (github/webhook.ts). Started before the routes that ring it.
   const prWatch = startPrWatch({
     db: options.db,
     taskPrs,
-    wakeDepthLimit: options.orchestrator?.wakeDepthLimit ?? DEFAULT_ORCHESTRATOR_CONFIG.wakeDepthLimit,
+    wakeDepthLimit,
     now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
-    onWritten: (workroomId, wakes) => {
-      browsers.conversationUpdated(workroomId);
-      if (wakes) orchestrator.taskChanged();
-    },
+    onWritten: saidOfPrs,
+    live: liveReleases.current,
     onOpenPrs: (taskId, prs) => panels.reviewOpenPrs(taskId, prs),
     alsoEachRound: eachInTurn(
       releaseRounds({
@@ -322,7 +298,8 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
         live: liveReleases,
         own: hasTrackedRelease(release) ? release.repo.toLowerCase() : undefined,
         now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
-        onWritten: (conversationId) => browsers.conversationUpdated(conversationId),
+        wakeDepthLimit,
+        onWritten: saidOfPrs,
         onTasksChanged: () => browsers.tasksChanged(),
       }),
       // The pull requests closed in the repositories channels follow (T-1344), whatever became of the reading above.
@@ -375,14 +352,13 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     onReceiptsChanged: (conversationId) => browsers.receiptsUpdated(conversationId),
     onRunEnded: (run) => orchestrator.runEnded(run),
     onRunsChanged: () => browsers.runsChanged(),
-    // On a primary of several, what would change a machine is asked of the database first (T-849:26).
-    background: confirmedBefore(background, ["stop"], primary?.confirm),
+    background,
     runLogs,
     taskPrs,
-    sideQuestions: confirmedBefore(sideQuestions, ["ask"], primary?.confirm),
-    panels: confirmedBefore(panels, ["reviewTask", "consult"], primary?.confirm),
-    runtimeUsage: confirmedBefore(runtimeUsage, ["redeem"], primary?.confirm),
-    runtimeAccounts: confirmedBefore(runtimeAccounts, ["switchTo"], primary?.confirm),
+    sideQuestions,
+    panels,
+    runtimeUsage,
+    runtimeAccounts,
     runActivity,
     waitingWakes,
     isRunnerOnline: (runnerId) => daemons.isConnected(runnerId),
@@ -394,7 +370,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     },
     webRoot: options.webRoot,
     memoryRoot: options.memoryRoot,
-    twoFactorKey: options.twoFactorKey ?? (options.twoFactorKeyPath === undefined ? undefined : twoFactorKeyFile(options.twoFactorKeyPath)),
+    ...(options.twoFactorKeyPath === undefined ? {} : { twoFactorKey: twoFactorKeyFile(options.twoFactorKeyPath) }),
     attachmentsRoot: options.attachmentsRoot,
     attachmentStore: options.attachmentStore,
     runnerPackage: options.runnerPackage,
@@ -402,20 +378,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     githubWebhook: { keys: githubWebhookKeys({ envSecret: options.githubWebhookSecret, store: databaseWebhookSecretStore(options.db) }), ring: () => prWatch.soon() },
   });
 
-  let handling = 0;
-  const idle = new Set<() => void>();
-  const listener = getRequestListener(
-    async (request, env) => {
-      handling += 1;
-      try {
-        return await app.fetch(request, env);
-      } finally {
-        handling -= 1;
-        if (handling === 0) for (const resolve of idle) resolve();
-      }
-    },
-    { hostname: options.hostname },
-  );
+  const listener = getRequestListener(app.fetch, { hostname: options.hostname });
   let stopPush: (() => Promise<void>) | undefined;
   let stopPeopleShadow: (() => Promise<void>) | undefined;
   let announcement: { stop(): Promise<void> } | undefined;
@@ -434,7 +397,8 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
       announcement = startReleaseAnnouncement({
         db: options.db,
         release,
-        onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId),
+        wakeDepthLimit,
+        onWritten: saidOfPrs,
       });
       // What was last read of other repositories, for the pages until the first round reads it again.
       readDeployments(options.db)
@@ -443,22 +407,6 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     },
     drain() {
       draining = true;
-    },
-    inFlight: () => handling,
-    whenIdle(timeoutMs) {
-      if (handling === 0) return Promise.resolve(true);
-      return new Promise((resolve) => {
-        const done = (): void => {
-          clearTimeout(timer);
-          idle.delete(done);
-          resolve(true);
-        };
-        const timer = setTimeout(() => {
-          idle.delete(done);
-          resolve(false);
-        }, timeoutMs);
-        idle.add(done);
-      });
     },
     async stopWork() {
       draining = true;

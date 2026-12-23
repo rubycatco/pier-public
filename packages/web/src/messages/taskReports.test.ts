@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { InboxEntry, TaskDto, TaskReportDto } from "@pier/shared/protocol";
 
-import { describeActivityRow, filterActivityRows, UNREAD_THREADS_FILTER, unreadThreadRows, withReadReports } from "../activityFeed.ts";
+import { describeActivityRow, filterActivityRows, unreadThreadRows, withReadReports, type ActivityFilter } from "../activityFeed.ts";
 import { withoutReopened } from "./threadPreviews.ts";
 import { keepRead, readThrough, reportSentence, reportsToShow, reportStillHolds, withoutReopenedReports, type KnownTasks } from "./taskReports.ts";
 
+const UNREAD_THREADS: ActivityFilter = { kind: "thread", onlyAttention: true };
 const done = (seq: number): TaskReportDto => ({ seq, task_ref: `T-${seq}`, status: "done", text: `Part ${seq} is in.` });
 const waits = (seq: number): TaskReportDto => ({ seq, task_ref: `T-${seq}`, status: "waiting", waiting_on: "approval", text: "May I deploy?" });
 const entryOf = (unread: number, reports?: readonly TaskReportDto[], id = "thread-1"): InboxEntry => ({
@@ -87,7 +88,7 @@ describe("Task reports read where they are seen (T-1051)", () => {
       [entryOf(0), other].map((entry) => describeActivityRow(entry, options)),
       unreadThreadRows([other], { myHandle: "ada" }),
     ]) {
-      const shown = filterActivityRows(withReadReports(rows, read, options), UNREAD_THREADS_FILTER);
+      const shown = filterActivityRows(withReadReports(rows, read, options), UNREAD_THREADS);
       const row = shown.find((each) => each.id === "thread-1");
       expect([shown.length, row?.highlighted, row?.unread, row?.reports]).toEqual([2, false, undefined, [done(4)]]);
     }

@@ -21,6 +21,7 @@ describeWeb("Repositories in Channel Details (T-1346)", () => {
       await page.goto(`${url}?details=1`);
       const section = page.getByRole("region", { name: "GitHub repositories" });
       await section.locator("summary").click();
+      expect(await page.getByRole("region", { name: "Advisors" }).count()).toBe(0);
       const field = section.getByRole("textbox");
       const add = section.getByRole("button", { name: "Add" });
       const remove = (repo: string) => section.getByRole("button", { name: `Remove ${repo}` });
@@ -122,6 +123,7 @@ describeWeb("Repositories in Channel Details (T-1346)", () => {
       await page.reload({ waitUntil: "networkidle" });
       await page.getByRole("heading", { name: "Guide" }).waitFor();
       expect(await section.count()).toBe(0);
+      expect(await page.getByRole("heading", { name: "Settings" }).count()).toBe(0);
     } finally {
       await context.close();
     }

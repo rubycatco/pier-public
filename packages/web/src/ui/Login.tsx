@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 
-import type { LoginBody, MeResponse } from "@pier/shared/protocol";
+import type { LoginBody, LoginResponse } from "@pier/shared/protocol";
 
-import { ApiError, signIn } from "../api/client.ts";
+import { ApiError, withRequestDeadline } from "../api/client.ts";
+import { signIn } from "../api/signIn.ts";
 import { asksForCode, codeProblem, codeReady, typedCode } from "../twoFactor.ts";
 import { ALERT, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, Wordmark, FIELD_LABEL } from "./bits.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
@@ -12,7 +13,7 @@ import { messageOf } from "./session.ts";
 export interface LoginProps {
   /** Why the user is here again, when they did not ask to be. */
   readonly notice: string | undefined;
-  onSignedIn(actor: MeResponse["actor"]): void;
+  onSignedIn(answer: LoginResponse): void;
 }
 
 const INPUT = `${FIELD} mt-1.5 w-full py-2`;
@@ -41,8 +42,8 @@ export function Login({ notice, onSignedIn }: LoginProps) {
   useEffect(() => {
     let current = true;
     // `GET /auth/options` (api/email.ts asks the same; not imported here, to keep it out of the first load).
-    void fetch("/auth/options")
-      .then((response) => (response.ok ? (response.json() as Promise<{ email?: unknown }>) : undefined))
+    void withRequestDeadline(signal => fetch("/auth/options", { signal })
+      .then((response) => (response.ok ? (response.json() as Promise<{ email?: unknown }>) : undefined)))
       .then((options) => current && setCanReset(options?.email === true), () => undefined);
     return () => {
       current = false;
@@ -71,7 +72,7 @@ export function Login({ notice, onSignedIn }: LoginProps) {
     setChecking(true);
     setProblem(undefined);
     try {
-      return onSignedIn((await signIn(body)).actor);
+      return onSignedIn(await signIn(body));
     } catch (error) {
       if (asksForCode(error)) {
         setCode("");

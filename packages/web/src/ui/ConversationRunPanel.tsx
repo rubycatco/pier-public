@@ -171,7 +171,7 @@ export function RunPanel({
                   {turn.ended_at === null ? (run.status === "running" && turn === run.timeline.turns.at(-1) ? "at work" : "end not recorded") : formatHourMinute(turn.ended_at, timeZone)}
                 </span>
                 {turn.started_at !== null && turn.ended_at !== null && <span className={NOTE}>{spanLabel(Date.parse(turn.ended_at) - Date.parse(turn.started_at))}</span>}
-                {turn.outcome !== null && turn.outcome !== "ok" && <span className={`${CHIP} ${TONE.rose}`}>{turn.outcome}</span>}
+                {turn.outcome !== null && turn.outcome !== "ok" && <span className={`${CHIP} ${TONE.amber}`}>{turn.outcome}</span>}
               </li>
             ))}
           </ol>

@@ -35,6 +35,9 @@
  * is said again when one said to be closed is seen open by a later reading (`watching:<asked_at>`), and a later
  * close is said again too. The question a waiting Task asks, and its buttons, stay as they were.
  *
+ * A merge names what is left: closing the Task, or, where Pier can be expected to see it go live (`expectsToSeeLive`),
+ * that the release wakes whoever has the Task too (T-1549, announceRelease.ts), so that nobody polls for it.
+ *
  * Late readings: whether a pull request is watched or ended is said only from a reading asked for after the last such
  * line, so a late reading neither revives a closed one nor closes a reopened one. Results of an older head, from a
  * reading asked for before one that saw a newer head, are not said; nor are the checks of a head from a reading
@@ -48,11 +51,12 @@ import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { PR_FEEDBACK_SAID_MAX, PR_FEEDBACK_SIGNERS_MAX, PR_WATCH_INTERVAL_MS, taskRef, type PrStatusDto } from "@pier/shared/protocol";
 
 import { timeTick } from "../slowOperations.ts";
-import type { DbPool } from "../db/client.ts";
+import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { actors, conversations, messages, runs, tasks, taskWorkspaces } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
+import { expectsToSeeLive, type LiveReleases } from "../release.ts";
 import { SELF_WAKE, taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
 import { agentSignatures, feedbackResults, saidFeedback } from "./prFeedback.ts";
 import { schedulePrRounds, type PrRoundSchedule } from "./prWatchSchedule.ts";
@@ -143,6 +147,96 @@ export async function watchedPrsByRoom(db: DbPool, roomIds: readonly string[]): 
   return rooms;
 }
 
+/** A pull request the workroom of an open Task saw merged. */
+export interface MergedWhileOpen {
+  readonly taskId: string;
+  readonly taskNumber: number;
+  /** `owner/name`, in lower case. */
+  readonly repo: string;
+  readonly number: number;
+  readonly merge_commit: string;
+  /** When the workroom was told of the merge. */
+  readonly saidAt: Date;
+}
+
+/**
+ * The pull requests the workrooms of open Tasks saw merged, by Task number: `merged_prs` has them only once the Task is
+ * done, and keeps them when it is opened again, so whoever needs both reads these first. One said with the pull
+ * request's head, for want of a merge commit, is left out: nothing says what release has it.
+ */
+export async function mergedWhileOpen(db: DbPool | DbTx): Promise<MergedWhileOpen[]> {
+  const rows = await db
+    .select({ taskId: tasks.id, taskNumber: tasks.taskNumber, saidAt: messages.createdAt, mark: sql<PrResultMark>`${messages.metadata} -> ${PR_RESULT_KEY}` })
+    .from(tasks)
+    .innerJoin(messages, eq(messages.conversationId, tasks.workroomConversationId))
+    .where(
+      and(
+        inArray(tasks.status, [...WATCHED_STATUSES]),
+        eq(messages.kind, "event"),
+        sql`${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb AND ${messages.metadata} -> ${PR_RESULT_KEY} ->> 'key' LIKE 'merged:%'`,
+      ),
+    )
+    .orderBy(tasks.taskNumber, messages.convSeq);
+  return rows.flatMap(({ mark, ...row }) => {
+    const [, repo, number] = /^([^/\s]+\/[^#\s]+)#(\d+)$/.exec(mark.pr) ?? [];
+    const commit = mark.key.slice("merged:".length);
+    return repo === undefined || commit === mark.head ? [] : [{ ...row, repo: repo.toLowerCase(), number: Number(number), merge_commit: commit }];
+  });
+}
+
+/** An agent's open Task, about to be told in its workroom what became of its pull requests. */
+export interface OpenTask {
+  readonly number: number;
+  readonly agentId: string;
+  readonly workroomId: string;
+  /** Set while it waits: for whom or what. */
+  readonly waitingOn: "answer" | "approval" | "external" | null;
+  /** One hop further than the Task's last Run, which pushed what this is about. */
+  readonly wakeDepth: number;
+  /** False once that reaches the limit for changes to Tasks: then it is only said. */
+  readonly mayWake: boolean;
+}
+
+/**
+ * Locks the Task's row and then its workroom, as every change to a Task takes them, and reads how it stands: so what is
+ * written next goes by the Task as it is then. Undefined when it is closed or in the backlog, a person's or nobody's,
+ * or its workroom is archived.
+ */
+export async function lockOpenTask(tx: DbTx, taskId: string, wakeDepthLimit: number): Promise<OpenTask | undefined> {
+  const [task] = await tx
+    .select({
+      number: tasks.taskNumber,
+      status: tasks.status,
+      waitingOn: tasks.waitingOn,
+      assigneeId: tasks.assigneeId,
+      workroomId: tasks.workroomConversationId,
+    })
+    .from(tasks)
+    .where(eq(tasks.id, taskId))
+    .for("share");
+  if (task === undefined || task.assigneeId === null || !(WATCHED_STATUSES as readonly string[]).includes(task.status)) return undefined;
+  const [assignee] = await tx.select({ kind: actors.kind }).from(actors).where(eq(actors.id, task.assigneeId));
+  if (assignee?.kind !== "agent") return undefined;
+  await lockConversationsInOrder(tx, [task.workroomId]);
+  const [room] = await tx.select({ archivedAt: conversations.archivedAt }).from(conversations).where(eq(conversations.id, task.workroomId));
+  if (room === undefined || room.archivedAt !== null) return undefined;
+  const [last] = await tx
+    .select({ wakeDepth: runs.wakeDepth })
+    .from(runs)
+    .where(and(eq(runs.taskId, taskId), eq(runs.agentId, task.assigneeId)))
+    .orderBy(desc(runs.startedAt))
+    .limit(1);
+  const wakeDepth = (last?.wakeDepth ?? 0) + 1;
+  return {
+    number: task.number,
+    agentId: task.assigneeId,
+    workroomId: task.workroomId,
+    waitingOn: task.status === "waiting" ? task.waitingOn : null,
+    wakeDepth,
+    mayWake: wakeDepth < taskWakeDepthLimit(wakeDepthLimit),
+  };
+}
+
 interface PrResult {
   readonly key: string;
   readonly content: string;
@@ -170,7 +264,7 @@ export interface PrBefore {
  * one says nothing of it. A pull request closed and opened again is watched again, and a second close is said
  * too; each such line after the first of its kind has the reading's time in its key.
  */
-export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore, signers: ReadonlySet<string> = new Set()): PrResult[] {
+export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore, signers: ReadonlySet<string> = new Set(), live?: LiveReleases): PrResult[] {
   const name = `${pr.repo}#${pr.number}`;
   const results: PrResult[] = [];
   const transitions = before.marks.filter((mark) => prTransition(mark) !== undefined);
@@ -193,7 +287,11 @@ export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore, signer
     results.push({
       key: `merged:${commit}`,
       kind: "ended",
-      content: `${name} merged as ${short(commit)}. If that was all of ${ref}'s work: pier task done ${ref} "…"`,
+      content:
+        `${name} merged as ${short(commit)}. If that was all of ${ref}'s work: pier task done ${ref} "…"` +
+        (expectsToSeeLive(live, pr)
+          ? `. To see it live first, end your turn instead of polling: Pier wakes you here when it sees it go live. If only that is left and it takes over 30 minutes: pier task block ${ref} --on external --reason "PR #${pr.number} goes live"`
+          : ""),
     });
     return results;
   }
@@ -295,28 +393,14 @@ export async function recordPrResults(
      * about of several daemons in one round has its checks said apart, from one reading (`watchOnce`).
      */
     readonly parts?: "all" | "all_but_checks" | "checks";
+    /** What is live now, for what a merge says of the release (`expectsToSeeLive`). */
+    readonly live?: LiveReleases | undefined;
   },
 ): Promise<{ readonly workroomId: string; readonly wakes: boolean } | undefined> {
   if (input.prs.length === 0) return undefined;
   return db.transaction(async (tx) => {
-    // The Task's row before its workroom, as every change to a Task takes them.
-    const [task] = await tx
-      .select({
-        number: tasks.taskNumber,
-        status: tasks.status,
-        waitingOn: tasks.waitingOn,
-        assigneeId: tasks.assigneeId,
-        workroomId: tasks.workroomConversationId,
-      })
-      .from(tasks)
-      .where(eq(tasks.id, input.taskId))
-      .for("share");
-    if (task === undefined || task.assigneeId === null || !(WATCHED_STATUSES as readonly string[]).includes(task.status)) return undefined;
-    const [assignee] = await tx.select({ kind: actors.kind }).from(actors).where(eq(actors.id, task.assigneeId));
-    if (assignee?.kind !== "agent") return undefined;
-    await lockConversationsInOrder(tx, [task.workroomId]);
-    const [room] = await tx.select({ archivedAt: conversations.archivedAt }).from(conversations).where(eq(conversations.id, task.workroomId));
-    if (room === undefined || room.archivedAt !== null) return undefined;
+    const task = await lockOpenTask(tx, input.taskId, input.wakeDepthLimit);
+    if (task === undefined) return undefined;
 
     const said = (
       await tx
@@ -326,16 +410,7 @@ export async function recordPrResults(
         .orderBy(messages.convSeq)
     ).map((row) => row.mark);
 
-    // One hop further than the Task's last Run, which pushed what this is about.
-    const [last] = await tx
-      .select({ wakeDepth: runs.wakeDepth })
-      .from(runs)
-      .where(and(eq(runs.taskId, input.taskId), eq(runs.agentId, task.assigneeId)))
-      .orderBy(desc(runs.startedAt))
-      .limit(1);
-    const wakeDepth = (last?.wakeDepth ?? 0) + 1;
-    const mayWake = wakeDepth < taskWakeDepthLimit(input.wakeDepthLimit);
-    const waits = task.status === "waiting";
+    const { mayWake } = task;
     const ref = taskRef(task.number);
     const askedAt = input.askedAt.toISOString();
 
@@ -347,19 +422,19 @@ export async function recordPrResults(
       const ofThis = said.filter((mark) => mark.pr === id);
       // A reading that started before one that saw another head is late: what it says of its head is old news.
       const late = input.late?.has(id) === true || ofThis.some((mark) => mark.asked_at > askedAt && mark.head !== pr.head);
-      for (const result of resultsOf(pr, ref, { asked_at: askedAt, marks: ofThis }, signers)) {
+      for (const result of resultsOf(pr, ref, { asked_at: askedAt, marks: ofThis }, signers, input.live)) {
         if (input.parts === "checks" ? !isChecks(result.key) : input.parts === "all_but_checks" && isChecks(result.key)) continue;
         if (ofThis.some((mark) => mark.key === result.key)) continue;
         if (late && result.kind === "result") continue;
         // Whoever has the Task hears of it once the Task is theirs to work on; an end, the owner's words, or any
         // result while the Task waits for something outside Pier, at once, without answering what the Task waits
         // for. That it is watched wakes nobody.
-        const now = mayWake && waits && result.kind !== "said" && (result.kind === "ended" || result.kind === "person" || task.waitingOn === "external");
+        const now = mayWake && task.waitingOn !== null && result.kind !== "said" && (result.kind === "ended" || result.kind === "person" || task.waitingOn === "external");
         const mark: PrResultMark = { pr: id, key: result.key, head: pr.head, asked_at: askedAt, ...(result.total === undefined ? {} : { total: result.total }) };
         await appendMessage(tx, {
           conversationId: task.workroomId,
           // Under the agent's name, as its own wake is: no person said it, and it is no person's word that starts the hops over.
-          senderId: task.assigneeId,
+          senderId: task.agentId,
           kind: "event",
           content: result.content,
           metadata: {
@@ -368,7 +443,7 @@ export async function recordPrResults(
             ...(result.kind === "said" ? {} : WAKES_ASSIGNEE),
             ...(now ? SELF_WAKE : {}),
           },
-          wakeDepth,
+          wakeDepth: task.wakeDepth,
           countsUnread: false,
           breaksFreshness: false,
         });
@@ -425,6 +500,8 @@ export async function watchOnce(options: {
   readonly wakeDepthLimit: number;
   readonly now: () => Date;
   readonly onWritten: (workroomId: string, wakes: boolean) => void;
+  /** What is live now (release.ts): with it, a merge says when the release will be told of too. */
+  readonly live?: (() => LiveReleases) | undefined;
   /** Optional hook called once per watched Task with the latest non-late open PR readings of the round (T-1229). */
   readonly onOpenPrs?: ((taskId: string, prs: readonly PrStatusDto[]) => Promise<void>) | undefined;
   /** Resolves when the server stops: answers still awaited are given up, and nothing more is written. */
@@ -454,9 +531,9 @@ export async function watchOnce(options: {
   }
   for (const [taskId, share] of shared) if (share.left < 2) shared.delete(taskId);
 
-  const say = async (ref: string, input: Omit<Parameters<typeof recordPrResults>[1], "wakeDepthLimit">): Promise<void> => {
+  const say = async (ref: string, input: Omit<Parameters<typeof recordPrResults>[1], "wakeDepthLimit" | "live">): Promise<void> => {
     try {
-      const written = await recordPrResults(options.db, { ...input, wakeDepthLimit: options.wakeDepthLimit });
+      const written = await recordPrResults(options.db, { ...input, wakeDepthLimit: options.wakeDepthLimit, live: options.live?.() });
       if (written !== undefined) options.onWritten(written.workroomId, written.wakes);
     } catch (error) {
       console.error(`Saying what became of ${ref}'s pull requests failed:`, error);

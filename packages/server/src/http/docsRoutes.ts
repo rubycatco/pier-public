@@ -22,6 +22,7 @@ import {
 } from "@pier/shared/core";
 import {
   DOC_STATUSES,
+  DOCS_LISTED_CAP,
   SEEN_DOC_STATUS_HEADER,
   SEEN_DOC_VERSION_HEADER,
   type DocCommentResponse,
@@ -62,9 +63,6 @@ export interface DocsRoutesOptions {
   ) => Promise<{ readonly not_woken?: NotWoken; readonly not_woken_archived?: readonly string[] }>;
 }
 
-/** `GET /api/docs` lists the newest this many. */
-const MAX_DOCS_LISTED = 200;
-
 /** The Doc a route changed, as browsers are told of it (T-700). */
 const ofDto = (doc: DocDto): ChangedDoc => ({ ref: doc.ref, conversationId: doc.conversation_id });
 
@@ -75,7 +73,7 @@ export function serveDocs(
   app.get("/api/docs", async (c) => {
     const query = valid(parseWith(listDocsQuerySchema, c.req.query()));
     const homeId = query.home === undefined ? undefined : await findListedHome(db, c.var.actor.id, query.home, "Docs");
-    const response: DocsResponse = { docs: await listDocs(db, c.var.actor, MAX_DOCS_LISTED, { homeId, folder: query.folder ?? undefined, status: query.status }) };
+    const response: DocsResponse = { docs: await listDocs(db, c.var.actor, DOCS_LISTED_CAP, { homeId, folder: query.folder ?? undefined, status: query.status }) };
     return c.json(response);
   });
 

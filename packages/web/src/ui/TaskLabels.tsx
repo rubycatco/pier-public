@@ -11,7 +11,7 @@ import { OUTCOME_LABEL, type TaskDto, type UpdateTaskBody } from "@pier/shared/p
 
 import { hashForDoc } from "../routes.ts";
 import { docSuggestion, labelFromInput, outcomeFromInput, shownLabels } from "../tasks/labels.ts";
-import { FIELD, FIELD_HELP, GROUP_LABEL, Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, LINK, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT_TEXT, FIELD, FIELD_HELP, GROUP_LABEL, Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, LINK, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { POP, SuggestInput, SURFACE } from "./kit.tsx";
 import { useDocs } from "./session.ts";
 import { PlaceLink } from "./TaskLink.tsx";
@@ -182,7 +182,7 @@ function LabelEditor({ task, busy, change }: { readonly task: TaskDto; readonly 
         )}
       </div>
       {problem !== null && (
-        <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className={`text-xs ${ALERT_TEXT}`}>
           {problem}
         </p>
       )}

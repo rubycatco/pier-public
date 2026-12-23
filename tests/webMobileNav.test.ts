@@ -121,7 +121,7 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
             expect(count.x, `${at}: the count starts after the icon`).toBeGreaterThanOrEqual(icon.x + icon.width);
             expect(count.x + count.width, `${at}: the count stays in its tab`).toBeLessThanOrEqual(cell.x + cell.width);
             expect((await badge.innerText()).replace(/\s+/g, ""), at).toMatch(total === 100 ? /^@?99\+$/ : /^@?99$/);
-            expect(await badge.getAttribute("class"), at).toContain("bg-red-600");
+            expect(await badge.getAttribute("class"), at).toContain("bg-you");
           }
         } finally {
           await context.close();

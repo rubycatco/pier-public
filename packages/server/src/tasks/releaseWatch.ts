@@ -10,13 +10,15 @@
  * pull request placed, whether it is in it. The newest by `live_at` is what is live in that repository; what it does
  * not place is not known, never "not live" (release.ts `isLive`), so a compare that failed, a pull request not
  * asked about, or a repository no longer followed shows nothing. Followed are the repositories of the merged pull
- * requests of Tasks changed in the last `FOLLOW_DAYS` days, and those with one known not to be live.
+ * requests of Tasks changed in the last `FOLLOW_DAYS` days, of those the workrooms of open Tasks saw merged within as
+ * long (prWatch.ts `mergedWhileOpen`), and those with one known not to be live.
  *
  * A new deployment is written once every pull request asked about is placed in it, and, for one placed in it that was
  * not known in the one before, in that one too, or once `WAIT_FOR_ALL_MS` have passed since it went live; until then
  * nothing of it is written, and the next round asks again. It then says, as a server build does, which Tasks' pull
- * requests went live with it: those in it that the deployment before was known not to have, recorded with their Task
- * before it went live (`recorded_at`; those from before T-1305 count as earlier). The first deployment seen of a
+ * requests went live with it, waking the agent of one still open (`tellShipped`): those in it that the deployment
+ * before was known not to have, recorded with their Task, or said merged in its workroom, before it went live
+ * (`recordedAt`; those from before T-1305 count as earlier). The first deployment seen of a
  * repository says nothing: what was live before it is not known. Like a server build's, the batch is kept with the row,
  * and each message is written once (`tellShipped`). A later round only fills in what was not placed, and says nothing.
  * When GitHub says the repository has no deployment live, what was placed is put aside (`prs` null on the newest row)
@@ -37,7 +39,8 @@ import {
 import type { DbPool } from "../db/client.ts";
 import { releaseAnnouncements, tasks, type ReleaseAnnouncementTask } from "../db/schema.ts";
 import { prKey, type LiveReleaseState } from "../release.ts";
-import { tellShipped } from "./announceRelease.ts";
+import { tellShipped, type Telling } from "./announceRelease.ts";
+import { mergedWhileOpen } from "./prWatch.ts";
 import type { TaskPrs } from "./taskPrs.ts";
 
 /** How long a repository is followed after a Task with one of its pull requests last changed. */
@@ -65,7 +68,7 @@ export interface Candidate {
   readonly taskNumber: number;
   readonly number: number;
   readonly commit: string;
-  /** When it was recorded with its Task; undefined for those recorded before T-1305. */
+  /** When it was recorded with its Task, or said merged in the workroom of one still open; undefined for those recorded before T-1305. */
   readonly recordedAt?: Date | undefined;
 }
 
@@ -113,7 +116,7 @@ export function inTurns<T>(items: readonly T[], size: number, round: number): T[
 
 /**
  * The merged pull requests to ask about, by repository in lower case: those of Tasks changed in the last
- * `FOLLOW_DAYS` days, and those known not to be live. Of each repository, the merge commits are counted: every one not
+ * `FOLLOW_DAYS` days, those said merged in the workroom of an open Task since then, and those known not to be live. Of each repository, the merge commits are counted: every one not
  * known to be live, and as many known to be live as `RELEASE_WATCH_MAX_COMMITS` leaves room for, each in turns
  * (`inTurns`), with every Task's pull request of each commit taken: one known to be live is asked only to see it leave
  * with a rollback. Past that many commits not known to be live, one left out of the round a deployment is first
@@ -128,6 +131,8 @@ export async function candidatesOf(
     [...deployments].flatMap(([repo, deployment]) => [...deployment.prs].flatMap(([key, live]) => (live ? [] : [[`${repo}#${key}`, 1] as const]))),
   );
   const since = new Date(now.getTime() - FOLLOW_DAYS * 24 * 60 * 60_000);
+  // Before what is recorded: a Task that closes in between is then in both, and never in neither.
+  const seen = await mergedWhileOpen(db);
   const rows = await db
     .select({ id: tasks.id, number: tasks.taskNumber, updatedAt: tasks.updatedAt, mergedPrs: tasks.mergedPrs })
     .from(tasks)
@@ -147,6 +152,14 @@ export async function candidatesOf(
       const candidate = { taskId: row.id, taskNumber: row.number, number: pr.number, commit: pr.merge_commit, recordedAt };
       byRepo.set(repo, [...(byRepo.get(repo) ?? []), candidate]);
     }
+  }
+  for (const { taskId, taskNumber, repo, number, merge_commit: commit, saidAt } of seen) {
+    const some = byRepo.get(repo) ?? [];
+    if (repo === own || !/^[0-9a-f]{40,64}$/.test(commit)) continue;
+    if (saidAt <= since && notLive[`${repo}#${prKey(number, commit)}`] === undefined) continue;
+    // Recorded too: of a Task opened again, or one that closed just now.
+    if (some.some((each) => each.taskId === taskId && each.number === number)) continue;
+    byRepo.set(repo, [...some, { taskId, taskNumber, number, commit, recordedAt: saidAt }]);
   }
   for (const [repo, candidates] of byRepo) {
     const known = deployments.get(repo)?.prs;
@@ -317,12 +330,12 @@ export async function recordAnswer(db: DbPool, repo: string, outcome: Outcome, k
 }
 
 /** Tells the Tasks of a deployment's batch, and their Homes, where it has not been told yet (`tellShipped`). */
-export async function tellDeployment(db: DbPool, repo: string, deployment: RepoDeployment, onWritten: (conversationId: string) => void): Promise<void> {
+export async function tellDeployment(db: DbPool, repo: string, deployment: RepoDeployment, telling: Telling): Promise<void> {
   const at = deployment.commit.slice(0, 7);
   await tellShipped(db, deployment.tasks, `${repo} deployment ${deployment.id}`, {
     workroom: (prs) => `sees ${repo} live at ${at} (${RELEASE_ENVIRONMENT}), with ${prs} of this Task.`,
     home: (listed) => `sees ${repo} live at ${at} (${RELEASE_ENVIRONMENT}). From Tasks here: ${listed}.`,
-  }, onWritten);
+  }, telling);
 }
 
 /**
@@ -347,7 +360,8 @@ export async function watchReleasesOnce(options: {
   readonly told: Set<string>;
   /** Resolves when the server stops: an answer still awaited is given up, and nothing more is written. */
   readonly halted?: Promise<void> | undefined;
-  readonly onWritten: (conversationId: string) => void;
+  readonly wakeDepthLimit: number;
+  readonly onWritten: (conversationId: string, wakes: boolean) => void;
   readonly onTasksChanged: () => void;
 }): Promise<{ readonly failed: boolean }> {
   let stopped = false;
@@ -369,7 +383,7 @@ export async function watchReleasesOnce(options: {
     if (options.told.has(build)) continue;
     try {
       // oxlint-disable-next-line no-await-in-loop -- one deployment after the other, each message in a transaction of its own.
-      await tellDeployment(options.db, repo, deployment, options.onWritten);
+      await tellDeployment(options.db, repo, deployment, options);
       options.told.add(build);
     } catch (error) {
       console.error(`Saying what went live of ${repo} failed; the next round tries again:`, error);

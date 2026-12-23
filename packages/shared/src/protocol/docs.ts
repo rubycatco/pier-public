@@ -201,6 +201,9 @@ export interface DocResponse {
   readonly doc: DocDto;
 }
 
+/** GET /api/docs returns the newest matching Docs up to this limit, plus older pins and unread items. */
+export const DOCS_LISTED_CAP = 200;
+
 export interface DocsResponse {
   readonly docs: readonly DocDto[];
 }

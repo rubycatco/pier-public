@@ -133,8 +133,21 @@ export function buildActivityRows({ pages, work, unreadDocs, openTaskRef, select
     const row = messageRequestRow(request, zone);
     rows.set(row.id, row);
   }
-  return [...rows.values()].map((row) =>
-    row.needing === undefined ? row : { ...row, needing: { ...row.needing, age: waitAge({ waiting_since: row.needing.at }, now) } });
+  // Later covers a conversation. Include the newest request or mention listed here for it, while
+  // still letting the server refuse anything newer that this list has not shown.
+  const newest = new Map<string, number>();
+  for (const { laterTarget: target } of rows.values()) {
+    if (target?.seq !== undefined) newest.set(target.conversationId, Math.max(target.seq, newest.get(target.conversationId) ?? 0));
+  }
+  return [...rows.values()].map(row => {
+    const target = row.laterTarget;
+    const seq = target && newest.get(target.conversationId);
+    return {
+      ...row,
+      ...(target && seq !== undefined && target.seq !== seq ? { laterTarget: { ...target, seq } } : {}),
+      ...(row.needing && { needing: { ...row.needing, age: waitAge({ waiting_since: row.needing.at }, now) } }),
+    };
+  });
 }
 
 function messageRequestRow({ message, target, later_until }: InboxRequest, zone: string): ActivityRowView {

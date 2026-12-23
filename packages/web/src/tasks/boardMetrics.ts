@@ -12,10 +12,9 @@ import { formatUsd } from "../agents/agentUsage.ts";
 import { hashForTarget, withMessage } from "../routeHash.ts";
 import { formatCompactTokens, metricValue } from "../usage/workspaceUsage.ts";
 
-/** What waits on the viewer now, put-off ones left out, and the one that has waited longest. */
+/** Of what waits on the viewer now, put-off ones left out, the one that has waited longest. */
 export interface WaitingFigure {
-  readonly count: number;
-  /** How long the longest has waited, in milliseconds; null when nothing waits. */
+  /** How long it has waited, in milliseconds; null when nothing waits. */
   readonly oldestMs: number | null;
   /** Where that one is: a Task (`T-42`) or the conversation that asked (`#general:12`). */
   readonly oldestTarget: string | null;
@@ -24,10 +23,8 @@ export interface WaitingFigure {
 }
 
 export function waitingFigure(tasks: readonly TaskDto[], requests: readonly InboxRequest[], now: number): WaitingFigure {
-  let count = 0;
   let oldest: { at: number; target: string; href: string } | undefined;
   const consider = (since: string | null | undefined, target: string, href: string) => {
-    count++;
     const at = since ? Date.parse(since) : Number.NaN;
     if (Number.isFinite(at) && (oldest === undefined || at < oldest.at)) oldest = { at, target, href };
   };
@@ -35,7 +32,7 @@ export function waitingFigure(tasks: readonly TaskDto[], requests: readonly Inbo
   for (const { later_until, message, target } of requests) {
     if (later_until === undefined) consider(message.created_at, target, withMessage(hashForTarget(target), message.conv_seq));
   }
-  return { count, oldestMs: oldest === undefined ? null : Math.max(0, now - oldest.at), oldestTarget: oldest?.target ?? null, oldestHref: oldest?.href ?? null };
+  return { oldestMs: oldest === undefined ? null : Math.max(0, now - oldest.at), oldestTarget: oldest?.target ?? null, oldestHref: oldest?.href ?? null };
 }
 
 /** One figure today and the daily average of the six days before; null where the server gave nothing to count. */

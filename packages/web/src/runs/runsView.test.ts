@@ -422,7 +422,6 @@ describe("runsView priority and partitioning (T-167)", () => {
       formatAt: formatIso,
     });
     expect(bgOnly.showEmptyState).toBe(false);
-    expect(bgOnly.backgroundCount).toBe(1);
   });
 
   it("tracks per-Run open panel state across At work <-> Idle transitions and prunes ended Runs", () => {

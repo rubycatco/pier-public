@@ -26,17 +26,17 @@ describe("Board navigation", () => {
   it("counts the decisions it can show even when Activity has more Task mentions", () => {
     const view = createBoardViewStore();
     const inbox = { entries: [], board: { needs_me: 99, needs_me_capped: true, has_unread: true } };
-    expect(boardNavigation(view, [], inbox, false)).toMatchObject({ href: "#/board", action: { kind: "none" } });
-    expect(boardNavigation(view, undefined, undefined, false).href).toBe("#/board");
-    expect(boardNavigation(view, [task(1, { waiting_later_until: at })], inbox, false).href).toBe("#/board");
-    expect(boardNavigation(view, [task(1)], inbox, true).action).toEqual({ kind: "count", count: 1, capped: false });
+    expect(boardNavigation(view, [], inbox)).toMatchObject({ href: "#/board", action: { kind: "none" } });
+    expect(boardNavigation(view, undefined, undefined).href).toBe("#/board");
+    expect(boardNavigation(view, [task(1, { waiting_later_until: at })], inbox).href).toBe("#/board");
+    expect(boardNavigation(view, [task(1)], inbox).action).toEqual({ kind: "count", count: 1, capped: false });
     const many = Array.from({ length: 100 }, (_, i) => task(i + 1));
-    expect(boardNavigation(view, many, undefined, false).action).toEqual({ kind: "count", count: 99, capped: true });
+    expect(boardNavigation(view, many, undefined).action).toEqual({ kind: "count", count: 99, capped: true });
   });
 
   it("keeps compatible filters and clears a view that would hide a decision only on a plain click", () => {
     const view = createBoardViewStore();
-    const link = boardNavigation(view, [task(1), task(2, { assignee: "other", waiting_later_until: at })], undefined, false);
+    const link = boardNavigation(view, [task(1), task(2, { assignee: "other", waiting_later_until: at })], undefined);
     expect(link.href).toBe("#/board?view=decisions");
     view.update({ assignee: "@sam" });
     link.onClick(click);
@@ -47,7 +47,7 @@ describe("Board navigation", () => {
     link.onClick(click);
     expect(view.get()).toEqual(INITIAL_BOARD_VIEW);
     view.update({ focus: "review" });
-    boardNavigation(view, [], undefined, false).onClick(click);
+    boardNavigation(view, [], undefined).onClick(click);
     expect(view.get().focus).toBe("review");
     link.onClick(click);
     expect(view.get()).toEqual(INITIAL_BOARD_VIEW);

@@ -21,8 +21,6 @@ import {
 } from "@pier/shared/protocol";
 
 import { killRunProcesses } from "../runs/processSweep.ts";
-import { createConsultSessions, type ConsultSessions } from "./consultSessions.ts";
-import { answerConsult } from "./consultTurn.ts";
 import { sideQuestionEnvironmentChanges } from "../runs/runDirectory.ts";
 import { openTranscript } from "../runs/transcripts.ts";
 import type { SignInGate } from "../runtime/loginGate.ts";
@@ -53,8 +51,6 @@ export interface PanelRunnerOptions {
   readonly killGraceMs?: number;
   /** Called whenever the set of active panel runs changes, so a paused daemon can refresh its drain standing. */
   readonly onCountChanged?: () => void;
-  /** Advisor sessions kept open between consult calls; made here unless a test gives its own. */
-  readonly consultSessions?: ConsultSessions;
 }
 
 export interface PanelRunner {
@@ -176,12 +172,6 @@ export function createPanelRunner(options: PanelRunnerOptions): PanelRunner {
 
   const throttleMs = options.activityThrottleMs ?? 5_000;
   const active = new Map<string, { readonly abort: AbortController; readonly done: Promise<void> }>();
-  const consultSessions =
-    options.consultSessions ??
-    createConsultSessions({
-      pierHome: options.pierHome,
-      ...(options.killGraceMs === undefined ? {} : { killGraceMs: options.killGraceMs }),
-    });
 
   function sendAnswer(frame: PanelAnswerFrame): void {
     options.send(frame, {
@@ -232,24 +222,7 @@ export function createPanelRunner(options: PanelRunnerOptions): PanelRunner {
       const openedTranscript = await openTranscript(options.pierHome, frame.panel_run_id).catch(() => undefined);
       transcript = openedTranscript;
       const driver = await options.loadDriver(frame.runtime);
-      if (frame.kind === "consult" && frame.consult !== undefined) {
-        const { answer, ...marks } = await answerConsult(
-          { ...frame, consult: frame.consult },
-          {
-            driver,
-            sessions: consultSessions,
-            gate,
-            env: sideQuestionEnvironmentChanges(process.env),
-            signal: controller.signal,
-            onLog: openedTranscript === undefined ? undefined : (entry) => openedTranscript.append(entry),
-            onActivity: reportActivity,
-          },
-        );
-        await transcript?.flushed().catch(() => {});
-        sendAnswer({ ...(answer.ok ? completedFrame(frame.panel_run_id, answer, answer.output) : failedFrame(frame.panel_run_id, answer)), ...marks });
-        return;
-      }
-      if (driver.runIsolatedPanel === undefined || frame.output_schema === undefined) {
+      if (driver.runIsolatedPanel === undefined) {
         sendAnswer({
           type: "panel:answer",
           panel_run_id: frame.panel_run_id,
@@ -342,7 +315,6 @@ export function createPanelRunner(options: PanelRunnerOptions): PanelRunner {
     async close() {
       for (const entry of active.values()) entry.abort.abort();
       await Promise.allSettled([...active.values()].map((entry) => entry.done));
-      await consultSessions.close();
     },
   };
 }

@@ -857,7 +857,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
 
     try {
       await signIn(page);
-      await page.waitForSelector('nav[aria-label="Conversations"] :text-is("Live")');
+      await page.waitForSelector('nav[aria-label="Conversations"] button[aria-label$=", Live"]');
       const accountButton = page
         .locator('nav[aria-label="Conversations"]')
         .getByRole("button", { name: `@${workspace.owner.handle}` });
@@ -1053,7 +1053,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
       await page.locator(`[data-task-card="${t48Ref}"]`).click();
       const cardLi = page.locator(`[data-decision="${t48Ref}"]`);
-      await cardLi.locator(`[data-who="${workspace.agent.handle}"]`).waitFor();
+      await cardLi.locator(`.decision-info [data-who="${workspace.agent.handle}"]`).waitFor();
       expect(await cardLi.textContent()).toContain("PR #81 已就绪，等合并：");
       expect(await cardLi.textContent()).toContain("首次从 checkout 迁移");
       expect(await cardLi.locator('.decision-note a[href="https://github.com/rubycatco/pier/pull/81"]').isVisible()).toBe(true);
@@ -1217,7 +1217,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         hasText: "Unread messages start earlier in this conversation, including a mention.",
       });
       await banner.waitFor();
-      expect(await page.locator('ol > li:text-is("New")').count()).toBe(0);
+      expect(await page.locator('ol > li [data-new-divider]').count()).toBe(0);
 
       const initialScrollAndClip = (await page.evaluate(`(() => {
         const ol = document.querySelector('ol');
@@ -1306,15 +1306,13 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       )) as number;
       expect(Math.abs(yAfterClose - yBeforeOpen)).toBeLessThanOrEqual(2);
 
-      // 3. `Jump to first unread` loads 1..20, hides the sticky banner, reveals `New` right before #13, and unlocks mark-read at bottom.
+      // 3. `Jump to first unread` loads 1..20, hides the sticky banner, reveals `New` on #13, and unlocks mark-read at bottom.
       await banner.getByRole("button", { name: "Jump to first unread" }).click();
-      const realNewDivider = page.locator('ol > li:text-is("New")');
+      const realNewDivider = page.locator('ol > li [data-new-divider]');
       await realNewDivider.waitFor();
       expect(await banner.count()).toBe(0);
-      const seqAfterNew = (await page.evaluate(
-        `[...document.querySelectorAll('ol > li')].find((li) => li.textContent?.trim() === 'New')?.nextElementSibling?.getAttribute('data-conv-seq') ?? null`,
-      )) as string | null;
-      expect(seqAfterNew).toBe(String(base + 13));
+      expect(await realNewDivider.innerText()).toBe("New");
+      expect(await realNewDivider.evaluate((el) => el.closest("li")?.getAttribute("data-conv-seq"))).toBe(String(base + 13));
 
       await page.getByRole("button", { name: /Jump to the newest ↓|New messages ↓/ }).click();
       await expect
@@ -1506,7 +1504,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(desktopTaskChipBox!.height).toBeLessThanOrEqual(22);
       for (const replyBar of [readLink, unreadLink, mentionedLink]) {
         const barBox = await replyBar.boundingBox();
-        const bodyBox = await page.locator(`li[data-conv-seq="${await replyBar.getAttribute("data-thread-trigger")}"] > div.min-w-0`).boundingBox();
+        const bodyBox = await page.locator(`li[data-conv-seq="${await replyBar.getAttribute("data-thread-trigger")}"] .message-prose`).boundingBox();
         expect(barBox).not.toBeNull();
         expect(bodyBox).not.toBeNull();
         expect(barBox!.width).toBeGreaterThanOrEqual(bodyBox!.width - 1);
@@ -1549,6 +1547,8 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         readRoot.message.conv_seq,
       ]);
       await page.getByRole("button", { name: "Close channel details" }).click();
+      // Closing goes back in history, which takes effect later: an address set before that would be left again (T-1594).
+      await expect.poll(() => page.evaluate("location.hash")).not.toContain("details=1");
 
       // The left sidebar has no THREADS section, and Activity (opened by address since T-1206) renders topic summaries alongside `#channel:seq` references with full hover titles.
       expect(await page.locator('nav[aria-label="Conversations"] button[data-sidebar-section="threads"]').count()).toBe(0);
@@ -2356,7 +2356,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
     }
   }, 45_000);
 
-  it("renders public/private channel icons and sr-only labels, 24px DM pixel avatars, keyboard-accessible sibling pins synced across desktop and mobile, and collapsible sections (T-97)", async ({ web }) => {
+  it("renders public/private channel icons and sr-only labels, 16px desktop DM pixel avatars, keyboard-accessible sibling pins synced across desktop and mobile, and collapsible sections (T-97)", async ({ web }) => {
     const { api: callApi, browser, database, server, signIn, workspace } = web;
     const teammate = await database.db.transaction((tx) => createActor(tx, "human"));
     await callApi("POST", "/api/channels", {
@@ -2418,15 +2418,15 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await mainHeader.innerHTML()).toContain('data-pier-icon="lock"');
       expect(await mainHeader.getByText("private", { exact: true }).count()).toBe(0);
 
-      // 2. Direct messages: 24px (size-6) Pixel Pier portraits (square agent, round human), no visible `agent` tag, sr-only `(agent)`.
+      // 2. Direct messages on desktop have 16px Pixel Pier portraits (square agent, round human), no visible `agent` tag, sr-only `(agent)`.
       await nav.locator("button[data-dm-fold]").click(); // Read direct messages wait behind the fold row (T-693).
       const agentDmLink = nav.locator(`a[href="#/dm/${workspace.agent.handle}"]`);
       const humanDmLink = nav.locator(`a[href="#/dm/${teammate.handle}"]`);
       expect(await agentDmLink.locator("[data-portrait]").count()).toBe(1);
-      expect((await agentDmLink.locator("[data-portrait]").boundingBox())?.width).toBe(24);
+      expect((await agentDmLink.locator("[data-portrait]").boundingBox())?.width).toBe(16);
       expect(await agentDmLink.textContent()).toBe(`${workspace.agent.handle} (agent)`);
       expect(await humanDmLink.locator("[data-portrait]").count()).toBe(1);
-      expect((await humanDmLink.locator("[data-portrait]").boundingBox())?.width).toBe(24);
+      expect((await humanDmLink.locator("[data-portrait]").boundingBox())?.width).toBe(16);
       expect(await humanDmLink.textContent()).toBe(teammate.handle);
 
       // 3. Sibling pin control & keyboard pinning of the currently open channel: URL stays put and focus lands on moved row.

@@ -121,23 +121,20 @@ const isFutureLimit = (limit: Pick<CredentialLimitDto, "until">, nowMs: number):
 
 interface ComputersSectionSummary {
   readonly alertNotes: readonly string[];
-  readonly activityNotes: readonly string[];
-  /** `2 waiting`: the one activity note each computer's card does not already show in its own count. */
+  /** `2 waiting`: what each computer's card does not already show in its own count. */
   readonly waitingNote: string | null;
 }
 
 /** Concise header pulse for Computers, separating problems from normal activity. */
 export function buildComputersSectionSummary({
   runners,
-  runs = [],
   queued = [],
 }: {
   readonly runners: readonly RunnerDto[] | undefined;
-  readonly runs?: readonly RunDto[] | undefined;
   readonly queued?: readonly QueuedWakeDto[] | undefined;
 }): ComputersSectionSummary {
   if (runners === undefined || runners.length === 0) {
-    return { alertNotes: [], activityNotes: [], waitingNote: null };
+    return { alertNotes: [], waitingNote: null };
   }
   const paused = runners.filter((runner) => runner.pause !== null).length;
   const needsUpgrade = runners.filter((runner) => runner.online && runner.speaks === false).length;
@@ -145,7 +142,6 @@ export function buildComputersSectionSummary({
     (runner) => runner.online && runner.speaks !== false && runner.pause === null && !runner.accepts_work,
   ).length;
   const offline = runners.filter((runner) => !runner.online).length;
-  const atWorkCount = runs.filter((run) => isRunAtWork(run.status)).length;
   const queuedCount = queued.length;
 
   const alertNotes: string[] = [];
@@ -154,11 +150,7 @@ export function buildComputersSectionSummary({
   if (draining > 0) alertNotes.push(`${draining} draining`);
   if (offline > 0) alertNotes.push(`${offline} offline`);
 
-  const activityNotes: string[] = [];
-  if (atWorkCount > 0) activityNotes.push(`${atWorkCount} at work`);
-  if (queuedCount > 0) activityNotes.push(`${queuedCount} waiting`);
-
-  return { alertNotes, activityNotes, waitingNote: queuedCount > 0 ? `${queuedCount} waiting` : null };
+  return { alertNotes, waitingNote: queuedCount > 0 ? `${queuedCount} waiting` : null };
 }
 
 interface ComputerLimitAlert {
@@ -201,11 +193,6 @@ export function summarizeComputerSlotGroups(
 }
 
 interface AgentsSectionSummary {
-  readonly activeCount: number;
-  readonly workingCount: number;
-  readonly waitingCount: number;
-  readonly attentionCount: number;
-  readonly limitedCount: number;
   readonly activeLabel: string | null;
   readonly attentionLabel: string | null;
 }
@@ -247,15 +234,7 @@ export function buildAgentsSectionSummary(views: readonly ManagedAgentView[]): A
           ? "1 needs attention"
           : `${attentionCount} need attention`;
 
-  return {
-    activeCount,
-    workingCount,
-    waitingCount,
-    attentionCount,
-    limitedCount,
-    activeLabel,
-    attentionLabel,
-  };
+  return { activeLabel, attentionLabel };
 }
 
 interface ChannelsSectionSummary {

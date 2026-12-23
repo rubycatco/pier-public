@@ -1,8 +1,39 @@
+import type { Locator } from "playwright";
 import { expect } from "vitest";
 
-import type { ReadMessagesResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
+import type { ReadMessagesResponse, TaskResponse, TaskWaitingQuestion } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 import { buildSolidPng } from "./web/png.ts";
+import type { WebStack } from "./web/stack.ts";
+
+const LONG_DETAIL = "Takes two more days and another round of design, but adding a harbor later needs no code. ".repeat(2);
+
+/** Every other option has a detail. */
+const sampleQuestions = (questions: number, options: number, detail: string): TaskWaitingQuestion[] =>
+  Array.from({ length: questions }, (_, q) => ({
+    text: `Question ${q + 1}?`, options: Array.from({ length: options }, (__, o) => ({ text: `Option ${o + 1}`, ...(o % 2 ? {} : { detail }) })),
+  }));
+
+/** A Task of the agent that waits for the owner to answer these; its ref. */
+async function askQuestions({ api, workspace: { owner, agent } }: WebStack, waiting_questions: readonly TaskWaitingQuestion[]): Promise<string> {
+  const { task: { ref } } = await api<TaskResponse>("POST", "/api/tasks", { title: "Plan the release", assignee: agent.handle });
+  await api("PATCH", `/api/tasks/${ref}`, { status: "in_progress" }, agent.token);
+  await api("PATCH", `/api/tasks/${ref}`, {
+    status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: "Before I start.", waiting_questions,
+  }, agent.token);
+  return ref;
+}
+
+/** How many lines of a question's details can be scrolled to where nothing covers them. */
+async function linesInReach(view: Locator): Promise<number> {
+  const lines = view.locator("[data-question-card] li");
+  await lines.first().waitFor();
+  return await lines.evaluateAll((all) => all.filter((line) => {
+    line.scrollIntoView({ block: "center" });
+    const { left, top, height } = line.getBoundingClientRect();
+    return line.contains(line.ownerDocument.elementFromPoint(left + 10, top + height / 2));
+  }).length);
+}
 
 describeWeb("a card of several questions (T-473)", () => {
   it("is answered on a phone with taps and own words, points out what is left, and comes back as one numbered answer", { timeout: 60_000 }, async ({ web }) => {
@@ -145,7 +176,7 @@ describeWeb("a card of several questions (T-473)", () => {
       await card.getByRole("button", { name: "Show details" }).tap();
       await card.locator("table").waitFor();
       expect((await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.status).toBe("waiting");
-      await card.getByRole("radio", { name: "Yes" }).tap();
+      await card.getByRole("button", { name: "Yes" }).tap();
       await expect.poll(async () => (await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.status).toBe("in_progress");
       const history = await api<ReadMessagesResponse>("GET", `/api/conversations/${ref}/messages`);
       expect(history.messages.at(-1)?.content).toBe('answered: 1. Use it? → "Yes"; waiting → in progress');
@@ -261,7 +292,10 @@ describeWeb("a card of several questions (T-473)", () => {
       await page.goto(`${server.url}/#/t/${one}`, { waitUntil: "networkidle" });
       const card = page.locator(`[data-question-card="${one}"]`).first();
       expect(await card.getByRole("button", { name: /^Send/ }).count()).toBe(0);
-      await card.getByRole("radio", { name: "3000" }).click();
+      // Nothing is chosen first, so nothing reads as a choice: buttons, and once above them what a tap does.
+      expect(await card.getByRole("radio").count()).toBe(0);
+      expect(await card.getByText("Preset replies send immediately.").count()).toBe(1);
+      await card.getByRole("button", { name: "3000" }).click();
       await expect.poll(async () => (await api<TaskResponse>("GET", `/api/tasks/${one}`)).task.status).toBe("in_progress");
 
       // A ready answer to one question shows its detail before it is tapped, on the Task and on the Board.
@@ -291,13 +325,81 @@ describeWeb("a card of several questions (T-473)", () => {
       const questions = page.locator(`[data-question-card="${two}"]`).first();
       await questions.waitFor();
       const port = questions.getByRole("radio", { name: "8080" });
+      const host = questions.getByRole("radio", { name: "mini" });
+      expect((await host.boundingBox())!.y).toBeGreaterThan((await port.boundingBox())!.y);
       const otherPort = questions.getByRole("radio", { name: "3000" });
       expect((await port.boundingBox())!.y).toBeLessThan((await otherPort.boundingBox())!.y);
       await port.click();
       expect(await port.getAttribute("aria-checked")).toBe("true");
       expect(await page.getByText("Preset replies send immediately.").count()).toBe(0);
+      expect(await questions.getByRole("radiogroup", { name: "Which port?" }).count()).toBe(1);
       expect(await questions.getByRole("button", { name: "Send answers" }).isVisible()).toBe(true);
       expect(await page.getByRole("textbox", { name: "Answer" }).count()).toBe(0);
+      // The Task's own page has room for the two questions side by side.
+      await page.goto(`${server.url}/#/t/${two}`, { waitUntil: "networkidle" });
+      expect((await host.boundingBox())!.y).toBe((await port.boundingBox())!.y);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps Send in view on a phone however long the card is, and what is left to answer above it", { timeout: 60_000 }, async ({ web }) => {
+    const { browser, server, signIn } = web;
+    const two = await askQuestions(web, sampleQuestions(2, 2, "About an hour"));
+    const long = await askQuestions(web, sampleQuestions(4, 6, LONG_DETAIL));
+
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      const send = page.locator("[data-question-send]");
+      const other = page.locator("[data-question-other]");
+      const bottom = async () => { const box = (await page.locator("[data-task-waiting]").boundingBox())!; return box.y + box.height; };
+      await page.goto(`${server.url}/#/t/${two}`, { waitUntil: "networkidle" });
+      await page.getByRole("button", { name: "Answer 2 questions…" }).tap();
+      // Both questions and the button at once, each row tall enough to tap.
+      const last = (await other.last().boundingBox())!;
+      const button = (await send.boundingBox())!;
+      expect(last.height).toBeGreaterThanOrEqual(40);
+      expect(last.y + last.height).toBeLessThanOrEqual(button.y);
+      expect(button.y + button.height).toBeLessThanOrEqual(await bottom());
+
+      await page.goto(`${server.url}/#/t/${long}`, { waitUntil: "networkidle" });
+      await page.getByRole("button", { name: "Answer 4 questions…" }).tap();
+      const bar = page.locator("[data-question-actions]");
+      const barTop = (await bar.boundingBox())!.y;
+      const cardBottom = await bottom();
+      expect((await bar.boundingBox())!.height + barTop).toBeLessThanOrEqual(cardBottom);
+      const option = (question: number, index: number) => page.locator(`[data-question-index="${question}"] [data-question-option]`).nth(index);
+      await option(0, 5).tap();
+      await option(1, 0).tap();
+      await option(3, 0).tap();
+      expect((await bar.boundingBox())!.y).toBe(barTop);
+      await send.tap();
+      // The question left out comes with its text, under the card's head and above the row that sends.
+      const missed = page.locator('[data-question-index="2"]');
+      await missed.getByRole("alert").waitFor();
+      expect(await page.evaluate("document.activeElement.closest('[data-question-index]')?.dataset.questionIndex")).toBe("2");
+      const inView = async (selector: string) => await missed.locator(selector).first().evaluate((element) => {
+        const { left, top, height } = element.getBoundingClientRect();
+        const hit = element.ownerDocument.elementFromPoint(left + 20, top + height / 2);
+        return hit !== null && element.contains(hit);
+      });
+      expect(await inView("legend")).toBe(true);
+      expect(await inView("[data-question-option]")).toBe(true);
+
+      // The field of the last "Other…" is not under that row, nor once the keyboard has taken its room.
+      await option(2, 0).tap();
+      await other.last().tap();
+      const field = page.getByRole("textbox", { name: "Your answer: Question 4?" });
+      const clear = async () => { const box = (await field.boundingBox())!; return box.y + box.height <= (await bar.boundingBox())!.y; };
+      await expect.poll(clear).toBe(true);
+      await page.evaluate(`(() => {
+        Object.defineProperty(visualViewport, "height", { get: () => 476, configurable: true });
+        visualViewport.dispatchEvent(new Event("resize"));
+      })()`);
+      await expect.poll(bottom).toBeLessThan(cardBottom);
+      await expect.poll(clear).toBe(true);
     } finally {
       await context.close();
     }
@@ -341,6 +443,70 @@ describeWeb("a card of several questions (T-473)", () => {
       await banner.getByRole("button", { name: "Answer…" }).tap();
       expect(await box.inputValue()).toBe("Runner first, then the server");
       expect((await api<TaskResponse>("GET", `/api/tasks/${plain}`)).task.status).toBe("waiting");
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps the field of the last Other… above the row that sends on narrow phones, before and after the keyboard", { timeout: 60_000 }, async ({ web }) => {
+    const { browser, server, signIn } = web;
+    const ref = await askQuestions(web, sampleQuestions(4, 6, LONG_DETAIL));
+    for (const { width, height, left } of [{ width: 360, height: 730, left: 415 }, { width: 320, height: 568, left: 315 }]) {
+      const context = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+      try {
+        const page = await context.newPage();
+        await signIn(page);
+        await page.goto(`${server.url}/#/t/${ref}`, { waitUntil: "networkidle" });
+        await page.getByRole("button", { name: "Answer 4 questions…" }).tap();
+        // Straight to it, with nothing sent or chosen before.
+        await page.locator("[data-question-other]").last().tap();
+        const field = page.getByRole("textbox", { name: "Your answer: Question 4?" });
+        const covered = async () => {
+          const box = (await field.boundingBox())!;
+          return Math.max(0, box.y + box.height - (await page.locator("[data-question-actions]").boundingBox())!.y);
+        };
+        const inView = () => field.evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          return [box.top + 2, box.bottom - 2].every((y) => element.ownerDocument.elementFromPoint(box.left + 20, y) === element);
+        });
+        await expect.poll(covered, { message: `at ${width}px` }).toBe(0);
+        const card = page.locator("[data-task-waiting]");
+        const before = (await card.boundingBox())!.height;
+        await page.evaluate(`(() => {
+          Object.defineProperty(visualViewport, "height", { get: () => ${left}, configurable: true });
+          visualViewport.dispatchEvent(new Event("resize"));
+        })()`);
+        await expect.poll(async () => (await card.boundingBox())!.height).toBeLessThan(before);
+        await expect.poll(covered, { message: `at ${width}px, with the keyboard` }).toBe(0);
+        await field.fill("Neither, ask the harbor master");
+        await expect.poll(covered, { message: `at ${width}px, once written` }).toBe(0);
+        await expect.poll(inView, { message: `at ${width}px, once written` }).toBe(true);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
+  it("lets answers too tall to leave room scroll with the details above them", { timeout: 60_000 }, async ({ web }) => {
+    const { browser, server, signIn } = web;
+    const detail = Array.from({ length: 38 }, (_, i) => `- Step ${i + 1}`).join("\n");
+    const question = (repeat: number): TaskWaitingQuestion[] => [{
+      text: "Is the list right?", detail, options: Array.from({ length: 6 }, (_, o) => ({ text: `Option ${o + 1}`, detail: LONG_DETAIL.slice(0, 90).repeat(repeat) })),
+    }];
+    const once = await askQuestions(web, question(1));
+    const twice = await askQuestions(web, question(2));
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${once}`);
+      await page.locator(`[data-all-context="${once}"]`).first().click();
+      expect(await linesInReach(page.locator(`[data-decision-context="${once}"]`))).toBe(38);
+      await page.goto(`${server.url}/#/t/${twice}`);
+      const box = page.locator(`[data-task-waiting="${twice}"]`);
+      expect(await linesInReach(box)).toBe(38);
+      // The answers come after them, within reach.
+      await box.getByRole("button", { name: /^Option 6/ }).click({ trial: true });
     } finally {
       await context.close();
     }

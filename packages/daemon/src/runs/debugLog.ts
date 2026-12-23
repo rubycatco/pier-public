@@ -40,6 +40,7 @@ export interface DebugLogUse extends DebugLogView {
 export class DebugLog {
   readonly #runs = new Map<string, DebugRunNote>();
   readonly #errors = new Map<string, DebugLogEntry[]>();
+  #sandboxOpen: DebugLogEntry | undefined;
   readonly #now: () => Date;
 
   constructor(now: () => Date = () => new Date()) {
@@ -79,8 +80,13 @@ export class DebugLog {
     this.#errors.set(handle, entries);
   }
 
-  /** What went wrong in the agent's Runs here, newest first. */
+  /** The sandbox of the Runs here lets something through (runtime/sandboxCheck.ts): told to every agent with a Run here. */
+  recordSandboxOpen(): void {
+    this.#sandboxOpen = { code: "sandbox_open", at: this.#now().toISOString(), count: 1 };
+  }
+
+  /** What went wrong in the agent's Runs here, newest first, then what holds for all of them. */
   errorsOf(handle: string): readonly Readonly<DebugLogEntry>[] {
-    return (this.#errors.get(handle) ?? []).map((entry) => ({ ...entry }));
+    return [...(this.#errors.get(handle) ?? []), ...(this.#sandboxOpen === undefined ? [] : [this.#sandboxOpen])].map((entry) => ({ ...entry }));
   }
 }

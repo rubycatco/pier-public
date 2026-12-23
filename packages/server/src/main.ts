@@ -9,20 +9,18 @@ import { attachmentStoreFromEnv, StorageConfigError } from "./attachments/store.
 import { githubWebhookSecretFromEnv } from "./github/webhook.ts";
 import { emailSenderFromEnv } from "./email/sender.ts";
 import { setPassword } from "./auth/passwords.ts";
-import { storage } from "./memory/storage.ts";
 import { turnOffTwoFactorByHandle } from "./auth/twoFactor.ts";
 import { addToChannel, createAgent, createChannel, createRunner, moveAgent, serverCommand } from "./admin.ts";
 import { AlreadyBootstrappedError, bootstrapOwner, bootstrapWorkspace } from "./bootstrap.ts";
 import { connectDatabase, type DbTx } from "./db/client.ts";
 import type { WakeLimits } from "./wakes/wakes.ts";
 import { migrateDatabase } from "./db/migrations.ts";
+import { refuseSharedSettings, refuseSharedStorage, SharedStorageError } from "./db/sharedStorage.ts";
 import { InvalidRequestError } from "./errors.ts";
 import type { OrchestratorConfig } from "./runs/orchestrator.ts";
 import { DEFAULT_FRESH_SESSION_POLICY } from "./runs/runLifecycle.ts";
 import { loadRunnerPackage } from "./http/runnerPackage.ts";
 import { startServer } from "./server.ts";
-import { fencedDatabase, startHaServer } from "./ha/haServer.ts";
-import { leaseStore } from "./ha/lease.ts";
 
 const USAGE = `Usage: pier-server <command>
 
@@ -47,10 +45,6 @@ const USAGE = `Usage: pier-server <command>
                docs/self-hosting.md, "A database whose disk stalls", before you set it.
                PIER_SLOW_OPERATION_MS (default 200): log HTTP requests and background ticks taking longer than this many milliseconds;
                a request_counts line each minute counts all of them, and the slow ones, per route.
-               PIER_INTERNAL_URL: run as one of several server processes on one database, reached by the others at this
-               address, such as http://[fdaa:0:1::3]:3000. One is the primary; the others forward to it and take over when it
-               stops. Needs PIER_SHARED_KEY's shared storage and BUCKET_NAME. docs/self-hosting.md, "Several server processes".
-               PIER_RUN_LEASE_SECONDS (default 600): a Run whose daemon reports nothing for this long is ended.
                PIER_WAKE_DEPTH_LIMIT (default 4): how many hops agents may wake each other by what they say before
                a person has to speak. Changes to Tasks, and an agent's own pier wake, go up to four times as many.
                PIER_WAKE_MAX_DELAY_HOURS (default 24, and 2160 in an open Task's workroom): the furthest ahead an agent
@@ -121,14 +115,12 @@ const wakeDelay = (hours: number | undefined): Partial<Pick<WakeLimits, "maxDela
   hours === undefined ? {} : { maxDelayMs: hours * 60 * 60_000, maxTaskDelayMs: hours * 60 * 60_000 };
 
 async function runServer(): Promise<void> {
-  const leaseSeconds = positiveInteger("PIER_RUN_LEASE_SECONDS");
   const wakeDepthLimit = positiveInteger("PIER_WAKE_DEPTH_LIMIT");
   const maxWakeDelayHours = positiveInteger("PIER_WAKE_MAX_DELAY_HOURS");
   const maxPendingWakes = positiveInteger("PIER_WAKE_MAX_PENDING");
   const freshAfterMinutes = positiveInteger("PIER_FRESH_SESSION_AFTER_MINUTES");
   const freshMinContextTokens = positiveInteger("PIER_FRESH_SESSION_MIN_CONTEXT_TOKENS");
   const orchestrator: Partial<OrchestratorConfig> = {
-    ...(leaseSeconds === undefined ? {} : { leaseMs: leaseSeconds * 1_000 }),
     ...(wakeDepthLimit === undefined ? {} : { wakeDepthLimit }),
     freshSession: {
       afterMs: (freshAfterMinutes ?? DEFAULT_FRESH_SESSION_POLICY.afterMs / 60_000) * 60_000,
@@ -157,9 +149,9 @@ async function runServer(): Promise<void> {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);
   }
-  const internalUrl = process.env.PIER_INTERNAL_URL?.trim() ?? "";
-  if (internalUrl !== "") return runWithOthers(internalUrl, { orchestrator, maxWakeDelayHours, maxPendingWakes, webRoot, webBuilt, dataDir, attachmentStore, githubWebhookSecret, emailSender });
   const database = connectDatabase(databaseUrl());
+  await refuseSharedStorage(database.db);
+  refuseSharedSettings(process.env);
   const server = await startServer({
     db: database.db,
     port: Number(process.env.PORT ?? 3000),
@@ -173,7 +165,8 @@ async function runServer(): Promise<void> {
       ...(maxPendingWakes === undefined ? {} : { maxPending: maxPendingWakes }),
     },
     webRoot: webBuilt ? webRoot : undefined,
-    ...await storage(database.db, dataDir, process.env.PIER_SHARED_KEY),
+    memoryRoot: join(dataDir, "memory"),
+    twoFactorKeyPath: join(dataDir, "two-factor.key"),
     attachmentStore,
     githubWebhookSecret,
     emailSender,
@@ -194,97 +187,6 @@ async function runServer(): Promise<void> {
       .close()
       .then(() => database.close())
       .then(() => process.exit(0));
-  };
-  process.on("SIGTERM", () => shutDown("SIGTERM"));
-  process.on("SIGINT", () => shutDown("SIGINT"));
-}
-
-/** How long a process that runs with others has after SIGTERM: Fly gives 30 s, and a forwarded long poll lasts 25. */
-const HANDOVER_GRACE_MS = 28_000;
-
-/** One of several processes on one database (`PIER_INTERNAL_URL`, ha/haServer.ts, T-849). */
-async function runWithOthers(
-  internalUrl: string,
-  settings: {
-    orchestrator: Partial<OrchestratorConfig>;
-    maxWakeDelayHours: number | undefined;
-    maxPendingWakes: number | undefined;
-    webRoot: string;
-    webBuilt: boolean;
-    dataDir: string;
-    attachmentStore: Awaited<ReturnType<typeof attachmentStoreFromEnv>>;
-    githubWebhookSecret: string | undefined;
-    emailSender: ReturnType<typeof emailSenderFromEnv>;
-  },
-): Promise<void> {
-  // Plain HTTP on the private network between the processes: that is all forwarding speaks.
-  if (!URL.canParse(internalUrl) || new URL(internalUrl).protocol !== "http:") {
-    console.error(`PIER_INTERNAL_URL must be an http:// URL the other server processes reach this one at on a private network, such as http://[fdaa::3]:3000, not "${internalUrl}".`);
-    process.exit(1);
-  }
-  const url = databaseUrl();
-  const { database, attach } = fencedDatabase(url);
-  const stored = await storage(database.db, settings.dataDir, process.env.PIER_SHARED_KEY);
-  // Every process must see the same memory and two-factor key: on its own disk, each would have its own (S1, T-848).
-  if (typeof stored.memoryRoot === "string") {
-    console.error("PIER_INTERNAL_URL needs the shared storage of PIER_SHARED_KEY: docs/self-hosting.md, \"Several server processes\".");
-    process.exit(1);
-  }
-  // So must every attachment: on the primary's own disk, the next primary would answer 404 for it.
-  if ((process.env.BUCKET_NAME?.trim() ?? "") === "") {
-    console.error("PIER_INTERNAL_URL needs attachments in a bucket that every process reaches: set BUCKET_NAME. docs/self-hosting.md, \"Several server processes\".");
-    process.exit(1);
-  }
-  const lease = leaseStore(url);
-  const server = await startHaServer(
-    {
-      db: database.db,
-      port: Number(process.env.PORT ?? 3000),
-      hostname: process.env.HOST ?? "127.0.0.1",
-      orchestrator: settings.orchestrator,
-      comparePeople: true,
-      wakes: {
-        ...wakeDelay(settings.maxWakeDelayHours),
-        ...(settings.maxPendingWakes === undefined ? {} : { maxPending: settings.maxPendingWakes }),
-      },
-      webRoot: settings.webBuilt ? settings.webRoot : undefined,
-      ...stored,
-      attachmentStore: settings.attachmentStore,
-      githubWebhookSecret: settings.githubWebhookSecret,
-      emailSender: settings.emailSender,
-      runnerPackage: process.env.PIER_RUNNER_PACKAGE_DIR ? await loadRunnerPackage(process.env.PIER_RUNNER_PACKAGE_DIR) : undefined,
-      internalUrl,
-      lease,
-    },
-    { attach },
-  );
-  console.log(`Pier server listening on ${server.url}, reached by the others at ${internalUrl}`);
-  // The others forward to that address: one this process cannot reach itself at is a mistake to find now.
-  try {
-    const answer = await fetch(new URL("/healthz", internalUrl), { signal: AbortSignal.timeout(3_000) });
-    if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
-  } catch (error) {
-    console.error(`This server does not answer at PIER_INTERNAL_URL (${internalUrl}): ${error instanceof Error ? error.message : String(error)}. Check HOST and the address.`);
-    process.exit(1);
-  }
-
-  let stopping = false;
-  const shutDown = (signal: string): void => {
-    if (stopping) return;
-    stopping = true;
-    console.log(`${signal} received: handing over.`);
-    setTimeout(() => process.exit(1), HANDOVER_GRACE_MS + 1_000).unref();
-    void server
-      .shutDown(HANDOVER_GRACE_MS)
-      .then(async (outcome) => {
-        if (outcome === "kept") {
-          // Requests still running: the lease is left to run out, and the fence refuses what they would still write.
-          console.error("Requests were still running: leaving the lease to run out.");
-          process.exit(1);
-        }
-        await Promise.all([lease.close(), database.close()]);
-        process.exit(0);
-      });
   };
   process.on("SIGTERM", () => shutDown("SIGTERM"));
   process.on("SIGINT", () => shutDown("SIGINT"));
@@ -539,6 +441,10 @@ if (args.includes("--help") || args.includes("-h") || command === "--help" || co
 try {
   await runCommand(command, args);
 } catch (error) {
+  if (error instanceof SharedStorageError) {
+    console.error(error.message);
+    process.exit(1);
+  }
   // An option mistyped: say which, and how the commands go, rather than a stack.
   if (!(error instanceof Error && "code" in error && typeof error.code === "string" && error.code.startsWith("ERR_PARSE_ARGS_"))) throw error;
   console.error(`${error.message}\n\n${USAGE}`);

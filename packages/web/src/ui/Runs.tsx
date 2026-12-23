@@ -21,7 +21,7 @@ import {
 import { askEntry } from "../runs/sideQuestion.ts";
 import {
   ALERT,
-  BackLink,
+  ReturningBackLink,
   CHIP,
   formatTime,
   HEADER,
@@ -33,7 +33,6 @@ import {
   TONE,
   Working,
   PAGE_TITLE,
-  LIST_PANEL,
 } from "./bits.tsx";
 import { StopButton } from "./StopButton.tsx";
 import { PanelRunsSection } from "./PanelRuns.tsx";
@@ -52,7 +51,7 @@ import {
 import { Transcript } from "./RunTranscript.tsx";
 import { Who } from "./Who.tsx";
 
-const LIST = `mt-2 ${LIST_PANEL}`;
+const LIST = "mt-2 space-y-3 *:rounded-2xl *:bg-ink-50 dark:*:bg-ink-800";
 
 const OPEN_BLOCKING_LAYER_SELECTOR =
   '[role="dialog"][aria-modal="true"]:not([data-closed]), [role="menu"]:not([data-closed]), [role="listbox"][data-open]';
@@ -202,7 +201,7 @@ export function Runs() {
   return (
     <>
       <header className={HEADER}>
-        <BackLink />
+        <ReturningBackLink />
         <h1 className={PAGE_TITLE}>Runs</h1>
         {model.headerAtWorkLabel !== null && (
           <span className="text-sm text-ink-400 tabular-nums">{model.headerAtWorkLabel}</span>
@@ -210,7 +209,7 @@ export function Runs() {
       </header>
 
       <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-4xl space-y-4 px-3 py-3.5 sm:px-5 sm:py-4">
+        <div className="mx-auto w-full max-w-[70rem] space-y-6 px-3 py-3.5 sm:px-6 sm:py-5">
           {runs.data === undefined ? (
             runs.error === null ? (
               <p className="text-sm text-ink-500">Loading…</p>
@@ -579,7 +578,7 @@ function RunRow({
             {run.runtime !== null && (
               <RuntimeIcon runtime={run.runtime} className="size-3.5" title={item.runtimeLabel ?? undefined} />
             )}
-            <Who handle={run.agent_handle} className="font-semibold text-ink-900 dark:text-ink-100" />
+            <Who handle={run.agent_handle} size="tiny" className="font-semibold text-ink-900 dark:text-ink-100" />
             {run.status === "running" && <Working label={`@${run.agent_handle} is working`} />}
             <span className={`${CHIP} ${TONE[item.statusTone]}`}>{item.statusLabel}</span>
             <TargetWhere conversation={run.conversation} taskTitle={item.taskTitle} />

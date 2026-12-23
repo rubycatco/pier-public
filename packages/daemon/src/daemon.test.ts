@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,7 +18,8 @@ import { fileMemory } from "./memory/agentMemory.ts";
 import type { RuntimeDriver } from "./runtime/runtimeSession.ts";
 import { pierSystemPrompt } from "./runs/systemPrompt.ts";
 import { heldTurns, scriptedDriver } from "./runtime/testing.ts";
-import { endRunsInThisProcess } from "./runs/host/runProcesses.ts";
+import { endRunsInThisProcess } from "./runs/host/launchRunProcess.ts";
+import { findRunProcesses } from "./runs/processSweep.ts";
 import { readDrainStatus, type DrainStatus } from "./service/drainStatus.ts";
 import { ensureTaskWorktree } from "./workspaces/taskWorktree.ts";
 import { GIT_ENV, git, makeRepository } from "./workspaces/testing.ts";
@@ -25,6 +27,7 @@ import { GIT_ENV, git, makeRepository } from "./workspaces/testing.ts";
 // Ids no other test file uses: stopping a Run kills every process on the machine that carries its id.
 const RUN_ID = "5e000000-0000-4000-8000-0000000000c1";
 const OTHER_RUN_ID = "5e000000-0000-4000-8000-0000000000c2";
+const THIRD_RUN_ID = "5e000000-0000-4000-8000-0000000000c3";
 const REFUSAL = { accepted: false, code: "runtime_refused", reason: "not signed in", reopenMayHelp: true } as const;
 
 // Stopping a Run sweeps its processes, which Pier does on these platforms only.
@@ -516,6 +519,52 @@ onThisPlatform("stopping", () => {
     expect(sentOf("run:stopped")).toMatchObject([{ run_id: RUN_ID, reason: "fenced" }]);
   });
 
+  it("a Run that does not answer a delivery ends it in time, and its Task's next Run starts only then, other Tasks' at once (T-1598)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const runtime = heldTurns();
+    const answers = Promise.withResolvers<void>();
+    const opening = Promise.withResolvers<void>();
+    // The first session never opens, so the delivery that opens it is never answered, nor the stop let through behind it.
+    let opened = 0;
+    const stuck: RuntimeDriver = {
+      ...runtime.driver,
+      open: async (...given) => {
+        opened += 1;
+        opening.resolve();
+        if (opened === 1) await answers.promise;
+        return runtime.driver.open(...given);
+      },
+    };
+    /** How many processes the first Run had left as each Run started: what it started takes the grace period to end. */
+    const leftAtStart: number[] = [];
+    await daemon(stuck, {
+      killGraceMs: 600,
+      runProcess: { stopLimits: { stopMs: 500 } },
+      loadDriver: async () => {
+        leftAtStart.push((await findRunProcesses(RUN_ID)).length);
+        return stuck;
+      },
+    });
+    cleanups.push(async () => answers.resolve());
+    start(RUN_ID, { task_ref: "T-9" });
+    deliver("work");
+    await opening.promise;
+    const escaped = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { env: { ...process.env, PIER_RUN_ID: RUN_ID }, stdio: "ignore" });
+    cleanups.push(async () => escaped.kill("SIGKILL"));
+    await vi.waitFor(async () => expect(await findRunProcesses(RUN_ID)).toEqual([escaped.pid]), { timeout: 10_000 });
+
+    server.send({ type: "run:stop", run_id: RUN_ID, reason: "requested" });
+    start(OTHER_RUN_ID, { task_ref: "T-9" });
+    deliver("go on", OTHER_RUN_ID);
+    start(THIRD_RUN_ID, { task_ref: "T-10" });
+    deliver("something else", THIRD_RUN_ID);
+
+    expect((await runtime.untilTurn(1)).input).toContain("something else");
+    expect((await runtime.untilTurn(2)).input).toContain("go on");
+    expect(leftAtStart).toEqual([0, 1, 0]);
+    expect(sentOf("run:stopped").map((frame) => frame.run_id)).toContain(RUN_ID);
+  });
+
   it("the daemon tells the server first and disconnects, leaving its Runs to the next daemon, which takes them over mid-turn", async () => {
     const runtime = heldTurns();
     const running = await daemon(runtime.driver);
@@ -662,8 +711,8 @@ onThisPlatform("after a lost connection", () => {
     await untilSent("runner:ready", 2);
 
     expect(sentOf("runner:ready")).toEqual([
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], active_panel_run_ids: [], received_through: {}, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_accounts", "drain_report", "panel_run", "consult_run", "release_watch", "repo_pulls"], protocols: [1] },
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], active_panel_run_ids: [], received_through: { [RUN_ID]: 0 }, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_accounts", "drain_report", "panel_run", "consult_run", "release_watch", "repo_pulls"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], active_panel_run_ids: [], received_through: {}, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_accounts", "panel_run", "release_watch", "repo_pulls"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], active_panel_run_ids: [], received_through: { [RUN_ID]: 0 }, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_accounts", "panel_run", "release_watch", "repo_pulls"], protocols: [1] },
     ]);
     expect(running.connected).toBe(true);
   });
@@ -1396,22 +1445,23 @@ onThisPlatform("a daemon whose runner is paused", () => {
 
     server.send({ type: "runner:paused", pause: PAUSE });
     // The Run goes on in a process of its own, which the next daemon takes over (T-1138): quiet once the delivery
-    // is handed on.
+    // is handed on, and not named as busy, since nothing waits for it (T-1319).
     const standing = await untilStanding((status) => status?.quiet === true);
     expect(standing).toMatchObject({
       pause_id: "upgrade-1",
       pid: process.pid,
       quiet: true,
       keeps_runs: true,
-      busy: [{ run_id: RUN_ID, agent: "scout", task: null, why: expect.stringMatching(/turn|input/) }],
+      busy: [],
       in_flight: { frames: 0, side_questions: 0, limit_resets: 0, settles: 0 },
     });
     expect(standing?.released).toBeUndefined();
     expect(running.pause?.id).toBe("upgrade-1");
     expect(running.quiet()).toBe(true);
-    // The server is told too, by kind only, so that a person sees what the computer waits for.
+    // The server is told too, so that a person sees what the computer waits for: nothing.
     await server.until(() => sentOf("runner:drain").some((frame) => frame.quiet));
-    expect(sentOf("runner:drain").find((frame) => frame.quiet)).toEqual({ type: "runner:drain", pause_id: "upgrade-1", busy: [{ run_id: RUN_ID, why: expect.stringMatching(/^(turn|input)$/) }], quiet: true });
+    expect(sentOf("runner:drain").filter((frame) => frame.busy.length > 0)).toEqual([]);
+    expect(sentOf("runner:drain").find((frame) => frame.quiet)).toEqual({ type: "runner:drain", pause_id: "upgrade-1", busy: [], quiet: true });
 
     runtime.finishTurn();
     await untilSent("run:turn_end");
@@ -1433,13 +1483,17 @@ onThisPlatform("a daemon whose runner is paused", () => {
     await server.until(() => sentOf("run:turn_end").some((frame) => frame.run_id === OTHER_RUN_ID));
   });
 
-  it("leaves its Runs be when an owner paused it", async () => {
+  it("waits for its Runs and names them when an owner paused it, and leaves them be", async () => {
     const runtime = heldTurns();
     await daemon(runtime.driver);
     start();
     deliver("the first delivery");
     await runtime.untilTurn(1);
     server.send({ type: "runner:paused", pause: { ...PAUSE, id: "owner-1", by: "owner" } });
+    // The same turn an upgrade's pause does not wait for (above) keeps an owner's from coming to rest, and is named.
+    expect(await untilStanding((status) => status?.busy.length === 1)).toMatchObject({ quiet: false, busy: [{ run_id: RUN_ID, agent: "scout", task: null }] });
+    await server.until(() => sentOf("runner:drain").some((frame) => frame.busy.length === 1));
+    expect(sentOf("runner:drain").find((frame) => frame.busy.length === 1)).toEqual({ type: "runner:drain", pause_id: "owner-1", busy: [{ run_id: RUN_ID, why: expect.stringMatching(/^(turn|input)$/) }], quiet: false });
     runtime.finishTurn();
     await untilSent("run:turn_end");
     await untilStanding((status) => status?.quiet === true);

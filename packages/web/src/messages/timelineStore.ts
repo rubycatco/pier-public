@@ -8,9 +8,10 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 
-import type { DocContentResponse, MeResponse, MessageDto, ReceiptDto, RunsResponse, SendMessageResponse, TasksResponse } from "@pier/shared/protocol";
+import type { ChannelsResponse, DocContentResponse, MeResponse, MessageDto, ReceiptDto, RunsResponse, SendMessageResponse, TaskResponse, TasksResponse } from "@pier/shared/protocol";
 
 import { ApiError, type Api, type PageQuery } from "../api/client.ts";
+import { withFetchCause } from "../api/fetchCause.ts";
 import { threadOf } from "../routes.ts";
 import { docQueriesStaleAfter } from "../sync/docQueries.ts";
 import type { ChangeEvent } from "../sync/eventSocket.ts";
@@ -498,6 +499,15 @@ export async function refreshEverything(
   ]);
 }
 
+/** A turn ending changes the workroom's quiet_since, even if no Task event follows it. */
+function workingRooms(queries: QueryClient): Set<string> {
+  const rooms = new Set<string>();
+  for (const run of queries.getQueryData<RunsResponse>(["runs"])?.runs ?? []) {
+    if (run.status !== "idle" && run.for_task && run.conversation) rooms.add(run.conversation.id);
+  }
+  return rooms;
+}
+
 /**
  * The server said something changed: fetch what the page shows of it. The lists it stales are refreshed through
  * `refresher`, which fetches each query once for all the events applied in the same turn.
@@ -515,13 +525,27 @@ export async function applyChange(
     // Not `runtime-usage` (T-424): what a runtime reported changes only on Refresh, and the account's wait for a limit
     // comes with the Runs, so its cards read that from there. Asked again on each of these, they flashed.
     // A conversation's usage too (T-586): a turn that ends, or a Run that stops, has spent more there.
-    return refresher.refresh(
-      queryPrefix("runs"),
+    const before = workingRooms(queries);
+    const open = queries.getQueryState<TasksResponse>(["tasks", "open"]);
+    const watching = open?.data?.tasks?.some(task => before.has(task.workroom_conversation_id));
+    await refresher.refresh(
+      // An ended transcript stays put. A live one still refreshes and gets a separate final read on stop.
+      { queryKey: ["runs"], predicate: ({ queryKey }) => queryKey[1] !== "logs" || queryKey[3] === true },
+      ...(watching ? [{ ...LIVE_RUNS, waitForFollowUp: true }] : []),
       queryPrefix("conversation-usage"),
       queryPrefix("manage", "members"),
       queryPrefix("manage", "runners"),
       queryPrefix("manage", "agents"),
     );
+    // A Task update in the same batch already refreshed the list. Otherwise compare workrooms, ignoring
+    // an unrelated Run ending or one Run handing over to another in the same room.
+    if (!watching || !open?.data) return;
+    if (open.fetchStatus === "idle" && queries.getQueryState(["tasks", "open"])?.dataUpdateCount !== open.dataUpdateCount) return;
+    const after = workingRooms(queries);
+    if (open.data.tasks.some(({ workroom_conversation_id: id }) => before.has(id) && !after.has(id))) {
+      await withFetchCause("run", () => refresher.refresh(queryPrefix("tasks", "open")));
+    }
+    return;
   }
   // Refresh every list of Tasks, every single Task the page holds, and the inbox's `board.needs_me` summary.
   if (event.type === "task:updated") {
@@ -550,7 +574,10 @@ export async function applyChange(
   if (event.type === "channels:updated") {
     return Promise.all([
       // Who is in a channel decides whom a mention there reaches, and whom one adds to it (T-1137).
-      refresher.refresh(queryPrefix("channels"), queryPrefix("inbox"), queryPrefix("threads"), LIVE_RUNS, queryPrefix(SEND_PREVIEW), queryPrefix("actors", "in")),
+      refresher.refresh(
+        queryPrefix("channels"), queryPrefix("manage", "members"), queryPrefix("inbox"), queryPrefix("threads"),
+        LIVE_RUNS, queryPrefix(SEND_PREVIEW), queryPrefix("actors", "in"),
+      ),
       // Archiving or unarchiving a parent channel changes an open thread's effective `archived_at` without
       // writing a message into the thread itself; refresh open thread timelines so their read-only state updates.
       catchUpOpenTimelines(
@@ -606,8 +633,10 @@ export async function applyChange(
     return;
   }
   if (event.type === "conv:updated") {
-    // A PR watch starts and ends with a workroom event, without a change to the Task itself; and what a day did
-    // (T-422) counts what was said in the workrooms of open Tasks.
+    // A watch change is recorded in the channel, without a channels:updated event.
+    const channel = queries.getQueryData<ChannelsResponse>(["channels"])?.channels?.find(c => c.id === event.conversation_id)
+      ?? queries.getQueryData<ChannelsResponse>(["channels", "manage"])?.channels?.find(c => c.id === event.conversation_id);
+    // A PR watch changes with a workroom event. The day view counts what was said in open workrooms.
     const open = queries.getQueryData<TasksResponse>(["tasks", "open"]);
     const workroom = open?.tasks.some((task) => task.workroom_conversation_id === event.conversation_id);
     // A Doc's progress (T-593) and its pier-view blocks (T-705) show their Tasks' pull requests too, closed Tasks included.
@@ -630,6 +659,14 @@ export async function applyChange(
     await Promise.all([
       refresher.refresh(
         ...(workroom ? [queryPrefix("tasks", "open"), queryPrefix("tasks", "day")] : []),
+        {
+          queryKey: ["tasks", "one"],
+          predicate: ({ state }) => {
+            const held = state.data as TaskResponse | undefined;
+            return held === undefined || held.task?.workroom_conversation_id === event.conversation_id;
+          },
+        },
+        ...(channel?.name ? [queryPrefix("manage", "members", channel.name)] : []),
         ...(putOff === true ? [{ queryKey: ["tasks", "waiting on me"] }] : []),
         ...outcomes,
         ...origins,

@@ -1,6 +1,5 @@
 /**
- * CLI command and plain-text formatters for identity-free `pier task review` panels (T-1229), and the helpers
- * `pier consult` shares with it.
+ * CLI command and plain-text formatters for identity-free `pier task review` panels (T-1229).
  */
 
 import { randomUUID } from "node:crypto";
@@ -33,7 +32,7 @@ const gutter = (text: string): string =>
     .map((line) => QUOTE_GUTTER + line)
     .join("\n");
 
-export async function postWithIdempotentRetry<T>(client: Client, path: string, body: Record<string, unknown>): Promise<T> {
+async function postWithIdempotentRetry<T>(client: Client, path: string, body: Record<string, unknown>): Promise<T> {
   try {
     return await client.post<T>(path, body);
   } catch (error) {
@@ -42,7 +41,7 @@ export async function postWithIdempotentRetry<T>(client: Client, path: string, b
   }
 }
 
-export async function waitForPanel(client: Client, initial: PanelResponse): Promise<PanelResponse> {
+async function waitForPanel(client: Client, initial: PanelResponse): Promise<PanelResponse> {
   let current = initial;
   while (current.panel.status === "running") {
     // oxlint-disable-next-line no-await-in-loop -- Sequential long-poll until the server settles the panel.
@@ -108,7 +107,7 @@ function describePanelSubject(panel: PanelDto): string {
   if (s.kind === "message") return s.source_target;
   if (s.kind === "plan_doc") return `${s.doc_ref} v${s.doc_version}`;
   if (s.kind === "plan_message") return s.source_ref;
-  if (s.kind === "question") return `${s.channel}: ${s.advisors.map((advisor) => advisor.name).join(", ")}`;
+  if (s.kind === "question") return s.channel;
   const range = `${s.base_commit.slice(0, 7)}..${s.head_commit.slice(0, 7)}`;
   return `${s.repo}${s.pr_number == null ? "" : `#${s.pr_number}`} (${range}${s.base_ref == null ? "" : ` vs ${s.base_ref}`})`;
 }
@@ -150,11 +149,20 @@ export function formatPanelResponse({ panel, replayed }: PanelResponse): string 
   if ((panel.open_findings?.length ?? 0) > 0) {
     lines.push("  open findings");
     for (const f of panel.open_findings!) {
-      lines.push(`    ${f.id}  ${f.summary}${f.repro == null ? "" : ` (repro: ${f.repro})`}`);
+      const basis = f.basis === undefined ? "" : ` [${f.basis}: ${f.citation ?? ""}]`;
+      lines.push(`    ${f.id}  ${f.summary}${basis}${f.repro == null ? "" : ` (repro: ${f.repro})`}`);
     }
+  }
+  if ((panel.recorded_findings?.length ?? 0) > 0) {
+    lines.push("  recorded, not blocking");
+    for (const f of panel.recorded_findings!) lines.push(`    ${f.id}  ${f.summary}${f.citation === undefined ? "" : ` (${f.citation})`}`);
   }
   if ((panel.resolved_findings?.length ?? 0) > 0) {
     lines.push(`  resolved    ${panel.resolved_findings!.map((f) => f.id).join(", ")}`);
+  }
+  if (panel.scope_question !== undefined) {
+    const { round, ask } = panel.scope_question;
+    lines.push(`  scope       round ${round} still found new blocking problems: before fixing more, ask @${ask} whether to cut the scope (the posted card has the command)`);
   }
   if (panel.not_woken !== undefined) {
     lines.push(formatNotWoken(panel.not_woken));

@@ -12,7 +12,7 @@ import {
   type KeyboardEvent,
 } from "react";
 
-import { ApiError } from "../api/client.ts";
+import { ApiError, RequestTimeout } from "../api/client.ts";
 import { enterKeyAction, pageFocusHold } from "../keyboard.ts";
 import { canSubmitDraft, draftContent, type Upload } from "../messages/draftFiles.ts";
 import { archivedMentionNotice, channelMentionNotice, mentionedHandles } from "../messages/mention.ts";
@@ -29,6 +29,7 @@ import { useMentions } from "./Mentions.tsx";
 import { messageOf, useActors, useActorsIn, useChannels, useCoarsePointer, useKeyboardViewport, useSession } from "./session.ts";
 
 export interface ComposerProps {
+  readonly acceptsQuote?: boolean;
   readonly fullWidth?: boolean;
   /** Inside a card that gives the margins (the Board's Decisions view): no padding of its own. */
   readonly inCard?: boolean;
@@ -94,6 +95,7 @@ function copyDraftText(text: string): void {
 }
 
 export function Composer({
+  acceptsQuote = false,
   fullWidth = false,
   inCard = false,
   placeholder,
@@ -219,7 +221,9 @@ export function Composer({
       if (error instanceof ApiError && error.status === 0) reportNetworkFailure();
       const status = error instanceof ApiError ? error.status : undefined;
       const retry = status === 400 ? " Change it before sending again." : status === 404 ? "" : " Try sending it again.";
-      drafts.failSend(sentKey, attempt, `Not sent: ${messageOf(error)} Your draft is still here.${retry}`);
+      drafts.failSend(sentKey, attempt, error instanceof RequestTimeout
+        ? "Sending timed out. Your message may have been sent. Your draft is still here."
+        : `Not sent: ${messageOf(error)} Your draft is still here.${retry}`);
     }
     if (sentKey === key) box.current?.focus({ preventScroll: true });
   };
@@ -235,7 +239,7 @@ export function Composer({
   };
 
   return (
-    <div className={`@container/composer group w-full ${inCard ? "" : "px-2.5 pt-0 pb-1.5 sm:px-4 sm:pt-1 sm:pb-2"} ${fullWidth || inCard ? "" : "mx-auto max-w-5xl"}`}>
+    <div className={`@container/composer group w-full ${inCard ? "" : "px-2.5 pt-0 pb-1.5 sm:px-4 sm:pt-2 sm:pb-2"} ${inCard || fullWidth ? "" : "mx-auto max-w-5xl"}`}>
       {problem !== undefined && (
         <p role="alert" className={`${ALERT} mb-2`}>
           {problem}
@@ -279,7 +283,7 @@ export function Composer({
           {recipients.text}
         </p>
       )}
-      <div className="relative">
+      <div className={inCard ? "relative" : "relative @min-[46rem]/composer:mx-2"}>
         {mentions.list}
         <div
           data-composer-box
@@ -287,7 +291,7 @@ export function Composer({
           onDragOver={(event) => {
             if (event.dataTransfer.types.includes("Files")) event.preventDefault();
           }}
-          className="flex flex-wrap items-end gap-1 rounded-lg border border-ink-300/80 bg-ink-50 p-1 shadow-xs transition-[background-color,border-color,box-shadow] focus-within:border-ink-400 focus-within:bg-white focus-within:ring-3 focus-within:ring-ink-900/[0.06] sm:p-1.5 dark:border-ink-600 dark:bg-ink-950 dark:focus-within:border-ink-400 dark:focus-within:bg-ink-950 dark:focus-within:ring-white/[0.08]"
+          className="flex flex-wrap items-end gap-1 rounded-2xl border border-ink-200 bg-ink-50 p-1 transition-[border-color,box-shadow] sm:px-2 sm:py-1.5 dark:border-ink-700 dark:bg-ink-800"
         >
           {files.length > 0 && (
             <DraftFiles
@@ -302,6 +306,8 @@ export function Composer({
           <textarea
             {...mentions.fieldProps}
             ref={box}
+            data-quote-draft={acceptsQuote ? key : undefined}
+            data-quote-label={acceptsQuote ? draftLabel : undefined}
             rows={1}
             autoFocus={autoFocus && !coarsePointer && pageFocusHold.mayTakeFocus(location.hash)}
             enterKeyHint={coarsePointer ? "enter" : "send"}

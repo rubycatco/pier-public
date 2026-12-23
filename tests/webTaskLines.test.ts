@@ -11,6 +11,7 @@ import * as schema from "../packages/server/src/db/schema.ts";
 import type { MessageDto, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
 
+import { expectReadable } from "./web/contrast.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 describeWeb("A Task's line under the message it was made from in WebKit", () => {
@@ -45,6 +46,19 @@ describeWeb("A Task's line under the message it was made from in WebKit", () => 
         await Promise.all(lines.map((line) => expect.poll(async () => (await line.textContent()) ?? "", { timeout: 10_000 }).toMatch(words)));
       };
       await reads(/working on it/);
+      // The framed thread and the Task have the same source and their own destinations.
+      const source = page.locator(`li[data-conv-seq="${asked.conv_seq}"]`);
+      const reply = source.locator("a[data-reply-bar]");
+      const body = (await source.locator(".message-prose").boundingBox())!;
+      const frame = (await reply.boundingBox())!;
+      const progress = (await lines[0]!.boundingBox())!;
+      expect(frame.x).toBeGreaterThan(body.x);
+      expect(frame.x + frame.width).toBeCloseTo(body.x + body.width, 0);
+      expect(progress.x).toBe(frame.x);
+      expect(progress.y).toBeGreaterThanOrEqual(frame.y + frame.height);
+      expect(await reply.evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el).borderTopWidth)).toBe("1px");
+      expect(await lines[0]!.locator(':scope > :first-child [data-pier-icon="working"]').count()).toBe(1);
+      expect(await lines[1]!.locator(":scope > :first-child").textContent()).toBe(task.ref);
 
       // A message says how far it is, though the Run's state has not changed; the next one takes its place.
       await say(task.ref, "TL;DR: The server part is done.", agent.token);
@@ -52,10 +66,10 @@ describeWeb("A Task's line under the message it was made from in WebKit", () => 
       await say(task.ref, `The page is next: ${"a progress bar, a way to stop it, and what to say when it fails; ".repeat(3)}`, agent.token);
       await reads(/just now “The page is next/);
 
-      // One line, no taller than a chip, whatever is said, and within the phone's width.
+      // One line with room above and below the words, within the phone's width.
       for (const [width, line] of [[1280, lines[0]!], [375, lines[1]!]] as const) {
         const box = (await line.boundingBox())!;
-        expect(box.height).toBeLessThanOrEqual(19);
+        expect(box.height).toBeLessThanOrEqual(25);
         expect(box.x + box.width).toBeLessThanOrEqual(width);
       }
 
@@ -70,6 +84,20 @@ describeWeb("A Task's line under the message it was made from in WebKit", () => 
       await sayPrResult(database.db, number, "example/app#42", `merged:${"b".repeat(40)}`, "a".repeat(40), "sees example/app#42 merged");
       await say(task.ref, "Merged.", agent.token);
       await expect.poll(async () => (await lines[0]!.textContent()) ?? "").not.toContain("PR #42");
+
+      // Folding the other branches by keyboard never follows the thread or the Task.
+      for (let n = 1; n <= 5; n++) {
+        await api("POST", "/api/tasks", { title: `Export part ${n}`, home: channel, from_message: { target: channel, seq: asked.conv_seq } });
+      }
+      const toggle = source.getByRole("button", { name: "+3", exact: true });
+      await toggle.waitFor();
+      const branches = source.locator("a[data-origin-task]");
+      expect(await branches.count()).toBe(3);
+      await toggle.press("Enter");
+      await expect.poll(() => branches.count()).toBe(6);
+      await source.getByRole("button", { name: "Show less" }).press("Space");
+      await expect.poll(() => branches.count()).toBe(3);
+      expect(await page.evaluate("location.hash")).toBe(hashForTarget(channel));
     } finally {
       await Promise.all([desktop.close(), phone.close()]);
     }
@@ -137,7 +165,7 @@ describeWeb("A Task's line under the message it was made from in WebKit", () => 
     expect(await Promise.all([shows(true), shows(false)])).toEqual([`${task.ref} @${agent.handle} stopped 3h ago · no return set`, `${task.ref} @${agent.handle} in progress`]);
   }, 60_000);
 
-  it("starts each part of a line at the same place under every message, whoever is on it (T-1536)", async ({ web: { api, browser, database, server, signIn, workspace } }) => {
+  it("fits progress to the content under its message and leaves the action readable beside long names", async ({ web: { api, browser, database, server, signIn, workspace } }) => {
     const channel = `#${workspace.channelName}`;
     const long = await database.db.transaction(async (tx) => {
       const made = await createActor(tx, "agent", { handle: "release-captain", defaultRunnerId: workspace.runnerId, runtime: "claude" });
@@ -145,7 +173,7 @@ describeWeb("A Task's line under the message it was made from in WebKit", () => 
       return made;
     });
     const refs: string[] = [];
-    // A name too long for its column, one that fits, and nobody.
+    // A long name, a short one and nobody.
     for (const [title, assignee] of [["Release notes", long.handle], ["Larger exports", workspace.agent.handle], ["Restore drill", undefined]] as const) {
       const { message } = await api<{ message: MessageDto }>("POST", `/api/conversations/${encodeURIComponent(channel)}/messages`, { content: title });
       const { task } = await api<TaskResponse>("POST", "/api/tasks", { title, home: channel, ...(assignee && { assignee }), from_message: { target: channel, seq: message.conv_seq } });
@@ -162,6 +190,7 @@ describeWeb("A Task's line under the message it was made from in WebKit", () => 
         await page.goto(`${server.url}/${hash}`, { waitUntil: "networkidle" });
         const lines = refs.map((ref) => page.locator(`[${attribute}="${ref}"]`));
         await expect.poll(async () => (await lines[0]!.textContent()) ?? "").toContain("asks for approval");
+        await expectReadable(page, `[${attribute}="${refs[0]}"]`, 3);
         const cells = await Promise.all(lines.map((line) => line.locator(":scope > span").evaluateAll((spans) => spans.map((span) => {
           const { left, right } = span.getBoundingClientRect();
           return { left: Math.round(left), right: Math.round(right) };
@@ -169,10 +198,13 @@ describeWeb("A Task's line under the message it was made from in WebKit", () => 
         for (const [i, line] of cells.entries()) {
           const label = `${refs[i]} at ${JSON.stringify(size)}: ${JSON.stringify(line)}`;
           expect(line, label).toHaveLength(5);
-          expect(line.slice(0, 4).map(({ left }) => left), label).toEqual(cells[0]!.slice(0, 4).map(({ left }) => left));
-          expect(line[4]!.right, label).toBe(cells[0]![4]!.right);
+          const extent = (await lines[i]!.boundingBox())!;
+          expect(line[0]!.left, label).toBe(cells[0]![0]!.left);
+          expect(line[4]!.right, label).toBeLessThanOrEqual(Math.round(extent.x + extent.width));
+          expect(extent.x + extent.width, label).toBeLessThanOrEqual(page.viewportSize()!.width);
           for (const [j, cell] of line.slice(1).entries()) expect(cell.left, label).toBeGreaterThanOrEqual(line[j]!.right);
         }
+        expect(cells[2]![4]!.right).toBeLessThan(cells[0]![4]!.right);
         // The state's own words are whole: only what follows them may be cut.
         const words = lines[0]!.locator(":scope > span").nth(3);
         expect(await words.evaluate((cell) => {

@@ -460,11 +460,6 @@ export async function updateTask(
       updatedAt: sql`now()`,
     })
     .where(eq(tasks.id, task.id));
-  if (assigneeId !== null && assigneeId !== task.assigneeId) await follow(tx, [assigneeId], task.workroomConversationId);
-  // What its former assignee owed as such, its new one owes now (obligations/settle.ts).
-  if (assigneeId !== task.assigneeId) await handOn(tx, { id: task.id, workroomId: task.workroomConversationId }, task.assigneeId, assigneeId);
-  // Whom it waits for hears of it in their inbox, as one who follows the workroom.
-  if (waitingForId !== null && waitingForId !== task.waitingForId) await follow(tx, [waitingForId], task.workroomConversationId);
   if (isClosed(task.status) && !isClosed(status)) await reopenWorkspaces(tx, task.id);
 
   // A Run works on a Task for the agent that has it, for as long as the Task is to be worked on. When someone
@@ -504,6 +499,14 @@ export async function updateTask(
     ...(origin === undefined ? [] : origin.lockIds),
   ]);
 
+  // Under the workroom's lock, as whoever speaks there writes these rows (messages/sendMessage.ts): what was being said
+  // while the Task changed hands is there to hand on, and neither waits for a row the other holds.
+  if (assigneeId !== null && assigneeId !== task.assigneeId) await follow(tx, [assigneeId], task.workroomConversationId);
+  // What its former assignee owed as such, its new one owes now (obligations/settle.ts).
+  if (assigneeId !== task.assigneeId) await handOn(tx, { id: task.id, workroomId: task.workroomConversationId }, task.assigneeId, assigneeId);
+  // Whom it waits for hears of it in their inbox, as one who follows the workroom.
+  if (waitingForId !== null && waitingForId !== task.waitingForId) await follow(tx, [waitingForId], task.workroomConversationId);
+
   const wakingEventIds: string[] = [];
   const recorded = await appendMessage(tx, {
     conversationId: task.workroomConversationId,
@@ -534,7 +537,8 @@ export async function updateTask(
       conversationId: other.workroomConversationId,
       senderId: actor.id,
       kind: "event",
-      content: `${ref}, which this needed first, is done. Nothing holds this up now.`,
+      // `taskFlow.ts` and the page (`followUps.ts`) read both sentences.
+      content: `${ref}, which this needed first, is done. ${other.status === "backlog" ? "This is still in the backlog: it is not picked up until it is moved to todo." : "Nothing holds this up now."}`,
       // Also when one agent has both Tasks: each has a session of its own.
       metadata: WAKES_ASSIGNEE,
       wakeDepth,

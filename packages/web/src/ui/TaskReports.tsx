@@ -53,7 +53,7 @@ export function TaskReportLines({
           data-task-report={report.seq}
           data-task-report-status={report.status}
           title={reportSentence(report)}
-          className="line-clamp-2 min-w-0 break-words"
+          className="line-clamp-2 min-w-0 break-words @line/messages:line-clamp-1"
         >
           <strong>{report.task_ref}</strong> {reportLead(report)}
           {report.text !== "" && `: ${report.text}`}

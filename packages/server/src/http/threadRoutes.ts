@@ -21,12 +21,11 @@ const ONLY_BY_HAND = "Only the owner, signed in to the web page, can delete a th
 
 export function serveThreadDeletion(
   app: Hono<Env>,
-  { db, now, files, panels, onRunEnded, onThreadDeleted, onInboxChanged }: {
+  { db, now, files, onRunEnded, onThreadDeleted, onInboxChanged }: {
     readonly db: DbPool;
     readonly now: () => Date;
     /** Where attachments' files are; without it there are none to take away. */
     readonly files: AttachmentFiles | undefined;
-    readonly panels?: AppDependencies["panels"];
     readonly onRunEnded: AppDependencies["onRunEnded"];
     readonly onThreadDeleted: AppDependencies["onThreadDeleted"];
     readonly onInboxChanged: AppDependencies["onInboxChanged"];
@@ -38,7 +37,6 @@ export function serveThreadDeletion(
     async (c) => {
       const deleted = await deleteThreadWithRetries(db, c.var.actor, c.req.param("id"), now);
       for (const run of deleted.endedRuns) onRunEnded?.(run);
-      if (deleted.stoppedPanelRuns.length > 0) panels?.stopRuns(deleted.stoppedPanelRuns, "ended");
       onThreadDeleted?.({ conversationId: deleted.response.conversation_id, threadId: deleted.threadId, rootSeq: deleted.response.root_seq });
       for (const actorId of deleted.readers) onInboxChanged?.(actorId);
       const filesNotRemoved = files === undefined ? 0 : await files.removeUnused(deleted.storageKeys);

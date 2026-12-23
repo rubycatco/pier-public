@@ -311,7 +311,7 @@ describe("an answer that is no longer kept", () => {
   });
 });
 
-describe("an answer across a restart or a change of server (T-849)", () => {
+describe("an answer across a restart (T-849)", () => {
   it("is kept again when the daemon sends it again, for the time left from the first answer, and counted once", async () => {
     const { questions, make, clock } = questionsWith();
     const asked = await questions.ask(owner, runId, "Hi?");

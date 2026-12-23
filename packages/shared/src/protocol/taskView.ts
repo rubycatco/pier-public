@@ -1,5 +1,5 @@
 /**
- * A `pier-view` block in a Doc (T-705, a trial set to end two weeks after it ships; D-114 §3): a few lines of
+ * A `pier-view` block in a Doc (T-705, D-114 §3; kept after its trial, T-1458): a few lines of
  * `key: value` that say which Tasks to show and how. The app's Doc page shows the block as a live view of those
  * Tasks, and `pier doc show` prints the Tasks it selects after the Doc; everywhere else it is code.
  *
@@ -11,8 +11,6 @@
  *   `waiting-age`. `show`: the full list of what a card adds, out of `assignee`, `pr` and `label:<name>`; without it,
  *   `assignee, pr`. `layout`: `columns` (the default) or `list`.
  * - A key, a value or a line it does not know is an error that names the line; nothing is guessed.
- *
- * To take the trial out, delete this file and what imports it: the blocks are then code again, and nothing was stored.
  */
 
 import { OPEN_TASK_STATUSES, TASK_STATUSES, type TaskDto, type TaskStatus } from "./tasks.ts";

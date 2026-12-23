@@ -246,7 +246,6 @@ describe("buildAgentWorkSnapshot", () => {
       runners: [makeRunner({ task_slots: 4 })],
       nowMs: NOW,
     });
-    expect(forOwner.slotsHeld).toBe(2);
     expect(forOwner.headline).toBe("2 at work · 1 waiting · 1 idle");
     expect(forOwner.pool).toEqual({
       runnerName: "local",
@@ -285,11 +284,9 @@ describe("buildAgentWorkSnapshot", () => {
       runs: [makeRun({ id: "r-idle", agent_handle: "max", status: "idle" })],
       nowMs: NOW,
     });
-    expect(idleOnly.slotsHeld).toBe(0);
     expect(idleOnly.headline).toBe("1 idle · 0 slots used");
 
     const completelyQuiet = buildAgentWorkSnapshot({ agent, runs: [], nowMs: NOW });
-    expect(completelyQuiet.slotsHeld).toBe(0);
     expect(completelyQuiet.headline).toBe("Idle");
   });
 });

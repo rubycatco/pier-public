@@ -2,8 +2,8 @@
  * Whether Claude Code is logged in on this machine, for the list of what it offers (`runner:models`, T-1454).
  *
  * Claude Code answers its model list the same whether it is logged in or not, so a machine where it is installed and
- * never logged in looked ready to run it: the server sent it advisors (`pier consult`) and reviews (`pier task review`)
- * whenever it was the least busy machine, and each failed with "Not logged in". `claude auth status --json` says
+ * never logged in looked ready to run it: the server sent it reviews (`pier task review`) whenever it was the least busy
+ * machine, and each failed with "Not logged in". `claude auth status --json` says
  * `loggedIn` for a claude.ai login, an API key or a cloud provider alike; when it says false, the list is the one OAR
  * gives for a runtime that refuses to answer until someone logs in, and the daemon reports the runtime unavailable
  * ("It is not logged in on this machine."). When it says nothing usable (an older Claude Code, a timeout), the list

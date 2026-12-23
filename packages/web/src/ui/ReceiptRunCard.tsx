@@ -6,12 +6,9 @@ import { RUNS_HASH } from "../routes.ts";
 import { describeRunActivity } from "../runs/activity.ts";
 import { describeContext } from "../runs/contextUsage.ts";
 import { formatHourMinute } from "../time.ts";
-import { LINK, Working } from "./bits.tsx";
+import { LINK, METER_FILL, Working } from "./bits.tsx";
 import { TranscriptView, useRunLogs } from "./RunTranscript.tsx";
 import { useDisplayTimeZone, useNow, useRuns } from "./session.ts";
-
-/** The meter's fill, as on a runtime's quota (RuntimeUsage). */
-const BAR = { normal: "bg-sky-700 dark:bg-sky-500", high: "bg-amber-500", full: "bg-rose-500" } as const;
 
 /**
  * What opens from a thinking avatar under a message (T-929): who is at work on it, what it is doing now, how full
@@ -90,7 +87,7 @@ function ContextLine({ reading }: { readonly reading: RunContextReading | undefi
           aria-valuetext={shown.text}
           className="h-1.5 w-12 shrink-0 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-700"
         >
-          <span className={`block h-full rounded-full ${BAR[shown.level]}`} style={{ width: `${Math.min(100, Math.max(0, shown.ratio * 100))}%` }} />
+          <span className={`block h-full rounded-full ${METER_FILL[shown.level]}`} style={{ width: `${Math.min(100, Math.max(0, shown.ratio * 100))}%` }} />
         </span>
       )}
       <span className="min-w-0 tabular-nums">{shown.text}</span>

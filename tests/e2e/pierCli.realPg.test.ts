@@ -286,7 +286,7 @@ describe("pier, used by an agent inside a Run", () => {
     expect(shown.task).toMatchObject({ ref: build, status: "waiting", waiting_on: "answer", assignee: workspace.agent.handle });
 
     // Asked for an approval instead, the owner finds it waiting on them and approves it; that is on record.
-    await asAgent(["task", "update", build, "--waiting-on", "approval", "--note", "Pin it to 4.2?"]);
+    await asAgent(["task", "block", build, "--on", "approval", "--reason", "Pin it to 4.2?"]);
     expect((await asOwner(["task", "list", "--waiting-on-me"])).stdout).toContain(
       `${build}  waiting for approval from @${workspace.owner.handle}  @${workspace.agent.handle}  ${channel}  Fix the build`,
     );

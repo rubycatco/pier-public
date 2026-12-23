@@ -292,14 +292,9 @@
   font-weight: 500;
 }
 
-.card-quota.warning,
-.card-quota.warning .quota-left {
+.card-quota:is(.warning, .full),
+.card-quota:is(.warning, .full) .quota-left {
   color: var(--warning);
-}
-
-.card-quota.full,
-.card-quota.full .quota-left {
-  color: light-dark(var(--color-rose-700), var(--color-rose-300));
 }
 
 .quota-age {

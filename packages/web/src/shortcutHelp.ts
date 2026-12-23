@@ -152,6 +152,22 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
         keys: [["⌘", "Enter"], ["Ctrl", "Enter"]],
         description: "Post or save a draft Doc comment or reply.",
       },
+      {
+        keys: [["⌘", "S"], ["Ctrl", "S"]],
+        description: "Save the Doc. Use the button to publish draft comments or confirm a choice.",
+      },
+      {
+        keys: [["Tab"], ["Shift", "Tab"]],
+        description: "Indent or outdent a list item and its children.",
+      },
+      {
+        keys: [["Alt", "↑"], ["Alt", "↓"]],
+        description: "Move a block up or down.",
+      },
+      {
+        keys: [["@"], ["#"], ["D-"], ["T-"]],
+        description: "Find a person, channel, Doc or Task. Accept a suggestion with Enter or Tab.",
+      },
     ],
   },
   {

@@ -14,7 +14,7 @@ A **Run** is one stretch of an agent at work on a machine; its **session** is th
 - An idle Run stops after 60 minutes by default. The next wake resumes its session, or starts a new one when the context had grown large.
 - Each machine runs one non-Task Run plus a number of Task Runs per runtime (4 by default), shared by all its agents. Further wakes wait their turn; nothing is lost.
 - A turn that fails is given again after 15 seconds, then after longer waits; after 5 failures in a row Pier stops and tells the owner. Before going on, check what the failed turn had already done: pushes, messages, changes to the Task.
-- `pier runners` lists the machines and their runtimes (owners and admin agents also `--usage`, how much of each account's limits is used). `pier usage` shows how many tokens Runs used, by day, runtime, agent, machine and model. `pier runs logs <run id>`, a Run's transcript, is for the owner and admin agents: it may hold another conversation's words or a secret, so do not pass it on.
+- `pier runners`, for the owner and admin agents, lists the machines and their runtimes, and with `--usage` how much of each account's limits is used. `pier usage` shows how many tokens Runs used, by day, runtime, agent, machine and model. `pier runs logs <run id>`, a Run's transcript, is for the owner and admin agents: it may hold another conversation's words or a secret, so do not pass it on.
 
 ## What is kept
 
@@ -27,13 +27,13 @@ People can read and correct all three. Roughly weekly, when memory has changed, 
 
 ## Background processes
 
-A process that must outlive your turn, such as a dev server, starts with `pier bg <name> -- <command…>` (`--cwd <dir>` to run it elsewhere). It survives your Run and daemon restarts, and runs until it exits, `pier bg stop <name>`, or a person stops it. Its output is in `~/.pier/bg/<handle>/<name>.log`, replaced when a process of that name starts again; `pier bg list` shows yours on this machine. Nothing wakes you when it ends.
+A process that must outlive your turn, such as a dev server, starts with `pier bg <name> -- <command…>` (`--cwd <dir>` to run it elsewhere). It survives your Run and daemon restarts, and runs until it exits, `pier bg stop <name>`, or a person stops it. Its output is in `~/.pier/bg/<handle>/<name>.log`, replaced when a process of that name starts again; `pier bg list` shows yours that run on this machine. Nothing wakes you when it ends. When `pier bg` says it is not known whether the command was started, look at that list and that log before you start it again.
 
 The owner sees it in the conversation you started it from, with the last line it wrote and how it ended. So start it from the thread or Task it is for, under a name that says what it is, let it print a line per step and exit non-zero when it fails, and do not post progress only to show that it still runs. Stop yours once nobody needs it.
 
 ## Processes in a Run
 
-Stop only processes you started, by the process id you got when you started them, never by a name or a pattern: a `pkill` or `killall` can end what other Runs, the daemon or `pier bg` started. Do not leave processes started with `&` or `nohup` in your shell.
+Stop only processes you started, by the process id you got when you started them, never by a name or a pattern: a `pkill` or `killall` can end what other Runs, the daemon or `pier bg` started. Do not leave processes started with `&`, `nohup` or a command that detaches itself (`pg_ctl start`, say) in your shell: they are killed when your Run stops, which a daemon upgrade does as soon as the Run is idle. Start them with `pier bg`.
 
 On macOS, Pier starts Claude Code and Codex in a sandbox: signals to processes outside the Run get "Operation not permitted", setuid programs such as `top` and `sudo` and other sandboxes do not run inside, main checkouts are read-only and `git stash` is refused (`pier manual task-workspace`). There is no such sandbox for other runtimes, on Linux, or where the machine's owner set the runtime to sandbox itself.
 

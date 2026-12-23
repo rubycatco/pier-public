@@ -29,7 +29,7 @@ export function isMarkdownMemoryPath(path: string): boolean {
   return /\.(?:md|markdown|mdx)$/i.test(path);
 }
 
-export type MemoryBudgetTone = "signal" | "amber" | "rose";
+export type MemoryBudgetTone = "signal" | "amber";
 
 export interface MemoryBudgetSummary {
   readonly tokens: number;
@@ -44,7 +44,7 @@ export interface MemoryBudgetSummary {
 export function describeMemoryBudget(tokens: number, limit: number = MEMORY_TOKEN_LIMIT): MemoryBudgetSummary {
   const safeLimit = limit > 0 ? limit : MEMORY_TOKEN_LIMIT;
   const share = Math.max(0, tokens / safeLimit);
-  const tone: MemoryBudgetTone = share > 1 ? "rose" : share > 0.8 ? "amber" : "signal";
+  const tone: MemoryBudgetTone = share > 0.8 ? "amber" : "signal";
   return {
     tokens,
     limit: safeLimit,

@@ -6,7 +6,6 @@ import { firstScreen } from "./firstScreen.ts";
 const request = (laterUntil?: string): InboxRequest => ({
   message: { id: "m1", conversation_id: "thread-1" } as InboxRequest["message"],
   target: "#general:3",
-  counted_unread: false,
   ...(laterUntil === undefined ? {} : { later_until: laterUntil }),
 });
 const LATER = "2026-12-20T12:00:00.000Z";

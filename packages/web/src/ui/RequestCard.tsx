@@ -4,7 +4,7 @@ import { createContext, useContext, useState } from "react";
 import type { MessageDto, MessageRequestDto } from "@pier/shared/protocol";
 
 import { mayDecideRequest, requestStandingText } from "../messages/ownerRequests.ts";
-import { Icon, OUTLINE_BUTTON, PRIMARY_BUTTON } from "./bits.tsx";
+import { ANSWER_BUTTON, Icon, OUTLINE_BUTTON, QUESTION_BOX } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
@@ -19,17 +19,18 @@ export function RequestButtons({ messageId, request, compact = false }: { readon
   const { api } = useSession();
   const queries = useQueryClient();
   const [sending, setSending] = useState<string | undefined>(undefined);
+  const [decided, setDecided] = useState<string>();
   const decide = async (verb: "approve" | "decline", text: string): Promise<void> => {
     setSending(text);
     try {
       await api.decideRequest(messageId, verb, {});
+      setDecided(messageId);
     } catch (error) {
       reportFailure("The request was not decided", messageOf(error));
     }
     void queries.invalidateQueries({ queryKey: ["inbox"] });
     setSending(undefined);
   };
-  const size = compact ? " px-2.5 py-1 text-xs" : "";
   return (
     <>
       {request.options.map((option) => {
@@ -40,14 +41,14 @@ export function RequestButtons({ messageId, request, compact = false }: { readon
             type="button"
             data-request-option={option.decision}
             aria-busy={sending === option.text}
-            className={`${approves ? PRIMARY_BUTTON : OUTLINE_BUTTON}${size} max-w-full text-left`}
-            disabled={sending !== undefined}
+            className={`${approves ? ANSWER_BUTTON : OUTLINE_BUTTON} max-w-full text-left`}
+            disabled={sending !== undefined || decided === messageId}
             onClick={(event) => {
               event.stopPropagation();
               void decide(approves ? "approve" : "decline", option.text);
             }}
           >
-            <Icon name={approves ? "check" : "close"} className={`${compact ? "size-3.5" : "size-4"}${approves ? "" : " text-red-600 dark:text-red-400"}`} />
+            <Icon name={approves ? "check" : "close"} className={compact ? "size-3.5" : "size-4"} />
             <span className="min-w-0 break-words">{option.text}</span>
             <span aria-hidden="true" className="text-[0.7rem] font-normal uppercase tracking-wide opacity-70">
               {approves ? "Approve" : "Decline"}
@@ -66,14 +67,13 @@ export function RequestFooter({ message }: { readonly message: MessageDto }) {
   const request = live?.get(message.id) ?? message.request;
   if (request === undefined) return null;
   const decides = mayDecideRequest(request, me);
-  const tone =
-    request.state === "open"
-      ? "bg-signal-50/45 ring-signal-600/20 dark:bg-signal-950/30 dark:ring-signal-400/25"
-      : request.state === "approved" && request.done !== false
-        ? "bg-emerald-50/60 ring-emerald-600/20 dark:bg-emerald-950/30 dark:ring-emerald-400/25"
-        : "bg-ink-50/70 ring-ink-200/80 dark:bg-ink-900/50 dark:ring-ink-800";
+  const box = decides
+    ? QUESTION_BOX.yours
+    : request.state === "approved" && request.done !== false
+      ? "rounded-lg bg-emerald-50/60 px-3 py-2 ring-1 ring-emerald-600/20 ring-inset dark:bg-emerald-950/30 dark:ring-emerald-400/25"
+      : "rounded-lg bg-ink-50/70 px-3 py-2 ring-1 ring-ink-200/80 ring-inset dark:bg-ink-900/50 dark:ring-ink-800";
   return (
-    <div data-request={request.state} className={`mt-2 flex flex-wrap items-center gap-1.5 rounded-lg px-3 py-2 ring-1 ring-inset ${tone}`}>
+    <div data-request={request.state} className={`mt-2 flex flex-wrap items-center gap-1.5 ${box}`}>
       <span className="mr-auto text-xs text-ink-700 dark:text-ink-200">{requestStandingText(request)}</span>
       {decides && <RequestButtons messageId={message.id} request={request} compact />}
     </div>

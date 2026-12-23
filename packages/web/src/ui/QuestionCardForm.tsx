@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 
 import { MAX_TASK_NOTE_LENGTH, type TaskDto, type TaskResponse, type TaskWaitingQuestion } from "@pier/shared/protocol";
 
@@ -15,29 +15,56 @@ import {
   type QuestionDraft,
 } from "../tasks/questionCard.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
-import { CHOSEN_OPTION_BUTTON, FIELD, Icon, OPTION_BUTTON, OptionLabel, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT_TEXT, ANSWER_BUTTON, FIELD, OptionRow, QUIET_BUTTON, SendsAtOnce } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 /**
+ * Lets nothing that sticks in the card cover what it is about, by the real heights: the row that sends, and the answers
+ * under a question's details, stay in view only while they leave half of what scrolls to read in. The field of "Other…"
+ * is brought above that row as it opens, as the row wraps, and once the software keyboard is up.
+ */
+function fitCard(card: HTMLDivElement | null) {
+  let scroller = card?.parentElement;
+  while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  if (!card || !scroller) return;
+  const view = scroller;
+  const measure = () => {
+    const row = card.querySelector<HTMLElement>("[data-question-actions]:has([data-question-send])");
+    const sending = row && row.offsetHeight <= view.clientHeight / 2 ? row.offsetHeight : 0;
+    row?.toggleAttribute("data-in-view", sending > 0);
+    card.style.setProperty("--send-height", `${sending}px`);
+    for (const answers of card.querySelectorAll<HTMLElement>("[data-answers-under-details]")) {
+      answers.toggleAttribute("data-in-view", answers.offsetHeight <= (view.clientHeight - sending) / 2);
+    }
+    const focused = document.activeElement;
+    if (focused instanceof HTMLInputElement && card.contains(focused)) focused.scrollIntoView({ block: "nearest" });
+  };
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(view);
+  observer.observe(card);
+  return () => observer.disconnect();
+}
+
+/**
  * A card of several questions asked at once (T-473): an option tapped for each, or their own words after "Other…",
  * sent together as one answer. With one question and one answer to choose, a tap answers at once, as a ready answer
- * does. Questions not answered are marked only once sending was tried. Without `answerable`, the questions are shown
- * to whoever else looks, and nothing can be chosen.
+ * does. Two questions stand side by side where the card is wide, one with details across it. The row that sends stays in
+ * view at the bottom of what scrolls. Questions not answered are marked only once sending was tried. Without
+ * `answerable`, the questions are shown to whoever else looks, and nothing can be chosen.
  */
 export function QuestionCardForm({
   task,
   questions,
   answerable,
-  stacked = false,
   disabled = false,
   onAnswerInWords,
 }: {
   readonly task: TaskDto;
   readonly questions: readonly TaskWaitingQuestion[];
   readonly answerable: boolean;
-  readonly stacked?: boolean;
   readonly disabled?: boolean;
   onAnswerInWords(): void;
 }) {
@@ -50,11 +77,15 @@ export function QuestionCardForm({
   const [triedFor, setTriedFor] = useState<string | null | undefined>(undefined);
   const tried = triedFor !== undefined && triedFor === request;
   const [sending, setSending] = useState(false);
+  const card = useRef<HTMLDivElement>(null);
   const fieldsets = useRef<(HTMLFieldSetElement | null)[]>([]);
+  useLayoutEffect(() => fitCard(card.current), [request]);
   const composition = useCompositionTracker();
   const onTap = answersOnTap(questions);
   const unanswered = unansweredQuestions(drafts);
   const locked = !answerable || disabled || sending;
+  // To whoever else looks, nothing is sent: the options read as any other question's.
+  const sendsOnTap = onTap && answerable;
 
   const send = async (answering: readonly QuestionDraft[]): Promise<void> => {
     setSending(true);
@@ -78,6 +109,8 @@ export function QuestionCardForm({
       setTriedFor(request);
       const first = fieldsets.current[unanswered[0] ?? 0];
       const control = first?.querySelector<HTMLElement>("input[type=text]") ?? first?.querySelector<HTMLElement>("[data-question-option]");
+      // The question with it, where both fit.
+      for (const each of [first, first?.querySelector("legend")]) each?.scrollIntoView({ block: "nearest" });
       control?.scrollIntoView({ block: "nearest" });
       control?.focus({ preventScroll: true });
       return;
@@ -96,101 +129,93 @@ export function QuestionCardForm({
     submit();
   };
 
+  const tap = (question: TaskWaitingQuestion) => (question.multi === true ? "any" : sendsOnTap ? "send" : "one");
   return (
-    <div className={stacked ? "space-y-1.5" : "mt-3 space-y-3"} data-question-card={task.ref}>
-      {questions.map((question, index) => {
-        const draft = drafts[index] ?? { chosen: [], writing: false, other: "" };
-        const missing = tried && !isAnswered(draft);
-        return (
-          <fieldset
-            key={`${index}:${question.text}`}
-            ref={(node) => {
-              fieldsets.current[index] = node;
-            }}
-            data-question-index={index}
-            aria-invalid={missing || undefined}
-            className="min-w-0"
-          >
-            <QuestionHeading key={request} question={question} index={index} missing={missing} />
-            <div data-answers-in-view={question.detail ? "" : undefined} className={stacked ? "mt-1 grid grid-cols-1 gap-1 pl-4" : "mt-1.5 flex flex-wrap items-start gap-1.5 pl-4"} role={question.multi === true ? "group" : "radiogroup"} aria-label={question.text}>
-              {question.options.map((option) => {
-                const on = draft.chosen.includes(option.text);
-                return (
-                  <button
-                    key={option.text}
-                    type="button"
-                    role={question.multi === true ? "checkbox" : "radio"}
-                    aria-checked={on}
-                    data-question-option={option.text}
+    <div ref={card} className="@container/questions not-first:mt-2.5" data-question-card={task.ref}>
+      <div className="grid grid-cols-1 gap-x-8 gap-y-3 @min-[40rem]/questions:grid-cols-2">
+        {questions.map((question, index) => {
+          const draft = drafts[index] ?? { chosen: [], writing: false, other: "" };
+          const missing = tried && !isAnswered(draft);
+          return (
+            <fieldset
+              key={`${index}:${question.text}`}
+              ref={(node) => {
+                fieldsets.current[index] = node;
+              }}
+              data-question-index={index}
+              aria-invalid={missing || undefined}
+              className={`min-w-0 ${question.detail ? "col-span-full" : ""}`}
+            >
+              <QuestionHeading key={request} question={question} index={index} missing={missing} />
+              <div data-answers-under-details={question.detail ? "" : undefined}>
+                <div className="max-w-xl pl-3" role={tap(question) === "one" ? "radiogroup" : "group"} aria-label={question.text}>
+                  {sendsOnTap && <SendsAtOnce />}
+                  {question.options.map((option) => (
+                    <OptionRow
+                      key={option.text}
+                      tap={tap(question)}
+                      chosen={draft.chosen.includes(option.text)}
+                      text={option.text}
+                      detail={option.detail}
+                      data-question-option={option.text}
+                      disabled={locked}
+                      onClick={() => {
+                        const next = tapOption(question, draft, option.text);
+                        if (onTap) void send([next]);
+                        else change(index, next);
+                      }}
+                    />
+                  ))}
+                  <OptionRow
+                    tap={sendsOnTap ? "open" : tap(question)}
+                    chosen={draft.writing}
+                    text="Other…"
+                    data-question-other=""
                     disabled={locked}
-                    className={on ? CHOSEN_OPTION_BUTTON : OPTION_BUTTON}
-                    onClick={() => {
-                      const next = tapOption(question, draft, option.text);
-                      if (onTap) {
-                        void send([next]);
-                        return;
-                      }
-                      change(index, next);
-                    }}
-                  >
-                    {question.multi === true ? (
-                      <Icon name={on ? "check" : "plus"} className={`mt-px size-3.5 ${on ? "text-signal-700 dark:text-signal-300" : "text-ink-400"}`} />
-                    ) : (
-                      on && <Icon name="check" className="mt-px size-3.5 text-signal-700 dark:text-signal-300" />
-                    )}
-                    <OptionLabel text={option.text} detail={option.detail} />
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                role={question.multi === true ? "checkbox" : "radio"}
-                aria-checked={draft.writing}
-                data-question-other=""
-                disabled={locked}
-                className={draft.writing ? CHOSEN_OPTION_BUTTON : OPTION_BUTTON}
-                onClick={() => change(index, tapOther(question, draft))}
-              >
-                Other…
-              </button>
-            </div>
-            {draft.writing && answerable && (
-              <input
-                type="text"
-                autoFocus
-                value={draft.other}
-                readOnly={locked}
-                maxLength={MAX_TASK_NOTE_LENGTH}
-                placeholder="Write your answer"
-                aria-label={`Your answer: ${question.text}`}
-                enterKeyHint="send"
-                onChange={(event) => change(index, { ...draft, other: event.target.value })}
-                onCompositionStart={composition.onCompositionStart}
-                onCompositionEnd={composition.onCompositionEnd}
-                onKeyUp={composition.onKeyUp}
-                onBlur={composition.onBlur}
-                onKeyDown={onOtherKeyDown}
-                className={`${FIELD} mt-1.5 ml-4 w-[calc(100%-1rem)]`}
-              />
-            )}
-            {missing && (
-              <p className="mt-1 pl-4 text-xs font-medium text-amber-800 dark:text-amber-300" role="alert">
-                {draft.writing ? "Write your answer first." : "Choose an option, or write your own."}
-              </p>
-            )}
-          </fieldset>
-        );
-      })}
+                    onClick={() => change(index, tapOther(question, draft))}
+                  />
+                </div>
+              </div>
+              {draft.writing && answerable && (
+                <input
+                  type="text"
+                  autoFocus
+                  value={draft.other}
+                  readOnly={locked}
+                  maxLength={MAX_TASK_NOTE_LENGTH}
+                  placeholder="Write your answer"
+                  aria-label={`Your answer: ${question.text}`}
+                  enterKeyHint="send"
+                  onChange={(event) => change(index, { ...draft, other: event.target.value })}
+                  onCompositionStart={composition.onCompositionStart}
+                  onCompositionEnd={composition.onCompositionEnd}
+                  onKeyUp={composition.onKeyUp}
+                  onBlur={composition.onBlur}
+                  onKeyDown={onOtherKeyDown}
+                  className={`${FIELD} mt-1.5 ml-4 w-[calc(100%-1rem)] max-w-xl`}
+                />
+              )}
+              {missing && (
+                <p className={`mt-1 pl-4 text-xs font-medium ${ALERT_TEXT}`} role="alert">
+                  {draft.writing ? "Write your answer first." : "Choose an option, or write your own."}
+                </p>
+              )}
+            </fieldset>
+          );
+        })}
+      </div>
       {answerable && (
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div data-question-actions="" className="flex flex-wrap items-center gap-1.5">
           {(!onTap || drafts[0]?.writing === true) && (
-            <button type="button" className={PRIMARY_BUTTON} disabled={locked} aria-busy={sending} onClick={submit} data-question-send="">
+            <button type="button" className={ANSWER_BUTTON} disabled={locked} aria-busy={sending} onClick={submit} data-question-send="">
               {questions.length === 1 ? "Send answer" : "Send answers"}
             </button>
           )}
           {questions.length > 1 && (
             <span className="text-xs text-ink-500 tabular-nums dark:text-ink-400">
-              {questions.length - unanswered.length} of {questions.length} answered
+              {questions.length - unanswered.length} of {questions.length}
+              {/* Beside a phone's narrowest cards the row stays one line. */}
+              <span className="@max-[21rem]/questions:sr-only"> answered</span>
             </span>
           )}
           <button type="button" className={`${QUIET_BUTTON} ml-auto`} disabled={locked} onClick={onAnswerInWords}>

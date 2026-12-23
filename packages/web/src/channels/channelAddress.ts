@@ -204,9 +204,10 @@ export interface ResolvedThreadAddresses {
   readonly actionTarget: string;
   /** Draft storage key (`<parentId>:<seq>` once `channelId` is known) isolated from any replacement channel. */
   readonly draftKey: string;
-  /** URL hash pointing to this thread in the current user's browser (or immutable thread UUID once archived). */
-  readonly threadHash: string;
-  /** Shareable URL hash for "Copy thread link": immutable `<dmId>:<seq>` for DMs (never `@handle:<seq>`), else `threadHash`. */
+  /**
+   * Shareable URL hash for "Copy thread link": immutable `<dmId>:<seq>` for DMs (never `@handle:<seq>`), else this
+   * thread's own hash (its immutable UUID once archived).
+   */
   readonly copyThreadHash: string | undefined;
   /** URL hash pointing back to the parent conversation (`#/t/<channelId>` once archived). */
   readonly backHash: string;
@@ -249,7 +250,6 @@ export function resolveThreadAddresses({
     timelineTarget,
     actionTarget,
     draftKey: timelineTarget,
-    threadHash,
     copyThreadHash,
     backHash,
   };

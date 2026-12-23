@@ -12,7 +12,7 @@ import {
 } from "../messages/imagePreview.ts";
 import type { Timeline } from "../messages/timeline.ts";
 import { attachmentType } from "../messages/messageAttachments.ts";
-import { Icon, ICON_BUTTON } from "./bits.tsx";
+import { ALERT_TEXT, Icon, ICON_BUTTON } from "./bits.tsx";
 import {
   attachmentQueryKey,
   cachedAttachmentMime,
@@ -149,7 +149,7 @@ export function AttachmentLink({
       href={href}
       data-file-card={card || undefined}
       title={problem ?? (card ? name : undefined)}
-      className={problem === undefined ? undefined : "text-red-700 dark:text-red-400"}
+      className={problem === undefined ? undefined : ALERT_TEXT}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -259,7 +259,7 @@ export function AttachmentImage({
       className="my-1 inline-block max-w-full cursor-zoom-in rounded text-left align-middle"
     >
       {url === undefined ? (
-        <span className={reserved ? "sr-only" : problem === undefined ? "break-words text-ink-500" : "break-words text-red-700 dark:text-red-400"}>{label}</span>
+        <span className={reserved ? "sr-only" : problem === undefined ? "break-words text-ink-500" : `break-words ${ALERT_TEXT}`}>{label}</span>
       ) : (
         <img
           src={url}

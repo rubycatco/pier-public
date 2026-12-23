@@ -165,7 +165,6 @@ describe("Doc outline, ToC slugs, scroll-spy, and comment anchor resolution", ()
       start,
       end: start + quoteText.length,
       sectionLabel: "需要 marlow 拍板",
-      changedInVersion: null,
     });
 
     // 2. Edited quote (`changed_in_version: 8`) whose section uniquely survives: offers section jump + keeps version notice.
@@ -176,9 +175,7 @@ describe("Doc outline, ToC slugs, scroll-spy, and comment anchor resolution", ()
     expect(uniqueSurviving).toEqual({
       kind: "section",
       headingSlug: "需要-marlow-拍板",
-      headingDomId: "doc-sec-需要-marlow-拍板",
       sectionLabel: "需要 marlow 拍板",
-      changedInVersion: 8,
     });
 
     // 3. Edited quote whose section was deleted/renamed: keeps version notice + section name, no jump.
@@ -189,7 +186,6 @@ describe("Doc outline, ToC slugs, scroll-spy, and comment anchor resolution", ()
     expect(deletedSection).toEqual({
       kind: "stale",
       sectionLabel: "已删除的小节（v3）",
-      changedInVersion: 9,
     });
 
     // 4. Edited quote under a duplicate-named heading ("共识" appears twice): keeps version notice, no ambiguous jump.
@@ -200,7 +196,6 @@ describe("Doc outline, ToC slugs, scroll-spy, and comment anchor resolution", ()
     expect(duplicateHeading).toEqual({
       kind: "stale",
       sectionLabel: "共识",
-      changedInVersion: 10,
     });
   });
 

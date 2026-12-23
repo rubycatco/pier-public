@@ -31,15 +31,10 @@ export function boardNavigation(
   view: BoardViewStore,
   waitingOnMe: readonly TaskDto[] | undefined,
   inbox: InboxResponse | undefined,
-  open: boolean,
 ): BoardLink {
   const { count, tasks } = decisionsWaitingNow(waitingOnMe, inbox?.requests);
   const badge = decisionBadge(count);
-  const action = sidebarActionIndicator({
-    needs_me: badge.count,
-    needs_me_capped: badge.capped,
-    has_unread: inbox?.board?.has_unread === true,
-  }, { open });
+  const action = sidebarActionIndicator({ needs_me: badge.count, needs_me_capped: badge.capped });
   return {
     href: count > 0 ? DECISIONS_HASH : BOARD_HASH,
     action,

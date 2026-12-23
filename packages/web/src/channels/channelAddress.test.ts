@@ -126,8 +126,7 @@ describe("immutable channel and thread addressing across archive + same-name rec
       isArchived: view.readOnly,
       isDm: true,
     });
-    expect([addresses.threadHash, addresses.backHash, addresses.copyThreadHash]).toEqual([
-      `#/t/${DM_THREAD_ID}`,
+    expect([addresses.backHash, addresses.copyThreadHash]).toEqual([
       `#/t/${DM_ID}`,
       `#/t/${encodeURIComponent(`${DM_ID}:3`)}`,
     ]);
@@ -190,7 +189,7 @@ describe("immutable channel and thread addressing across archive + same-name rec
       isArchived: true,
     });
     expect(archivedWithReplies.actionTarget).toBe(OLD_THREAD_ID);
-    expect(archivedWithReplies.threadHash).toBe(`#/t/${OLD_THREAD_ID}`);
+    expect(archivedWithReplies.copyThreadHash).toBe(`#/t/${OLD_THREAD_ID}`);
     expect(archivedWithReplies.backHash).toBe(`#/t/${OLD_OPS_ID}`);
 
     // A thread under message 5 of the newly created public #ops has a completely distinct draft key and targets.
@@ -268,7 +267,6 @@ describe("immutable channel and thread addressing across archive + same-name rec
       timelineTarget: `${DM_ID}:12`,
       actionTarget: `${DM_ID}:12`,
       draftKey: `${DM_ID}:12`,
-      threadHash: "#/dm/pick%3A12",
       copyThreadHash: `#/t/${encodeURIComponent(`${DM_ID}:12`)}`,
       backHash: "#/dm/pick",
     });

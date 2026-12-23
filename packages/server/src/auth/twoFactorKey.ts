@@ -1,6 +1,5 @@
 /**
- * The key the authenticator secrets are encrypted with (auth/twoFactor.ts). Shared deployments supply it
- * externally (memory/storage.ts). By default it lives in a
+ * The key the authenticator secrets are encrypted with (auth/twoFactor.ts). It lives in a
  * file in the server's data directory (PIER_DATA_DIR), apart from the database, so that a
  * copy of the database alone, such as a backup, does not carry what makes the codes. The
  * file is made, readable by the server's user only, the first time someone turns two-factor

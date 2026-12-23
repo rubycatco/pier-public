@@ -24,7 +24,7 @@ import {
 import { formatFileSize } from "../fileSize.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { Segmented } from "./Segmented.tsx";
-import { formatTime, Icon, OUTLINE_BUTTON, QUIET_BUTTON, EMPTY_LIST } from "./bits.tsx";
+import { ALERT_TEXT, formatTime, Icon, OUTLINE_BUTTON, QUIET_BUTTON, EMPTY_LIST } from "./bits.tsx";
 import { messageOf, useAgentMemory, useAgentMemoryCommit, useAgentMemoryFile, useAgentMemoryLog } from "./session.ts";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";
@@ -34,7 +34,6 @@ const SOURCE_PRE =
 const BUDGET_BAR: Readonly<Record<MemoryBudgetTone, string>> = {
   signal: "bg-signal-500",
   amber: "bg-amber-500",
-  rose: "bg-rose-500",
 };
 
 const DIFF_TONE: Readonly<Record<DiffLineKind, string>> = {
@@ -200,7 +199,7 @@ function MemoryIndex({
         </div>
       )}
       {budget?.overLimit === true && (
-        <p className="mt-1.5 text-xs font-medium text-rose-700 dark:text-rose-300">
+        <p className={`mt-1.5 text-xs font-medium ${ALERT_TEXT}`}>
           Past the {exactCount(budget.limit)}-token limit: new sessions are shown only the start of {MEMORY_INDEX_FILE}.
         </p>
       )}

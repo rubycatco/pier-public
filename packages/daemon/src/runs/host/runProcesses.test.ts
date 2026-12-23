@@ -10,11 +10,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BackgroundProcesses } from "../../background/backgroundProcesses.ts";
 import { fileMemory, type AgentMemory } from "../../memory/agentMemory.ts";
+import { LoginGate } from "../../runtime/loginGate.ts";
 import type { RunEvent } from "../runSupervisor.ts";
 import { runnerDigest } from "../../link/runnerDigest.ts";
 import { HOST_PROTOCOLS, line, readMessages, type FromProcess, type ToProcess } from "./hostProtocol.ts";
+import { findRunProcesses, killRunProcesses, type SweepOptions, type SweepResult } from "../processSweep.ts";
 import { processRecordPath, unsentPath } from "./runProcess.ts";
 import { endRunProcesses, startRunProcesses, type RunProcesses, type RunProcessesOptions } from "./runProcesses.ts";
+
+/** The real sweep, unless a test says that something outlives it. */
+vi.mock("../processSweep.ts", async (original) => {
+  const real = await original<typeof import("../processSweep.ts")>();
+  return { ...real, killRunProcesses: vi.fn(real.killRunProcesses) };
+});
 
 const RUN_ID = "5e000000-0000-4000-8000-0000000000a1";
 const NEXT_RUN_ID = "5e000000-0000-4000-8000-0000000000a2";
@@ -47,6 +55,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   for (const child of escapes.splice(0)) child.kill("SIGKILL");
+  vi.restoreAllMocks();
+  vi.mocked(killRunProcesses).mockReset();
   await processes?.close();
   processes = undefined;
   await goAway();
@@ -178,6 +188,81 @@ describe("a daemon taking over a Run's process (T-1138)", () => {
     await vi.waitFor(() => expect(events).toEqual([given(1)]));
     await sleep(200);
     expect(heard.filter((message) => message.type === "ack")).toEqual([]);
+  });
+
+  it("tries again to keep a report until it can, then acknowledges it, with nothing more said by the process (T-1598)", async () => {
+    const stopped: RunEvent = { kind: "stopped", reason: "idle", usage: USAGE };
+    const heard = await leftBehind((socket) => socket.write(line(hello([])) + line({ type: "event", seq: 1, event: stopped })));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const events: RunEvent[] = [];
+    const persisted = vi.fn(() => Promise.resolve()).mockRejectedValueOnce(new Error("The disk is full."));
+    await takeOver(events, { persisted });
+
+    // The process of a Run that stopped waits for just this to exit.
+    await vi.waitFor(() => expect(heard).toContainEqual({ type: "ack", through: 1 }), { timeout: 10_000 });
+    expect(persisted).toHaveBeenCalledTimes(2);
+    expect(events).toEqual([stopped]);
+  });
+
+  it("acknowledges one Run's reports while another's are not kept yet (T-1598)", async () => {
+    const slow = await leftBehind((socket) => socket.write(line(hello([{ seq: 1, event: given(1) }]))));
+    const quick = await leftBehind((socket) => socket.write(line(hello([{ seq: 1, event: given(1) }], { runId: NEXT_RUN_ID }))), NEXT_RUN_ID);
+    const kept = Promise.withResolvers<void>();
+    // The first Run's come first: they are kept only once `kept` is.
+    await takeOver([], { persisted: vi.fn(() => Promise.resolve()).mockReturnValueOnce(kept.promise) });
+
+    await vi.waitFor(() => expect(quick).toContainEqual({ type: "ack", through: 1 }));
+    expect(slow.filter((message) => message.type === "ack")).toEqual([]);
+    kept.resolve();
+    await vi.waitFor(() => expect(slow).toContainEqual({ type: "ack", through: 1 }));
+  });
+
+  it("acknowledges again what a process that comes back never heard was kept, and hands it on once (T-1598)", async () => {
+    const sockets: Socket[] = [];
+    const heard = await leftBehind((socket) => {
+      sockets.push(socket);
+      socket.write(line(hello([{ seq: 1, event: given(1) }])));
+    });
+    const events: RunEvent[] = [];
+    await takeOver(events);
+    const acks = (): number => heard.filter((message) => message.type === "ack").length;
+    await vi.waitFor(() => expect(acks()).toBe(1));
+
+    // As if the acknowledgement had gone with the connection.
+    sockets[0]?.destroy();
+    await vi.waitFor(() => expect(acks()).toBe(2));
+    expect(events).toEqual([given(1)]);
+  });
+
+  it("lets go of a sign-in open whose connection went while a switch held it back, so that the next switch begins (T-1598)", async () => {
+    const gate = new LoginGate();
+    const switching = Promise.withResolvers<void>();
+    const first = gate.switch(() => switching.promise);
+    const sockets: Socket[] = [];
+    const heard = await leftBehind((socket) => {
+      sockets.push(socket);
+      // Not answered, so asked again as it comes back: the same call, and the same open.
+      socket.write(line(hello([])) + line({ type: "call", id: 5, call: { kind: "login_open", runtime: "claude", token: "an-open" } }));
+    });
+    await takeOver([], { loginOf: () => gate });
+    await vi.waitFor(() => expect(heard.some((message) => message.type === "draining")).toBe(true));
+    sockets[0]?.destroy();
+    await vi.waitFor(() => expect(heard.filter((message) => message.type === "draining" || message.type === "hello")).toHaveLength(3));
+    await sleep(100);
+    const answers = (): ToProcess[] => heard.filter((message) => message.type === "answer");
+    expect(answers()).toEqual([]);
+
+    switching.resolve();
+    await first;
+    await vi.waitFor(() => expect(answers()).toEqual([{ type: "answer", id: 5, ok: true, value: 0 }]));
+    // The open it was told of holds the next switch back, until the process says it opened.
+    let begun = false;
+    const second = gate.switch(async () => void (begun = true));
+    await sleep(100);
+    expect(begun).toBe(false);
+    sockets[1]?.write(line({ type: "call", id: 6, call: { kind: "login_opened", token: "an-open" } }));
+    await second;
+    expect(begun).toBe(true);
   });
 
   it("starts the next Run of a Task whose Run stopped itself only once its process has gone", async () => {
@@ -333,6 +418,209 @@ describe("a daemon taking over a Run's process (T-1138)", () => {
     expect(events).toEqual(expected);
     await vi.waitFor(async () => expect(await leftRunIds()).toEqual([]));
     expect(existsSync(join(home, "runs", RUN_ID))).toBe(false);
+  });
+});
+
+/** The Run `spec` of `start` names, for the Task. */
+const nextRun = (taskRef: string, runId = NEXT_RUN_ID) => ({ runId, runtime: "claude" as const, handle: "ada", agentDir: join(home, "agents", "ada"), taskRef });
+/** What became of `work`: "ok", or why it failed. */
+const outcomeOf = (work: Promise<unknown>): Promise<string> =>
+  work.then(
+    () => "ok",
+    (error: unknown) => (error instanceof Error ? error.message : String(error)),
+  );
+const launched = (): never => {
+  throw new Error("launched");
+};
+const callsOf = (heard: ToProcess[]): string[] => heard.flatMap((message) => (message.type === "call" ? [message.call.kind] : []));
+
+describe("the limit of a stop (T-1598)", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  it("ends a Run that hears it and never answers, and only that one", async () => {
+    const heard = await leftBehind((socket) => socket.write(line(hello([], { atWork: true }))));
+    await leftBehind((socket) => socket.write(line(hello([], { runId: NEXT_RUN_ID, atWork: true }))), NEXT_RUN_ID);
+    const events: RunEvent[] = [];
+    const taken = await takeOver(events, { stopLimits: { stopMs: 300 } });
+
+    await taken.stop(RUN_ID, "requested");
+    expect(callsOf(heard)).toEqual(["stop"]);
+    // It said nothing of how it stopped.
+    expect(events).toEqual([failed]);
+    expect(taken.activity().map((each) => each.runId)).toEqual([NEXT_RUN_ID]);
+    await vi.waitFor(async () => expect(await leftRunIds()).toEqual([NEXT_RUN_ID]));
+  });
+
+  it("counts from when the stop is asked for, not from when a delivery it does not answer lets the stop through", async () => {
+    const heard = await leftBehind((socket) => socket.write(line(hello([], { atWork: true }))));
+    const events: RunEvent[] = [];
+    const taken = await takeOver(events, { stopLimits: { stopMs: 300 } });
+
+    const delivered = taken.deliver(RUN_ID, { text: "hello", urgent: true });
+    taken.stopAsked(RUN_ID);
+    // As the daemon does, one thing after another for a Run.
+    expect(await delivered).toBe("closed");
+    await taken.stop(RUN_ID, "requested");
+    expect(callsOf(heard)).toEqual(["deliver"]);
+    expect(events).toEqual([failed]);
+  });
+
+  it("is not moved by asking again", async () => {
+    await leftBehind((socket) => socket.write(line(hello([]))));
+    const taken = await takeOver([], { stopLimits: { stopMs: 500 } });
+    const again = setInterval(() => taken.stopAsked(RUN_ID), 50);
+    try {
+      await taken.stop(RUN_ID, "requested");
+    } finally {
+      clearInterval(again);
+    }
+    expect(taken.activity()).toEqual([]);
+  });
+
+  it("lets a Run that is starting start first", async () => {
+    // Its worktree is set up for longer than the limit; then it does not answer the stop.
+    const heard: ToProcess[][] = [];
+    const setUp = Promise.withResolvers<void>();
+    const taken = await takeOver([], {
+      stopLimits: { stopMs: 200 },
+      launch: ({ spec }) =>
+        void leftBehind((socket) => {
+          socket.write(line(hello([], { runId: spec.runId, taskRef: "T-9" })));
+          readMessages<ToProcess>(
+            socket,
+            (message) => {
+              if (message.type === "call" && message.call.kind === "start") void setUp.promise.then(() => socket.write(line({ type: "answer", id: message.id, ok: true, value: null })));
+            },
+            () => undefined,
+          );
+        }, spec.runId).then((messages) => heard.push(messages)),
+    });
+    const started = outcomeOf(taken.start(nextRun("T-9")));
+    await vi.waitFor(() => expect(callsOf(heard[0] ?? [])).toEqual(["start"]));
+    const stopped = taken.stop(NEXT_RUN_ID, "requested");
+    await sleep(600);
+    expect(disconnected).toBe(0);
+
+    setUp.resolve();
+    expect(await started).toBe("ok");
+    await stopped;
+    expect(callsOf(heard[0] ?? [])).toEqual(["start", "stop"]);
+    expect(disconnected).toBe(1);
+  });
+
+  it("ends a Run that never says it started, after a limit of its own", async () => {
+    const heard: ToProcess[][] = [];
+    const taken = await takeOver([], {
+      stopLimits: { stopMs: 100, stopStartingMs: 700 },
+      launch: ({ spec }) => void leftBehind((socket) => socket.write(line(hello([], { runId: spec.runId, taskRef: "T-9" }))), spec.runId).then((messages) => heard.push(messages)),
+    });
+    const started = outcomeOf(taken.start(nextRun("T-9")));
+    await vi.waitFor(() => expect(callsOf(heard[0] ?? [])).toEqual(["start"]));
+    await taken.stop(NEXT_RUN_ID, "requested");
+    expect(await started).toContain("its process went");
+    expect(callsOf(heard[0] ?? [])).toEqual(["start"]);
+  });
+
+  it("does not pass once the daemon has closed: the Run is left to the next one", async () => {
+    const escaped = escapedProcess();
+    await leftBehind((socket) => socket.write(line(hello([]))));
+    const events: RunEvent[] = [];
+    const taken = await takeOver(events, { stopLimits: { stopMs: 300 } });
+    taken.stopAsked(RUN_ID);
+    await taken.close();
+
+    await sleep(900);
+    expect(ended(escaped)).toBe(false);
+    expect(events).toEqual([]);
+    expect(await leftRunIds()).toEqual([RUN_ID]);
+  });
+});
+
+describe("what a Run leaves running (T-1598)", () => {
+  /** Pids nobody has: were one signalled, `process.kill` would be called with it. */
+  const OUTLIVING = [2 ** 30, 2 ** 30 + 1];
+  /** Has something of RUN_ID outlive each sweep, until it is called off. */
+  async function outliving(): Promise<() => void> {
+    const { killRunProcesses: real } = await vi.importActual<typeof import("../processSweep.ts")>("../processSweep.ts");
+    let outlives = true;
+    vi.mocked(killRunProcesses).mockImplementation(
+      (runId: string, options?: SweepOptions): Promise<SweepResult> => (outlives && runId === RUN_ID ? Promise.resolve({ killed: [], survivors: OUTLIVING }) : real(runId, options)),
+    );
+    return () => (outlives = false);
+  }
+  beforeEach(() => {
+    for (const method of ["error", "info"] as const) vi.spyOn(console, method).mockImplementation(() => undefined);
+  });
+
+  it("is looked for again until it is gone, and only then is the Run forgotten; it is reported stopped at once", async () => {
+    const callOff = await outliving();
+    const kill = vi.spyOn(process, "kill");
+    await writeFile(join(home, "active-runs.json"), JSON.stringify({ run_ids: [RUN_ID] }));
+    const events: RunEvent[] = [];
+    await takeOver(events);
+    expect(events).toEqual([failed]);
+    await vi.waitFor(() => expect(vi.mocked(killRunProcesses).mock.calls.filter(([runId]) => runId === RUN_ID).length).toBeGreaterThan(1), { timeout: 10_000 });
+    expect(await leftRunIds()).toEqual([RUN_ID]);
+
+    callOff();
+    await vi.waitFor(async () => expect(await leftRunIds()).toEqual([]), { timeout: 10_000 });
+    expect(events).toEqual([failed]);
+    // Found by the Run's id each time, never by a pid seen before.
+    expect(kill.mock.calls.filter(([pid]) => OUTLIVING.includes(Math.abs(pid)))).toEqual([]);
+  });
+
+  it("is seen to by the next daemon when this one closes before it is gone", async () => {
+    const callOff = await outliving();
+    await writeFile(join(home, "active-runs.json"), JSON.stringify({ run_ids: [RUN_ID] }));
+    const first = await takeOver([]);
+    await first.close();
+    expect(await leftRunIds()).toEqual([RUN_ID]);
+
+    callOff();
+    await takeOver([]);
+    await vi.waitFor(async () => expect(await leftRunIds()).toEqual([]));
+  });
+
+  it("keeps its Task's next Run waiting, then has it refused by name, and holds up no other Task", async () => {
+    const callOff = await outliving();
+    await leftBehind((socket) => socket.write(line(hello([], { taskRef: "T-9" }))));
+    const taken = await takeOver([], { launch: launched, stopLimits: { leftoversMs: 300 } });
+    await goAway();
+    await taken.stop(RUN_ID, "requested");
+
+    const refused = await outcomeOf(taken.start(nextRun("T-9")));
+    for (const said of ["T-9", RUN_ID, ...OUTLIVING.map(String)]) expect(refused).toContain(said);
+    expect(await outcomeOf(taken.start(nextRun("T-10")))).toBe("launched");
+    // Nor is the worktree it may still work in removed.
+    expect(await taken.settleWorkspace({ taskRef: "T-9", repoPath: home, path: join(home, "worktrees", "T-9") })).toBeUndefined();
+
+    callOff();
+    await vi.waitFor(async () => expect(await outcomeOf(taken.start(nextRun("T-9")))).toBe("launched"), { timeout: 10_000 });
+  });
+
+  it("keeps its Task's next Run waiting also when the Run went by itself and nobody asked to stop it", async () => {
+    // It takes the sweep's grace period to end.
+    const escaped = escapedProcess(true);
+    await leftBehind((socket) => socket.write(line(hello([], { taskRef: "T-9", atWork: true }))));
+    const order: string[] = [];
+    const taken = await takeOver([], {
+      killGraceMs: 600,
+      onEvent: (_runId, event) => order.push(event.kind),
+      launch: () => {
+        order.push("launched");
+        launched();
+      },
+    });
+    await vi.waitFor(async () => expect(await findRunProcesses(RUN_ID)).toContain(escaped.pid), { timeout: 10_000 });
+
+    // A delivery under way is lost with it, which the server hears first, and gives the Task to a new Run.
+    const delivered = taken.deliver(RUN_ID, { text: "hello", urgent: true });
+    await goAway();
+    expect(await delivered).toBe("closed");
+    expect(await outcomeOf(taken.start(nextRun("T-9")))).toBe("launched");
+    expect(order).toEqual(["stopped", "launched"]);
   });
 });
 

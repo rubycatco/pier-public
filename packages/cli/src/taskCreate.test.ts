@@ -126,3 +126,31 @@ describe("the option names agents guess for a Task (T-1498)", () => {
     expect(TASK_HELP).toContain("--limit <n>");
   });
 });
+
+/** A Task another one depends on, as the server names it. */
+const link = (ref: string) => ({ ref, title: "Before it", status: "todo" });
+
+/** What `pier task create` shows when the server answers with these dependencies. */
+async function created(args: string[], depends_on: ReturnType<typeof link>[]): Promise<string | undefined> {
+  const { shown, context } = creating({});
+  const post = async <T>(path: string, body: unknown): Promise<T> => {
+    const { task } = await context.client.post<{ task: object }>(path, body);
+    return { task: { ...task, depends_on } } as T;
+  };
+  await taskCommand({ ...context, client: { ...context.client, post } }, ["create", "Fix it", ...args]);
+  return shown[0];
+}
+
+describe("a Task in the backlog that needs others first (T-1551)", () => {
+  it("says last that it is not picked up when they are done, and what to do if it only waits for them", async () => {
+    expect((await created(["--backlog", "--depends-on", "T-3"], [link("T-3")]))?.split("\n").at(-1)).toBe(
+      "T-9 is in the backlog, so it is not picked up when T-3 is done. If that is all it waits for: pier task update T-9 --status todo. There it waits by itself, and its assignee is woken once T-3 is done.",
+    );
+    expect(await created(["--backlog", "--depends-on", "T-3", "--depends-on", "T-4"], [link("T-3"), link("T-4")])).toContain("when T-3, T-4 are done.");
+  });
+
+  it("says nothing of it with only one of the two", async () => {
+    expect(await created(["--backlog"], [])).not.toContain("backlog");
+    expect(await created(["--depends-on", "T-3"], [link("T-3")])).not.toContain("backlog");
+  });
+});

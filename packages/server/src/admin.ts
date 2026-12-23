@@ -641,6 +641,7 @@ export async function setAgentModel(
   caller: Actor,
   options: {
     readonly handle: string;
+    readonly ifRuntime?: string | null | undefined;
     readonly model?: string | null | undefined;
     readonly effort?: string | null | undefined;
     /**
@@ -653,17 +654,20 @@ export async function setAgentModel(
   requireOwner(caller);
   const handle = bare(options.handle);
   const { approved } = options;
-  if (approved !== undefined) {
+  if (approved !== undefined || options.ifRuntime !== undefined) {
     const [now] = await tx
-      .select({ model: actors.model, effort: actors.effort })
+      .select({ runtime: actors.runtime, model: actors.model, effort: actors.effort })
       .from(actors)
       .where(and(actorNamed(handle), eq(actors.kind, "agent")))
       .for("update");
     if (now === undefined) throw new InvalidRequestError(`No agent is called @${handle}.`);
-    if (approved.model !== undefined && now.model !== approved.model) {
+    if (options.ifRuntime !== undefined && now.runtime !== options.ifRuntime) {
+      throw new InvalidRequestError("The runtime changed elsewhere. Reopen the form to choose a model or effort for the new runtime.");
+    }
+    if (approved?.model !== undefined && now.model !== approved.model) {
       throw new InvalidRequestError(`@${handle}'s model is ${shown(now.model)} now, not ${shown(approved.model)} as when this was asked.`);
     }
-    if (approved.effort !== undefined && now.effort !== approved.effort) {
+    if (approved?.effort !== undefined && now.effort !== approved.effort) {
       throw new InvalidRequestError(`@${handle}'s effort is ${shown(now.effort)} now, not ${shown(approved.effort)} as when this was asked.`);
     }
   }

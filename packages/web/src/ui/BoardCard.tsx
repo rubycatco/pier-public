@@ -36,7 +36,6 @@ const FOLLOW_UP = "mt-[5px] flex min-w-0 gap-[5px] text-xs leading-[17px] font-s
 
 export function Card({
   card,
-  compact = false,
   desktopRow = false,
   me,
   agents,
@@ -49,8 +48,6 @@ export function Card({
   inView,
 }: {
   readonly card: TaskCard;
-  /** Backlog and Closed use shorter rows on wide screens. */
-  readonly compact?: boolean;
   /** A wide Board shows the Task and its request side by side. Phones and embedded views keep the card. */
   readonly desktopRow?: boolean;
   readonly me: MeResponse["actor"];
@@ -127,9 +124,7 @@ export function Card({
   const reason = wakePreview(task.ref, scheduledWake?.reason ?? null);
   const rowTone = selected
     ? "bg-signal-50 ring-1 ring-signal-500 ring-inset dark:bg-signal-950/70 dark:ring-signal-300"
-    : waitsOnMe
-      ? "hover:bg-signal-50 dark:hover:bg-signal-950/60"
-      : "hover:bg-ink-50 dark:hover:bg-ink-800/60";
+    : "hover:bg-ink-50 dark:hover:bg-ink-800/60";
 
   const nonBusyTitle =
     queued !== undefined && queued.reason !== "busy"
@@ -150,7 +145,7 @@ export function Card({
   const subject = (
     <>
       <p
-        className={`board-request-title flex items-start gap-2 font-semibold leading-[1.42] break-words tracking-[-0.006em] text-[15px] ${waitsOnMe ? "" : "sm:text-[14px]"} ${compact ? "lg:font-[650]" : ""} ${
+        className={`board-request-title flex items-start gap-2 font-semibold leading-[1.42] break-words tracking-[-0.006em] text-[15px] ${waitsOnMe ? "" : "sm:text-[14px]"} ${
           task.status === "canceled" ? "text-ink-500 line-through decoration-ink-300 dark:decoration-ink-600" : closed ? "text-ink-600 dark:text-ink-300" : ""
         }`}
       >
@@ -164,7 +159,7 @@ export function Card({
             event.preventDefault();
             onSelectCard(task.ref);
           }}
-          className={`min-w-0 flex-1 outline-none after:absolute after:inset-0 ${compact && !whole ? "lg:line-clamp-2" : ""}`}
+          className="min-w-0 flex-1 outline-none after:absolute after:inset-0"
         >
           {task.title}
         </a>
@@ -303,7 +298,7 @@ export function Card({
       <div
         title={cardTitle}
         data-task-nobody={nobody ? "true" : undefined}
-        className={`relative transition-colors ${desktopRow ? "board-request" : boardRequest ? "px-3 py-2.5" : "px-3.5 py-3"} ${compact ? "lg:py-2.5" : ""} has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${rowTone}`}
+        className={`relative transition-colors ${desktopRow ? "board-request" : boardRequest ? "px-3 py-2.5" : "px-3.5 py-3"} has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${rowTone}`}
       >
         {desktopRow ? (
           <>
@@ -320,7 +315,7 @@ export function Card({
         ) : (
           <>
             {isWaiting && (
-              <p className={`mb-1.5 flex items-baseline justify-between gap-2 text-xs leading-[17px] font-semibold ${waitsOnMe ? "text-signal-700 dark:text-signal-300" : "text-ink-600 dark:text-ink-300"}`}>
+              <p className={`mb-1.5 flex items-baseline justify-between gap-2 text-xs leading-[17px] font-semibold ${waitsOnMe ? "text-you" : "text-ink-600 dark:text-ink-300"}`}>
                 <WhoText text={handoff ?? (showWaitingBox ? heading : waitLabel(task, waitsOnMe))} className="min-w-0 break-words" />
                 {age && <span className="shrink-0 tabular-nums"><span className="sr-only">{handoff === null ? "Waiting for " : "Handed over for "}</span>{age}</span>}
               </p>

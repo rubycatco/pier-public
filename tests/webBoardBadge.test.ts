@@ -45,7 +45,8 @@ describeWeb("Board navigation (T-1372)", () => {
       // A channel counts its own decisions. The navigation link always leads to the global list.
       expect(await requests.getByRole("listitem").count()).toBe(1);
       expect(await page.getByRole("button", { name: "Decisions 1" }).isVisible()).toBe(true);
-      expect(await badge.innerText()).toMatch(/^Decisions\s*2$/);
+      expect(await badge.innerText()).toBe("2");
+      expect(await badge.locator("[aria-label]").getAttribute("aria-label")).toBe("Decisions, 2");
       expect(await board.getAttribute("href")).toBe("#/board?view=decisions");
       await board.dblclick();
       const decision = requests.locator("[data-decision]");
@@ -66,11 +67,20 @@ describeWeb("Board navigation (T-1372)", () => {
       await requests.getByText("No requests in this view.").waitFor();
       await board.click();
       await decision.getByText("1 of 2", { exact: true }).waitFor();
+      // Keyboard navigation to the badge also clears a filter that would hide its decisions.
+      await page.getByRole("combobox", { name: "Filter Tasks by assignee" }).click();
+      await page.getByRole("option", { name: "Nobody's" }).click();
+      await requests.getByText("No requests in this view.").waitFor();
+      const threads = page.locator('a[data-sidebar-row][href="#/threads"]');
+      await threads.click();
+      await threads.focus();
+      await page.keyboard.press("Alt+ArrowDown");
+      await expect.poll(() => decision.count()).toBe(1);
       if (await decision.getAttribute("data-decision") !== question) await decision.getByRole("button", { name: "Next request" }).click();
       await page.getByRole("radio", { name: "Today" }).click();
       await page.getByRole("radio", { name: "Stable" }).click();
       await page.getByRole("button", { name: "Send answers" }).click();
-      await expect.poll(() => badge.innerText(), { timeout: 3000 }).toMatch(/^Decisions\s*1$/);
+      await expect.poll(() => badge.innerText(), { timeout: 3000 }).toBe("1");
       await page.locator(`[data-decision="${approval}"]`).waitFor();
 
       await page.setViewportSize({ width: 390, height: 844 });
@@ -97,4 +107,64 @@ describeWeb("Board navigation (T-1372)", () => {
       await context.close();
     }
   });
+});
+
+describeWeb("Opening a request before the Decisions list arrives (T-1608)", () => {
+  for (const result of ["still waiting", "withdrawn", "load failed"]) {
+    it(`opens the chosen request from Overview and follows the waiting list (${result})`, { timeout: 45_000 }, async ({
+      web: { api, browser, server, signIn, workspace: { agent, owner } },
+    }) => {
+      const ask = async (title: string) => {
+        const { task } = await api<TaskResponse>("POST", "/api/tasks", { title, assignee: agent.handle });
+        const path = `/api/tasks/${task.ref}`;
+        await api("PATCH", path, { status: "in_progress" }, agent.token);
+        return (await api<TaskResponse>("PATCH", path, {
+          status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: `When should we ${title}?`,
+          waiting_options: [{ text: "Today" }, { text: "Tomorrow" }],
+        }, agent.token)).task;
+      };
+      // Newest first. If the middle request leaves, the next one is distinct from both it and the first.
+      const next = await ask("ship");
+      const chosen = await ask("test");
+      const first = await ask("build");
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      const held = Promise.withResolvers<void>();
+      try {
+        const page = await context.newPage();
+        const waiting = "**/api/tasks?waiting_for=me*";
+        await page.route(waiting, async (route) => {
+          await held.promise;
+          // Leave the open list as it was when the reader clicked.
+          if (result === "withdrawn") await route.fulfill({ json: { tasks: [first, next], truncated: false } });
+          else if (result === "load failed") await route.fulfill({ status: 403, json: { code: "FORBIDDEN", message: "Unavailable." } });
+          else await route.continue();
+        });
+        await signIn(page);
+        await page.goto(`${server.url}/#/board`, { waitUntil: "commit" });
+        const row = page.getByRole("listitem").filter({ has: page.locator(`[data-task-card="${chosen.ref}"]`) });
+        await row.locator(".overview-primary").click();
+        const requests = page.locator('[data-board-view="decisions"] [data-desk-section="requests"]');
+        await requests.waitFor();
+        const selected = () => requests.evaluate((node) => node.querySelector("[data-decision]")?.getAttribute("data-decision"));
+        expect.soft(await selected()).toBe(chosen.ref);
+        await page.getByRole("button", { name: "Decisions", exact: true }).waitFor();
+
+        const response = page.waitForResponse(waiting);
+        held.resolve();
+        await (await response).finished();
+        if (result === "load failed") {
+          await requests.locator(`[data-decision="${chosen.ref}"]`).getByRole("button", { name: "Answer: Today" }).click();
+          await page.locator(`[data-decision="${next.ref}"]`).waitFor();
+          expect((await api<TaskResponse>("GET", `/api/tasks/${chosen.ref}`)).task.status).toBe("in_progress");
+        } else {
+          await page.getByRole("button", { name: result === "withdrawn" ? "Decisions 2" : "Decisions 3" }).waitFor();
+          expect(await selected()).toBe(result === "withdrawn" ? next.ref : chosen.ref);
+        }
+      } finally {
+        held.resolve();
+        await context.close();
+        for (const task of [first, chosen, next]) await api("PATCH", `/api/tasks/${task.ref}`, { status: "canceled" });
+      }
+    });
+  }
 });

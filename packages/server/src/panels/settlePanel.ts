@@ -1,12 +1,13 @@
 /**
  * Single-settlement state machine, unified lock ordering (`tasks` -> `panels` -> `conversations`), hop-limit gating
- * ahead of `SELF_WAKE`, archive checks, and late token accounting for `review` and `consult` panels (T-1229).
+ * ahead of `SELF_WAKE`, archive checks, and late token accounting for `review` panels (T-1229).
  */
 
-import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import {
   hopLimitReason,
+  taskRef,
   type ModelUsageDto,
   type NotWoken,
   type PanelAnswerFrame,
@@ -41,7 +42,6 @@ import {
 import { sayWhoWasNotWoken } from "../runs/notWoken.ts";
 import { SELF_WAKE, taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
 import { writeTraces } from "../runs/wakeTraces.ts";
-import { settleConsultInTx } from "./consultSettle.ts";
 import { evaluateReviewRound, loadCarriedFindings } from "./findings.ts";
 import { PANEL_CONCLUSION_KEY, renderPanelCardMarkdown } from "./materials.ts";
 
@@ -123,8 +123,7 @@ export async function cancelRunningPanelsOfClosedTask(
   const runningPanels = await tx
     .select({ id: panels.id })
     .from(panels)
-    // Its reviews, and the consults asked in its workroom (T-1386).
-    .where(and(or(eq(panels.taskId, taskId), and(eq(panels.kind, "consult"), sql`${panels.conversationId} = (SELECT ${tasks.workroomConversationId} FROM ${tasks} WHERE ${tasks.id} = ${taskId})`)), eq(panels.status, "running")))
+    .where(and(eq(panels.taskId, taskId), eq(panels.status, "running")))
     .for("update");
   if (runningPanels.length === 0) return [];
 
@@ -164,6 +163,16 @@ export async function firstOwnerId(tx: DbTx): Promise<string | undefined> {
     .orderBy(asc(actors.createdAt))
     .limit(1);
   return human?.id;
+}
+
+/** Who may cut the Task's scope: whoever made it, or the owner when that is its assignee or is archived (T-1595). */
+async function whoSetsTheScope(tx: DbTx, task: { readonly createdBy: string; readonly assigneeId: string | null }, ownerId: string): Promise<string> {
+  const people = await tx
+    .select({ id: actors.id, handle: actors.handle, archivedAt: actors.archivedAt })
+    .from(actors)
+    .where(inArray(actors.id, [task.createdBy, ownerId]));
+  const creator = people.find((each) => each.id === task.createdBy && each.id !== task.assigneeId && each.archivedAt === null);
+  return (creator ?? people.find((each) => each.id === ownerId))!.handle;
 }
 
 /**
@@ -263,7 +272,6 @@ export async function recordPanelRunAnswer(
         endedAt,
         activitySummary: null,
         ...tokens,
-        ...(frame.session_turn === undefined ? {} : { session: { turn: frame.session_turn, ...(frame.session_note === undefined ? {} : { note: frame.session_note }) } }),
       })
       .where(eq(panelRuns.id, row.id));
 
@@ -285,7 +293,7 @@ export async function trySettlePanel(
   },
 ): Promise<SettledPanelOutcome | undefined> {
   const [meta] = await db
-    .select({ taskId: panels.taskId, status: panels.status, kind: panels.kind, conversationId: panels.conversationId })
+    .select({ taskId: panels.taskId, status: panels.status })
     .from(panels)
     .where(eq(panels.id, panelId));
   if (meta === undefined || meta.status !== "running") return undefined;
@@ -293,7 +301,7 @@ export async function trySettlePanel(
   return db.transaction(async (tx) => {
     // 1. Lock `tasks` FIRST when this panel belongs to a Task, matching `updateTask` / `prWatch` lock order.
     const [task] =
-      meta.taskId === null && meta.kind !== "consult"
+      meta.taskId === null
         ? []
         : await tx
             .select({
@@ -302,10 +310,11 @@ export async function trySettlePanel(
               status: tasks.status,
               waitingOn: tasks.waitingOn,
               assigneeId: tasks.assigneeId,
+              createdBy: tasks.createdBy,
               workroomId: tasks.workroomConversationId,
             })
             .from(tasks)
-            .where(meta.taskId === null ? eq(tasks.workroomConversationId, meta.conversationId) : eq(tasks.id, meta.taskId))
+            .where(eq(tasks.id, meta.taskId))
             .for("share");
 
     // 2. Lock `panels` SECOND (`FOR UPDATE`) so at most one transaction can ever settle this panel.
@@ -373,10 +382,10 @@ export async function trySettlePanel(
       );
     }
 
-    // If the Task closed while the review was in flight, cancel without posting a card. So too a `pier discuss` panel
-    // started before that command was retired (T-1397): nothing writes its card any more.
+    // If the Task closed while the review was in flight, cancel without posting a card. So too a panel of `pier discuss`
+    // (T-1397) or `pier consult` (T-1554) started before that command was retired: nothing writes its card any more.
     const taskClosed = task !== undefined && (task.status === "done" || task.status === "canceled");
-    if ((panel.taskId !== null && (task === undefined || taskClosed)) || (panel.kind === "consult" && taskClosed) || panel.kind === "discuss") {
+    if (panel.kind !== "review" || task === undefined || taskClosed) {
       await tx
         .update(panels)
         .set({ status: "canceled", settledAt: options.now })
@@ -444,7 +453,6 @@ export async function trySettlePanel(
     }
 
     const ownerId = (await firstOwnerId(tx)) ?? panel.requestedBy;
-    if (panel.kind === "consult" && panel.subject.kind === "question") return settleConsultInTx(tx, { ...panel, subject: panel.subject }, ownerId, options.now, stoppedRuns);
 
     const primaryRun = runRows[0];
     const carriedCtx = await loadCarriedFindings(
@@ -464,6 +472,9 @@ export async function trySettlePanel(
       subject: panel.subject,
       carriedFindings: panel.carriedFindings,
       nextFindingNumber,
+      recordedFindings: carriedCtx.recordedFindings,
+      roundsSincePass: carriedCtx.roundsSincePass,
+      askAboutScope: await whoSetsTheScope(tx, task, ownerId),
       runCompleted: primaryRun?.status === "completed",
       rawOutput: primaryRun?.status === "completed" ? (primaryRun.body ?? undefined) : undefined,
       runFailureReason: primaryRun?.failureReason ?? undefined,
@@ -517,10 +528,12 @@ export async function trySettlePanel(
       models,
       open_findings: evaluated.openFindings,
       resolved_findings: evaluated.resolvedFindings,
+      ...(evaluated.recordedFindings.length === 0 ? {} : { recorded_findings: evaluated.recordedFindings }),
+      ...(evaluated.scopeQuestion === undefined ? {} : { scope_question: evaluated.scopeQuestion }),
       advisory_only: true,
     };
 
-    const markdown = renderPanelCardMarkdown(conclusion);
+    const markdown = renderPanelCardMarkdown(conclusion, taskRef(task.number));
 
     // `review`: check current Task assignee under the `tasks` lock and check hop limit BEFORE attaching `SELF_WAKE`.
     const [assignee] =

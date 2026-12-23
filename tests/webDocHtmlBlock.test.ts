@@ -27,6 +27,7 @@ const hostile = (elsewhere: string): string => `<!doctype html>
 <p><a id="away" href="${elsewhere}/link" ping="${elsewhere}/ping">away</a> <a id="self" target="_self" href="/T-1">here</a>
 <a id="anchor" href="#inside">anchor</a> <a id="js" href="javascript:document.body.dataset.ran='link'">js</a>
 <a id="data" href="data:text/html,<img src='${elsewhere}/data-img'>">data</a></p>
+<div><template shadowrootmode="open"><span>Template content</span></template></div>
 <map name="m"><area id="area" shape="rect" coords="0,0,10,10" href="/area"></map>
 <form action="${elsewhere}/form"><button id="send">Send</button></form>
 <div style="height: 2000px">tall</div></body></html>`;
@@ -60,6 +61,7 @@ describeWeb("An HTML block in a Doc", () => {
       await block.waitFor();
       const frame = page.frameLocator(".doc-prose [data-html-block] iframe");
       await frame.locator(".lede").waitFor();
+      expect(await block.locator("iframe").getAttribute("srcdoc")).not.toContain("<template");
 
       // What it may do: styles, folding, drawings and data: pictures.
       expect(await frame.locator(".lede").evaluate((element) => element.ownerDocument.defaultView?.getComputedStyle(element).color)).toBe("rgb(1, 2, 3)");

@@ -5,7 +5,7 @@ import { SIDE_QUESTION_LIMITS } from "@pier/shared/protocol";
 import type { Api } from "../api/client.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { ASK_COST_NOTE, askedView, SideQuestionStore, type AskEntry, type Asked } from "../runs/sideQuestion.ts";
-import { FIELD, PRIMARY_BUTTON, QUIET_BUTTON, Working } from "./bits.tsx";
+import { ALERT, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, Working } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { messageOf, useSession } from "./session.ts";
 
@@ -121,7 +121,7 @@ function AskedBlock({ asked, handle }: { readonly asked: Asked; readonly handle:
             {view.text}
           </p>
         ) : view.kind === "problem" ? (
-          <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+          <p role="alert" className={ALERT}>
             {view.text}
           </p>
         ) : (

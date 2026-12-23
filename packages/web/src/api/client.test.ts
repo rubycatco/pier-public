@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { RUNTIME_ACCOUNT_TIMING, RUNTIME_USAGE_TIMING } from "@pier/shared/protocol";
+
 import { serverClock } from "../serverClock.ts";
-import { ApiError, createApi, signIn } from "./client.ts";
+import { ApiError, createApi } from "./client.ts";
+import { signIn } from "./signIn.ts";
 import { withFetchCause } from "./fetchCause.ts";
 
 const answering = (status: number, body: unknown) =>
@@ -11,6 +14,79 @@ const requestOf = (fetchMock: ReturnType<typeof answering>, call = 0) => {
   const [path, init] = fetchMock.mock.calls[call] ?? [];
   return { path, method: init?.method, headers: init?.headers, body: init?.body };
 };
+
+describe("request deadlines", () => {
+  it.each(["fetch", "success body", "error body", "profile body"])("reports a timeout during %s as an API error", async (stage) => {
+    const controller = new AbortController();
+    const deadline = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    const stop = () => {
+      controller.abort(new DOMException("The request timed out.", "TimeoutError"));
+      throw controller.signal.reason;
+    };
+    const request = vi.fn<typeof fetch>(async () => {
+      if (stage === "fetch") return stop();
+      const response = new Response(null, { status: stage === "error body" ? 500 : 200 });
+      response.json = async () => stop();
+      return response;
+    });
+    try {
+      const api = createApi("t", { fetch: request });
+      const answer = stage === "profile body" ? api.me() : api.inbox();
+      await expect(answer).rejects.toMatchObject({ name: "ApiError", status: 0, code: "SERVER_UNREACHABLE", message: expect.stringMatching(/timed out/i) });
+      expect(deadline).toHaveBeenCalledWith(30_000);
+      expect(request.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+      expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+      deadline.mockRestore();
+    }
+  });
+
+  it("lets the server finish listing and switching accounts and spending a reset", async () => {
+    const request = answering(200, {});
+    const api = createApi("t", { fetch: request });
+    const deadline = vi.spyOn(AbortSignal, "timeout");
+    try {
+      await api.runtimeAccounts("runner", "codex");
+      await api.switchRuntimeAccount("runner", "codex", "work");
+      await api.spendLimitReset("runner", "codex", { idempotency_key: "test-reset" });
+      await api.runtimeUsage("runner", "codex", true);
+      const accounts = RUNTIME_ACCOUNT_TIMING.serverWaitMs + 10_000;
+      expect(deadline.mock.calls.map(([ms]) => ms)).toEqual([accounts, accounts, RUNTIME_USAGE_TIMING.resetTimeoutMs + 20_000, 30_000]);
+      for (const [i, [, init]] of request.mock.calls.entries()) expect(init?.signal).toBe(deadline.mock.results[i]?.value);
+    } finally {
+      deadline.mockRestore();
+    }
+  });
+
+  it("gives Task completion and code reviews time to hear back from the worktree", async () => {
+    const request = answering(200, {});
+    const api = createApi("t", { fetch: request });
+    const deadline = vi.spyOn(AbortSignal, "timeout");
+    try {
+      await api.updateTask("T-42", { status: "done", result: "Fixed." });
+      await api.updateTask("T-42", { status: "in_progress" });
+      await api.reviewTask("T-42", { plan: "T-42:5" });
+      await api.reviewTask("T-42", {});
+      await api.reviewTask("T-42", { pr: 81 });
+      expect(deadline.mock.calls.map(([ms]) => ms)).toEqual([55_000, 30_000, 30_000, 45_000, 145_000]);
+      for (const [i, [, init]] of request.mock.calls.entries()) expect(init?.signal).toBe(deadline.mock.results[i]?.value);
+    } finally {
+      deadline.mockRestore();
+    }
+  });
+
+  it("leaves long polls, Run logs and file transfers alone but limits starting a side question and ordinary writes", async () => {
+    const request = answering(200, {});
+    const api = createApi("t", { fetch: request });
+    await api.sideQuestion("q", 25);
+    await api.runLogs("r");
+    await api.attach("#general", new File(["notes"], "notes.txt"));
+    await api.attachment("/api/attachments/id/notes.txt");
+    await api.askSideQuestion("r", "What happened?");
+    await api.comment("D-1", { body: "Thanks." });
+    expect(request.mock.calls.map(([, init]) => init?.signal != null)).toEqual([false, false, false, false, true, true]);
+  });
+});
 
 describe("a request", () => {
   it("carries the token, and addresses a conversation by its target however it is spelled", async () => {
@@ -548,7 +624,7 @@ describe("a refusal after this page signed in again", () => {
     }
   });
 
-  it("does not ask again as another person who signed in meanwhile, and signs out instead", async () => {
+  it("ignores an old refusal instead of signing out the person who replaced it", async () => {
     const items = storageWith("old");
     try {
       const fetchMock = vi.fn<typeof fetch>(async () => {
@@ -559,7 +635,7 @@ describe("a refusal after this page signed in again", () => {
 
       await expect(createApi(undefined, { fetch: fetchMock, onUnauthenticated: refused, actorId: "a" }).send("#general", "mine", "k")).rejects.toThrow(ApiError);
 
-      expect([fetchMock.mock.calls.length, refused.mock.calls.length]).toEqual([1, 1]);
+      expect([fetchMock.mock.calls.length, refused.mock.calls.length]).toEqual([1, 0]);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -578,4 +654,64 @@ describe("a refusal after this page signed in again", () => {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it("blocks sends, reads and uploads before the old page hears about another tab's sign-in", async () => {
+  const items = storageWith("old");
+  const request = answering(200, {});
+  const upload = vi.fn();
+  vi.stubGlobal("XMLHttpRequest", upload);
+  try {
+    const page = createApi(undefined, { actorId: "a", fetch: request });
+    renew(items, "theirs", "b");
+    await expect(page.send("#general", "mine", "k")).rejects.toThrow("sign-in has changed");
+    await expect(page.inbox()).rejects.toThrow("sign-in has changed");
+    await expect(page.attach("#general", new File(["mine"], "mine.txt"), {
+      signal: new AbortController().signal, onProgress: () => {},
+    })).rejects.toThrow("sign-in has changed");
+    expect(request).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("only refreshes the offline profile under the key that sent the avatar change", async () => {
+  const items = storageWith("old");
+  try {
+    const response = meAnswer();
+    const json = response.json.bind(response);
+    response.json = async () => {
+      renew(items, "new", "a");
+      return json();
+    };
+    const onVerified = vi.fn();
+    const page = createApi(undefined, { fetch: async () => response, actorId: "a", onVerified });
+    await expect(page.updateMe({ avatar_seed: null })).rejects.toThrow("This sign-in has changed.");
+    expect(onVerified).not.toHaveBeenCalled();
+
+    const fresh = createApi(undefined, { fetch: async () => meAnswer(), actorId: "a", onVerified });
+    await fresh.updateMe({ avatar_seed: null });
+    expect(onVerified).toHaveBeenCalledWith("new", expect.objectContaining({ actor: expect.objectContaining({ id: "a" }) }));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("drops a download if someone else signs in while the browser reads it", async () => {
+  const items = storageWith("old");
+  try {
+    const response = new Response("attachment");
+    const read = response.blob.bind(response);
+    response.blob = async () => {
+      renew(items, "theirs", "b");
+      return read();
+    };
+    const onSessionChanged = vi.fn();
+    const page = createApi(undefined, { fetch: async () => response, actorId: "a", onSessionChanged });
+    await expect(page.attachment("/api/attachments/id/file")).rejects.toThrow("This sign-in has changed.");
+    expect(onSessionChanged).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

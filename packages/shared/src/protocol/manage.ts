@@ -225,6 +225,8 @@ export interface UpdateAgentBody {
   /** An agent portrait ID, or null to restore the default. */
   readonly avatar_seed?: AgentPortrait | null | undefined;
   readonly runtime?: AgentRuntime | undefined;
+  /** When editing the model or effort without switching runtime, require that this is still the agent's runtime. */
+  readonly if_runtime?: string | null | undefined;
   readonly model?: string | null | undefined;
   readonly effort?: string | null | undefined;
   readonly runner?: string | undefined;

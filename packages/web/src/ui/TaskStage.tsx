@@ -10,7 +10,7 @@ import type { TaskDto } from "@pier/shared/protocol";
 
 import { openTimeline, timelineKey } from "../messages/timelineStore.ts";
 import { describeStage, prEventsOf, taskStage, type StageStep, type TaskStage } from "../tasks/stage.ts";
-import { Icon } from "./bits.tsx";
+import { ALERT_TEXT, Icon } from "./bits.tsx";
 import { useNow, useSession } from "./session.ts";
 
 const MUTED = "text-ink-500 dark:text-ink-400";
@@ -56,7 +56,7 @@ function Mark({ step }: { readonly step: StageStep }) {
     case "done":
       return <Icon name="check" className="size-3.5 text-emerald-700 dark:text-emerald-400" />;
     case "at":
-      return <Icon name="dot" className={`size-2 ${step.tone === "bad" ? "text-red-600 dark:text-red-400" : "text-sky-600 dark:text-sky-400"}`} />;
+      return <Icon name="dot" className={`size-2 ${step.tone === "bad" ? "text-amber-600 dark:text-amber-400" : "text-sky-600 dark:text-sky-400"}`} />;
     case "open":
       return <Icon name="todo" className="size-2 text-ink-400 dark:text-ink-500" />;
     default:
@@ -82,7 +82,7 @@ function Step({ step }: { readonly step: StageStep }) {
       <span className={`min-w-0 break-words ${text}`}>
         <Label step={step} linkClassName={LINK_QUIET} />
         {said.length > 0 && (
-          <span className={`font-normal ${step.tone === "bad" ? "text-red-700 dark:text-red-400" : MUTED}`}>
+          <span className={`font-normal ${step.tone === "bad" ? ALERT_TEXT : MUTED}`}>
             {step.state === "at" ? ": " : " · "}
             {said.join(" · ")}
           </span>

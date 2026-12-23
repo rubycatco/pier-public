@@ -2,9 +2,9 @@
 import { useId, useRef, useState, type MouseEvent } from "react";
 
 import {
+  ANSWER_BUTTON,
   BackLink,
   CHIP,
-  CHOSEN_OPTION_BUTTON,
   COUNT_BUTTON,
   DANGER_BUTTON,
   Disclosure,
@@ -21,16 +21,21 @@ import {
   ICON_TOGGLE_BUTTON,
   INLINE_QUIET_BUTTON,
   LINK,
-  OPTION_BUTTON,
+  navRowClass,
   OptionLabel,
+  OptionRow,
   OUTLINE_BUTTON,
   PAGE_TITLE,
+  PinIcon,
   PRESSED_BUTTON,
   PRIMARY_BUTTON,
+  QUESTION_BOX,
   QUIET_BUTTON,
   ReturningBackLink,
+  SEARCH_FIELD,
   SEGMENT_GROUP,
   segmentClass,
+  SendsAtOnce,
   TONE,
 } from "../ui/bits.tsx";
 import { ICONS, type IconName } from "../ui/icons.ts";
@@ -66,26 +71,15 @@ const ANSWERS: readonly { readonly text: string; readonly detail?: string }[] = 
 ];
 
 /** Ready answers that answer at once, as a Task's request offers them: a tap sends the option's words. */
-function OptionSample() {
+function SendingOptionsSample() {
   const [sent, setSent] = useState<string | undefined>(undefined);
   return (
-    <div className="flex w-full flex-col items-start gap-1.5">
-      <div className="flex flex-wrap items-start gap-1.5">
-        {ANSWERS.map((answer) => (
-          <button
-            key={answer.text}
-            type="button"
-            disabled={sent !== undefined}
-            onClick={() => setSent(answer.text)}
-            className={OPTION_BUTTON}
-          >
-            <OptionLabel text={answer.text} detail={answer.detail} />
-          </button>
-        ))}
-        <button type="button" className={QUIET_BUTTON} onClick={() => setSent(undefined)}>
-          Other…
-        </button>
-      </div>
+    <div role="group" aria-label="When does it deploy?" className="w-full max-w-xl">
+      <SendsAtOnce />
+      {ANSWERS.map((answer) => (
+        <OptionRow key={answer.text} tap="send" text={answer.text} detail={answer.detail} disabled={sent !== undefined} onClick={() => setSent(answer.text)} />
+      ))}
+      <OptionRow tap="open" text="Other…" onClick={() => setSent(undefined)} />
       <span role="status" className="text-xs text-ink-500 dark:text-ink-400">
         {sent === undefined ? "Nothing sent yet." : `Answered “${sent}”. Other… starts over.`}
       </span>
@@ -94,35 +88,23 @@ function OptionSample() {
 }
 
 /** A question of a card, as QuestionCardForm asks it: one option chosen (or several), sent with the others' answers. */
-function ChosenOptionSample({ multi }: { readonly multi: boolean }) {
-  const [chosen, setChosen] = useState<readonly string[]>(multi ? [] : ["After the freeze"]);
+function OptionsSample({ multi }: { readonly multi: boolean }) {
+  const [chosen, setChosen] = useState<readonly string[]>(["After the freeze"]);
   const tap = (text: string) =>
     setChosen(multi ? (chosen.includes(text) ? chosen.filter((each) => each !== text) : [...chosen, text]) : [text]);
   return (
-    <div role={multi ? "group" : "radiogroup"} aria-label={multi ? "Which docs change?" : "When does it deploy?"} className="flex flex-wrap items-start gap-1.5">
-      {ANSWERS.map((answer) => {
-        const on = chosen.includes(answer.text);
-        return (
-          <button
-            key={answer.text}
-            type="button"
-            role={multi ? "checkbox" : "radio"}
-            aria-checked={on}
-            onClick={() => tap(answer.text)}
-            className={on ? CHOSEN_OPTION_BUTTON : OPTION_BUTTON}
-          >
-            {multi ? (
-              <Icon name={on ? "check" : "plus"} className={`mt-px size-3.5 ${on ? "text-signal-700 dark:text-signal-300" : "text-ink-400"}`} />
-            ) : (
-              on && <Icon name="check" className="mt-px size-3.5 text-signal-700 dark:text-signal-300" />
-            )}
-            <OptionLabel text={answer.text} detail={answer.detail} />
-          </button>
-        );
-      })}
-      <button type="button" role={multi ? "checkbox" : "radio"} aria-checked={false} disabled className={OPTION_BUTTON}>
-        Disabled
-      </button>
+    <div role={multi ? "group" : "radiogroup"} aria-label={multi ? "Which docs change?" : "When does it deploy?"} className="w-full max-w-xl">
+      {ANSWERS.map((answer) => (
+        <OptionRow
+          key={answer.text}
+          tap={multi ? "any" : "one"}
+          chosen={chosen.includes(answer.text)}
+          text={answer.text}
+          detail={answer.detail}
+          onClick={() => tap(answer.text)}
+        />
+      ))}
+      <OptionRow tap={multi ? "any" : "one"} text="Disabled" disabled />
     </div>
   );
 }
@@ -191,6 +173,22 @@ function LabeledField({ help }: { readonly help: boolean }) {
       </label>
       <input id={id} defaultValue="Ada" className={`${FIELD} mt-1 w-full`} />
       {help && <p className={FIELD_HELP}>Shown beside your messages and in the sidebar.</p>}
+    </div>
+  );
+}
+
+function SearchSample() {
+  const [query, setQuery] = useState("Harbor");
+  return (
+    <div className="relative flex w-full items-center">
+      <Icon name="search" className="pointer-events-none absolute left-2.5 size-4" />
+      <input type="search" aria-label="Filter conversations" placeholder="Filter conversations"
+        value={query} onChange={(event) => setQuery(event.target.value)} className={`${SEARCH_FIELD} w-full`} />
+      {query !== "" && (
+        <button type="button" aria-label="Clear filter" onClick={() => setQuery("")} className={`${ICON_BUTTON} absolute right-1`}>
+          <Icon name="close" />
+        </button>
+      )}
     </div>
   );
 }
@@ -284,12 +282,42 @@ function SegmentLinksSample() {
   );
 }
 
+function NavRowsSample() {
+  const [expanded, setExpanded] = useState(true);
+  const [pinned, setPinned] = useState(false);
+  return (
+    <div className="@container w-full max-w-xs">
+      <button type="button" className={`${navRowClass("jump")} w-full`} onClick={() => setExpanded(true)}>
+        <Icon name="search" monochrome className="mx-px size-3.5" />Show all places
+      </button>
+      <button type="button" className={`${navRowClass("heading")} w-full`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <Icon name="chevronDown" className={expanded ? "mx-0.5 size-3" : "mx-0.5 size-3 -rotate-90"} />Places
+      </button>
+      {expanded && (
+        <>
+          <div className="group relative flex items-center">
+            <a className={`${navRowClass("item")} flex-1`} href="#PlaceLinks">
+              <Icon name="hash" className="mx-px size-3.5" />{pinned ? "Pinned places" : "Place links"}
+            </a>
+            <button type="button" className={`${navRowClass("action")} absolute right-1`} aria-label="Pin places" aria-pressed={pinned} onClick={() => setPinned(!pinned)}>
+              <PinIcon pinned={pinned} />
+            </button>
+          </div>
+          <button type="button" className={`${navRowClass("more")} w-full`} onClick={() => setExpanded(false)}>
+            <Icon name="more" className="mx-px size-3.5" />Show fewer
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function PlaceLinksSample() {
   const places = [["runs", "Runs"], ["computers", "Computers"], ["usage", "Token usage"], ["manage", "Manage"], ["settings", "Settings"]] as const;
   const [current, setCurrent] = useState<string>("manage");
   return (
     <div
-      className="w-64 max-w-full"
+      className="sidebar-rail w-[57px] max-w-full"
       // The sample stays on this page: a click, or Enter on a link, only moves the current place.
       onClick={(event: MouseEvent) => {
         const link = (event.target as Element).closest("a");
@@ -299,6 +327,8 @@ function PlaceLinksSample() {
       }}
     >
       <PlaceLinks
+        vertical
+        className="sidebar-wharf"
         label="Workspace"
         links={places.map(([id, label]) => ({
           href: `#PlaceLinks-${id}`,
@@ -448,43 +478,65 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
   },
   {
     id: "answers",
-    title: "Ready answers",
+    title: "Answers",
     samples: [
       {
-        name: "OPTION_BUTTON",
+        name: "ANSWER_BUTTON",
         from: "ui/bits.tsx",
-        use: "A ready answer to a question: one tap answers, or chooses it among a card's questions. The words start at the left and wrap; an icon before them stays on the first line.",
-        code: `<button type="button" className={OPTION_BUTTON} onClick={() => answer(option.text)}>\n  <OptionLabel text={option.text} detail={option.detail} />\n</button>`,
-        sample: <OptionSample />,
+        use: "Sends the answer to what waits on the reader, such as Approve or Send answers: the only red button. What else can be done beside it takes OUTLINE_BUTTON or QUIET_BUTTON.",
+        code: `<button type="button" className={ANSWER_BUTTON} onClick={approve}>Approve</button>`,
+        sample: (
+          <>
+            <button type="button" className={ANSWER_BUTTON}>Approve</button>
+            <button type="button" className={ANSWER_BUTTON} disabled>Approve</button>
+            <button type="button" className={OUTLINE_BUTTON}>Decline…</button>
+          </>
+        ),
       },
       {
-        name: "CHOSEN_OPTION_BUTTON",
+        name: "QUESTION_BOX",
         from: "ui/bits.tsx",
-        use: "The option chosen while the answer is not sent yet. Give the buttons role radio or checkbox with aria-checked, inside a radiogroup or group named by the question.",
-        code: `<button type="button" role="radio" aria-checked={on} className={on ? CHOSEN_OPTION_BUTTON : OPTION_BUTTON}>\n  {on && <Icon name="check" className="mt-px size-3.5" />}\n  <OptionLabel text={option.text} detail={option.detail} />\n</button>`,
+        use: "Around a question or an approval and its reply: `yours` when it waits on the reader, `others` when it waits on someone else.",
+        code: `<div className={mine ? QUESTION_BOX.yours : QUESTION_BOX.others}>…</div>`,
         sample: (
-          <span className="flex flex-col gap-2">
-            <ChosenOptionSample multi={false} />
-            <ChosenOptionSample multi />
+          <span className="flex w-full flex-col gap-3">
+            <span className={QUESTION_BOX.yours}><span className="text-[13px] font-semibold text-you">bob asks you</span></span>
+            <span className={QUESTION_BOX.others}><span className="text-[13px] font-semibold">bob asks alice</span></span>
           </span>
         ),
       },
       {
+        name: "OptionRow",
+        from: "ui/bits.tsx",
+        use: "A ready answer to a question, on a line of its own that is tapped anywhere. `one` has a circle and `any` a square with a check; wrap them in a radiogroup or group named by the question.",
+        code: `<OptionRow tap={multi ? "any" : "one"} chosen={on} text={option.text} detail={option.detail} onClick={choose} />`,
+        sample: (
+          <span className="flex w-full flex-col gap-4">
+            <OptionsSample multi={false} />
+            <OptionsSample multi />
+          </span>
+        ),
+      },
+      {
+        name: "SendsAtOnce",
+        from: "ui/bits.tsx",
+        use: "Above rows with tap=\"send\", which answer with no Send after them. `open` is for Other… among them, which only opens a field.",
+        code: `<SendsAtOnce />\n<OptionRow tap="send" text={option.text} onClick={answer} />\n<OptionRow tap="open" chosen={writing} text="Other…" onClick={write} />`,
+        sample: <SendingOptionsSample />,
+      },
+      {
         name: "OptionLabel",
         from: "ui/bits.tsx",
-        use: "An option's words and, in smaller type below them, what choosing it means. Takes only the words: also inside PRIMARY_BUTTON or OUTLINE_BUTTON when they answer.",
-        code: `<button type="button" className={PRIMARY_BUTTON}>\n  <Icon name="check" className="size-3.5" />\n  <OptionLabel text="Merge now" detail="CI and both reviews are green." />\n</button>`,
+        use: "A ready answer that approves or declines: its words and, in smaller type below them, what it means, inside ANSWER_BUTTON or OUTLINE_BUTTON.",
+        code: `<button type="button" className={ANSWER_BUTTON}>\n  <Icon name="check" className="size-3.5" />\n  <OptionLabel text="Merge now" detail="CI and both reviews are green." />\n</button>`,
         sample: (
           <span className="flex max-w-xs flex-wrap gap-1.5">
-            <button type="button" className={`${PRIMARY_BUTTON} max-w-full`}>
+            <button type="button" className={`${ANSWER_BUTTON} max-w-full`}>
               <Icon name="check" className="size-3.5" />
               <OptionLabel text="Merge now" detail="CI and both reviews are green on the head." />
             </button>
             <button type="button" className={`${OUTLINE_BUTTON} max-w-full`}>
-              <Icon name="close" className="size-3.5 text-red-600 dark:text-red-400" />
-              <OptionLabel text="Not yet" />
-            </button>
-            <button type="button" className={OPTION_BUTTON}>
+              <Icon name="close" className="size-3.5" />
               <OptionLabel text="packages/web/src/ui/QuestionCardForm.tsx" detail="A long path wraps inside the button instead of widening it past the column." />
             </button>
           </span>
@@ -500,7 +552,7 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
         name: "Icon",
         from: "ui/bits.tsx",
         use: "Use a named pixel icon at 16px or 14px. The parent control provides its accessible name. Use monochrome when the icon carries a status color.",
-        code: `<Icon name="docs" />\n<Icon name="thread" monochrome className="size-3.5 text-red-600" />`,
+        code: `<Icon name="docs" />\n<Icon name="thread" monochrome className={\`size-3.5 \${ALERT_TEXT}\`} />`,
         sample: (
           <span className="flex flex-wrap gap-2 text-ink-600 dark:text-ink-300">
             {(Object.keys(ICONS) as IconName[]).map((name) => (
@@ -602,6 +654,13 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
         sample: <FieldSample />,
       },
       {
+        name: "SEARCH_FIELD",
+        from: "ui/bits.tsx",
+        use: "A list filter with a search icon. Place a clear button on the right when there is text.",
+        code: `<input type="search" aria-label="Filter conversations" placeholder="Filter conversations" className={\`\${SEARCH_FIELD} w-full\`} />`,
+        sample: <SearchSample />,
+      },
+      {
         name: "FIELD_LABEL",
         from: "ui/bits.tsx",
         use: "A field's visible label, tied to it with htmlFor.",
@@ -682,10 +741,17 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
         sample: <SegmentLinksSample />,
       },
       {
+        name: "navRowClass",
+        from: "ui/bits.tsx",
+        use: "Align a jump button, a group heading, links and a disclosure in a narrow list. Hover or focus a link to reveal its action.",
+        code: '<button type="button" className={navRowClass("heading")} aria-expanded={expanded} onClick={toggle}>…</button>',
+        sample: <NavRowsSample />,
+      },
+      {
         name: "PlaceLinks",
         from: "ui/kit.tsx",
-        use: "Icon links share a row. Hover or focus a link for its name. The current place is underlined. Omit the count at zero.",
-        code: `<PlaceLinks\n  label="Workspace"\n  links={[{ href: RUNS_HASH, icon: "runs", label: "Runs", current: false, count: { value: 3, label: "3 at work" } }, …]}\n/>`,
+        use: "Icon links share a row or stack in a rail with `vertical`. Hover or focus a link for its name. The current place is underlined. Omit the count at zero.",
+        code: `<PlaceLinks\n  vertical\n  label="Workspace"\n  links={[{ href: RUNS_HASH, icon: "runs", label: "Runs", current: false, count: { value: 3, label: "3 at work" } }, …]}\n/>`,
         sample: <PlaceLinksSample />,
       },
     ],

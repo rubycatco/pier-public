@@ -5,7 +5,7 @@
  * direct conversations gives no right to delete in them.
  *
  * What goes, in one transaction: the thread and every message in it, with what refers to them (receipts, obligations,
- * pushes, wake records, follows and read cursors, wakes set there, consults held there with their answers); the text
+ * pushes, wake records, follows and read cursors, wakes set there, retired consults held there with their answers); the text
  * of the message it was under, whose number and time an event of the owner's takes, `deleted a thread`, marked
  * `thread_deleted` and without the text, so that read cursors, paging and daemons never meet a gap and nothing is said
  * under it again (`ensureThreadForMessage`); and the attachments those messages alone link to, their rows now and
@@ -19,13 +19,12 @@
  *      made meanwhile that depends on one of them takes only KEY SHARE
  *   L1 `channel-archive:<parent>`, exclusive: no Run starts or is given work in the parent or its threads meanwhile
  *   L2 the thread's active Runs, FOR UPDATE in id order: fenced, and stopped by their daemons after commit
- *   L3 consults running in the thread: canceled
  *   L4 wakes set in the thread that have not come, FOR UPDATE in id order
  *   L5 `lockConversationsInOrder([thread, parent])`: no message, upload or Task report there meanwhile
  *   L6 the thread's row, then its message's, FOR UPDATE: writers of read cursors and follows hold KEY SHARE on the
  *      conversation's row (readState.ts), so none of theirs is left behind; a Run's start or delivery holds it on the
  *      conversation and on every message it carries (orchestrator.ts, `stillCarried`), so none hands over what went
- * Under L6 all is read again. Tasks, Runs or consults that came after they were locked raise `ThreadDeleteRaced`, and
+ * Under L6 all is read again. Tasks or Runs that came after they were locked raise `ThreadDeleteRaced`, and
  * the whole transaction is done again (`deleteThreadWithRetries`) rather than lock them out of order. A short
  * `lock_timeout` is a fallback only: it does not decide who gives way in a deadlock.
  */
@@ -42,8 +41,6 @@ import { actors, attachments, conversations, docComments, docVersions, messages,
 import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestError, TryAgainError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { toMessageDto } from "../messages/queries.ts";
-import { cancelRunningPanelsOfThread } from "../panels/cancelOnArchive.ts";
-import type { StoppedPanelRun } from "../panels/settlePanel.ts";
 import { endRun, type EndedRun } from "../runs/runLifecycle.ts";
 import { sqlStateOf } from "../db/sqlState.ts";
 import { isRootOfConversation, root, visibleTo } from "./access.ts";
@@ -54,7 +51,6 @@ export interface DeletedThread {
   readonly threadId: string;
   /** Active Runs fenced in the thread: their daemons are to stop them after commit. */
   readonly endedRuns: readonly EndedRun[];
-  readonly stoppedPanelRuns: readonly StoppedPanelRun[];
   /** The files of the attachments deleted: each goes after commit unless an attachment uses it again by then. */
   readonly storageKeys: readonly string[];
   /** Who had a read cursor or a follow in it: their inbox changed. */
@@ -117,12 +113,6 @@ const activeRunsIn = (tx: DbTx, threadId: string) =>
     .from(runs)
     .where(and(eq(runs.targetConversationId, threadId), inArray(runs.status, ACTIVE_RUN_STATUSES)))
     .orderBy(asc(runs.id));
-
-const runningPanelsIn = (tx: DbTx, threadId: string) =>
-  tx
-    .select({ id: panels.id })
-    .from(panels)
-    .where(and(eq(panels.conversationId, threadId), eq(panels.status, "running")));
 
 /**
  * Of the attachment ids, those something that stays links to: a message outside the thread and other than its first,
@@ -190,8 +180,6 @@ export async function deleteThread(
     .update(runs)
     .set({ retryThrough: null })
     .where(and(eq(runs.targetConversationId, thread.id), isNotNull(runs.retryThrough)));
-  // L3
-  const stoppedPanelRuns = await cancelRunningPanelsOfThread(tx, thread.id, now);
   // L4
   const pendingWakes = await tx
     .select({ id: wakes.id })
@@ -231,8 +219,7 @@ export async function deleteThread(
   const known = new Set(lockedTasks.map((task) => task.id));
   const sourceTasks = await tasksFrom(tx, thread.id, thread.rootMessageId);
   const laterRuns = await activeRunsIn(tx, thread.id);
-  const laterPanels = await runningPanelsIn(tx, thread.id);
-  if (sourceTasks.some((task) => !known.has(task.id)) || laterRuns.length > 0 || laterPanels.length > 0) throw new ThreadDeleteRaced();
+  if (sourceTasks.some((task) => !known.has(task.id)) || laterRuns.length > 0) throw new ThreadDeleteRaced();
   await hooks?.afterLocks?.();
 
   // What the thread holds, counted before it goes.
@@ -315,7 +302,6 @@ export async function deleteThread(
     },
     threadId: thread.id,
     endedRuns,
-    stoppedPanelRuns,
     storageKeys: [...new Set(removed.map((row) => row.key))],
     readers: [...new Set(readers.map((row) => row.actorId))],
   };

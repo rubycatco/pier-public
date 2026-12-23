@@ -22,13 +22,6 @@ export const RUNTIME_ACCOUNT_LIMITS = {
   windows: 12,
 } as const;
 
-/** How long the daemon gives magpie, and the runtime's own check of the sign-in, each; the server waits for all of it. */
-export const RUNTIME_ACCOUNT_TIMING = {
-  stepTimeoutMs: 40_000,
-  /** Listing, or switching: a list, the switch, and the check of the sign-in after it. */
-  serverWaitMs: 3 * 40_000 + 10_000,
-} as const;
-
 /** The daemon says it understands `runtime:account_request`. */
 export const RUNTIME_ACCOUNTS_FEATURE = "runtime_accounts";
 

@@ -1,18 +1,17 @@
 /**
- * Starts, feeds and stops the Runs on this machine, and makes sure that a Run
- * that has ended leaves no process behind.
+ * Starts, feeds and stops a Run in the Run's own process (`host/runProcess.ts`, T-1138).
  *
- * A Run ends here in one of four ways: the caller stops it, the server fences
- * it (seen first by the proxy), its runtime sits idle past the limit, or the
- * daemon itself died and the next one finds the Run in `active-runs.json`.
- * All four take the same path: end the runtime session, which kills the
- * runtime's process group, then kill whatever still carries the Run's id.
+ * A Run ends here in one of three ways: the caller stops it, the server fences
+ * it (seen first by the proxy), or its runtime sits idle past the limit. All
+ * three end the runtime session, which kills the runtime's process group.
  *
- * Ordinary Runs run through OAR (runtime/oarAdapter.ts), whose pipe watchdog lives in a separate process group and
- * reaps children when the daemon is killed with `kill -9`. OAR does not expose PIDs, so the daemon injects the
- * non-secret `PIER_RUN_ID=<run_id>` (runDirectory.ts) and writes active Run ids to `active-runs.json`
- * (activeRuns.ts). On stop, fence or restart it disposes of the runtime session and then kills escaped grandchild
- * processes by `PIER_RUN_ID` (processSweep.ts: Linux `/proc/<pid>/environ`, macOS `ps eww`).
+ * What outlives that is the daemon's to end (`host/runProcesses.ts`): it lists the machine's Runs in
+ * `active-runs.json` (activeRuns.ts), takes over or ends those an earlier daemon left, and once a Run's process has
+ * gone kills what still carries its id and removes its directory. Runs run through OAR (runtime/oarAdapter.ts), whose
+ * pipe watchdog lives in a separate process group and reaps children when the Run's process is killed with `kill -9`.
+ * OAR does not expose PIDs, so each Run's processes are given the non-secret `PIER_RUN_ID=<run_id>`
+ * (runDirectory.ts), and escaped grandchildren are found by it (processSweep.ts: Linux `/proc/<pid>/environ`, macOS
+ * `ps eww`). Only a Run that fails to start is swept here, where its Task's setup script may have left something.
  *
  * The idle limit (T-494) defaults to `IDLE_LIMIT_MS`, 60 minutes, or `PIER_IDLE_STOP_MINUTES` (command.ts); the
  * daemon reports it as `default_idle_stop_minutes` on `runner:ready`, and a `run:start` may carry the machine's
@@ -42,7 +41,7 @@ import {
   type TaskWorkspaceResponse,
 } from "@pier/shared/protocol";
 
-import { BackgroundRefusal, type BackgroundProcesses } from "../background/backgroundProcesses.ts";
+import { BackgroundAnswerLost, backgroundLogPath, BackgroundRefusal, type BackgroundProcesses } from "../background/backgroundProcesses.ts";
 import { sessionGuides } from "../guide/sessionGuides.ts";
 import type { DaemonRelease, PierVersions } from "../release/pierVersions.ts";
 import { releasesForRun, sessionReleases } from "../release/sessionReleases.ts";
@@ -54,14 +53,11 @@ import { taskStartPlace, type MadeWorkspace, type StartPlace } from "../workspac
 import {
   discardTaskWorktree,
   ensureTaskWorktree,
-  settleTaskWorktree,
   WorkspaceError,
   type EnsuredWorktree,
-  type SettledWorktree,
 } from "../workspaces/taskWorktree.ts";
 
 import type { ModelUsage, RunUsage, RuntimeDriver, RuntimeKind } from "../runtime/runtimeSession.ts";
-import { loadActiveRuns } from "./activeRuns.ts";
 import type { DebugLogUse } from "./debugLog.ts";
 import { answerDebugReport } from "./debugReport.ts";
 import { killRunProcesses } from "./processSweep.ts";
@@ -70,7 +66,8 @@ import { RunSession } from "./runSession.ts";
 import type { Delivery, DeliveryResult, RunSessionEvent, SteerResult } from "./runSessionTypes.ts";
 import { sessionPlaces, type SessionPlace } from "./sessionPlaces.ts";
 import { pierSystemPrompt } from "./systemPrompt.ts";
-import { openTranscript, pruneTranscripts, type Transcript } from "./transcripts.ts";
+import { taskOrder } from "./taskOrder.ts";
+import { openTranscript, type Transcript } from "./transcripts.ts";
 
 /**
  * A Run of any runtime is stopped after an hour without a turn. Pier keeps a Run per agent and conversation, so
@@ -99,7 +96,7 @@ export type SideQuestionResult =
 
 export type RunEvent =
   | Exclude<RunSessionEvent, { kind: "idle_limit" | "delivery_refused" }>
-  /** The Run's processes are gone. `usage` is its final total. */
+  /** The Run's session is over. The daemon sweeps what it left once its process has gone. `usage` is its final total. */
   | {
       readonly kind: "stopped";
       readonly reason: StopReason;
@@ -145,12 +142,6 @@ export interface RunSupervisorOptions {
   /** Where `pier bg` starts its processes. Without it a Run cannot start any. */
   readonly background?: BackgroundControl;
   /**
-   * Set in a Run's own process (`runs/host/`), which holds that one Run: the daemon that started the process keeps
-   * `active-runs.json`, ends what an earlier daemon left behind, and kills what is left of the Run once the process
-   * has gone (T-1138).
-   */
-  readonly inRunProcess?: boolean;
-  /**
    * Each Run's runtime is started in a sandbox of the Run's own, which lets its processes signal only each other
    * (runtime/signalSandbox.ts). Only where that is possible: on macOS.
    */
@@ -190,8 +181,6 @@ export interface RunSpec {
 }
 
 export interface RunSupervisor {
-  /** Runs an earlier daemon left behind, whose processes were killed when this one started. */
-  readonly recoveredRunIds: readonly string[];
   /** Prepares the Run. Its runtime starts with the first delivery. */
   start(spec: RunSpec): Promise<void>;
   /**
@@ -218,7 +207,7 @@ export interface RunSupervisor {
   }[];
   /** How full the context of the Run's open session is, as its runtime last reported; undefined when it is not open here or has not said. */
   context(runId: string): RunContextReading | undefined;
-  /** Ends the Run and kills its processes. Does nothing for a Run that is not running here. */
+  /** Ends the Run. Does nothing for a Run that is not running here. */
   stop(runId: string, reason: StopReason): Promise<void>;
   /** While true, no Run begins a turn of Pier's own, such as tidying its agent's memory: the machine drains for a new version. */
   setDraining(draining: boolean): void;
@@ -227,12 +216,7 @@ export interface RunSupervisor {
    * turn, tasks the runtime runs on its own, a side question, or being stopped. Empty when every Run is quiet.
    */
   busy(): RunBusy[];
-  /**
-   * Removes a closed Task's worktree unless something in it would be lost.
-   * Undefined, and nothing done, while a Run of that Task is running here.
-   */
-  settleWorkspace(workspace: { readonly taskRef: string; readonly repoPath: string; readonly path: string }): Promise<SettledWorktree | undefined>;
-  /** Stops every Run and the proxy. Safe to call more than once. */
+  /** Stops every Run and the proxy; the daemon's own `close` leaves them running (`RunProcesses`). Safe to call more than once. */
   close(): Promise<void>;
 }
 
@@ -251,7 +235,6 @@ interface SupervisedRun {
   readonly cwd: string;
   readonly model: string | undefined;
   readonly transcript: Transcript;
-  readonly directory: string;
   readonly taskRef: string | undefined;
   readonly handle: string;
   visibleTarget?: string | undefined;
@@ -259,9 +242,6 @@ interface SupervisedRun {
 }
 
 const refusal = (code: ApiErrorCode, message: string): ApiErrorResponse => ({ error: { code, message } });
-
-/** A Run's own process keeps no list of Runs: the daemon that started it does. */
-const NO_ACTIVE_RUNS = { leftBehind: [], add: async () => {}, remove: async () => {} } satisfies Awaited<ReturnType<typeof loadActiveRuns>>;
 
 /** The error an answer carries, if its body is one. */
 function errorOf(answer: ProxyAnswer): ApiErrorResponse["error"] | undefined {
@@ -301,7 +281,6 @@ export function agentMemories(
 export async function startRunSupervisor(options: RunSupervisorOptions): Promise<RunSupervisor> {
   const { pierHome, onEvent, debug } = options;
   const loadDriver = options.loadDriver ?? loadRuntimeDriver;
-  const sweep = options.killGraceMs === undefined ? {} : { graceMs: options.killGraceMs };
   const runs = new Map<string, SupervisedRun>();
   const memoryOf = agentMemories(options);
   /** One for every session on this machine: a session's id is its own, whichever agent it is of. */
@@ -310,36 +289,17 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
   const places = sessionPlaces(join(pierHome, "session-places"));
   const releases = options.versions === undefined ? undefined : sessionReleases(join(pierHome, "releases"), options.versions);
 
-  const inRunProcess = options.inRunProcess === true;
-  // In a Run's own process the daemon does all of this, and the Run's leftovers are its to clean up.
-  const activeRuns = inRunProcess ? NO_ACTIVE_RUNS : await loadActiveRuns(pierHome);
-  if (!inRunProcess) await pruneTranscripts(pierHome);
-  // Before anything new starts: finish what a daemon that died left running.
-  for (const runId of activeRuns.leftBehind) {
-    await killRunProcesses(runId, sweep);
-    await rm(join(pierHome, "runs", runId), { recursive: true, force: true });
-    await activeRuns.remove(runId);
-  }
-
   const stop = (runId: string, reason: StopReason): Promise<void> => {
     const run = runs.get(runId);
     if (run === undefined) return Promise.resolve();
     run.stopping ??= (async () => {
       await run.session.close().catch((error: unknown) => {
-        console.error(`Run ${runId}: ending its runtime session failed; killing its processes anyway.`, error);
+        console.error(`Run ${runId}: ending its runtime session failed; the daemon kills its processes anyway.`, error);
       });
       // What the runtime said last is on disk before the Run, or the daemon, is done.
       await run.transcript.flushed();
-      if (!inRunProcess) {
-        const { survivors } = await killRunProcesses(runId, sweep);
-        if (survivors.length > 0) {
-          console.error(`Run ${runId}: processes ${survivors.join(", ")} survived SIGKILL.`);
-        }
-      }
       proxy.forgetRun(runId);
-      if (!inRunProcess) await rm(run.directory, { recursive: true, force: true });
       runs.delete(runId);
-      await activeRuns.remove(runId);
       const { model, usageByModel } = run.session;
       onEvent(runId, {
         kind: "stopped",
@@ -356,16 +316,7 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
   };
 
   /** What is done to a Task's worktrees happens one thing at a time. */
-  const workByTask = new Map<string, Promise<unknown>>();
-  const inTaskOrder = <T>(taskRef: string, work: () => Promise<T>): Promise<T> => {
-    const done = (workByTask.get(taskRef) ?? Promise.resolve()).then(work);
-    const settled = done.catch(() => undefined);
-    workByTask.set(taskRef, settled);
-    void settled.then(() => {
-      if (workByTask.get(taskRef) === settled) workByTask.delete(taskRef);
-    });
-    return done;
-  };
+  const inTaskOrder = taskOrder();
 
   /** `pier task workspace`: makes the worktree here, then has the server record where it is. */
   const taskWorkspace = async ({ runId, body, asRun }: LocalRequest): Promise<ProxyAnswer> => {
@@ -476,6 +427,11 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
       return json(200, answer);
     } catch (error) {
       if (error instanceof BackgroundRefusal) return json(409, refusal("INVALID_REQUEST", error.message));
+      // Said with the code of an answer lost on its way, to which `pier` adds to look at `pier bg list` before trying again.
+      if (error instanceof BackgroundAnswerLost) {
+        const log = backgroundLogPath(pierHome, handle, String(asked.name));
+        return json(502, refusal("SERVER_UNREACHABLE", `${error.message} pier bg list leaves out a command that has ended already: what it wrote would be in ${log}.`));
+      }
       throw error;
     }
   };
@@ -509,12 +465,7 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
     const idleLimitMs = spec.idleLimitMs ?? options.idleLimitMs ?? IDLE_LIMIT_MS;
     if (runs.has(runId)) throw new Error(`Run ${runId} is already running here.`);
     const driver = await loadDriver(spec.runtime);
-    // Recorded before any process exists, so that a crash from here on leaves a trace.
-    await activeRuns.add(runId);
-    const directory = await prepareRunDirectory({ pierHome, runId, cliEntry: options.cliEntry }).catch(async (error: unknown) => {
-      await activeRuns.remove(runId);
-      throw error;
-    });
+    const directory = await prepareRunDirectory({ pierHome, runId, cliEntry: options.cliEntry });
     const runToken = proxy.registerRun(runId);
     let start: StartPlace;
     try {
@@ -522,9 +473,8 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
     } catch (error) {
       // Fenced, or the machine failed: nothing of the Run may go on. What a setup script left running goes with it.
       proxy.forgetRun(runId);
-      await killRunProcesses(runId, sweep);
+      await killRunProcesses(runId, options.killGraceMs === undefined ? {} : { graceMs: options.killGraceMs });
       await rm(directory, { recursive: true, force: true });
-      await activeRuns.remove(runId);
       throw error;
     }
     const transcript = await openTranscript(pierHome, runId);
@@ -584,7 +534,6 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
       cwd: start.cwd,
       model: spec.model,
       transcript,
-      directory,
       taskRef: spec.taskRef,
       handle: spec.handle,
       visibleTarget: spec.taskRef,
@@ -631,11 +580,9 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
 
   let closing: Promise<void> | undefined;
   return {
-    recoveredRunIds: activeRuns.leftBehind,
-
     askSideQuestion: (runId, question, timeoutMs = SIDE_QUESTION_LIMITS.answerTimeoutMs) => askSideQuestion(runId, question, timeoutMs),
 
-    // A Task's Run starts in order with what is done to the Task's worktrees: a worktree is not settled while it starts.
+    // In order with whatever else is done to the Task's worktrees: its start may make one.
     start: (spec) => (spec.taskRef === undefined ? startRun(spec) : inTaskOrder(spec.taskRef, () => startRun(spec))),
 
     deliver(runId, delivery, shows = []) {
@@ -681,13 +628,6 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
     },
 
     stop,
-
-    settleWorkspace: ({ taskRef, repoPath, path }) =>
-      inTaskOrder(taskRef, async () => {
-        // A Task that was taken up again is working there.
-        if ([...runs.values()].some((run) => run.taskRef === taskRef)) return undefined;
-        return settleTaskWorktree({ pierHome, taskRef, repoPath, path });
-      }),
 
     close() {
       closing ??= (async () => {

@@ -284,7 +284,7 @@ function PreviewBody({ active, choose, close, closeRef }: {
           className="flex min-w-0 flex-1 touch-none items-center justify-center overflow-hidden select-none"
         >
           {problem !== undefined ? (
-            <p role="alert" className="max-w-full rounded-lg bg-ink-900 px-4 py-3 text-center text-sm wrap-anywhere text-red-300">{problem}</p>
+            <p role="alert" className="max-w-full rounded-lg bg-ink-900 px-4 py-3 text-center text-sm wrap-anywhere text-amber-300">{problem}</p>
           ) : !url ? (
             placeholder ? (
               <img
@@ -338,7 +338,16 @@ export function ImagePreviewProvider({ children }: { readonly children: ReactNod
     setActive({ items, index: Math.min(items.length - 1, Math.max(0, index)) });
   }, []);
   const controller = useMemo<ImagePreviewController>(() => ({ open }), [open]);
-  const close = () => setActive(undefined);
+  const close = useCallback(() => setActive(undefined), []);
+  useEffect(() => {
+    if (!active) return;
+    window.addEventListener("popstate", close);
+    window.addEventListener("hashchange", close);
+    return () => {
+      window.removeEventListener("popstate", close);
+      window.removeEventListener("hashchange", close);
+    };
+  }, [active, close]);
 
   return (
     <ImagePreviewContext value={controller}>

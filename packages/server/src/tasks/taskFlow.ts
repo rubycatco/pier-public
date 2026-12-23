@@ -18,6 +18,7 @@ export const FLOW_TEXT_LIMIT = 200;
 
 const HANDLE = "[a-z0-9][a-z0-9_-]{0,31}";
 const TASK_REFS = "T-\\d+(?:, T-\\d+)*";
+const CALLED_OFF_WAKE = `@${HANDLE}'s wake \\d+`;
 const SPOKEN_STATUS = new Map<string, TaskStatus>(TASK_STATUSES.map((status) => [status.replace("_", " "), status]));
 const STATUS = [...SPOKEN_STATUS.keys()].join("|");
 /** What `answerTask` and `decideTask` end with: they only ever put a waiting Task back in progress. */
@@ -102,6 +103,8 @@ const PARTS: readonly Part[] = [
   { pattern: /^result: /, read: (_m, rest) => ({ changes: [{ kind: "result", text: cut(rest) }], effects: [], stop: true }) },
   { pattern: /^renamed to: /, read: () => ({ changes: [], effects: [], stop: true }) },
   { pattern: /^changed its labels/, read: () => ({ changes: [], effects: [] }) },
+  // The wakes that closing the Task called off (`callOffWakesOfClosedTask`), last of all.
+  { pattern: new RegExp(`^called off ${CALLED_OFF_WAKE}(?:, ${CALLED_OFF_WAKE})*`), read: () => ({ changes: [], effects: [] }) },
 ];
 
 /** An answer or a decision: free text at the front, and the one change they make at the end. */
@@ -126,7 +129,7 @@ export function readEvent(content: string, metadata: Record<string, unknown>): R
     const assignee = created[1] ?? null;
     return { about: true, changes: [{ kind: "created", assignee }], effects: [{ kind: "assignee", to: assignee }] };
   }
-  const unblocked = /^(T-\d+), which this needed first, is done\. Nothing holds this up now\.$/.exec(content);
+  const unblocked = /^(T-\d+), which this needed first, is done\. (?:Nothing holds this up now|This is still in the backlog: it is not picked up until it is moved to todo)\.$/.exec(content);
   if (unblocked !== null) return { about: true, changes: [{ kind: "unblocked", task: unblocked[1] ?? "" }], effects: [] };
 
   for (const lead of LEADS) {

@@ -191,6 +191,9 @@ describeWeb("Command palette and global keys in WebKit", () => {
       await page.getByRole("combobox", { name: "Filter Tasks by assignee" }).click();
       await page.getByRole("option", { name: "Nobody's" }).click();
       await page.getByRole("button", { name: "Reset" }).waitFor();
+      // The list fades out, then gives focus back to the dropdown, where letters are its own. Taking the focus away
+      // before that would leave it to come back between two keys (T-1609).
+      await expect.poll(() => activeAttr(page, "aria-label")).toBe("Filter Tasks by assignee");
       await jump("q", "#/board?view=decisions");
       await page.locator('[data-board-view="decisions"]').waitFor();
       expect(await page.getByRole("button", { name: "Reset" }).count()).toBe(0);

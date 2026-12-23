@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TaskDto, TaskMergedPrDto } from "@pier/shared/protocol";
 
-import { describeTaskMergedPrs, mergedPrName, mergedPrsChip, releaseLabel, summarizeUndeployedPrs } from "./mergedPrs.ts";
+import { mergedPrsChip, releaseLabel, summarizeUndeployedPrs } from "./mergedPrs.ts";
 
 const pr = (
   number: number,
@@ -96,42 +96,6 @@ describe("a done Task's merged pull requests", () => {
       text: "#118",
       title: "Merged: rubycatco/pier#118",
       tone: "neutral",
-    });
-  });
-
-  it("name their repository only when there is more than one", () => {
-    const one = [pr(113), pr(117)];
-    expect(one.map((each) => mergedPrName(each, one))).toEqual(["#113", "#117"]);
-    const two = [pr(7, { repo: "botiverse/oar" }), pr(117)];
-    expect(two.map((each) => mergedPrName(each, two))).toEqual(["botiverse/oar#7", "rubycatco/pier#117"]);
-  });
-
-  it("describes Task page PR lists with a shared suffix when uniform and per-PR notes when mixed", () => {
-    expect(describeTaskMergedPrs([])).toBeNull();
-    expect(describeTaskMergedPrs([pr(117)])).toMatchObject({
-      sharedStatus: null,
-      items: [{ name: "#117", note: "" }],
-    });
-    expect(describeTaskMergedPrs([pr(113, { deployed: true }), pr(117, { deployed: true })])).toMatchObject({
-      sharedStatus: "Live",
-      items: [
-        { name: "#113", note: "" },
-        { name: "#117", note: "" },
-      ],
-    });
-    expect(describeTaskMergedPrs([pr(114, { deployed: true }), pr(119, { deployed: false })])).toMatchObject({
-      sharedStatus: null,
-      items: [
-        { name: "#114", note: " (live)" },
-        { name: "#119", note: " (not live yet)" },
-      ],
-    });
-    expect(describeTaskMergedPrs([pr(7, { repo: "botiverse/oar" }), pr(117, { deployed: true })])).toMatchObject({
-      sharedStatus: null,
-      items: [
-        { name: "botiverse/oar#7", note: "" },
-        { name: "rubycatco/pier#117", note: " (live)" },
-      ],
     });
   });
 

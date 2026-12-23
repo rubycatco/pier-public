@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { clearDraftsOf } from "../draftStorage.ts";
 import type { DraftStorage } from "../messages/drafts.ts";
 import { SESSION_KEY } from "../session.ts";
 import {
-  clearPersistedDocEditDrafts,
   createDocEditDraftStore,
   docEditDraftStorageKey,
 } from "./docEditDrafts.ts";
@@ -94,7 +94,7 @@ describe("Doc edit draft store", () => {
 
     // Another tab signs out (`SESSION_KEY` disappears) and clears Alice's persisted drafts.
     storage.removeItem(SESSION_KEY);
-    clearPersistedDocEditDrafts("actor-alice", storage);
+    clearDraftsOf("actor-alice", storage);
 
     // Late keystrokes or reads in Alice's stale tab detach without writing back into storage.
     alice.set("D-7", { baseVersion: 2, content: "Late keystroke after sign-out" });

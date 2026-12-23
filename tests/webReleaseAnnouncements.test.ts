@@ -44,7 +44,7 @@ describeWeb("Channel release announcements", () => {
       added_pr_count: 13,
       checkpoints: {},
       pull_requests: Array.from({ length: 13 }, (_, i) => ({ number: i + 1, commit: merge, notes: [] })),
-    });
+    }, { wakeDepthLimit: 4 });
     // A tagged build has the longest label a row must fit (T-616).
     await announce("b".repeat(40), "v1.4.0-rc.1");
     await announce("c".repeat(40));
@@ -69,7 +69,7 @@ describeWeb("Channel release announcements", () => {
       const releases = page.locator("ol > li[data-release]");
       await releases.last().waitFor();
       expect(await releases.count()).toBe(3);
-      expect(await page.locator('ol > li:text-is("New") + li[data-release]').allInnerTexts()).toEqual([expect.stringContaining("ddddddd")]);
+      expect(await page.locator('ol > li:has([data-new-divider]) + li[data-release]').allInnerTexts()).toEqual([expect.stringContaining("ddddddd")]);
       // One lookup for every release in the list; each row shows its first Task's title and how many more it brought.
       await expect.poll(() => [...new Set(lookups)]).toEqual([`T-${task.number},T-${another.number}`]);
       for (const row of await releases.all()) {
@@ -123,8 +123,8 @@ describeWeb("Channel release announcements", () => {
     const checkout = await done("Shorter checkout", [merged("acme/shop", 12)]);
     const coupon = await done("Coupon field on phones", [merged("acme/shop", 12)]);
     const sitemap = await done("Sitemap for the blog", [merged("acme/blog", 3)]);
-    await tellDeployment(database.db, "acme/shop", deployment(8, "b".repeat(40), [{ task_id: checkout.id, prs: [12] }, { task_id: coupon.id, prs: [12] }]), () => {});
-    await tellDeployment(database.db, "acme/blog", deployment(3, "c".repeat(40), [{ task_id: sitemap.id, prs: [3] }]), () => {});
+    await tellDeployment(database.db, "acme/shop", deployment(8, "b".repeat(40), [{ task_id: checkout.id, prs: [12] }, { task_id: coupon.id, prs: [12] }]), { wakeDepthLimit: 4 });
+    await tellDeployment(database.db, "acme/blog", deployment(3, "c".repeat(40), [{ task_id: sitemap.id, prs: [3] }]), { wakeDepthLimit: 4 });
 
     for (const [width, height, phone] of [[1280, 800, false], [375, 812, true]] as const) {
       const context = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone });

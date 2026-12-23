@@ -1,10 +1,7 @@
 /**
- * Running isolated zero-tool sessions on OAR (`oarIsolatedPanel.ts` says what isolates them and how that is checked).
- *
- * `executeIsolatedPanel` opens one, puts one question and disposes it (`panel:start` for a review, T-1229).
- * `openIsolatedSession` opens the same session and keeps it for more questions (consult, T-1386): the process holds the
- * conversation, nothing is written outside the session's own directory (agy keeps its conversation there, T-1402), and
- * every turn is watched for tool calls as the first one is. A turn that does not complete leaves the session unusable.
+ * Running one isolated zero-tool session on OAR for one question (`panel:start` for a review, T-1229):
+ * `oarIsolatedPanel.ts` says what isolates it and how that is checked. The process holds the conversation, nothing is
+ * written outside the session's own directory, and every event is watched for tool calls.
  */
 
 import { existsSync } from "node:fs";
@@ -17,7 +14,6 @@ import type { Event, Runtime } from "@botiverse/oar/browser";
 import {
   CLAUDE_STRUCTURED_OUTPUT_TOOL,
   CODEX_ISOLATED_CONFIG_TOML,
-  extractAnswerText,
   extractStructuredPanelOutput,
   isolatedPanelCapability,
   verifyClaudeIsolationReadback,
@@ -25,27 +21,14 @@ import {
   wrapPanelWriteSandbox,
   type TrackedMessage,
 } from "./oarIsolatedPanel.ts";
-import { stageAntigravitySession, verifyAntigravityIsolationReadback, type AntigravityStaging } from "./oarIsolatedAntigravity.ts";
 import { clip, logEntry, usageByModelOf, usageFromTotals, type ToolCall } from "./oarAdapter.ts";
-import type {
-  IsolatedPanelAnswer,
-  IsolatedPanelOptions,
-  IsolatedSession,
-  IsolatedSessionOpening,
-  IsolatedSessionOptions,
-  IsolatedTurnOptions,
-  ModelUsage,
-  RunUsage,
-  RuntimeDriver,
-} from "./runtimeSession.ts";
+import type { IsolatedPanelAnswer, IsolatedPanelOptions, ModelUsage, RunUsage, RuntimeDriver } from "./runtimeSession.ts";
 
 type OarSession = Awaited<ReturnType<Runtime["session"]>>;
 type Failure = Extract<IsolatedPanelAnswer, { readonly ok: false }>;
 
 const ISOLATION_GUARD =
-  "You are running in an isolated zero-tool panel. Do not call any tools, functions, subagents, or external resources. Base your response strictly on the provided material";
-const GUARD_WITH_SCHEMA = `${ISOLATION_GUARD} and respond only with a JSON object matching the output schema.`;
-const GUARD_PLAIN = `${ISOLATION_GUARD}.`;
+  "You are running in an isolated zero-tool panel. Do not call any tools, functions, subagents, or external resources. Base your response strictly on the provided material and respond only with a JSON object matching the output schema.";
 
 const TIMED_OUT = "The isolated panel model did not answer before its deadline.";
 const STOPPED = "Stopped as requested.";
@@ -56,45 +39,27 @@ const failed = (
   extra: Partial<Omit<Failure, "ok" | "outcome" | "reason">> = {},
 ): Failure => ({ ok: false, outcome, reason, usage: null, usageByModel: [], ...extra });
 
-/** What a session has spent so far: OAR's `usage()` is the whole session's, so a turn's share is the difference. */
-interface Spent {
-  readonly usage: RunUsage | null;
-  readonly usageByModel: readonly ModelUsage[];
-}
-
-const less = (after: number | null, before: number | null): number | null =>
-  after === null ? null : Math.max(0, after - (before ?? 0));
-
-function usageLess(after: RunUsage, before: RunUsage | null): RunUsage {
-  if (before === null) return after;
-  return {
-    input: Math.max(0, after.input - before.input),
-    cacheRead: less(after.cacheRead, before.cacheRead),
-    cacheWrite: less(after.cacheWrite, before.cacheWrite),
-    output: Math.max(0, after.output - before.output),
-  };
-}
-
-/** `after` less `before`, model by model: what one turn spent. Exported for tests. */
-export function spentSince(after: Spent, before: Spent): Spent {
-  return {
-    usage: after.usage === null ? null : usageLess(after.usage, before.usage),
-    usageByModel: after.usageByModel.map((part) => ({
-      model: part.model,
-      usage: usageLess(part.usage, before.usageByModel.find((earlier) => earlier.model === part.model)?.usage ?? null),
-    })),
-  };
+function caughtFailure(error: unknown, aborted: boolean, timedOut: boolean, usage: RunUsage | null): Failure {
+  if (aborted) return failed("aborted", STOPPED, { usage });
+  if (timedOut || (error instanceof Error && error.name === "TimeoutError")) return failed("timed_out", TIMED_OUT, { usage });
+  if (error instanceof Error && error.name === "RuntimeFailureError" && "failure" in error && typeof error.failure === "string") {
+    const resetsAt = "resetsAt" in error && typeof error.resetsAt === "string" ? error.resetsAt : undefined;
+    const limitType = "limitType" in error && typeof error.limitType === "string" ? error.limitType : undefined;
+    return failed("failed", clip(error.message), {
+      failure: error.failure,
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      ...(limitType === undefined ? {} : { limitType }),
+      usage,
+    });
+  }
+  return failed("failed", clip(error instanceof Error ? error.message : String(error)), { usage });
 }
 
 /**
- * Opens an isolated session for `runtime`, or says why it cannot: not installed, not verified for isolation, a Codex
- * readback that does not confirm `ephemeral`, or the deadline or `signal` reached while opening.
+ * Opens an isolated session for `runtime`, puts the question and disposes it, or says why it cannot: not installed, not
+ * verified for isolation, a readback that does not confirm it, a tool call, or the deadline or `signal`. Never throws.
  */
-export async function openIsolatedSession(
-  runtime: Runtime,
-  options: IsolatedSessionOptions,
-  control: { readonly timeoutMs: number; readonly signal?: AbortSignal | undefined },
-): Promise<IsolatedSessionOpening> {
+export async function executeIsolatedPanel(runtime: Runtime, options: IsolatedPanelOptions): Promise<IsolatedPanelAnswer> {
   const baseEnv: Record<string, string | null> =
     runtime.id === "claude" ? { ...options.env, CLAUDE_CODE_ENTRYPOINT: "pier" } : { ...options.env };
 
@@ -133,50 +98,56 @@ export async function openIsolatedSession(
     sessionEnv.HOME = fakeHome;
     sessionEnv.CODEX_HOME = codexHome;
   }
-  let agy: AntigravityStaging | undefined;
-  if (runtime.id === "antigravity") {
-    if (options.outputSchema !== undefined) {
-      return failed("unsupported", "agy has no channel for an output schema: it can be an advisor, not a reviewer.");
-    }
-    agy = await stageAntigravitySession(options.directory, cwd, `${options.systemPrompt}\n\n${GUARD_PLAIN}`);
-    sessionEnv.GEMINI_HOME = agy.geminiHome;
-  }
-  if (control.signal?.aborted) return failed("aborted", "Stopped before starting.");
 
   const sandboxed = await wrapPanelWriteSandbox(runtime.id, installation, options.directory);
-  const withSchema = options.outputSchema !== undefined;
-  const guard = withSchema ? GUARD_WITH_SCHEMA : GUARD_PLAIN;
   const chosen = {
+    outputSchema: options.outputSchema,
     ...(options.model === undefined ? {} : { model: options.model }),
-    ...(options.effort === undefined ? {} : { effort: options.effort }),
-    ...(options.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }),
   };
 
   let session: OarSession | undefined;
   let timedOut = false;
   let aborted = false;
+  let violation: string | undefined;
+  const stop = (): void => void session?.dispose().catch(() => {});
   const timer = setTimeout(() => {
     timedOut = true;
-    if (session !== undefined) void session.dispose().catch(() => {});
-  }, control.timeoutMs);
+    stop();
+  }, options.timeoutMs);
   timer.unref();
   const onAbort = (): void => {
     aborted = true;
-    if (session !== undefined) void session.dispose().catch(() => {});
+    stop();
   };
-  control.signal?.addEventListener("abort", onAbort, { once: true });
+  options.signal?.addEventListener("abort", onAbort, { once: true });
+
+  let reportedModel = options.model;
+  /** The session's running total from the last `usage` event, for when `usage()` has no total yet. */
+  let lastTotals: RunUsage | null = null;
+  const model = (): { readonly model?: string } => (reportedModel === undefined ? {} : { model: reportedModel });
+  const spentBy = (active: OarSession): { readonly usage: RunUsage | null; readonly usageByModel: readonly ModelUsage[] } => {
+    const value = active.usage().value;
+    const totals = value.total === null ? lastTotals : usageFromTotals(value.withChildren ?? value.total);
+    const activeModel = active.model().value;
+    if (activeModel !== null && activeModel !== "") reportedModel = activeModel;
+    const modelName = reportedModel ?? null;
+    const byModel =
+      value.total !== null
+        ? usageByModelOf(value, modelName)
+        : totals !== null && modelName !== null
+          ? [{ model: modelName, usage: totals }]
+          : [];
+    return { usage: totals, usageByModel: byModel };
+  };
 
   try {
+    // Only now: a stop from before the listener above is not told to it.
+    if (options.signal?.aborted) return failed("aborted", "Stopped before starting.");
     const openSession = async (): Promise<OarSession> => {
       if (fakeCodexAuth !== undefined && existsSync(fakeCodexAuth.sourceAuth)) {
         const destAuth = join(fakeCodexAuth.codexHome, "auth.json");
         await copyFile(fakeCodexAuth.sourceAuth, destAuth);
         await chmod(destAuth, 0o600);
-      }
-      if (agy !== undefined) {
-        await agy.copyLogin();
-        // The system prompt and guard are the agent's own (`stageAntigravitySession`): agy takes no other.
-        return runtime.session(sandboxed, { cwd, env: sessionEnv, mcpServers: [], launchArgs: ["--agent", agy.agentName], ...chosen });
       }
       return runtime.session(
         sandboxed,
@@ -184,7 +155,7 @@ export async function openIsolatedSession(
           ? {
               cwd,
               env: sessionEnv,
-              systemPrompt: `${options.systemPrompt}\n\n${guard}`,
+              systemPrompt: `${options.systemPrompt}\n\n${ISOLATION_GUARD}`,
               userConfiguration: "exclude",
               mcpServers: [],
               launchArgs: ["--no-session-persistence", "--tools=", "--disable-slash-commands"],
@@ -194,7 +165,7 @@ export async function openIsolatedSession(
               cwd,
               env: sessionEnv,
               systemPrompt: options.systemPrompt,
-              appendSystemPrompt: guard,
+              appendSystemPrompt: ISOLATION_GUARD,
               ephemeral: true,
               nativePermissions: "inherit",
               mcpServers: [],
@@ -203,136 +174,36 @@ export async function openIsolatedSession(
             },
       );
     };
-    session = options.openInLogin === undefined ? await openSession() : await options.openInLogin(openSession);
-    if (aborted || timedOut) {
-      await session.dispose().catch(() => {});
-      return aborted ? failed("aborted", STOPPED) : failed("timed_out", TIMED_OUT);
-    }
-    if (runtime.id === "codex") {
-      const nativeFile = await session.nativeSessionFile?.().catch(() => null);
-      const problem = verifyCodexIsolationReadback(session.records(), nativeFile);
-      if (problem !== undefined) {
-        await session.dispose().catch(() => {});
-        return failed("failed", problem, { failure: "isolation_check_failed" });
-      }
-    }
-    if (agy !== undefined) {
-      const problem = await verifyAntigravityIsolationReadback(agy.geminiHome, agy.agentName);
-      if (problem !== undefined) {
-        await session.dispose().catch(() => {});
-        return failed("failed", problem, { failure: "isolation_check_failed" });
-      }
-    }
-    return { ok: true, session: new OarIsolatedSession(runtime.id, session, withSchema, options.model) };
-  } catch (error) {
-    if (session !== undefined) await session.dispose().catch(() => {});
-    return caughtFailure(error, aborted, timedOut, null);
-  } finally {
-    clearTimeout(timer);
-    control.signal?.removeEventListener("abort", onAbort);
-  }
-}
+    const opened = options.openInLogin === undefined ? await openSession() : await options.openInLogin(openSession);
+    session = opened;
 
-function caughtFailure(error: unknown, aborted: boolean, timedOut: boolean, usage: RunUsage | null): Failure {
-  if (aborted) return failed("aborted", STOPPED, { usage });
-  if (timedOut || (error instanceof Error && error.name === "TimeoutError")) return failed("timed_out", TIMED_OUT, { usage });
-  if (error instanceof Error && error.name === "RuntimeFailureError" && "failure" in error && typeof error.failure === "string") {
-    const resetsAt = "resetsAt" in error && typeof error.resetsAt === "string" ? error.resetsAt : undefined;
-    const limitType = "limitType" in error && typeof error.limitType === "string" ? error.limitType : undefined;
-    return failed("failed", clip(error.message), {
-      failure: error.failure,
-      ...(resetsAt === undefined ? {} : { resetsAt }),
-      ...(limitType === undefined ? {} : { limitType }),
-      usage,
-    });
-  }
-  return failed("failed", clip(error instanceof Error ? error.message : String(error)), { usage });
-}
-
-class OarIsolatedSession implements IsolatedSession {
-  readonly #runtimeId: string;
-  readonly #session: OarSession;
-  readonly #withSchema: boolean;
-  #reportedModel: string | undefined;
-  /** The session's running total from the last `usage` event, for when `usage()` has no total yet. */
-  #lastTotals: RunUsage | null = null;
-  #exited = false;
-  #broken = false;
-  #disposed = false;
-  #turn: ((event: Event) => void) | undefined;
-
-  constructor(runtimeId: string, session: OarSession, withSchema: boolean, model: string | undefined) {
-    this.#runtimeId = runtimeId;
-    this.#session = session;
-    this.#withSchema = withSchema;
-    this.#reportedModel = model;
-    session.events((event) => {
-      if (event.agentPath.length === 0 && event.kind === "model" && typeof event.model === "string" && event.model !== "") {
-        this.#reportedModel = event.model;
-      }
-      if (event.kind === "usage" && event.usage.total !== undefined && event.usage.total !== null) {
-        this.#lastTotals = usageFromTotals(event.usage.total);
-      }
-      if (event.kind === "exited" && event.agentPath.length === 0) this.#exited = true;
-      this.#turn?.(event);
-    });
-  }
-
-  usable(): boolean {
-    return !this.#broken && !this.#exited && !this.#disposed;
-  }
-
-  contextTokens(): number | null {
-    const tokens = this.#session.contextUsage?.().value?.tokens;
-    return typeof tokens === "number" && Number.isFinite(tokens) ? tokens : null;
-  }
-
-  async dispose(): Promise<void> {
-    this.#disposed = true;
-    await this.#session.dispose().catch(() => {});
-  }
-
-  #spent(): Spent {
-    const value = this.#session.usage().value;
-    const totals = value.total === null ? this.#lastTotals : usageFromTotals(value.withChildren ?? value.total);
-    const activeModel = this.#session.model().value;
-    if (activeModel !== null && activeModel !== "") this.#reportedModel = activeModel;
-    const modelName = this.#reportedModel ?? null;
-    const byModel =
-      value.total !== null
-        ? usageByModelOf(value, modelName)
-        : totals !== null && modelName !== null
-          ? [{ model: modelName, usage: totals }]
-          : [];
-    return { usage: totals, usageByModel: byModel };
-  }
-
-  async turn(options: IsolatedTurnOptions): Promise<IsolatedPanelAnswer> {
-    if (!this.usable()) return failed("failed", "This isolated session can no longer answer.");
-    const session = this.#session;
-    const runtimeId = this.#runtimeId;
-    const before = this.#spent();
-    const model = (): { readonly model?: string } => (this.#reportedModel === undefined ? {} : { model: this.#reportedModel });
-    const spent = (): Spent => spentSince(this.#spent(), before);
+    const readback = async (): Promise<string | undefined> => {
+      const nativeFile = await opened.nativeSessionFile?.().catch(() => null);
+      return runtime.id === "claude"
+        ? verifyClaudeIsolationReadback(opened.records(), nativeFile, true)
+        : verifyCodexIsolationReadback(opened.records(), nativeFile);
+    };
+    // Codex says so as the thread starts, before it is asked anything; Claude only with its first turn.
+    const unconfirmed = runtime.id === "codex" ? await readback() : undefined;
+    if (aborted) return failed("aborted", STOPPED);
+    if (timedOut) return failed("timed_out", TIMED_OUT);
+    if (unconfirmed !== undefined) return failed("failed", unconfirmed, { failure: "isolation_check_failed" });
 
     const calls = new Map<string, ToolCall>();
     const messages = new Map<string, TrackedMessage>();
     let unkeyedText = "";
-    let violation: string | undefined;
-    let timedOut = false;
-    let aborted = false;
     const turnSettled = Promise.withResolvers<Event & { readonly kind: "turn_ended" }>();
     const exitedEarly = Promise.withResolvers<number | null>();
-
-    const breakSession = (): void => {
-      this.#broken = true;
-      void session.dispose().catch(() => {});
-    };
-    this.#turn = (event) => {
+    opened.events((event) => {
+      const main = event.agentPath.length === 0;
       const entry = logEntry(event, calls);
       if (entry !== undefined) options.onLog?.(entry);
-      if (event.kind === "reasoning" && event.agentPath.length === 0) options.onActivity?.("Thinking", event.receivedAt);
-      if (event.kind === "text_delta" && event.agentPath.length === 0) {
+      if (event.kind === "model" && main && typeof event.model === "string" && event.model !== "") reportedModel = event.model;
+      if (event.kind === "usage" && event.usage.total !== undefined && event.usage.total !== null) {
+        lastTotals = usageFromTotals(event.usage.total);
+      }
+      if (event.kind === "reasoning" && main) options.onActivity?.("Thinking", event.receivedAt);
+      if (event.kind === "text_delta" && main) {
         options.onActivity?.("Writing response", event.receivedAt);
         const msgId = "messageId" in event && typeof event.messageId === "string" ? event.messageId : undefined;
         const phase = "phase" in event && typeof event.phase === "string" ? event.phase : undefined;
@@ -348,83 +219,37 @@ class OarIsolatedSession implements IsolatedSession {
       if (event.kind === "tool_call_started") {
         const toolName = event.toolName ?? event.tool;
         // Claude's `--json-schema` (`outputSchema`) emits one synthetic `StructuredOutput` tool call internally.
-        const schemaCall = this.#withSchema && runtimeId === "claude" && toolName === CLAUDE_STRUCTURED_OUTPUT_TOOL && event.agentPath.length === 0;
-        if (!schemaCall) {
-          violation ??= `Isolated ${runtimeId} panel attempted forbidden tool call "${toolName}".`;
-          breakSession();
+        if (!(runtime.id === "claude" && toolName === CLAUDE_STRUCTURED_OUTPUT_TOOL && main)) {
+          violation ??= `Isolated ${runtime.id} panel attempted forbidden tool call "${toolName}".`;
+          stop();
         }
       }
       if (event.kind === "task_started" && event.ambient !== true) {
-        violation ??= `Isolated ${runtimeId} panel attempted to start a background or sub-agent task.`;
-        breakSession();
+        violation ??= `Isolated ${runtime.id} panel attempted to start a background or sub-agent task.`;
+        stop();
       }
-      if (event.kind === "turn_ended" && event.agentPath.length === 0) turnSettled.resolve(event);
-      if (event.kind === "exited" && event.agentPath.length === 0) exitedEarly.resolve(event.code);
-    };
+      if (event.kind === "turn_ended" && main) turnSettled.resolve(event);
+      if (event.kind === "exited" && main) exitedEarly.resolve(event.code);
+    });
 
-    const timer = setTimeout(() => {
-      timedOut = true;
-      breakSession();
-    }, options.timeoutMs);
-    timer.unref();
-    const onAbort = (): void => {
-      aborted = true;
-      breakSession();
-    };
-    options.signal?.addEventListener("abort", onAbort, { once: true });
-
-    try {
-      if (options.signal?.aborted) {
-        this.#broken = true;
-        return failed("aborted", STOPPED);
-      }
-      const accepted = await session.prompt(options.prompt);
-      if (accepted.kind === "rejected") {
-        this.#broken = true;
-        return failed("failed", clip(accepted.reason), { failure: accepted.code, ...model(), ...spent() });
-      }
-      const finished = await Promise.race([
-        turnSettled.promise.then((turn) => ({ kind: "turn" as const, turn })),
-        exitedEarly.promise.then((code) => ({ kind: "exited" as const, code })),
-      ]);
-      const answer = await this.#settle(finished, { violation, aborted, timedOut }, messages, unkeyedText, model, spent);
-      if (!answer.ok) this.#broken = true;
-      return answer;
-    } catch (error) {
-      this.#broken = true;
-      return { ...caughtFailure(error, aborted, timedOut, this.#lastTotals === null ? null : spent().usage), ...model() };
-    } finally {
-      this.#turn = undefined;
-      clearTimeout(timer);
-      options.signal?.removeEventListener("abort", onAbort);
+    const accepted = await opened.prompt(options.prompt);
+    if (accepted.kind === "rejected") {
+      const used = spentBy(opened);
+      return failed("failed", clip(accepted.reason), { failure: accepted.code, ...model(), ...used });
     }
-  }
-
-  async #settle(
-    finished: { readonly kind: "turn"; readonly turn: Event & { readonly kind: "turn_ended" } } | { readonly kind: "exited"; readonly code: number | null },
-    stops: { readonly violation: string | undefined; readonly aborted: boolean; readonly timedOut: boolean },
-    messages: ReadonlyMap<string, TrackedMessage>,
-    unkeyedText: string,
-    model: () => { readonly model?: string },
-    spent: () => Spent,
-  ): Promise<IsolatedPanelAnswer> {
-    const runtimeId = this.#runtimeId;
-    const used = spent();
-    if (stops.violation !== undefined) return failed("failed", stops.violation, { failure: "isolation_violation", ...model(), ...used });
-    if (stops.aborted) return failed("aborted", STOPPED, { ...model(), ...used });
-    if (stops.timedOut) return failed("timed_out", TIMED_OUT, { ...model(), ...used });
-
-    const nativeFile = await this.#session.nativeSessionFile?.().catch(() => null);
-    const readback =
-      runtimeId === "claude"
-        ? verifyClaudeIsolationReadback(this.#session.records(), nativeFile, this.#withSchema)
-        : runtimeId === "codex"
-          ? verifyCodexIsolationReadback(this.#session.records(), nativeFile)
-          : undefined;
-    if (readback !== undefined) return failed("failed", readback, { failure: "isolation_check_failed", ...model(), ...used });
+    const finished = await Promise.race([
+      turnSettled.promise.then((turn) => ({ kind: "turn" as const, turn })),
+      exitedEarly.promise.then((code) => ({ kind: "exited" as const, code })),
+    ]);
+    const used = spentBy(opened);
+    if (violation !== undefined) return failed("failed", violation, { failure: "isolation_violation", ...model(), ...used });
+    if (aborted) return failed("aborted", STOPPED, { ...model(), ...used });
+    if (timedOut) return failed("timed_out", TIMED_OUT, { ...model(), ...used });
+    const problem = await readback();
+    if (problem !== undefined) return failed("failed", problem, { failure: "isolation_check_failed", ...model(), ...used });
 
     if (finished.kind === "exited") {
-      return failed("failed", `The ${runtimeId} runtime exited before completing the turn (code ${String(finished.code)}).`, {
+      return failed("failed", `The ${runtime.id} runtime exited before completing the turn (code ${String(finished.code)}).`, {
         failure: "runtime_exited",
         ...model(),
         ...used,
@@ -443,42 +268,27 @@ class OarIsolatedSession implements IsolatedSession {
         ...used,
       });
     }
-    const output = this.#withSchema
-      ? extractStructuredPanelOutput(runtimeId, outcome as unknown as Record<string, unknown>, messages, unkeyedText)
-      : extractAnswerText(messages, unkeyedText);
+    const output = extractStructuredPanelOutput(runtime.id, outcome as unknown as Record<string, unknown>, messages, unkeyedText);
     if (output === undefined || output === "") {
-      return failed(
-        "failed",
-        this.#withSchema
-          ? `The ${runtimeId} runtime completed without returning structured output matching the schema.`
-          : `The ${runtimeId} runtime completed without an answer.`,
-        { failure: this.#withSchema ? "output_schema" : "empty_answer", ...model(), ...used },
-      );
+      return failed("failed", `The ${runtime.id} runtime completed without returning structured output matching the schema.`, {
+        failure: "output_schema",
+        ...model(),
+        ...used,
+      });
     }
     return { ok: true, output, ...model(), ...used };
-  }
-}
-
-/** One isolated session, one question, then disposed: `panel:start` for a review (T-1229). Never throws. */
-export async function executeIsolatedPanel(runtime: Runtime, options: IsolatedPanelOptions): Promise<IsolatedPanelAnswer> {
-  const startedAt = Date.now();
-  const opening = await openIsolatedSession(runtime, options, { timeoutMs: options.timeoutMs, signal: options.signal });
-  if (!opening.ok) return opening;
-  try {
-    return await opening.session.turn({
-      prompt: options.prompt,
-      timeoutMs: Math.max(1, options.timeoutMs - (Date.now() - startedAt)),
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
-      ...(options.onLog === undefined ? {} : { onLog: options.onLog }),
-      ...(options.onActivity === undefined ? {} : { onActivity: options.onActivity }),
-    });
+  } catch (error) {
+    if (session === undefined) return caughtFailure(error, aborted, timedOut, null);
+    const { usage } = spentBy(session);
+    return { ...caughtFailure(error, aborted, timedOut, lastTotals === null ? null : usage), ...model() };
   } finally {
-    await opening.session.dispose();
+    clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onAbort);
+    await session?.dispose().catch(() => {});
   }
 }
 
-/** A runtime's isolated panels and sessions, as its driver offers them (`oarDriver`). */
-export const isolatedDriver = (runtime: Runtime): Required<Pick<RuntimeDriver, "runIsolatedPanel" | "openIsolatedSession">> => ({
+/** A runtime's isolated panels, as its driver offers them (`oarDriver`). */
+export const isolatedDriver = (runtime: Runtime): Required<Pick<RuntimeDriver, "runIsolatedPanel">> => ({
   runIsolatedPanel: (options) => executeIsolatedPanel(runtime, options),
-  openIsolatedSession: (options, control) => openIsolatedSession(runtime, options, control),
 });

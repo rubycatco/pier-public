@@ -343,8 +343,8 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
     const page = await context.newPage();
     await signIn(page);
     await page.goto(`${server.url}/#/dm/${agent.handle}?details=1`, { waitUntil: "networkidle" });
+    const message = page.locator(`[data-finger-avatar-trigger="${agent.handle}"] [data-portrait]`);
     const faces = [
-      page.locator(`[data-finger-avatar-trigger="${agent.handle}"]`),
       page.locator(`nav [data-sidebar-row][href="#/dm/${agent.handle}"]`),
       page.locator("#agent-details"),
     ];
@@ -352,6 +352,7 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
       for (const face of faces) {
         await face.locator(`[data-portrait] [title="${name}"] [data-runtime-icon="${runtime}"]`).waitFor();
       }
+      await message.locator(`[data-runtime-icon="${runtime}"]`).waitFor();
     };
     await expectBadge("claude", "Claude Code");
     const person = page.locator(`[data-finger-avatar-trigger="${owner.handle}"] [data-portrait]`);
@@ -361,6 +362,8 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
     await api("PATCH", `/api/agents/${agent.handle}`, { runtime: "codex" });
     await expectBadge("codex", "Codex");
     await page.setViewportSize({ width: 390, height: 812 });
+    await page.goto(`${server.url}/#/dm/${agent.handle}`);
+    await message.locator('[title="Codex"] [data-runtime-icon="codex"]').waitFor();
     await page.goto(`${server.url}/#/`);
     await page.locator('[data-sidebar-section="dms"]').click();
     await page.locator(`[data-mobile-dm-tile="${agent.handle}"] [data-portrait] [data-runtime-icon="codex"]`).waitFor();
@@ -550,8 +553,6 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
         expect(await unsetRuntimeDd.locator("[data-runtime-icon]").count()).toBe(0);
         expect(await agentAside.locator("[data-portrait] [data-runtime-icon]").count()).toBe(0);
       } finally {
-        // A poll may still be inside a `route.fetch()` handler: closing the context under it is an unhandled error (T-372).
-        await page.unrouteAll({ behavior: "ignoreErrors" });
         await context.close();
       }
     }, 60_000);
@@ -627,8 +628,6 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
       await assertCodexThemeVariant(page.locator('button[data-usage-series="runtime:codex"]'), "dark", "Phone Usage Codex");
       await assertPhoneFit("Phone Token usage by runtime");
     } finally {
-      // A poll may still be inside a `route.fetch()` handler: closing the context under it is an unhandled error (T-372).
-      await page.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   }, 60_000);

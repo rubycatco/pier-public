@@ -2,6 +2,11 @@
 
 import {
   ATTACHMENTS_PATH,
+  LIMIT_RESET_SERVER_WAIT_MS,
+  MATERIAL_REQUEST_TIMEOUT_MS,
+  PR_ANSWER_TIMEOUT_MS,
+  PR_WATCH_ANSWER_TIMEOUT_MS,
+  RUNTIME_ACCOUNT_TIMING,
   RUNNER_PACKAGE_PATH,
   type RunnerPackageMetadata,
   SESSION_KEY_HEADER,
@@ -28,8 +33,6 @@ import {
   type ApprovePairingResponse,
   type ArchiveChannelResponse,
   type ChannelGuideResponse,
-  type ChannelAdvisorsBody,
-  type ChannelAdvisorsResponse,
   type ChannelReposBody,
   type ChannelReposResponse,
   type RenameChannelResponse,
@@ -62,7 +65,6 @@ import {
   type UpdateRunnerBody,
   type BackgroundOutputResponse,
   type BackgroundProcessesResponse,
-  type ApiErrorCode,
   type ApiErrorResponse,
   type ChangelogResponse,
   type ChannelsResponse,
@@ -92,8 +94,11 @@ import {
   type InboxReadKind,
   type InboxResponse,
   type PushOutcomes, type PushSettings, type PushRegistration,
-  type LoginBody,
-  type LoginResponse,
+  type EmailChangeBody,
+  type EmailRemoveBody,
+  type EmailResponse,
+  type GithubSecretResponse,
+  type GithubSetupResponse,
   type MarkAllReadResponse,
   type MarkReadResponse,
   type MeResponse,
@@ -131,33 +136,14 @@ import {
   type SearchResponse,
 } from "@pier/shared/protocol";
 
-import { clearPushResume, forgetPushBinding, loadPushResume, withPushTransition } from "../pwa/pushSettings.ts";
-import { updateBadge } from "../pwa/pushBinding.ts";
 import { serverClock } from "../serverClock.ts";
-import { clearSessionKey, loadSessionKey, saveSessionActor, saveSessionKey } from "../session.ts";
+import { keyForPage, loadSessionKey } from "../session.ts";
 import { causeHeader } from "./fetchCause.ts";
-import { holdingSignIn, signedInAgainSince } from "./signInLock.ts";
+import { ApiError, withRequestDeadline } from "./request.ts";
+import { signedInAgainSince } from "./signInLock.ts";
 import { uploadFile, type UploadOptions } from "./upload.ts";
 
-/** A request the server refused, or could not be asked. */
-export class ApiError extends Error {
-  override readonly name = "ApiError";
-  /** 0 when the server could not be reached. */
-  readonly status: number;
-  readonly code: ApiErrorCode;
-  /** The whole answer, for refusals that carry more than a message, such as a Doc's conflicts. */
-  readonly body: unknown;
-
-  constructor(status: number, code: ApiErrorCode, message: string, body?: unknown) {
-    super(message);
-    this.status = status;
-    this.code = code;
-    this.body = body;
-  }
-}
-
-export const isUnauthenticatedError = (error: unknown): boolean =>
-  error instanceof ApiError && (error.code === "UNAUTHENTICATED" || error.status === 401);
+export { ApiError, isUnauthenticatedError, RequestTimeout, withRequestDeadline } from "./request.ts";
 
 /** How `GET /api/refs` lists: one row per place, or only one place's references. */
 export interface RefsView {
@@ -187,6 +173,14 @@ export interface ActivityQuery {
 }
 
 export interface Api {
+  /** The key this page may use right now, including a renewal by the same person. */
+  sessionKey(): string | undefined;
+  myEmail(): Promise<EmailResponse>;
+  changeEmail(body: EmailChangeBody): Promise<{ sent_to: string }>;
+  removeEmail(body: EmailRemoveBody): Promise<EmailResponse>;
+  githubSetup(): Promise<GithubSetupResponse>;
+  makeGithubSecret(): Promise<GithubSecretResponse>;
+  removeGithubSecret(): Promise<GithubSetupResponse>;
   /** The server's API versions and, when built from a release manifest, its version, commit and build time. */
   version(): Promise<DiscoveryResponse>;
   /** Recent user-visible changes through the running deployment, newest pull requests first. */
@@ -253,7 +247,6 @@ export interface Api {
   createChannel(body: CreateChannelBody): Promise<unknown>;
   /** Renames a channel. Owners only. Its old name still names it while it is open. */
   renameChannel(name: string, to: string): Promise<RenameChannelResponse>;
-  setChannelAdvisors(name: string, body: ChannelAdvisorsBody): Promise<ChannelAdvisorsResponse>;
   setChannelRepos(name: string, body: ChannelReposBody): Promise<ChannelReposResponse>;
   /** Archives a channel by immutable id. Owners only. */
   archiveChannel(id: string): Promise<ArchiveChannelResponse>;
@@ -408,7 +401,10 @@ export interface DocsQuery {
 export interface ApiOptions {
   readonly fetch?: typeof fetch;
   /** The server no longer accepts the token. */
-  readonly onUnauthenticated?: () => void;
+  readonly onUnauthenticated?: (key: string | undefined) => void;
+  readonly sessionKey?: string | undefined;
+  readonly onSessionChanged?: () => void;
+  readonly onVerified?: (key: string, me: MeResponse) => Promise<void>;
   /** Who the page's sign-in is: a request refused under a key since renewed for this same person is asked again. */
   readonly actorId?: string | undefined;
 }
@@ -422,9 +418,22 @@ const docPath = (ref: string): string => `/api/docs/${encodeURIComponent(ref)}`;
 const conversationPath = (target: string, what: "messages" | "read" | "threads" | "receipts" | "watch" | "pin"): string =>
   `/api/conversations/${encodeURIComponent(target)}/${what}`;
 
+const jsonBody = (body: unknown) => body === undefined ? undefined : { type: "application/json", content: JSON.stringify(body) };
+
 /** With a token, requests carry it; without one, the page's half of its sign-in, with the browser sending the cookie. */
 export function createApi(token: string | undefined, options: ApiOptions = {}): Api {
   const request = options.fetch ?? ((input, init) => fetch(input, init));
+  const original = token === undefined ? options.sessionKey ?? loadSessionKey() : undefined;
+  const sessionKey = () => original === undefined ? undefined : keyForPage(original, options.actorId);
+  const changed = (): never => {
+    options.onSessionChanged?.();
+    throw new ApiError(409, "INVALID_REQUEST", "This sign-in has changed.");
+  };
+  // The user can switch accounts while the browser is still reading the body.
+  const checked = <T>(result: T): T => {
+    if (original !== undefined && sessionKey() === undefined) changed();
+    return result;
+  };
   const credential = (key: string | undefined): Record<string, string> => {
     if (token !== undefined) return { authorization: `Bearer ${token}` };
     return key === undefined ? {} : { [SESSION_KEY_HEADER]: key };
@@ -436,21 +445,27 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     path: string,
     body?: { type: string; content: BodyInit; upload?: UploadOptions | undefined },
     extraHeaders?: Record<string, string>,
+    signal?: AbortSignal,
     retried = false,
-  ): Promise<Response> => {
-    const sentKey = token === undefined ? loadSessionKey() : undefined;
+  ): Promise<{ response: Response; sentKey: string | undefined }> => {
+    const sentKey = sessionKey();
+    if (original !== undefined && sentKey === undefined) changed();
     let response: Response;
     const sentAt = Date.now();
     try {
       const headers = { ...credential(sentKey), ...causeHeader(method), ...(body === undefined ? {} : { "content-type": body.type }), ...extraHeaders };
       response = body?.upload !== undefined && body.content instanceof File
         ? await uploadFile(path, headers, body.content, body.upload)
-        : await request(path, { method, headers, ...(body === undefined ? {} : { body: body.content }) });
+        : await request(path, {
+            method, headers, signal: signal ?? null,
+            ...(path.startsWith("/api/github") ? { cache: "no-store" } : {}),
+            ...(body === undefined ? {} : { body: body.content }),
+          });
     } catch {
       throw new ApiError(0, "SERVER_UNREACHABLE", "The Pier server cannot be reached.");
     }
     serverClock.note(response.headers?.get("date"), sentAt, Date.now());
-    if (response.ok) return response;
+    if (response.ok) return checked({ response, sentKey });
     const failure = (await response.json().catch(() => undefined)) as Partial<ApiErrorResponse> | undefined;
     const error = new ApiError(
       response.status,
@@ -463,25 +478,40 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       // already sent the new cookie: the server ran nothing. Once the renewal stored its key, the request is asked
       // again under it, but only when it is still the same person's, instead of signing the new sign-in out.
       if (!retried && token === undefined && (await signedInAgainSince(sentKey, options.actorId))) {
-        return ask(method, path, body, extraHeaders, true);
+        return ask(method, path, body, extraHeaders, signal, true);
       }
-      options.onUnauthenticated?.();
+      if (token !== undefined || sentKey === loadSessionKey()) options.onUnauthenticated?.(sentKey);
+      else if (sessionKey() === undefined) changed();
+      else throw new Error("This sign-in has changed.");
     }
     throw error;
   };
-  const call = async <T>(
+  const call = <T>(
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
     body?: unknown,
-    extraHeaders?: Record<string, string>,
-  ): Promise<T> => {
-    const response = await ask(
-      method,
-      path,
-      body === undefined ? undefined : { type: "application/json", content: JSON.stringify(body) },
-      extraHeaders,
-    );
-    return (await response.json()) as T;
+    requestOptions?: { headers?: Record<string, string> | undefined; serverWaitMs?: number },
+  ): Promise<T> => withRequestDeadline(async signal => {
+    const { response } = await ask(method, path, jsonBody(body), requestOptions?.headers, signal);
+    return checked((await response.json()) as T);
+  }, requestOptions?.serverWaitMs);
+
+  const longRead = async <T>(path: string): Promise<T> => {
+    const { response } = await ask("GET", path);
+    return checked((await response.json()) as T);
+  };
+
+  // Both reading and updating the profile can refresh the offline identity hint.
+  const profile = async (method: "GET" | "PATCH", body?: UpdateMeBody): Promise<MeResponse> => {
+    const { me, sentKey } = await withRequestDeadline(async signal => {
+      const answer = await ask(method, "/api/me", jsonBody(body), undefined, signal);
+      return { sentKey: answer.sentKey, me: (await answer.response.json()) as MeResponse };
+    });
+    if (sentKey !== undefined) {
+      if (sentKey !== loadSessionKey()) throw new Error("This sign-in has changed.");
+      await options.onVerified?.(sentKey, me);
+    }
+    return me;
   };
 
   // A page of recent Tasks (including backlog) must not displace older work still in flight.
@@ -499,6 +529,13 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
   };
 
   return {
+    sessionKey,
+    myEmail: () => call("GET", "/api/me/email"),
+    changeEmail: body => call("POST", "/api/me/email", body),
+    removeEmail: body => call("POST", "/api/me/email/remove", body),
+    githubSetup: () => call("GET", "/api/github"),
+    makeGithubSecret: () => call("POST", "/api/github/secret"),
+    removeGithubSecret: () => call("DELETE", "/api/github/secret"),
     version: () => call("GET", "/api/version"),
     changelog(filter = {}) {
       const query = new URLSearchParams();
@@ -507,8 +544,8 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       const search = query.toString();
       return call("GET", search === "" ? "/api/changelog" : `/api/changelog?${search}`);
     },
-    me: () => call("GET", "/api/me"),
-    updateMe: (body) => call("PATCH", "/api/me", body),
+    me: () => profile("GET"),
+    updateMe: (body) => profile("PATCH", body),
     twoFactorSetup: () => call("POST", "/api/me/two-factor/setup", {}),
     twoFactorEnable: (body) => call("POST", "/api/me/two-factor/enable", body),
     twoFactorRecoveryCodes: (code) => call("POST", "/api/me/two-factor/recovery-codes", { code }),
@@ -555,20 +592,23 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       if (!/^[0-9a-f]{64}$/.test(target.sha256) || target.url !== `${RUNNER_PACKAGE_PATH}/${target.sha256}.tgz`) {
         throw new Error("The server returned an invalid package URL.");
       }
-      const blob = await (await ask("GET", target.url)).blob();
+      const blob = await (await ask("GET", target.url)).response.blob();
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
       if (Array.from(digest, (n) => n.toString(16).padStart(2, "0")).join("") !== target.sha256) throw new Error("The package checksum does not match.");
-      return blob;
+      return checked(blob);
     },
     pauseRunner: (runnerId, body = {}) => call("POST", `/api/runners/${encodeURIComponent(runnerId)}/pause`, body),
     resumeRunner: (runnerId) => call("DELETE", `/api/runners/${encodeURIComponent(runnerId)}/pause`),
     runtimeUsage: (runnerId, runtime, refresh) =>
       call("GET", `/api/runners/${encodeURIComponent(runnerId)}/runtime-usage/${encodeURIComponent(runtime)}${refresh ? "?refresh=true" : ""}`),
     spendLimitReset: (runnerId, runtime, body) =>
-      call("POST", `/api/runners/${encodeURIComponent(runnerId)}/runtime-usage/${encodeURIComponent(runtime)}/limit-reset`, body),
-    runtimeAccounts: (runnerId, runtime) => call("GET", `/api/runners/${encodeURIComponent(runnerId)}/runtime-accounts/${encodeURIComponent(runtime)}`),
+      call("POST", `/api/runners/${encodeURIComponent(runnerId)}/runtime-usage/${encodeURIComponent(runtime)}/limit-reset`, body, {
+        serverWaitMs: LIMIT_RESET_SERVER_WAIT_MS,
+      }),
+    runtimeAccounts: (runnerId, runtime) =>
+      call("GET", `/api/runners/${encodeURIComponent(runnerId)}/runtime-accounts/${encodeURIComponent(runtime)}`, undefined, RUNTIME_ACCOUNT_TIMING),
     switchRuntimeAccount: (runnerId, runtime, account) =>
-      call("POST", `/api/runners/${encodeURIComponent(runnerId)}/runtime-accounts/${encodeURIComponent(runtime)}/switch`, { account }),
+      call("POST", `/api/runners/${encodeURIComponent(runnerId)}/runtime-accounts/${encodeURIComponent(runtime)}/switch`, { account }, RUNTIME_ACCOUNT_TIMING),
     pairing: (code) => call("GET", `/api/pairings/${encodeURIComponent(code)}`),
     approvePairing: (code, name) => call("POST", `/api/pairings/${encodeURIComponent(code)}/approve`, { name }),
     managedAgents: () => call("GET", "/api/agents"),
@@ -578,7 +618,6 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     unarchiveAgent: (handle) => call("POST", `/api/agents/${encodeURIComponent(handle)}/unarchive`, {}),
     createChannel: (body) => call("POST", "/api/channels", body),
     renameChannel: (name, to) => call("PATCH", `/api/channels/${encodeURIComponent(name)}`, { name: to }),
-    setChannelAdvisors: (name, body) => call("PATCH", `/api/channels/${encodeURIComponent(name)}`, body),
     setChannelRepos: (name, body) => call("PATCH", `/api/channels/${encodeURIComponent(name)}`, body),
     archiveChannel: (id) => call("POST", `/api/channels/${encodeURIComponent(id)}/archive`, {}),
     unarchiveChannel: (id, body) => call("POST", `/api/channels/${encodeURIComponent(id)}/unarchive`, body ?? {}),
@@ -605,9 +644,9 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     pushOutcomes: () => call("GET", "/api/push/outcomes"),
     runs: () => call("GET", "/api/runs"),
     stopRun: (runId) => call("POST", `/api/runs/${encodeURIComponent(runId)}/stop`, {}),
-    runLogs: (runId) => call("GET", `/api/runs/${encodeURIComponent(runId)}/logs`),
+    runLogs: (runId) => longRead(`/api/runs/${encodeURIComponent(runId)}/logs`),
     askSideQuestion: (runId, question) => call("POST", `/api/runs/${encodeURIComponent(runId)}/side-questions`, { question }),
-    sideQuestion: (id, waitSeconds) => call("GET", `/api/side-questions/${encodeURIComponent(id)}?wait=${waitSeconds}`),
+    sideQuestion: (id, waitSeconds) => longRead(`/api/side-questions/${encodeURIComponent(id)}?wait=${waitSeconds}`),
     wakes: (target) =>
       call(
         "GET",
@@ -679,8 +718,13 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     links: (center) => call("GET", `${LINKS_PATH}?${new URLSearchParams({ center }).toString()}`),
     taskTrends: (day, tz) => call("GET", `/api/tasks/day/trends?${new URLSearchParams({ day, tz })}`),
     createTask: (body) => call("POST", "/api/tasks", body),
-    updateTask: (ref, body) => call("PATCH", `/api/tasks/${encodeURIComponent(ref)}`, body),
-    reviewTask: (ref, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/review`, body),
+    updateTask: (ref, body) =>
+      call("PATCH", `/api/tasks/${encodeURIComponent(ref)}`, body, body.status === "done" ? { serverWaitMs: PR_ANSWER_TIMEOUT_MS } : undefined),
+    reviewTask: (ref, body) => {
+      // The server looks up a PR before asking for its diff. A plan needs neither request.
+      const serverWaitMs = MATERIAL_REQUEST_TIMEOUT_MS + (body.pr === undefined ? 0 : PR_WATCH_ANSWER_TIMEOUT_MS);
+      return call("POST", `/api/tasks/${encodeURIComponent(ref)}/review`, body, body.plan === undefined ? { serverWaitMs } : undefined);
+    },
     answerTask: (ref, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/answer`, body),
     decideTask: (ref, verb, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/${verb}`, body),
     decideRequest: (messageId, verb, body) => call("POST", `/api/messages/${encodeURIComponent(messageId)}/${verb}`, body),
@@ -707,7 +751,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
               [SEEN_DOC_VERSION_HEADER]: String(query.seenVersion),
               ...(query.seenStatus === undefined ? {} : { [SEEN_DOC_STATUS_HEADER]: query.seenStatus }),
             };
-      return call("GET", `${docPath(ref)}/comments`, undefined, headers);
+      return call("GET", `${docPath(ref)}/comments`, undefined, { headers });
     },
     docCommentChange: (ref, number) => call("GET", `${docPath(ref)}/comments/${number}/change`),
     markDocRead: (ref, body) => call("POST", `${docPath(ref)}/read`, body),
@@ -723,55 +767,11 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     },
     async attach(to, file, upload) {
       const query = new URLSearchParams({ to, name: file.name === "" ? "file" : file.name });
-      const response = await ask("POST", `${ATTACHMENTS_PATH}?${query.toString()}`, {
+      const { response } = await ask("POST", `${ATTACHMENTS_PATH}?${query.toString()}`, {
         type: file.type || "application/octet-stream", content: file, upload,
       });
-      return (await response.json()) as AttachmentResponse;
+      return checked((await response.json()) as AttachmentResponse);
     },
-    attachment: async (path) => (await ask("GET", path)).blob(),
+    attachment: async (path) => checked(await (await ask("GET", path)).response.blob()),
   };
-}
-
-/**
- * Signs the page in, by password or by API token: the server sets the cookie, and the page keeps the key.
- * Signing in again while the page's sign-in lasts keeps this installation's notifications on: the old
- * sign-in goes along, and the binding follows only once the server says the subscription moved.
- * Locks, always in this order: notification settings (no tab reconciles the binding meanwhile), then sign-in.
- */
-export async function signIn(body: LoginBody, request: typeof fetch = (input, init) => fetch(input, init)): Promise<MeResponse> {
-  const answer = await withPushTransition((push) => holdingSignIn(async () => {
-    const previousKey = loadSessionKey();
-    let response: Response;
-    try {
-      response = await request("/auth/login", {
-        method: "POST",
-        headers: { "content-type": "application/json", ...(previousKey === undefined ? {} : { [SESSION_KEY_HEADER]: previousKey }) },
-        body: JSON.stringify(push.kept === undefined || previousKey === undefined ? body : { ...body, push_installation: push.kept.installation }),
-      });
-    } catch {
-      throw new ApiError(0, "SERVER_UNREACHABLE", "The Pier server cannot be reached.");
-    }
-    const answered = (await response.json().catch(() => undefined)) as (LoginResponse & Partial<ApiErrorResponse>) | undefined;
-    if (!response.ok || answered === undefined) {
-      throw new ApiError(response.status, answered?.error?.code ?? "INTERNAL", answered?.error?.message ?? `The server answered with HTTP ${response.status}.`, answered);
-    }
-    const keep = answered.push_kept === true && push.kept?.actorId === answered.actor.id;
-    await (keep ? push.keep(answered.session_key) : push.forget()).catch(() => undefined);
-    saveSessionKey(answered.session_key);
-    saveSessionActor(answered.actor);
-    return answered;
-  }));
-  if (loadPushResume()?.actorId !== answer.actor.id) clearPushResume();
-  return { actor: answer.actor };
-}
-
-/** Ends the page's session on the server, which also drops the cookie. */
-export async function signOut(): Promise<void> {
-  const key = loadSessionKey();
-  clearSessionKey();
-  await Promise.allSettled([
-    fetch("/auth/logout", { method: "POST", headers: key === undefined ? {} : { [SESSION_KEY_HEADER]: key } }),
-    forgetPushBinding(),
-    updateBadge(navigator, 0),
-  ]);
 }

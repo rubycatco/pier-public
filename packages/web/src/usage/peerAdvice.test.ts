@@ -19,7 +19,6 @@ const peers = (values: Partial<ConversationPeersResponse> = {}): ConversationPee
 
 const context = (values: Partial<ContextSummary> = {}): ContextSummary => ({
   rows: [{ key: "tool:Bash", label: "Tool output: Bash", chars: 550, share: 0.55 }],
-  totalChars: 1_000,
   coverage: "7 of 7 runs",
   missing: [],
   partial: false,

@@ -132,7 +132,7 @@ describeWeb("Personal Doc sidebar pins and foreground DocPage read confirmation 
       const mPinnedDaily = mNav.locator(`a[href="#/d/${dailyDoc.ref}"]`);
       await mPinnedDaily.waitFor();
       const mPinnedHeight = (await mPinnedDaily.boundingBox())?.height;
-      expect(mPinnedHeight).toBe(60);
+      expect(mPinnedHeight).toBe(56);
       expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
 
       // Pure-pinned Doc stays out of `Activity`, which the desktop opens by address or `G A` since T-1206.

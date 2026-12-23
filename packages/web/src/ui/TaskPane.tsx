@@ -6,7 +6,7 @@ import { addSent, loadEarlier, loadEarlierToUnread, openTimeline, timelineKey } 
 import { hashForTarget, navigateHash } from "../routes.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
-import { CHIP, PRIMARY_BUTTON, TONE, Working } from "./bits.tsx";
+import { ALERT, CHIP, PRIMARY_BUTTON, TONE, Working } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { MessageList } from "./MessageList.tsx";
 import { ConversationUsageBadge, useConversationUsageAction } from "./ConversationUsage.tsx";
@@ -205,7 +205,6 @@ export function TaskPane({
       {showWaitingBanner && task !== undefined && (
         <TaskWaitingBox
           task={task}
-          asking={false}
           mayDecide={mayDecide}
           answerable={answerable}
           deciding={deciding}
@@ -248,7 +247,7 @@ export function TaskPane({
           <p className="m-auto text-sm text-ink-500">Loading…</p>
         ) : (
           <div className="m-auto flex flex-col items-center gap-3 p-4 text-center">
-            <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+            <p role="alert" className={ALERT}>
               {timeline.error instanceof ApiError && timeline.error.code === "CONVERSATION_NOT_FOUND"
                 ? `There is no Task ${upperRef}, or you cannot see it.`
                 : messageOf(timeline.error)}

@@ -104,10 +104,10 @@ function Clamped({ children }: { readonly children: ReactNode }) {
   );
 }
 
-/** A Task's status as a dot: blue while an agent has it, amber while it waits for a person, green once done. */
+/** A Task's status as a dot: blue while an agent has it, dark while it waits for a person, green once done. */
 const STATUS_DOT: Record<TaskStatus, string> = {
   in_progress: "bg-sky-600 dark:bg-sky-400",
-  waiting: "bg-amber-500 dark:bg-amber-400",
+  waiting: "bg-ink-500 dark:bg-ink-400",
   done: "bg-emerald-600 dark:bg-emerald-400",
   todo: "bg-ink-300 dark:bg-ink-600",
   backlog: "bg-ink-300 dark:bg-ink-600",

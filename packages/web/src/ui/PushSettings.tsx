@@ -7,7 +7,6 @@ import {
   saveHarbourChimeEnabled,
 } from "../pwa/harbourChime.ts";
 import { configurePush, DEFAULT_PUSH_PREVIEW, disablePush, hasWebPush } from "../pwa/pushSettings.ts";
-import { loadSessionKey } from "../session.ts";
 import { messageOf, useSession } from "./session.ts";
 
 export interface DeviceNotificationsState {
@@ -41,7 +40,7 @@ export function useDeviceNotifications(): DeviceNotificationsState {
   const [error, setError] = useState("");
   const [chimeEnabled, setChimeEnabledState] = useState(() => loadHarbourChimeEnabled());
   const supported = hasWebPush();
-  const key = loadSessionKey();
+  const key = api.sessionKey();
 
   useEffect(() => {
     const onStorage = (event: StorageEvent): void => {

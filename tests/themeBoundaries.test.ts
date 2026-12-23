@@ -15,12 +15,8 @@ const standaloneDocuments = new Set(["messages/diagram.ts", "pwa/beaconFavicon.t
 
 // Keep each exception local to its file and count repeated uses. Delete it when the use goes away.
 const existing: Record<string, string[]> = {
-  // The sidebar and its sticky headings share a surface. The selected row and its badge have their own contrast.
-  "ui/DesktopSidebar.tsx": ["#fbf8f9", "#201921"],
-  "ui/SidebarSection.tsx": ["#fbf8f9", "#201921"],
-  "ui/SidebarNavItem.tsx": ["#54233f", "#633350", "#debaff"],
-  // The shared controls still set the sidebar mention badge and pressed button shadow.
-  "ui/bits.tsx": ["#bf2142", "oklch(21.6%_0.017_255/0.08)"],
+  // The shared controls still set the pressed button shadow.
+  "ui/bits.tsx": ["oklch(21.6%_0.017_255/0.08)"],
   // These shadows separate floating panes, popups and keycaps from the page.
   "sidePane.ts": ["rgb(51_28_48/0.11)", "rgb(51_28_48/0.06)", "rgb(0_0_0/0.42)", "rgb(0_0_0/0.3)"],
   "ui/DocPage.tsx": ["#24102214"],
@@ -81,4 +77,18 @@ it("keeps theme selectors and literal colors out of pages and controls", () => {
       .toEqual((existing[path] ?? []).toSorted());
   }
   expect([...unscanned], "Remove the exceptions for deleted files.").toEqual([]);
+});
+
+// Red says one thing: this waits on the reader, or mentions them (`text-you`, `bg-you`). What went wrong is amber.
+// Removed text is content, and an icon's coral is a tint of its drawing.
+const redContent = new Set(["ui/PassageDiffText.tsx", "ui/AgentMemory.tsx", "pixel/theme.css"]);
+const redShade = /\b(?:red|rose)-\d{2,3}\b/g;
+
+it("keeps red for what waits on the reader", () => {
+  for (const file of globSync("**/*.{css,ts,tsx}", { cwd: root, exclude: ["**/*.test.*"] })) {
+    const path = file.split(sep).join("/");
+    const shades = readFileSync(join(root, file), "utf8").match(redShade) ?? [];
+    if (redContent.has(path)) expect(shades, `${path} no longer uses a red: remove it here.`).not.toEqual([]);
+    else expect(shades, `${path}: use ALERT_TEXT or TONE.amber for a failure, and text-you for what waits on the reader.`).toEqual([]);
+  }
 });

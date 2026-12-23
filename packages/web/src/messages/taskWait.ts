@@ -31,7 +31,8 @@ export interface TaskWait {
 const CARD = "\n\nQuestions:\n";
 const RETURNED = { from: "waiting", to: "in progress" };
 const END = `; ${RETURNED.from} → ${RETURNED.to}`;
-const REQUEST = /^(?:(in progress → waiting); )?waits for (something outside Pier|an answer|a person's answer|a person's approval)(?: from (@[a-z0-9][a-z0-9_-]{0,31}))?(?=$|: |\n\nQuestions:\n)/;
+/** A Task can be handed on with the request (`updateTask` writes that first), which its row says too. */
+const REQUEST = /^(?:gave it to (@[a-z0-9][a-z0-9_-]{0,31}); )?(?:(in progress → waiting); )?waits for (something outside Pier|an answer|a person's answer|a person's approval)(?: from (@[a-z0-9][a-z0-9_-]{0,31}))?(?=$|: |\n\nQuestions:\n)/;
 const OPTION = /^   - ("(?:[^"\\]|\\.)*")(?:: (.+))?$/;
 
 /** The quoted strings in both directions are JSON. Punctuation inside one never separates choices. */
@@ -143,11 +144,12 @@ export function parseTaskWait(content: string, previous?: TaskWait): TaskWait | 
 
   const request = REQUEST.exec(content);
   if (!request) return undefined;
-  const [, entered, what, whom] = request;
+  const [, givenTo, entered, what, whom] = request;
+  const handedOn = givenTo ? `gave it to ${givenTo} and ` : "";
   const transition = entered ? { from: "in progress", to: "waiting" } : undefined;
   const text = content.slice(request[0].length).replace(/^: /, "");
-  if (what === "something outside Pier") return { kind: "external", action: "waited on something outside Pier", transition, text };
-  const asked = whom ? `asked ${whom}` : "asked";
+  if (what === "something outside Pier") return { kind: "external", action: `${handedOn}waited on something outside Pier`, transition, text };
+  const asked = `${handedOn}${whom ? `asked ${whom}` : "asked"}`;
   const named = whom ? { whom: whom.slice(1) } : {};
   if (what === "a person's approval") return { kind: "approval", action: `${asked} for approval`, ...named, transition, text };
   const marker = text.lastIndexOf(CARD);

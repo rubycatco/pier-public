@@ -76,14 +76,17 @@ import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
 import {
   AgentTag,
+  ALERT_TEXT,
+  ANSWER_BUTTON,
   Avatar,
   CHIP,
   formatTime,
   Icon,
   LINK,
+  MESSAGE_ROW,
   OUTLINE_BUTTON,
   PierMark,
-  PRIMARY_BUTTON,
+  QUESTION_BOX,
   QUIET_BUTTON,
   TONE,
   Working,
@@ -107,7 +110,7 @@ import {
 import { keepLongRepliesPainted } from "./longReplyPaint.ts";
 import { ImageSizesContext } from "./Attachments.tsx";
 import { UnsentDraft } from "./Composer.tsx";
-import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
+import { CollapsibleMessageBody, MessageTime, RowTime } from "./MessageBody.tsx";
 import { useStayAtEnd } from "./stayAtEnd.ts";
 import { canceledReminder } from "../messages/followUps.ts";
 import { CanceledReminder, FollowUpRow, showsFollowUp } from "./FollowUpRow.tsx";
@@ -239,7 +242,7 @@ export function MessageMoreMenu({
       selected ? "bg-ink-100 text-ink-900 dark:bg-ink-800 dark:text-ink-100" : "text-ink-500 dark:text-ink-400"
     }`;
   } else {
-    const spacing = variant === "compact" ? "size-6 -my-1 self-start" : "size-6 -my-0.5 self-start";
+    const spacing = `${MESSAGE_ROW.menu} ${variant === "compact" ? "size-6 -my-1 self-start" : "size-6 -my-0.5 self-start"}`;
     triggerClassName = `${spacing} ${
       selected
         ? "bg-ink-100 text-ink-900 opacity-100 dark:bg-ink-800 dark:text-ink-100"
@@ -407,7 +410,7 @@ function EventRow({
             }
           : undefined
       }
-      className={`group flex items-start gap-2.5 px-3 text-xs text-ink-600 sm:gap-3 sm:px-4 dark:text-ink-300 ${failure || wait || entry.follow?.start ? "py-1.5" : "py-0.5"} ${
+      className={`group ${MESSAGE_ROW.row} px-3 text-xs text-ink-600 sm:px-4 dark:text-ink-300 ${failure || wait || entry.follow?.start ? "py-1.5" : "py-0.5"} ${
         touchSelected ? "bg-ink-100/70 dark:bg-ink-800/40" : ""
       }`}
     >
@@ -417,18 +420,20 @@ function EventRow({
         <FollowUpRow follow={entry.follow} message={message} said={entry.said ?? message.content} />
       ) : (
         <>
-          <span aria-hidden="true" className="flex w-9 shrink-0 justify-center">
+          <span aria-hidden="true" className={MESSAGE_ROW.mark}>
             {serverLine ? (
               <PierMark className="size-3.5 opacity-70" />
             ) : failure === "stopped" ? (
-              <Icon name="alert" className="size-5 text-red-700 dark:text-red-300" />
+              <Icon name="alert" className={`size-5 ${ALERT_TEXT}`} />
             ) : failure === "retrying" ? (
               <Icon name="clock" className="size-4 text-ink-500 dark:text-ink-300" />
             ) : (
               <span className="mt-1.5 size-1 rounded-full bg-ink-300 dark:bg-ink-600" />
             )}
           </span>
-          <div className="min-w-0 flex-1 break-words whitespace-pre-line">
+          {/* One run of text, with its time inside it. On one line, the time and a thread's link stand after it. */}
+          <div className={`${MESSAGE_ROW.words} break-words whitespace-pre-line @line/messages:flex @line/messages:items-baseline @line/messages:gap-2`}>
+            <span className="@line/messages:min-w-0">
             {/* What the server recorded on its own is its own line, not the actor it is stored under. */}
             <span className={serverLine ? "sr-only" : "font-medium text-ink-500 dark:text-ink-400"}>
               {message.by_server === true ? "Pier server" : <Who handle={message.sender_handle} />}
@@ -442,7 +447,7 @@ function EventRow({
               message.content
             ) : failure !== undefined ? (
               <>
-                <strong className={failure === "stopped" ? "text-red-700 dark:text-red-300" : ""}>Run failed</strong>
+                <strong className={failure === "stopped" ? ALERT_TEXT : ""}>Run failed</strong>
                 {message.content.slice("Run failed".length)}
               </>
             ) : join === undefined ? (
@@ -458,8 +463,9 @@ function EventRow({
                 ))}{" "}
                 to <span className="font-medium text-ink-500 dark:text-ink-400">#{join.channel}</span>
               </>
-            )}{" "}
-            · <MessageTime at={message.created_at} />
+            )}
+            </span>{" "}
+            <span className="@line/messages:contents"><span className="@line/messages:hidden">· </span><RowTime at={message.created_at} /></span>
             {message.thread_deleted ? (
               <>
                 <UnsentDraft draftKey={`${message.conversation_id}:${message.conv_seq}`} deleted />
@@ -528,23 +534,19 @@ function ProjectionRow({
               }
             : undefined
         }
-        className={`group flex items-start gap-2.5 px-3 py-2 sm:gap-3 sm:px-4 ${
+        className={`group ${MESSAGE_ROW.row} px-3 py-2 sm:px-4 ${
           touchSelected ? "bg-ink-100/70 dark:bg-ink-800/40" : ""
         }`}
       >
-        <span aria-hidden="true" className="hidden w-9 shrink-0 justify-center pt-1 sm:flex">
-          <span className={`grid size-5 place-items-center rounded-full text-sm font-bold ${actionable ? TONE.signal : TONE.neutral}`}>?</span>
+        <span aria-hidden="true" className={`${MESSAGE_ROW.mark} pt-1 max-sm:hidden`}>
+          <span className={`grid size-5 place-items-center rounded-full text-sm font-bold ${actionable ? "bg-you text-on-you" : TONE.neutral}`}>?</span>
         </span>
         <div
-          className={`min-w-0 flex-1 rounded-lg p-3 ring-1 ring-inset sm:px-4 ${
-            actionable
-              ? "bg-signal-50/45 ring-signal-600/20 dark:bg-signal-950/30 dark:ring-signal-400/25"
-              : "bg-ink-50/70 ring-ink-200/80 dark:bg-ink-900/50 dark:ring-ink-800"
-          }`}
+          className={`min-w-0 flex-1 ${actionable ? QUESTION_BOX.yours : QUESTION_BOX.others}`}
         >
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:flex-nowrap">
             <span className="min-w-0 flex-1 break-words sm:max-w-[55%] sm:flex-none">
-              <span className={`mr-1.5 font-semibold ${actionable ? "text-signal-800 dark:text-signal-200" : "text-ink-800 dark:text-ink-200"}`}>
+              <span className={`mr-1.5 font-semibold ${actionable ? "text-you" : "text-ink-800 dark:text-ink-200"}`}>
                 <WhoText text={heading} />
               </span>
               <MessageTime at={message.created_at} />
@@ -564,21 +566,12 @@ function ProjectionRow({
           {(answerable || mayDecide || activePrompt.hasMore || shownPrompt !== null) && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               {options.length > 0 && (
-                <>
-                  <WaitingOptionButtons task={liveTask} options={options} compact />
-                  <button
-                    type="button"
-                    className={`${QUIET_BUTTON} px-2.5 py-1 text-xs`}
-                    onClick={() => openReply(answerable ? "answer" : "approve")}
-                  >
-                    Other…
-                  </button>
-                </>
+                <WaitingOptionButtons task={liveTask} options={options} onOther={() => openReply(answerable ? "answer" : "approve")} />
               )}
               {answerable && options.length === 0 && (
                 <button
                   type="button"
-                  className={`${PRIMARY_BUTTON} px-2.5 py-1 text-xs`}
+                  className={ANSWER_BUTTON}
                   onClick={() => openReply(asked === 0 ? "answer" : undefined)}
                 >
                   {answerButtonLabel(asked)}
@@ -588,7 +581,7 @@ function ProjectionRow({
                 <>
                   <button
                     type="button"
-                    className={`${PRIMARY_BUTTON} px-2.5 py-1 text-xs`}
+                    className={ANSWER_BUTTON}
                     onClick={() => openReply("approve")}
                   >
                     Approve…
@@ -647,7 +640,7 @@ function ProjectionRow({
             }
           : undefined
       }
-      className={`group flex items-start gap-2.5 px-3 py-1.5 sm:gap-3 sm:px-4 ${
+      className={`group ${MESSAGE_ROW.row} px-3 py-1.5 sm:px-4 ${
         touchSelected ? "bg-ink-100/70 dark:bg-ink-800/40" : ""
       }`}
     >
@@ -766,14 +759,22 @@ function ActivityGroupRows({
   );
 }
 
+/**
+ * For a message's words on a touch screen, whose taps the row answers. A browser gives a tap near several things that
+ * take one to the innermost, so without this the name above the words or the Task below them got it. It goes on to the row.
+ */
+const takeTap = (): void => undefined;
+
 interface ChatRowProps {
   readonly message: MessageDto;
   readonly sender: ActorDto | undefined;
   readonly actors: ReadonlyMap<string, ActorDto>;
   readonly me: Pick<ActorDto, "id" | "handle">;
+  readonly channel: boolean;
   readonly phoneChannel: boolean;
   /** Shown without its sender's name, under the message before it. */
   readonly continued: boolean;
+  readonly unread: ReactNode;
   readonly mentionsMe: boolean;
   readonly myId: string;
   readonly isLatestOwnReceiptMessage: boolean;
@@ -798,8 +799,10 @@ function ChatRow({
   sender,
   actors,
   me,
+  channel,
   phoneChannel,
   continued,
+  unread,
   mentionsMe,
   myId,
   isLatestOwnReceiptMessage,
@@ -842,11 +845,9 @@ function ChatRow({
     ? "bg-signal-100/80 ring-1 ring-signal-400/50 ring-inset dark:bg-signal-900/45 dark:ring-signal-500/45"
     : threadOpen
       ? "bg-signal-50/90 dark:bg-signal-950/35"
-      : mentionsMe
-        ? "bg-amber-50 hover:bg-amber-100/60 dark:bg-amber-950/40 dark:hover:bg-amber-950/55"
-        : touchSelected
-          ? "bg-ink-100/70 dark:bg-ink-800/45"
-          : "hover:bg-ink-100/60 dark:hover:bg-ink-800/35";
+      : touchSelected
+        ? "bg-ink-100/70 dark:bg-ink-800/45"
+        : "hover:bg-ink-100/60 dark:hover:bg-ink-800/35";
   const hasOriginTasks = originTasks !== undefined && originTasks.length > 0;
   const threadWorkingAll = threads?.working?.(message.conv_seq);
   // The owner sees a called agent at work in this thread as a thinking receipt avatar, so not again beside it (T-948).
@@ -872,9 +873,6 @@ function ChatRow({
   const threadHref = threads?.href(message.conv_seq);
   const hasPersistentThreadLink =
     threads !== undefined && threadHref !== undefined && threadPresentation !== undefined && threadPresentation.tone !== "starter";
-  const hasPersistentChips =
-    hasPersistentThreadLink || (threads !== undefined && threadWorking !== undefined) || hasOriginTasks;
-  const hasPersistentFooter = hasPersistentChips || showHint || inlineReceipts !== undefined;
   const threadCopyHref = threads?.copyHref !== undefined ? threads.copyHref(message.conv_seq) : threadHref;
   const copyLink =
     threadCopyHref !== undefined
@@ -883,6 +881,8 @@ function ChatRow({
         ? { hash: enclosingThreadHash, label: "Copy thread link" }
         : undefined;
   // On a phone a message with replies opens its thread wherever it is tapped (T-655).
+  // On a phone channel, continuation lines keep their own visible menu even without a reply bar.
+  const menuBesideText = phoneChannel && continued && !hasPersistentThreadLink;
   const showTouchActionRow =
     coarsePointer && (touchSelected || receiptsOpen) && (isStarterThread || continued) && !hasPersistentThreadLink;
   const tapOpensThread = coarsePointer && hasPersistentThreadLink;
@@ -897,10 +897,24 @@ function ChatRow({
           else onTouchSelect?.(message.conv_seq);
         }
       : undefined;
-  const hasOtherChips = (threads !== undefined && threadWorking !== undefined) || hasOriginTasks || (!phoneChannel && inlineReceipts !== undefined);
+  const hasOtherChips = (threads !== undefined && threadWorking !== undefined) || hasOriginTasks || ((!phoneChannel || continued) && inlineReceipts !== undefined);
   const receipts = inlineReceipts !== undefined && (
     <ReceiptAvatars message={message} receipts={inlineReceipts} threadRunIds={threadWorkingAll?.runIds} thinkingOnly={unwokenMessageId !== undefined} />
   );
+
+  /** The timestamp remains a link even when the byline is shared with the preceding message. */
+  const when = (time: ReactNode) => threads !== undefined && threadHref !== undefined ? (
+    <a
+      href={threadHref}
+      data-seq-anchor={message.conv_seq}
+      title={`${threads.readOnly === true ? "Open thread" : "Reply in thread"} (#${message.conv_seq}) · ${formatFullDateTime(message.created_at)}`}
+      data-pane-link="thread"
+      className="inline-flex rounded no-underline hover:underline focus-visible:underline"
+    >
+      <span className="sr-only">{threads.readOnly === true ? "Open thread" : "Reply in thread"} #{message.conv_seq} · </span>
+      {time}
+    </a>
+  ) : time;
 
   const avatar = !continued && (
     <MemberFingerPopover
@@ -915,19 +929,74 @@ function ChatRow({
         className: `shrink-0 cursor-pointer self-start ${agent ? "rounded-lg" : "rounded-full"} outline-signal-500 transition-opacity hover:opacity-85 focus-visible:outline-offset-2`,
       }}
     >
-      <Avatar handle={message.sender_handle} agent={agent} size={phoneChannel ? "small" : "normal"} seed={sender?.avatar_seed} runtime={sender?.runtime} />
+      <Avatar handle={message.sender_handle} agent={agent} size="message" seed={sender?.avatar_seed} runtime={sender?.runtime} />
     </MemberFingerPopover>
   );
 
+  const branched = channel && hasOriginTasks;
   /** The row under the text and the reply bar. `reports` are the Task reports that bar shows. */
-  const otherChips = (reports?: readonly TaskReportDto[]) => hasOtherChips && (
-    <div className={`${hasPersistentChips && !hasPersistentThreadLink ? "mt-1.5" : "mt-1"} flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden`}>
-      {threads !== undefined && threadWorking !== undefined && (
-        <ThreadWorkingIndicator working={threadWorking} threads={threads} />
+  const otherChips = (reports?: readonly TaskReportDto[]) => {
+    if (!hasOtherChips) return null;
+    const working = threads && threadWorking && <ThreadWorkingIndicator working={threadWorking} threads={threads} />;
+    const seen = (!phoneChannel || continued) && receipts;
+    const lines = hasOriginTasks
+      ? <ShortTaskLines tasks={originTasks} tasksFresh={tasksFresh} reports={reports} branched={branched} after={seen} />
+      : seen;
+    return branched ? <>{working}{lines}</> : (
+      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
+        {working}{lines}
+      </div>
+    );
+  };
+
+  const touchMenu = coarsePointer && (
+    <MessageMoreMenu
+      message={message}
+      selected={receiptsOpen}
+      onReceipts={rowOnReceipts}
+      copyText={text}
+      copyLink={copyLink}
+      variant="quietTouch"
+    />
+  );
+
+  const toolbar = !coarsePointer && (
+    <span
+      className={`ml-auto -my-0.5 flex items-center gap-0.5 transition-opacity ${MESSAGE_ROW.menu} ${
+        receiptsOpen
+          ? "opacity-100"
+          : "opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100"
+      }`}
+    >
+      {isStarterThread && threadPresentation !== undefined && threads !== undefined && (
+        <ThreadLink seq={message.conv_seq} presentation={threadPresentation} threads={threads} starterPlacement="toolbar" />
       )}
-      {hasOriginTasks && <ShortTaskLines tasks={originTasks} tasksFresh={tasksFresh} reports={reports} />}
-      {!phoneChannel && receipts}
-    </div>
+      {hasPersistentThreadLink && threadHref !== undefined && threadPresentation !== undefined && threads !== undefined && (
+        <Tip label={threadOpen ? `Thread #${message.conv_seq} is open` : `Open thread (#${message.conv_seq} · ${threadPresentation.label})`}>
+          <a
+            href={threadHref}
+            data-thread-quick-open={message.conv_seq}
+            aria-label={threadOpen ? `Thread #${message.conv_seq} is open` : `Open thread (#${message.conv_seq})`}
+            data-pane-link="thread"
+            className={`inline-flex size-6 items-center justify-center rounded no-underline transition-colors ${
+              threadOpen
+                ? "bg-signal-50 text-signal-700 dark:bg-signal-950/60 dark:text-signal-300"
+                : "text-ink-500 hover:bg-ink-100 hover:text-ink-900 dark:text-ink-400 dark:hover:bg-ink-700/70 dark:hover:text-ink-100"
+            }`}
+          >
+            <Icon name="thread" className="size-3.5" />
+          </a>
+        </Tip>
+      )}
+      <MessageMoreMenu
+        message={message}
+        selected={receiptsOpen}
+        onReceipts={rowOnReceipts}
+        copyText={text}
+        copyLink={copyLink}
+        variant="toolbar"
+      />
+    </span>
   );
 
   return (
@@ -935,31 +1004,32 @@ function ChatRow({
       ref={rowRef}
       data-conv-seq={message.conv_seq}
       data-phone-topic={phoneChannel || undefined}
+      data-mentions-me={mentionsMe || undefined}
       data-message-located={located ? "true" : undefined}
       onClick={onRowClick}
-      className={`group relative flex gap-2.5 px-3 transition-colors sm:gap-3 sm:px-4 ${
-        continued ? (hasPersistentFooter ? "pt-0.5 pb-2" : "py-0.5") : "pt-2.5 pb-1.5 sm:py-2.5"
-      } ${highlight}`}
+      data-chat-row={continued ? "more" : "first"}
+      className={`group ${MESSAGE_ROW.row} px-3 transition-colors sm:px-4 @3xl/messages:px-6 ${continued ? "py-0.5" : "pt-3 pb-1"} ${highlight}`}
     >
-      {!phoneChannel && (continued ? (
-        <span className="flex w-9 shrink-0 items-start justify-end pt-0.5 select-none">
-          <time
-            dateTime={message.created_at}
-            title={
-              threads === undefined
-                ? formatFullDateTime(message.created_at)
-                : `#${message.conv_seq} · ${formatFullDateTime(message.created_at)}`
-            }
-            className="font-mono text-[10px] leading-4 text-ink-400 tabular-nums opacity-0 transition-opacity group-hover:opacity-100 dark:text-ink-500"
-          >
-            {formatHourMinute(message.created_at)}
-          </time>
+      {continued ? (
+        <span className={`${MESSAGE_ROW.mark} pt-0.5 select-none`}>
+          {when(
+            <time
+              dateTime={message.created_at}
+              title={
+                threads === undefined
+                  ? formatFullDateTime(message.created_at)
+                  : `#${message.conv_seq} · ${formatFullDateTime(message.created_at)}`
+              }
+              className={`font-mono text-[10px] leading-4 tabular-nums ${mentionsMe ? "font-semibold text-you" : "text-ink-500 dark:text-ink-400"}`}
+            >
+              {formatHourMinute(message.created_at)}
+            </time>,
+          )}
         </span>
-      ) : avatar)}
-      <div className="min-w-0 flex-1">
+      ) : avatar}
+      <div className={MESSAGE_ROW.words}>
         {!continued && (
-          <p className={phoneChannel ? "mb-1 flex min-h-[30px] items-center gap-2" : "mb-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5"}>
-            {phoneChannel && avatar}
+          <div className={MESSAGE_ROW.byline}>
             <MemberFingerPopover
               handle={message.sender_handle}
               actor={sender}
@@ -967,85 +1037,73 @@ function ChatRow({
               triggerProps={{
                 "data-finger-trigger": message.sender_handle,
                 title: fingerTriggerTitle({ handle: message.sender_handle, display_name: sender?.display_name }),
-                className:
-                  "min-w-0 cursor-pointer rounded text-left text-[15px] leading-5 font-bold break-words text-ink-950 decoration-ink-300 underline-offset-2 outline-signal-500 transition-colors hover:underline focus-visible:outline-offset-2 dark:text-ink-50 dark:decoration-ink-600",
+                className: `${MESSAGE_ROW.name} cursor-pointer rounded text-left underline-offset-2 outline-signal-500 transition-colors hover:underline focus-visible:outline-offset-2 ${
+                  mentionsMe ? "text-you" : "text-ink-950 decoration-ink-300 dark:text-ink-50 dark:decoration-ink-600"
+                }`,
               }}
             >
               {sender?.display_name ?? message.sender_handle}
             </MemberFingerPopover>
             {agent && <span className="sr-only">Agent</span>}
-            {threads !== undefined && threadHref !== undefined ? (
-              <a
-                href={threadHref}
-                data-seq-anchor={message.conv_seq}
-                title={`${threads.readOnly === true ? "Open thread" : "Reply in thread"} (#${message.conv_seq}) · ${formatFullDateTime(message.created_at)}`}
-                data-pane-link="thread"
-                className="rounded no-underline hover:underline focus-visible:underline"
-              >
-                <span className="sr-only">{threads.readOnly === true ? "Open thread" : "Reply in thread"} #{message.conv_seq} · </span>
-                <MessageTime at={message.created_at} linked />
-              </a>
-            ) : (
-              <MessageTime at={message.created_at} />
-            )}
+            {when(<MessageTime at={message.created_at} linked={threadHref !== undefined} mentionsMe={mentionsMe} />)}
+            {unread}
+            {toolbar}
             {phoneChannel && receipts && <span className="ml-auto flex min-w-0 max-w-[42%] pr-2 empty:pr-0">{receipts}</span>}
             {coarsePointer && (
-              <span className={`${phoneChannel && receipts ? "" : "ml-auto"} flex shrink-0 items-center`}>
+              <span className={`${phoneChannel && receipts ? "" : "ml-auto"} -my-0.5 flex items-center ${MESSAGE_ROW.menu}`}>
+                {touchMenu}
+              </span>
+            )}
+          </div>
+        )}
+        <div onClick={coarsePointer ? takeTap : undefined}>
+          <CollapsibleMessageBody
+            text={text}
+            mentions={markdownMentions}
+            collapsible={threads !== undefined}
+            located={located}
+            rowRef={rowRef}
+            onUserResize={onUserBodyResize}
+          />
+          {review?.comments && (
+            <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+              {review.comments.map((number) => <DiscussionDocLink key={number} docRef={review.ref} comment={number} />)}
+            </div>
+          )}
+          {message.request !== undefined && <RequestFooter message={message} />}
+          {showHint && (
+            <p role="status" className="mt-1 text-xs leading-4 text-ink-600 dark:text-ink-400">
+              No agent was woken. Mention one with @.
+            </p>
+          )}
+        </div>
+        <div className={branched ? MESSAGE_ROW.branches : undefined}>
+          {hasPersistentThreadLink && threads !== undefined && threadHref !== undefined && threadPresentation !== undefined ? (
+            <ReplyBar
+              framed={channel}
+              className={branched ? "pb-1" : "mt-1"}
+              seq={message.conv_seq}
+              href={threadHref}
+              presentation={threadPresentation}
+              summary={threadSummary}
+              tasks={tasksByRef}
+              inbox={threads.inbox?.(message.conv_seq)}
+              actors={actors}
+              open={threadOpen}
+              after={coarsePointer && continued ? (
                 <MessageMoreMenu
                   message={message}
                   selected={receiptsOpen}
                   onReceipts={rowOnReceipts}
                   copyText={text}
                   copyLink={copyLink}
-                  variant="quietTouch"
+                  variant="touchBar"
                 />
-              </span>
-            )}
-          </p>
-        )}
-        <CollapsibleMessageBody
-          text={text}
-          mentions={markdownMentions}
-          collapsible={threads !== undefined}
-          located={located}
-          rowRef={rowRef}
-          onUserResize={onUserBodyResize}
-        />
-        {review?.comments && (
-          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs">
-            {review.comments.map((number) => <DiscussionDocLink key={number} docRef={review.ref} comment={number} />)}
-          </div>
-        )}
-        {message.request !== undefined && <RequestFooter message={message} />}
-        {showHint && (
-          <p role="status" className="mt-1 text-xs leading-4 text-ink-600 dark:text-ink-400">
-            No agent was woken. Mention one with @.
-          </p>
-        )}
-        {hasPersistentThreadLink && threads !== undefined && threadHref !== undefined && threadPresentation !== undefined ? (
-          <ReplyBar
-            className={phoneChannel ? "mt-2" : "mt-1.5"}
-            seq={message.conv_seq}
-            href={threadHref}
-            presentation={threadPresentation}
-            summary={threadSummary}
-            tasks={tasksByRef}
-            inbox={threads.inbox?.(message.conv_seq)}
-            actors={actors}
-            open={threadOpen}
-            after={coarsePointer && continued ? (
-              <MessageMoreMenu
-                message={message}
-                selected={receiptsOpen}
-                onReceipts={rowOnReceipts}
-                copyText={text}
-                copyLink={copyLink}
-                variant="touchBar"
-              />
-            ) : undefined}
-            below={otherChips}
-          />
-        ) : otherChips()}
+              ) : undefined}
+              below={otherChips}
+            />
+          ) : otherChips()}
+        </div>
         {showTouchActionRow && (
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             {isStarterThread && threadPresentation !== undefined && threads !== undefined && (
@@ -1056,7 +1114,7 @@ function ChatRow({
                 starterPlacement="touchBar"
               />
             )}
-            {continued && (
+            {continued && !menuBesideText && (
               <MessageMoreMenu
                 message={message}
                 selected={receiptsOpen}
@@ -1069,49 +1127,8 @@ function ChatRow({
           </div>
         )}
       </div>
-      {!coarsePointer && (
-        <div
-          className={`absolute ${continued ? "-top-3" : "-top-2.5"} right-3 z-10 flex items-center gap-0.5 rounded-md border border-ink-200/90 bg-white/95 px-1 py-0.5 shadow-xs transition-opacity dark:border-ink-700 dark:bg-ink-800/95 ${
-            receiptsOpen
-              ? "opacity-100"
-              : "opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100"
-          }`}
-        >
-          {isStarterThread && threadPresentation !== undefined && threads !== undefined && (
-            <ThreadLink
-              seq={message.conv_seq}
-              presentation={threadPresentation}
-              threads={threads}
-              starterPlacement="toolbar"
-            />
-          )}
-          {hasPersistentThreadLink && threadHref !== undefined && threadPresentation !== undefined && threads !== undefined && (
-            <Tip label={threadOpen ? `Thread #${message.conv_seq} is open` : `Open thread (#${message.conv_seq} · ${threadPresentation.label})`}>
-              <a
-                href={threadHref}
-                data-thread-quick-open={message.conv_seq}
-                aria-label={threadOpen ? `Thread #${message.conv_seq} is open` : `Open thread (#${message.conv_seq})`}
-                data-pane-link="thread"
-                className={`inline-flex size-6 items-center justify-center rounded no-underline transition-colors ${
-                  threadOpen
-                    ? "bg-signal-50 text-signal-700 dark:bg-signal-950/60 dark:text-signal-300"
-                    : "text-ink-500 hover:bg-ink-100 hover:text-ink-900 dark:text-ink-400 dark:hover:bg-ink-700/70 dark:hover:text-ink-100"
-                }`}
-              >
-                <Icon name="thread" className="size-3.5" />
-              </a>
-            </Tip>
-          )}
-          <MessageMoreMenu
-            message={message}
-            selected={receiptsOpen}
-            onReceipts={rowOnReceipts}
-            copyText={text}
-            copyLink={copyLink}
-            variant="toolbar"
-          />
-        </div>
-      )}
+      {menuBesideText && touchMenu}
+      {continued && toolbar}
     </li>
   );
 }
@@ -1297,7 +1314,8 @@ export function MessageList({
   // Keep paint groups on touch screens in both orientations so turning the phone never remounts
   // a message's blocks. Only narrow screens need the layer hints (T-1211, T-1488).
   const paintLongMessages = compact && coarsePointer;
-  const phoneChannel = compact && (kind === "channel" || kind === "private");
+  const channel = kind === "channel" || kind === "private";
+  const phoneChannel = compact && channel;
   const [touchActiveSeq, setTouchActiveSeq] = useState<number | undefined>();
   const toggleTouchActiveSeq = useCallback((seq: number): void => {
     setTouchActiveSeq((prev) => (prev === seq ? undefined : seq));
@@ -1329,7 +1347,7 @@ export function MessageList({
   }, [receiptsSnapshot, timeline.messages]);
   const box = useRef<HTMLDivElement>(null);
   const preambleRef = useRef<HTMLDivElement>(null);
-  const newLine = useRef<HTMLLIElement>(null);
+  const newLine = useRef<HTMLSpanElement>(null);
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
     if (!paintLongMessages || box.current === null || list.current === null) return;
@@ -1470,7 +1488,7 @@ export function MessageList({
         emptyWithTop,
         hasEarlierUnread: earlierUnread,
         firstItemStartsNew,
-        newLineOffsetTop: newLine.current?.offsetTop,
+        newLineOffsetTop: newLine.current?.closest("li")?.offsetTop,
         preambleOffsetTop: preambleRef.current?.offsetTop ?? 0,
       });
       const initialTop = place.sized(scroller, targetLineTop);
@@ -1563,7 +1581,7 @@ export function MessageList({
     const preambleTop = preambleRef.current?.offsetTop ?? 0;
     const targetTop =
       !earlierUnread && newLine.current !== null && !firstItemStartsNew
-        ? Math.max(0, newLine.current.offsetTop - 24)
+        ? Math.max(0, (newLine.current.closest("li")?.offsetTop ?? 0) - 24)
         : preambleTop;
     scroller.scrollTop = targetTop;
     place.scrolled(scroller);
@@ -1710,11 +1728,11 @@ export function MessageList({
       {earlierUnread && (
         <div
           role="status"
-          className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-amber-200/80 bg-amber-50/85 px-4 py-2 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/45 dark:text-amber-100"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-signal-200 bg-signal-50 px-4 py-2 text-xs text-ink-900 dark:border-signal-900 dark:bg-signal-950/50 dark:text-ink-100"
         >
           <p className="flex min-w-0 items-center gap-1.5 font-medium">
             {hasUnloadedMention && (
-              <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-md bg-red-600 text-[10px] leading-none font-bold text-white">
+              <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-md bg-you text-[10px] leading-none font-bold text-on-you">
                 @
               </span>
             )}
@@ -1744,7 +1762,7 @@ export function MessageList({
           </div>
         </div>
       )}
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div className={`relative min-h-0 flex-1 overflow-hidden ${compact ? "" : "@container/messages"}`}>
         <div ref={box} onScroll={onScroll} data-message-scroller className={`relative h-full overflow-y-auto overscroll-contain pb-2 ${fullWidth ? "chat-stream" : ""}`}>
           {top}
           {head}
@@ -1784,7 +1802,7 @@ export function MessageList({
           <ImageSizesContext value={timeline.image_sizes}>
           <LiveRequestsContext value={liveRequestStates}>
           <PaintGroupsContext value={coarsePointer}>
-          <ol ref={list} className={fullWidth ? undefined : "mx-auto max-w-5xl"} aria-label={`Messages in ${title}`}>
+          <ol ref={list} className={`message-list ${fullWidth ? "" : "mx-auto max-w-5xl"}`} aria-label={`Messages in ${title}`}>
             {items.flatMap((item, index) => {
               const itemSeq =
                 item.kind === "chat"
@@ -1792,6 +1810,7 @@ export function MessageList({
                   : item.kind === "activity"
                     ? item.entry.message.conv_seq
                     : (item.entries[0]?.message.conv_seq ?? 0);
+              const unread = item.startsNew && <span ref={newLine} data-new-divider className={MESSAGE_ROW.unread}>New</span>;
               const row =
                 item.kind === "chat" ? (
                   <ChatRow
@@ -1800,8 +1819,10 @@ export function MessageList({
                     sender={actors.get(item.message.sender_id)}
                     actors={actors}
                     me={me}
+                    channel={channel}
                     phoneChannel={phoneChannel}
-                    continued={item.continued && !phoneChannel}
+                    continued={item.continued}
+                    unread={unread}
                     mentionsMe={item.message.mentions.includes(myId)}
                     myId={myId}
                     isLatestOwnReceiptMessage={item.message.id === latestReceiptMsgId}
@@ -1854,23 +1875,13 @@ export function MessageList({
                   <li
                     key={`day:${itemSeq}`}
                     data-day-divider={item.dayDivider}
-                    className="flex items-center gap-3 px-4 pt-3 pb-1 text-[11px] font-medium text-ink-400 select-none dark:text-ink-500"
+                    className="flex items-center gap-3 px-3 pt-3 pb-1 text-xs font-semibold text-ink-500 select-none sm:px-4 @3xl/messages:px-6 dark:text-ink-400"
                   >
-                    <span aria-hidden="true" className="h-px flex-1 bg-ink-200/80 dark:bg-ink-800" />
                     <span>{item.dayDivider}</span>
-                    <span aria-hidden="true" className="h-px flex-1 bg-ink-200/80 dark:bg-ink-800" />
                   </li>,
                 );
               }
-              if (item.startsNew) {
-                out.push(
-                  <li key="new" ref={newLine} className="flex items-center gap-2 px-4 pt-2 text-[11px] font-semibold text-signal-700 dark:text-signal-300">
-                    <span className="h-px flex-1 bg-signal-200/70 dark:bg-signal-900" />
-                    New
-                    <span className="h-px flex-1 bg-signal-200/70 dark:bg-signal-900" />
-                  </li>,
-                );
-              }
+              if (unread && item.kind !== "chat") out.push(<li key="new" className="px-4 pt-2">{unread}</li>);
               out.push(row);
               return out;
             })}

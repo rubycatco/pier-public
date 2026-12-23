@@ -77,11 +77,6 @@ async function forgetBinding(): Promise<void> {
   if (binding?.installation === oldInstallation && oldInstallation) await writeBinding(null);
 }
 
-/** Ends this installation's notifications on this page. */
-export function forgetPushBinding(): Promise<void> {
-  return withSettingsLock(forgetBinding);
-}
-
 export interface PushTransition {
   /** This installation's binding while its notifications are on: the sign-in asks the server to keep it. */
   readonly kept: PushBinding | undefined;
@@ -97,7 +92,7 @@ export interface PushTransition {
  */
 export function withPushTransition<T>(work: (push: PushTransition) => Promise<T>): Promise<T> {
   return withSettingsLock(async () => {
-    const kept = await pushToKeep();
+    const kept = await pushToKeep().catch(() => undefined);
     return work({
       kept,
       keep: async (key) => {
@@ -135,7 +130,7 @@ export function configurePush(api: Api, actorId: string, key: string, choice?: b
     const sessionFingerprint = await fingerprintOf(key);
     checkSignIn(key);
     if (previous && (previous.actorId !== actorId || previous.sessionFingerprint !== sessionFingerprint)) {
-      // Another tab's sign-in that could not keep them: offer them back as `forgetPushBinding` would.
+      // Another tab's sign-in that could not keep them: offer them back as `forgetBinding` would.
       if (previous.actorId === actorId) savePushResume({ actorId, preview: previous.preview });
       await writeBinding(null);
       if (choice === undefined) return undefined;

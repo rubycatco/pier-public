@@ -19,19 +19,6 @@ export const RUNTIME_USAGE_LIMITS = {
   reason: 500,
 } as const;
 
-/**
- * How soon after a read the server reads again when asked to refresh, and how long it waits. Reading starts a
- * process of the runtime's on the machine, so the last answer is shown, however old, until someone asks for another.
- */
-export const RUNTIME_USAGE_TIMING = {
-  /** A refresh asked for sooner than this after the last read is answered with that read. */
-  refreshAfterMs: 30_000,
-  /** How long the daemon gives the runtime to answer. */
-  readTimeoutMs: 20_000,
-  /** How long the daemon gives the runtime to spend a reset; the server waits a little longer. */
-  resetTimeoutMs: 30_000,
-} as const;
-
 /** What a usage window is tied to: the whole account, one model, or a group of models, by the runtime's names. */
 export type RuntimeUsageScopeDto =
   | { readonly kind: "account" }

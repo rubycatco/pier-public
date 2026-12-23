@@ -1565,6 +1565,21 @@ describe("a Task that others were waiting for", () => {
     // A record in the workroom, not news: whoever has the Task is woken for it, nobody's inbox counts it.
     expect((await api.inbox(owner)).body.entries.filter((entry) => [needsFirst.ref, needsBoth.ref].includes(entry.conversation.target))).toEqual([]);
   });
+
+  it("tells one still in the backlog that it stays there until it is moved to todo (T-1551)", async () => {
+    const { owner } = await seed();
+    const [first, second] = [await make(owner, { title: "First" }), await make(owner, { title: "Second" })];
+    const later = await make(owner, { backlog: true, depends_on: [first.ref, second.ref] });
+    const told = async () => (await events(later)).slice(1).map(([, content]) => content);
+
+    await change(owner, first.ref, { status: "in_progress" });
+    await change(owner, first.ref, { status: "done" });
+    expect(await told()).toEqual([]);
+    await change(owner, second.ref, { status: "in_progress" });
+    await change(owner, second.ref, { status: "done" });
+
+    expect(await told()).toEqual([`${second.ref}, which this needed first, is done. This is still in the backlog: it is not picked up until it is moved to todo.`]);
+  });
 });
 
 /** A Task the workspace's agent has, with a live Run of its own, as after the agent was woken for it. */
@@ -1764,30 +1779,37 @@ describe("where a Task's code is worked on", () => {
     expect(await settled(workspace, task, "removed")).toBe(task.workroom_conversation_id);
     expect(await shownWorkspaces(workspace.owner, task)).toEqual([]);
   });
-});
 
-describe("a request from a CLI that still sends --urgent (T-699, withdrawn in T-1463)", () => {
-  const urgent = "Prod returns 500 for every sign-in until this merges";
+  it("stays on a Task taken up again when word that it was removed comes late", async () => {
+    const workspace = await seed();
+    const { task, run } = await taskAtWork(workspace);
+    await api.recordWorkspace(run.asRun, task.ref, worktreeOf(task));
+    await change(workspace.owner, task.ref, { status: "canceled" });
+    expect(await toSettle(workspace)).toHaveLength(1);
+    const late = async (outcome: "removed" | "kept") => {
+      const said = (await events(task)).length;
+      expect(await settled(workspace, task, outcome, "it has changes that are not committed")).toBeUndefined();
+      expect(await shownWorkspaces(workspace.owner, task)).toEqual([worktreeOf(task)]);
+      expect((await events(task)).length).toBe(said);
+    };
 
-  it("goes through as an ordinary request, with nothing of it kept or said", async () => {
-    const { owner, agent } = await seed();
-    const other = await inTx((tx) => createActor(tx, "agent"));
-    const task = await make(owner, { assignee: agent.handle });
-    await change(agent, task.ref, { status: "in_progress" });
-    const asked = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #9?", waiting_urgent: urgent });
-    expect(asked.status).toBe("waiting");
-    expect("waiting_urgent" in asked).toBe(false);
-    expect("waiting_urgent" in (await api.task(owner, task.ref)).body.task).toBe(false);
-    expect((await events(task)).at(-1)?.[1]).not.toContain("Urgent");
-    const [event] = await database.db.select({ metadata: messages.metadata }).from(messages).where(eq(messages.id, asked.waiting_event_id ?? ""));
-    expect(event?.metadata).not.toHaveProperty("waiting_urgent");
+    // Reopened since the machine was asked, then at work in the same place again.
+    await change(workspace.owner, task.ref, { status: "todo" });
+    await late("removed");
+    const again = await inTx((tx) => startRun(tx, workspace, { taskId: task.id, targetConversationId: task.workroom_conversation_id }));
+    expect((await api.recordWorkspace(again.asRun, task.ref, worktreeOf(task))).status).toBe(200);
+    await late("removed");
 
-    // Asked again with it or without it, it is the same request.
-    const again = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #9?" });
-    expect(again.waiting_event_id).toBe(asked.waiting_event_id);
+    // Closed again by the Run at work there, which has yet to end.
+    await change(again.asRun, task.ref, { status: "in_progress" });
+    await change(again.asRun, task.ref, { status: "done", result: "Fixed." });
+    await late("removed");
+    await late("kept");
 
-    // Nor does it refuse what it used to: an agent asked, or a reason on two lines.
-    await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which port?", waiting_for: other.handle, waiting_urgent: urgent });
-    await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which port?", waiting_urgent: "one\ntwo" });
+    // At rest, its machine is asked once more, and its answer counts.
+    await setRunStatus(database.db, again.id, "stopped");
+    expect(await toSettle(workspace)).toHaveLength(1);
+    expect(await settled(workspace, task, "removed")).toBe(task.workroom_conversation_id);
+    expect(await shownWorkspaces(workspace.owner, task)).toEqual([]);
   });
 });

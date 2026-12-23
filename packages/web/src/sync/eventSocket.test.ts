@@ -463,3 +463,45 @@ describe("closing", () => {
     expect(sockets.length).toBe(1);
   });
 });
+
+it("never reconnects a page socket under a key that no longer belongs to it", () => {
+  const open = vi.fn();
+  const refused = vi.fn();
+  const socket = connectEvents({
+    url: "ws://pier.test/ws/web",
+    sessionKey: () => undefined,
+    open,
+    onReady: () => {},
+    onEvent: () => {},
+    onLiveness: () => {},
+    onUnauthenticated: refused,
+  });
+  expect(open).not.toHaveBeenCalled();
+  expect(refused).toHaveBeenCalledOnce();
+  socket.close();
+});
+
+it("drops a connection if the person changes before it can send its sign-in frame", () => {
+  let key: string | undefined = "mine";
+  const sockets: FakeSocket[] = [];
+  const refused = vi.fn();
+  const events = connectEvents({
+    url: "ws://pier.test/ws/web",
+    sessionKey: () => key,
+    open: (_url, listener) => {
+      const socket = new FakeSocket(listener);
+      sockets.push(socket);
+      return socket;
+    },
+    onReady: () => {},
+    onEvent: () => {},
+    onLiveness: () => {},
+    onUnauthenticated: refused,
+  });
+  key = undefined;
+  sockets[0]!.opens();
+  expect(sockets[0]!.sent).toEqual([]);
+  expect(sockets[0]!.closedWith).toBe(1000);
+  expect(refused).toHaveBeenCalledWith("mine");
+  events.close();
+});

@@ -18,7 +18,7 @@ export class ApiError extends Error {
 
 /**
  * Requests that would change something and got no answer: the connection broke after they were sent, the daemon's
- * proxy lost the server, or a gateway gave up waiting. They may have been done or not (T-496), so `main` says to look
+ * proxy lost the server, a gateway gave up waiting, or a success came back unreadable. They may have been done or not (T-496), so `main` says to look
  * before trying again. A refusal with Pier's reason is an answer, and a request that never left is not one of them.
  */
 const answersLost = new WeakSet<Error>();
@@ -102,8 +102,8 @@ export function connect(env: NodeJS.ProcessEnv): Client {
       parsed = JSON.parse(text);
     } catch {
       const error = new Error(`Pier at ${baseUrl} answered ${response.status} with something that is not JSON.`);
-      // A gateway's page: whatever was behind it may have done the request before it gave up.
-      throw response.status >= 500 ? lost(error, method) : error;
+      // A gateway's page, or a success cut short: the request may have been done.
+      throw response.ok || response.status >= 500 ? lost(error, method) : error;
     }
     if (!response.ok) {
       const error = new ApiError(response.status, parsed);

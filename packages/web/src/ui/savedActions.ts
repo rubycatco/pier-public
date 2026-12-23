@@ -8,9 +8,9 @@
 import { type InfiniteData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext } from "react";
 
-import type { MessageDto, SavedIdsResponse, SavedListResponse } from "@pier/shared/protocol";
+import type { MessageDto, SavedListResponse } from "@pier/shared/protocol";
 
-import { pagesWithout, SAVED_IDS_KEY, SAVED_LIST_KEY, withoutSaved, withSaved } from "../saved/saved.ts";
+import { pagesWithout, SAVED_IDS_KEY, SAVED_LIST_KEY, updateSavedIds, withoutSaved, withSaved } from "../saved/saved.ts";
 import { type MenuAction, reportFailure, toasts } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
@@ -27,9 +27,8 @@ export function useSavedToggle() {
   const queries = useQueryClient();
   const save = async (messageId: string): Promise<void> => {
     try {
-      await queries.cancelQueries({ queryKey: SAVED_IDS_KEY });
       const ref = await api.saveMessage(messageId);
-      queries.setQueryData<SavedIdsResponse>(SAVED_IDS_KEY, (ids) => withSaved(ids, ref));
+      void updateSavedIds(queries, ids => withSaved(ids, ref));
       void queries.invalidateQueries({ queryKey: SAVED_LIST_KEY });
       toasts.add({ title: "Saved", description: "Find it under Saved.", timeout: 2500 });
     } catch (failure) {
@@ -38,9 +37,9 @@ export function useSavedToggle() {
   };
   const unsave = async (savedId: string): Promise<void> => {
     try {
-      await Promise.all([queries.cancelQueries({ queryKey: SAVED_IDS_KEY }), queries.cancelQueries({ queryKey: SAVED_LIST_KEY })]);
       await api.unsaveMessage(savedId);
-      queries.setQueryData<SavedIdsResponse>(SAVED_IDS_KEY, (ids) => withoutSaved(ids, savedId));
+      void updateSavedIds(queries, ids => withoutSaved(ids, savedId));
+      await queries.cancelQueries({ queryKey: SAVED_LIST_KEY });
       queries.setQueryData<InfiniteData<SavedListResponse>>(SAVED_LIST_KEY, (pages) => pagesWithout(pages, savedId));
     } catch (failure) {
       reportFailure("Could not remove the save", messageOf(failure));

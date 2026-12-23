@@ -2,7 +2,7 @@
  * Pure presentation logic for channel thread signal grading (T-84):
  *
  * 1. Separates read threads (calm neutral ink) from threads with unread replies
- *    (coral capsule) and unread `@mentions` (red `@` capsule).
+ *    (blue bar) and unread `@mentions` (the same bar, its `@` and count red).
  * 2. Distinguishes real `chat` replies from automatic Task projections so a
  *    projection-only thread never masquerades as `3 replies` beside `ShortTaskLines`.
  * 3. Surfaces live at-work Runs (`starting` / `running`) inside `#channel:seq`

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { absenceReason, cardBadge, cardTitle, runStatusBadge, shortSha, sourceHref, sourceView } from "./panelCard.ts";
+import { absenceReason, cardBadge, cardSummary, cardTitle, runStatusBadge, shortSha, sourceHref, sourceView } from "./panelCard.ts";
 
 describe("sourceView", () => {
   it("says what a discussion read: the message and the channel's guide, with links not fetched", () => {
@@ -69,9 +69,9 @@ describe("badges", () => {
   it("gives a review its verdict and a failed discussion its failure", () => {
     expect(cardBadge({ kind: "review", status: "completed", verdict: "pass" })).toEqual({ label: "Pass", tone: "emerald" });
     expect(cardBadge({ kind: "review", status: "completed", verdict: "findings" })).toEqual({ label: "Findings", tone: "amber" });
-    expect(cardBadge({ kind: "review", status: "failed", verdict: undefined })).toEqual({ label: "Error", tone: "rose" });
+    expect(cardBadge({ kind: "review", status: "failed", verdict: undefined })).toEqual({ label: "Error", tone: "amber" });
     expect(cardBadge({ kind: "discuss", status: "completed", verdict: undefined })).toBeUndefined();
-    expect(cardBadge({ kind: "discuss", status: "failed", verdict: undefined })).toEqual({ label: "Failed", tone: "rose" });
+    expect(cardBadge({ kind: "discuss", status: "failed", verdict: undefined })).toEqual({ label: "Failed", tone: "amber" });
   });
 
   it("marks every way a model did not answer", () => {
@@ -87,6 +87,26 @@ describe("absenceReason", () => {
     expect(absenceReason({ status: "unavailable", reason: "Codex is not installed on mini." })).toBe("Codex is not installed on mini.");
     expect(absenceReason({ status: "timed_out", reason: " " })).toBe("It ran out of time before answering.");
     expect(absenceReason({ status: "completed", reason: null })).toBeUndefined();
+  });
+});
+
+describe("cardSummary", () => {
+  const scope_question = { round: 4, ask: "ada" };
+  const reminder = "Round 4 still found new blocking problems: ask ada about the scope before fixing more.";
+  const counts = "2 open findings (material truncated)";
+
+  it("moves only the server's scope reminder, keeping the counts, warnings and reviewer text", () => {
+    const summary = `${counts} — ${reminder} Check the export — ${reminder}`;
+    expect(cardSummary({ kind: "review", scope_question, summary })).toBe(`${counts} — Check the export — ${reminder}`);
+  });
+
+  it("keeps the original text without a matching scope question and leaves later quotes alone", () => {
+    const summary = `${counts} — ${reminder} Check the export.`;
+    expect(cardSummary({ kind: "review", summary })).toBe(summary);
+    expect(cardSummary({ kind: "review", summary, scope_question: { ...scope_question, ask: "keel" } })).toBe(summary);
+    expect(cardSummary({ kind: "discuss", summary, scope_question })).toBe(summary);
+    const quote = `${counts} — The previous review said — ${reminder}`;
+    expect(cardSummary({ kind: "review", scope_question, summary: quote })).toBe(quote);
   });
 });
 

@@ -1,0 +1,29 @@
+/** How long the daemon gives magpie, and the runtime's own check of the sign-in, each; the server waits for all of it. */
+export const RUNTIME_ACCOUNT_TIMING = {
+  stepTimeoutMs: 40_000,
+  /** Listing, or switching: a list, the switch, and the check of the sign-in after it. */
+  serverWaitMs: 3 * 40_000 + 10_000,
+} as const;
+
+/**
+ * How soon after a read the server reads again when asked to refresh, and how long it waits. Reading starts a
+ * process of the runtime's on the machine, so the last answer is shown, however old, until someone asks for another.
+ */
+export const RUNTIME_USAGE_TIMING = {
+  /** A refresh asked for sooner than this after the last read is answered with that read. */
+  refreshAfterMs: 30_000,
+  /** How long the daemon gives the runtime to answer. */
+  readTimeoutMs: 20_000,
+  /** How long the daemon gives the runtime to spend a reset; the server waits a little longer. */
+  resetTimeoutMs: 30_000,
+} as const;
+
+/** How long the server waits for the daemon to report whether a limit reset was spent. */
+export const LIMIT_RESET_SERVER_WAIT_MS = RUNTIME_USAGE_TIMING.resetTimeoutMs + 10_000;
+
+/** A little longer than a daemon gives `gh` for each of its readings. */
+export const PR_ANSWER_TIMEOUT_MS = 45_000;
+/** How long a daemon may take to read the watched Tasks' pull requests: several readings, and less than the time between two. */
+export const PR_WATCH_ANSWER_TIMEOUT_MS = 100_000;
+/** How long the server waits for a worktree to return the diff for a code review. */
+export const MATERIAL_REQUEST_TIMEOUT_MS = 35_000;

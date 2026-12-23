@@ -288,19 +288,19 @@ describe("Keyboard shortcuts (?) trigger and reference table", () => {
   it("maps Docs, threads, and full-page Tasks to their parent list or channel for global u navigation", () => {
     expect(parentListHashForHash("#/d/D-12")).toBe("#/docs");
     expect(parentListHashForHash("#/d/d-12?section=overview")).toBe("#/docs");
-    expect(parentListHashForHash("#/docs/D-12")).toBe("#/docs");
 
     expect(parentListHashForHash("#/c/general%3A12")).toBe("#/c/general");
     expect(parentListHashForHash("#/c/general:12")).toBe("#/c/general");
     expect(parentListHashForHash("#/dm/pick%3A12")).toBe("#/dm/pick");
     expect(parentListHashForHash("#/dm/pick:12")).toBe("#/dm/pick");
-    expect(parentListHashForHash("#/c/pier-dogfooding/221")).toBe("#/c/pier-dogfooding");
     expect(parentListHashForHash("#/t/11111111-1111-4111-8111-111111111111%3A18")).toBe(
       "#/t/11111111-1111-4111-8111-111111111111",
     );
 
     expect(parentListHashForHash("#/t/T-176")).toBe("#/board");
-    expect(parentListHashForHash("#/tasks/T-176")).toBe("#/board");
+    expect(parentListHashForHash("#/t/T-176?m=5")).toBe("#/board");
+    expect(parentListHashForHash("#/c/general%3A12?m=3")).toBe("#/c/general");
+    expect(parentListHashForHash("#/t/T-176?m=5&details=1")).toBeUndefined();
 
     expect(parentListHashForHash("#/docs")).toBeUndefined();
     expect(parentListHashForHash("#/board")).toBeUndefined();

@@ -49,6 +49,15 @@ const stored = async (agent: TestActor) =>
   (await database.db.select({ description: actors.description }).from(actors).where(eq(actors.id, agent.id)))[0]?.description;
 
 describe("setting an agent's description", () => {
+  it("tells other pages about model, effort and role changes even if the description was left alone", async () => {
+    for (const body of [{ model: "sonnet" }, { effort: "high" }, { role: "admin" }]) {
+      const before = actorsChanged;
+      const result = await api.call(workspace.owner.token, "PATCH", `/api/agents/${magpie.handle}`, { body });
+      expect(result.status).toBe(200);
+      expect(actorsChanged).toBe(before + 1);
+    }
+  });
+
   it("is for the owner, the agent itself and admin agents; another agent is refused", async () => {
     expect((await describeAs(workspace.owner, magpie.handle, "Keeps the release log.")).body).toEqual({
       agent: { handle: magpie.handle, description: "Keeps the release log." },

@@ -3,12 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { AvailableInstallation, RawEvent, Runtime } from "@botiverse/oar/browser";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   CLAUDE_ISOLATED_PANEL_SINCE,
   CODEX_ISOLATED_PANEL_SINCE,
-  extractAnswerText,
   extractStructuredPanelOutput,
   isolatedPanelCapability,
   parseSemverTuple,
@@ -33,6 +32,43 @@ const executableInstall = (version: string, command = "/usr/bin/true"): Availabl
   command,
   version,
 });
+
+/** A runtime whose session takes the question and never answers; disposing it ends its process. */
+function silentRuntime(id: "claude" | "codex", records: readonly RawEvent[]) {
+  const prompted = Promise.withResolvers<void>();
+  const seen = { opened: 0, asked: 0, disposed: false, prompted: prompted.promise };
+  const listeners: ((event: Record<string, unknown>) => void)[] = [];
+  const session = {
+    records: () => records,
+    nativeSessionFile: async () => null,
+    model: () => ({ value: "some-model" }),
+    usage: () => ({ value: { total: { input: 120, output: 45 }, withChildren: null } }),
+    events: (listener: (event: Record<string, unknown>) => void) => {
+      listeners.push(listener);
+      return () => {};
+    },
+    prompt: async () => {
+      seen.asked += 1;
+      prompted.resolve();
+      return { kind: "accepted" as const };
+    },
+    dispose: async () => {
+      if (seen.disposed) return;
+      seen.disposed = true;
+      for (const listener of listeners) listener({ kind: "exited", agentPath: [], code: 0, receivedAt: 1_797_746_400_000 });
+    },
+  };
+  const runtime = {
+    id,
+    refusedSessionOptions: {},
+    installation: async () => executableInstall(id === "claude" ? "2.1.347" : "codex-cli 0.177.3"),
+    session: async () => {
+      seen.opened += 1;
+      return session;
+    },
+  } as unknown as Runtime;
+  return { runtime, seen };
+}
 
 describe("isolated panel version and readback verification", () => {
   it("parses semver tuples from bare and prefixed CLI version strings", () => {
@@ -147,17 +183,6 @@ describe("isolated panel version and readback verification", () => {
     expect(extractStructuredPanelOutput("codex", { outcome: "completed" }, codexMessages, "")).toBe(
       '{"verdict":"clean","summary":"No defects.","body":"Checked.","resolved":[],"new_findings":[]}',
     );
-  });
-
-  it("takes a consult answer as plain text: Codex's final answer over its commentary, else the last message", () => {
-    const codex = new Map([
-      ["m1", { text: "Let me think.", phase: "commentary" }],
-      ["m2", { text: "  Ship it.  ", phase: "final_answer" }],
-    ]);
-    expect(extractAnswerText(codex, "")).toBe("Ship it.");
-    expect(extractAnswerText(new Map([["m1", { text: "First." }], ["m2", { text: "Second." }]]), "")).toBe("Second.");
-    expect(extractAnswerText(new Map(), " loose text ")).toBe("loose text");
-    expect(extractAnswerText(new Map([["m1", { text: "  " }]]), "")).toBeUndefined();
   });
 
   it("explicitly marks unsupported runtimes and old CLI versions unavailable", async () => {
@@ -277,6 +302,82 @@ describe("isolated panel version and readback verification", () => {
         expect(failClosed.reason).toContain('forbidden tool call "Bash"');
       }
     } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["stopped", "aborted"],
+    ["out of time", "timed_out"],
+  ] as const)("says a session %s was %s, disposes it, and counts what it had spent", async (how, outcome) => {
+    const scratch = await mkdtemp(join(tmpdir(), "pier-panel-test-"));
+    const controller = new AbortController();
+    try {
+      const { runtime, seen } = silentRuntime("claude", [
+        rawFrame("system/init", { type: "system", subtype: "init", tools: ["StructuredOutput"], mcp_servers: [] }),
+      ]);
+      const answer = executeIsolatedPanel(runtime, {
+        directory: scratch,
+        env: {},
+        systemPrompt: "Sys",
+        prompt: "Prompt",
+        outputSchema: { type: "object" },
+        timeoutMs: how === "stopped" ? 5_000 : 300,
+        signal: controller.signal,
+      });
+      await seen.prompted;
+      if (how === "stopped") controller.abort();
+      expect(await answer).toMatchObject({ ok: false, outcome, model: "some-model", usage: { input: 120, output: 45 } });
+      expect(seen.disposed).toBe(true);
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("opens no session when it was stopped just before it listened for that", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "pier-panel-test-"));
+    const controller = new AbortController();
+    const { signal } = controller;
+    const listen = signal.addEventListener.bind(signal) as (...args: unknown[]) => void;
+    signal.addEventListener = (...args: unknown[]) => {
+      controller.abort();
+      listen(...args);
+    };
+    try {
+      const { runtime, seen } = silentRuntime("claude", []);
+      const answer = await executeIsolatedPanel(runtime, {
+        directory: scratch,
+        env: {},
+        systemPrompt: "Sys",
+        prompt: "Prompt",
+        outputSchema: { type: "object" },
+        timeoutMs: 1_000,
+        signal,
+      });
+      expect(answer).toMatchObject({ ok: false, outcome: "aborted" });
+      expect([seen.asked, seen.opened]).toEqual([0, 0]);
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("asks Codex nothing when its thread does not confirm the isolation", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "pier-panel-test-"));
+    vi.stubEnv("CODEX_HOME", join(scratch, "no-login"));
+    try {
+      const { runtime, seen } = silentRuntime("codex", [rawFrame("thread/start", { thread: { id: "thr_1", ephemeral: false } })]);
+      const answer = await executeIsolatedPanel(runtime, {
+        directory: scratch,
+        env: {},
+        systemPrompt: "Sys",
+        prompt: "Prompt",
+        outputSchema: { type: "object" },
+        timeoutMs: 5_000,
+      });
+      expect(answer).toMatchObject({ ok: false, outcome: "failed", failure: "isolation_check_failed" });
+      expect([seen.asked, seen.disposed]).toEqual([0, true]);
+    } finally {
+      vi.unstubAllEnvs();
       await rm(scratch, { recursive: true, force: true });
     }
   });

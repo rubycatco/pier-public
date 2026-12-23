@@ -30,6 +30,18 @@ describe("session key and bound offline actor hint", () => {
     role: "owner",
   } as const;
 
+  it("keeps the known expiry only for this sign-in, including after a profile update", () => {
+    const storage = createMemoryStorage();
+    saveSessionKey("first", storage);
+    const ends = "2027-01-04T00:00:00.000Z";
+    saveSessionActor(alice, storage, ends);
+    saveSessionActor({ ...alice, handle: "ada" }, storage);
+    expect(loadSessionActor(storage)?.expiresAt).toBe(ends);
+    saveSessionKey("second", storage);
+    saveSessionActor(alice, storage);
+    expect(loadSessionActor(storage)?.expiresAt).toBeUndefined();
+  });
+
   it("refuses to persist an actor hint without an active session key", () => {
     const storage = createMemoryStorage();
     saveSessionActor(alice, storage);

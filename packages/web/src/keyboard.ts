@@ -461,36 +461,21 @@ export const pageFocusHold = createFocusHold();
 
 /**
  * Resolves the parent list or channel fragment for global `u` ("up") navigation:
- * - Doc page (`#/d/D-n` or `#/docs/D-n`) -> `#/docs`
- * - Thread (`#/c/<channel>%3A<seq>`, `#/c/<channel>:<seq>`, `#/c/<channel>/<seq>`, or `#/t/<uuid>%3A<seq>`) -> parent channel
- * - Full-page standalone Task (`#/t/T-n` or `#/tasks/T-n`) -> `#/board`
+ * - Doc page (`#/d/D-n`) -> `#/docs`
+ * - Thread (`#/c/<channel>%3A<seq>`, `#/c/<channel>:<seq>`, or `#/t/<uuid>%3A<seq>`) -> parent channel
+ * - Full-page standalone Task (`#/t/T-n`) -> `#/board`
  */
 export function parentListHashForHash(hash: string): string | undefined {
-  const { path, query } = splitHashQuery(hash);
+  const { query } = splitHashQuery(hash);
   const place = placeFromHash(hash);
   if (place?.kind === "doc") return DOCS_HASH;
-  if (place?.kind === "conversation" && query === "") {
+  // A search hit scrolls to a message without opening a child pane.
+  const params = new URLSearchParams(query);
+  params.delete("m");
+  if (place?.kind === "conversation" && params.size === 0) {
     const thread = threadOf(place.target);
     if (thread !== undefined) return hashForTarget(thread.channel);
     if (TASK_REF_PATTERN.test(place.target)) return BOARD_HASH;
   }
-
-  if (/^#\/docs\/(D-[1-9]\d{0,14})$/i.test(path)) return DOCS_HASH;
-  if (query === "" && /^#\/tasks\/(T-[1-9]\d{0,14})$/i.test(path)) return BOARD_HASH;
-
-  if (query === "") {
-    const slashThread = /^#\/c\/([^/]+)\/([1-9]\d{0,14})$/.exec(path);
-    if (slashThread?.[1] !== undefined) {
-      try {
-        const channelName = decodeURIComponent(slashThread[1]);
-        if (/^[^\s:#/]+$/.test(channelName)) {
-          return hashForTarget(`#${channelName}`);
-        }
-      } catch {
-        return undefined;
-      }
-    }
-  }
-
   return undefined;
 }

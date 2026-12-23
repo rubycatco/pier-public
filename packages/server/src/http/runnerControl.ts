@@ -17,11 +17,10 @@ import type { DbPool } from "../db/client.ts";
 import { InvalidRequestError, RunnerNotFoundError, RunnerUnavailableError } from "../errors.ts";
 import type { Orchestrator } from "../runs/orchestrator.ts";
 import type { LiftOutcome, PauseOutcome } from "../runs/runnerPause.ts";
-import { INTERRUPT_AFTER_LIMITS } from "../runs/upgradeInterrupt.ts";
 import { noteCaller, noteErrorCode } from "../slowOperations.ts";
 
 /** The orchestrator's part in pausing: it applies a pause between the frames it sends. */
-export type RunnerPauses = Pick<Orchestrator, "pauseRunner" | "resumeRunner" | "changePauseInOrder" | "changeRuntimeInOrder" | "acceptsWork" | "defaultIdleStopMinutes" | "drainOf" | "announceUpgradeInterrupt" | "interruptForUpgrade">;
+export type RunnerPauses = Pick<Orchestrator, "pauseRunner" | "resumeRunner" | "changePauseInOrder" | "changeRuntimeInOrder" | "acceptsWork" | "defaultIdleStopMinutes" | "drainOf">;
 
 export interface RunnerControlOptions {
   readonly db: DbPool;
@@ -89,26 +88,6 @@ export function serveRunnerControl<E extends Env>(app: Hono<E>, { db, liveness, 
     if (!body.ok) throw new InvalidRequestError(body.message);
     if (body.value.id === undefined) throw new InvalidRequestError("Name the pause with `id`, so that the same request can lift it.");
     return pauseAnswer(c, await needPauses().pauseRunner(runnerId, { id: body.value.id, by: "upgrade", reason: body.value.reason ?? "" }));
-  });
-
-  // An upgrade that may cut work short (runs/upgradeInterrupt.ts): announce, then interrupt what is due. Each answers
-  // 409 `not_paused` / `no_report` when the runner is not under that pause, or its daemon has not said what is busy.
-  app.post("/api/runner/pause/:id/announce", async (c) => {
-    const runnerId = await runnerOf(c);
-    if (typeof runnerId !== "string") return runnerId;
-    const body = (await readJson(c)) as { readonly minutes?: unknown } | undefined;
-    const minutes = typeof body?.minutes === "number" && Number.isFinite(body.minutes) ? body.minutes : Number.NaN;
-    if (!(minutes >= INTERRUPT_AFTER_LIMITS.minMinutes && minutes <= INTERRUPT_AFTER_LIMITS.maxMinutes)) {
-      throw new InvalidRequestError(`Give \`minutes\` from ${INTERRUPT_AFTER_LIMITS.minMinutes} to ${INTERRUPT_AFTER_LIMITS.maxMinutes}.`);
-    }
-    const answer = await needPauses().announceUpgradeInterrupt(runnerId, c.req.param("id"), minutes);
-    return c.json(answer, answer.kind === "announced" ? 200 : 409);
-  });
-  app.post("/api/runner/pause/:id/interrupt", async (c) => {
-    const runnerId = await runnerOf(c);
-    if (typeof runnerId !== "string") return runnerId;
-    const answer = await needPauses().interruptForUpgrade(runnerId, c.req.param("id"));
-    return c.json(answer, answer.kind === "not_paused" || answer.kind === "no_report" ? 409 : 200);
   });
 
   app.delete("/api/runner/pause/:id", async (c) => {

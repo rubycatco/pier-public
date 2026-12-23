@@ -705,9 +705,6 @@ export function stepActivityTarget(
   return targets[nextIndex];
 }
 
-/** Activity as the sidebar's Threads entry opens it: threads, unread only. */
-export const UNREAD_THREADS_FILTER: ActivityFilter = { kind: "thread", onlyAttention: true };
-
 /** True when Activity lists the unread threads from this module rather than its own pages (`unreadThreadRows`). */
 export const listsUnreadThreads = (filter: ActivityFilter): boolean =>
   filter.kind === "thread" && filter.onlyAttention && filter.onlyRequests !== true;

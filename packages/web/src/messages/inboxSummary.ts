@@ -1,42 +1,17 @@
 import type { InboxGroupSummary, InboxResponse } from "@pier/shared/protocol";
 
-/**
- * Default policy for passive unread activity on `Board` and `Docs` in the sidebar when nothing
- * needs the user's own action (`needs_me === 0`): hidden by default so background agent activity
- * does not pull the eye, and switchable to a quiet dot with one constant.
- */
-export const SHOW_PASSIVE_ACTIVITY_DOT = false;
-
 export type SidebarActionIndicator =
   | { readonly kind: "none" }
-  | { readonly kind: "dot" }
   | { readonly kind: "count"; readonly count: number; readonly capped: boolean };
 
-export interface SidebarActionOptions {
-  readonly open?: boolean;
-  readonly showPassiveDot?: boolean;
-}
-
 /**
- * Decides what `Board` or `Docs` shows at the right edge of its sidebar row.
- *
- * Items needing the user's action stay visible even while the page is open, until the user
- * answers, approves, or reads what addressed them; passive unread activity shows at most a subtle
- * dot when opted in, and never while the page itself is open.
+ * Decides what `Board` or `Docs` shows at the right edge of its sidebar row: how many items need the user's action, also
+ * while the page is open, until the user answers, approves, or reads what addressed them. Passive unread activity shows
+ * nothing, so background agent activity does not pull the eye.
  */
-export function sidebarActionIndicator(
-  summary: InboxGroupSummary | undefined,
-  options: SidebarActionOptions = {},
-): SidebarActionIndicator {
-  if (summary === undefined) return { kind: "none" };
-  if (summary.needs_me > 0) {
-    return { kind: "count", count: summary.needs_me, capped: summary.needs_me_capped };
-  }
-  const showPassiveDot = options.showPassiveDot ?? SHOW_PASSIVE_ACTIVITY_DOT;
-  if (showPassiveDot && summary.has_unread && options.open !== true) {
-    return { kind: "dot" };
-  }
-  return { kind: "none" };
+export function sidebarActionIndicator(summary: Pick<InboxGroupSummary, "needs_me" | "needs_me_capped"> | undefined): SidebarActionIndicator {
+  if (summary === undefined || summary.needs_me === 0) return { kind: "none" };
+  return { kind: "count", count: summary.needs_me, capped: summary.needs_me_capped };
 }
 
 /**

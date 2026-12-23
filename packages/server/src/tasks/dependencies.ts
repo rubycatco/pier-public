@@ -16,7 +16,7 @@
 import { and, eq, inArray, notExists, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
-import { OPEN_TASK_STATUSES, taskRef } from "@pier/shared/protocol";
+import { OPEN_TASK_STATUSES, taskRef, type TaskStatus } from "@pier/shared/protocol";
 
 import type { DbPool, DbTx } from "../db/client.ts";
 import { taskDependencies, tasks } from "../db/schema.ts";
@@ -112,10 +112,10 @@ export async function dependencyIdsOf(db: DbPool, taskId: string): Promise<strin
 export async function tasksNoLongerHeldUp(
   tx: DbTx,
   doneTaskId: string,
-): Promise<{ readonly id: string; readonly number: number; readonly workroomConversationId: string }[]> {
+): Promise<{ readonly id: string; readonly number: number; readonly status: TaskStatus; readonly workroomConversationId: string }[]> {
   await tx.execute(DEPENDENCY_LOCK);
   return tx
-    .select({ id: tasks.id, number: tasks.taskNumber, workroomConversationId: tasks.workroomConversationId })
+    .select({ id: tasks.id, number: tasks.taskNumber, status: tasks.status, workroomConversationId: tasks.workroomConversationId })
     .from(tasks)
     .where(
       and(

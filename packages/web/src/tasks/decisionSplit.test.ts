@@ -9,6 +9,9 @@ describe("the Decisions view's two columns", () => {
     // The narrowest row that still shows two columns (52rem), then a wide desk (82rem).
     expect(decisionSideWidth(at16(832), undefined)).toBe(352);
     expect(decisionSideWidth(at16(1312), undefined)).toBe(466);
+    expect(decisionSideWidth(at16(1312), undefined, true)).toBe(813);
+    expect(decisionSideWidth(at16(832), undefined, true)).toBe(496);
+    expect(decisionSideWidth(at16(1312), 405, true)).toBe(405);
   });
 
   it("keeps a chosen width between 22rem and what leaves the request 20rem and the 1rem gap", () => {

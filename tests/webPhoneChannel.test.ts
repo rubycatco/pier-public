@@ -1,8 +1,10 @@
 import { expect } from "vitest";
 
-import { createConversation } from "../packages/server/src/db/testing.ts";
+import * as schema from "../packages/server/src/db/schema.ts";
+import { createActor, createConversation } from "../packages/server/src/db/testing.ts";
 import { appendMessage } from "../packages/server/src/messages/appendMessage.ts";
 import type { SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
+import { hashForTarget } from "../packages/web/src/routeHash.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 describeWeb("A channel on a phone (T-1003)", () => {
@@ -41,11 +43,21 @@ describeWeb("A channel on a phone (T-1003)", () => {
       const topic = page.locator(`li[data-conv-seq="${message.conv_seq}"]`);
       const preview = topic.locator("[data-reply-preview-line]").last();
       const body = (await topic.locator(".message-prose").boundingBox())!;
-      expect(body.width).toBeGreaterThanOrEqual(390 - 32);
-      for (const part of ["[data-finger-avatar-trigger]", "[data-message-receipts]", "[data-seq-anchor]", "button[aria-label^='More actions']"]) {
+      const avatar = (await topic.locator("[data-finger-avatar-trigger]").boundingBox())!;
+      expect(avatar.width).toBe(28);
+      expect(body.x).toBe(avatar.x + avatar.width + 8);
+      // With just replies, the frame sits flush with the words and leaves no space for branches.
+      const frame = (await topic.locator("a[data-reply-bar]").boundingBox())!;
+      expect(frame.x).toBe(body.x);
+      expect(frame.width).toBe(body.width);
+      expect(body.width).toBeGreaterThanOrEqual(390 - 32 - 36);
+      for (const part of ["[data-message-receipts]", "[data-seq-anchor]", "button[aria-label^='More actions']"]) {
         const box = (await topic.locator(part).boundingBox())!;
-        expect(box.y + box.height).toBeLessThanOrEqual(body.y);
+        // The menu's 24 px button is centered on a 20 px line; its mark stays on that line.
+        expect(box.y + box.height).toBeLessThanOrEqual(body.y + (part.startsWith("button") ? 2 : 0));
       }
+      const mark = (await topic.locator("button[aria-label^='More actions'] svg").boundingBox())!;
+      expect(mark.y + mark.height).toBeLessThanOrEqual(body.y);
       await preview.waitFor();
       const box = (await preview.boundingBox())!;
       expect(box.height).toBe(40);
@@ -132,4 +144,62 @@ describeWeb("A channel on a phone (T-1003)", () => {
       await context.close();
     }
   }, 30_000);
+
+  it("gives a tap on a message's words to the message, however near its name, its time or its Task", async ({
+    web: { api, database, browser, server, signIn, workspace },
+  }) => {
+    const { agent, channelId, channelName } = workspace;
+    const channel = `#${channelName}`;
+    const marlow = await database.db.transaction(async (tx) => {
+      const made = await createActor(tx, "agent", { handle: "marlow" });
+      await tx.insert(schema.conversationMembers).values({ conversationId: channelId, actorId: made.id });
+      return made;
+    });
+    const post = async (target: string, content: string, token: string) =>
+      (await api<SendMessageResponse>("POST", `/api/conversations/${encodeURIComponent(target)}/messages`, { content, force: true }, token)).message.conv_seq;
+    const replied = await post(channel, "Which header height should phones get?", marlow.token);
+    for (const reply of ["44px.", "Agreed."]) await post(`${channel}:${replied}`, reply, agent.token);
+    const tasked = await post(channel, "Make the header 44px on phones.", marlow.token);
+    const { task } = await api<{ task: { ref: string } }>("POST", "/api/tasks", { title: "Header height", assignee: agent.handle, from_message: { target: channel, seq: tasked } }, agent.token);
+    await post(`${channel}:${tasked}`, "On it.", agent.token);
+
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      const row = (seq: number) => page.locator(`li[data-conv-seq="${seq}"]`);
+      const open = async (seq: number) => {
+        await page.goto(`${server.url}/${hashForTarget(channel)}`, { waitUntil: "networkidle" });
+        await row(seq).scrollIntoViewIfNeeded();
+        const at = async (part: string) => (await row(seq).locator(part).first().boundingBox())!;
+        return { words: await at(".message-prose p"), time: await at("[data-seq-anchor]") };
+      };
+      const thread = (seq: number) => page.locator(`section[aria-label^="Thread under message ${seq}"]`);
+      // A browser moves a tap to what takes one nearby: 3 px into the words, all of these are near.
+      for (const near of ["portrait", "name", "time"] as const) {
+        const boxes = await open(replied);
+        const name = (await row(replied).locator("[data-finger-trigger]").boundingBox())!;
+        const x = near === "portrait" ? boxes.words.x + 1 : near === "name" ? name.x + name.width / 2 : boxes.time.x + boxes.time.width / 2;
+        await page.touchscreen.tap(x, boxes.words.y + 3);
+        await thread(replied).getByText("Agreed.").waitFor();
+        expect(await page.locator("[data-finger-card]").count(), near).toBe(0);
+      }
+      const { words } = await open(tasked);
+      expect(await row(tasked).getAttribute("data-chat-row")).toBe("more");
+      expect(await row(tasked).locator("[data-finger-avatar-trigger]").count()).toBe(0);
+      expect((await row(replied).locator(".message-prose p").first().boundingBox())!.x).toBe(words.x);
+      expect(await row(tasked).getByText(task.ref).count()).toBeGreaterThan(0);
+      await page.touchscreen.tap(words.x + 20, words.y + words.height - 2);
+      await thread(tasked).getByText("On it.").waitFor();
+
+      // The name itself still says who it is.
+      await open(replied);
+      const name = (await row(replied).locator("[data-finger-trigger]").boundingBox())!;
+      await page.touchscreen.tap(name.x + name.width / 2, name.y + name.height / 2);
+      await page.locator('[data-finger-card="marlow"]').waitFor();
+      expect(await thread(replied).count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
 });

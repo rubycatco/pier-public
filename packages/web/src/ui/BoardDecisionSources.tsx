@@ -53,7 +53,7 @@ export function BoardDecisionSources({ task, sources: request, children }: {
   });
   const prs = decisionPrs(task, all, links.data);
   return (
-    <div className="decision-material">
+    <>
       {request.excerpts.length > 0 && (
         <div className={sources.length || prs.length ? "mb-2" : undefined}>
           <ExcerptCards excerpts={request.excerpts} />
@@ -82,8 +82,8 @@ export function BoardDecisionSources({ task, sources: request, children }: {
           </a>
         ))}
       </div>
-      {!request.hasPrimary && <div className={shown && "mb-2"}>{children}</div>}
+      {children && !request.hasPrimary && <div className={shown && "mb-2"}>{children}</div>}
       {shown && <SourceBody key={shown.key} item={shown} messages={found} />}
-    </div>
+    </>
   );
 }

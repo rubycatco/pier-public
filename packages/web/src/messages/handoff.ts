@@ -56,12 +56,12 @@ interface Row {
 
 /**
  * Any change that sets what a Task waits for, wherever it falls among the event's changes (`updateTask` joins them
- * with "; "), such as "gave it to @marlow; waits for a person's approval from @ada: …". Rows show only some of these
+ * with "; "), such as "now needs T-5 first; waits for a person's approval from @ada: …". Rows show only some of these
  * as requests, but each one replaces the request before it.
  */
 const SETS_WAIT = /(?:^|; )waits for (?:something outside Pier|an answer|a person's (?:answer|approval))(?=$|: | from @|\n|;)/;
 /** A change of status out of waiting (`waiting → done`, `waiting → in progress`) that is not an answer or decision. */
-const LEAVES_WAIT = /(?:^|; )waiting → (?:to do|backlog|in progress|done|canceled)(?=$|;)/;
+const LEAVES_WAIT = /(?:^|; )waiting → (?:todo|backlog|in progress|done|canceled)(?=$|;)/;
 
 const REQUESTS: ReadonlySet<TaskWait["kind"]> = new Set(["answer", "approval"]);
 const REPLIES: ReadonlySet<TaskWait["kind"]> = new Set(["answered", "discussed", "approved", "declined"]);

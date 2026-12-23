@@ -13,7 +13,6 @@ import {
   bigserial,
   boolean,
   check,
-  customType,
   date,
   index,
   integer,
@@ -60,8 +59,6 @@ import {
   PANEL_TRIGGERS,
   PANEL_VERDICTS,
   WAKE_TRACE_STEPS,
-  type ChannelAdvisorDto,
-  type ConsultSessionDto,
   type MachineDevice,
   type MachineDiskDto,
   type MachineMemoryDto,
@@ -289,8 +286,6 @@ export const conversations = pgTable(
      * requests are written from. The server moves `since` on once all closed before it are written.
      */
     githubRepos: jsonb("github_repos").$type<ChannelRepo[]>().notNull().default([]),
-    /** Channels only: the advisors `pier consult` asks there, the first by default (T-1386, conversations/channelAdvisors.ts). */
-    advisors: jsonb("advisors").$type<ChannelAdvisorDto[]>().notNull().default([]),
     createdAt: createdAt(),
   },
   (table) => [
@@ -303,7 +298,6 @@ export const conversations = pgTable(
     check("conversations_guide_check", sql`${table.guideDocId} IS NULL OR ${table.kind} IN ('channel', 'private')`),
     check("conversations_former_names_check", sql`cardinality(${table.formerNames}) = 0 OR ${table.kind} IN ('channel', 'private')`),
     check("conversations_github_repos_check", sql`${table.githubRepos} = '[]'::jsonb OR ${table.kind} IN ('channel', 'private')`),
-    check("conversations_advisors_check", sql`${table.advisors} = '[]'::jsonb OR ${table.kind} IN ('channel', 'private')`),
     uniqueIndex("uq_thread_per_message")
       .on(table.parentMessageId)
       .where(sql`${table.kind} = 'thread'`),
@@ -1264,29 +1258,6 @@ export const pushRateLimits = pgTable("push_rate_limits", {
   used: integer("used").notNull(),
 }, (t) => [primaryKey({ columns: [t.actorId, t.direction] })]);
 
-// The presence of this row requires the matching external key, even before the first push.
-export const sharedStorage = pgTable("shared_storage", {
-  singleton: boolean("singleton").primaryKey().default(true),
-  keyDigest: text("key_digest").notNull(),
-}, (t) => [check("shared_storage_singleton", sql`${t.singleton}`)]);
-
-export const memoryBundles = pgTable("memory_bundles", {
-  agentId: uuid("agent_id").primaryKey().references(() => actors.id),
-  bundle: customType<{ data: Buffer }>({ dataType: () => "bytea" })("bundle").notNull(),
-});
-
-/**
- * Which server process is the primary when several serve one database (ha/, T-849). Unused by a single process.
- * One row: `term` goes up by one at each election and is its key, so an election's update conflicts with the
- * `FOR KEY SHARE` every fenced write takes on the row (ha/writeFence.ts), while a renewal, which changes only
- * `expires_at`, does not. `url` is where the others forward requests; it is not an identity.
- */
-export const serverLeader = pgTable("server_leader", {
-  term: bigint("term", { mode: "number" }).primaryKey(),
-  url: text("url").notNull(),
-  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-}, () => [uniqueIndex("server_leader_one_row").on(sql`(true)`)]);
-
 /**
  * The secret of the GitHub App whose webhook rings the pull-request watch (github/webhookKeys.ts, T-887), when the
  * owner made it on the Manage page rather than in `PIER_GITHUB_WEBHOOK_SECRET`, which wins over it. One row at most.
@@ -1356,13 +1327,6 @@ export const panels = pgTable(
     uniqueIndex("uq_running_task_panel")
       .on(table.taskId)
       .where(sql`${table.taskId} IS NOT NULL AND ${table.status} = 'running'`),
-    uniqueIndex("uq_running_discuss_panel")
-      .on(table.conversationId)
-      .where(sql`${table.kind} = 'discuss' AND ${table.status} = 'running'`),
-    // One consult at a time per asking agent and conversation (T-1386).
-    uniqueIndex("uq_running_consult_panel")
-      .on(table.requestedBy, table.conversationId)
-      .where(sql`${table.kind} = 'consult' AND ${table.status} = 'running'`),
     uniqueIndex("uq_panels_idempotency")
       .on(table.requestedBy, table.conversationId, table.idempotencyKey)
       .where(sql`${table.idempotencyKey} IS NOT NULL`),
@@ -1409,8 +1373,6 @@ export const panelRuns = pgTable(
     endedAt: timestamp("ended_at", { withTimezone: true }),
     activitySummary: text("activity_summary"),
     lastActivityAt: timestamp("last_activity_at", { withTimezone: true }),
-    /** `consult` answers only: which turn of the advisor's session it was, and why a session was not continued. */
-    session: jsonb("session").$type<ConsultSessionDto>(),
   },
   (table) => [
     check("panel_runs_status_check", isOneOf(table.status, PANEL_RUN_STATUSES)),

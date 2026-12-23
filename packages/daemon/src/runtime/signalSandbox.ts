@@ -196,11 +196,15 @@ const quoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
  * Writes `<directory>/sandboxed-<kind>`, which runs `command` with its arguments in a sandbox of its own, and returns
  * its path. `sandbox-exec` puts itself in the sandbox and then becomes `command`: the runtime keeps its process id.
  * Not on the PATH of the runtime's tools: a tool that runs the runtime again runs it as installed, in this sandbox.
- * Written anew for each session, with the repositories that have a Task worktree under `pierHome` then.
+ * Written anew for each session, with the repositories that have a Task worktree under `pierHome` then, or those given.
  */
-export async function sandboxedCommand(place: { readonly directory: string; readonly pierHome: string }, kind: RuntimeKind, command: string): Promise<string> {
+export async function sandboxedCommand(
+  place: { readonly directory: string; readonly pierHome: string; readonly repositories?: readonly KeptRepository[] },
+  kind: RuntimeKind,
+  command: string,
+): Promise<string> {
   const path = join(place.directory, `sandboxed-${kind}`);
-  const { profile, parameters } = sandboxProfile(await keptRepositories(place.pierHome));
+  const { profile, parameters } = sandboxProfile(place.repositories ?? (await keptRepositories(place.pierHome)));
   const defined = parameters.map((parameter) => `-D ${quoted(parameter)} `).join("");
   await writeFile(path, `#!/bin/sh\nexec ${SANDBOX_EXEC} -p ${quoted(profile)} ${defined}${quoted(command)} "$@"\n`, { mode: 0o700 });
   return path;

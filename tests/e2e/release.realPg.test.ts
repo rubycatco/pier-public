@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { closeWithMergedPrs, messagesOf, runsOf, watchFromStart } from "../../packages/server/src/db/testing.ts";
+import { closeWithMergedPrs, messagesOf, runsOf, sayPrResult, watchFromStart } from "../../packages/server/src/db/testing.ts";
 import type { RuntimeRelease } from "../../packages/server/src/release.ts";
 import type { InboxResponse, TaskDto, VersionReport } from "../../packages/shared/src/protocol/index.ts";
 import { eventually, startStack, type Stack } from "./stack.ts";
@@ -172,5 +172,20 @@ describe("a deployment", () => {
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect(inputs).toEqual([]);
     expect(await runsOf(db)).toEqual([]);
+  }, 30_000);
+
+  it("wakes the agent of a Task still open whose pull request went live with it", async () => {
+    const inputs: string[] = [];
+    stack = await startStack({ agent: (agent) => void inputs.push(agent.turn.input), release: atA });
+    const { workspace, database } = stack;
+    const made = await stack.asOwner("task", "create", "Work for #2", "--home", stack.channel, "--assign", `@${workspace.agent.handle}`, "--json");
+    const { task } = JSON.parse(made.stdout) as { task: TaskDto };
+    await untilGiven(inputs, 1);
+    await sayPrResult(database.db, Number(task.ref.slice(2)), "rubycatco/pier#2", `merged:${PR2}`, "f".repeat(40), "rubycatco/pier#2 merged as 2222222.");
+
+    await stack.restartServer(async () => {}, { ...atB, repo: "rubycatco/pier" });
+    await untilGiven(inputs, 2);
+    expect(inputs[1]).toContain("Woken by: your Task.");
+    expect(inputs[1]).toContain("is live at v1.1.0 (bbbbbbb), with PR #2 of this Task.");
   }, 30_000);
 });

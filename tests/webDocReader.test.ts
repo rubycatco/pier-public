@@ -90,13 +90,15 @@ describeWeb("Reading a long Doc", () => {
       await page.goto(`${server.url}/#/d/${doc.ref}?section=release-12`, { waitUntil: "domcontentloaded" });
       const heading = page.locator(".doc-prose").getByRole("heading", { name: /^Release 12/ });
       await heading.waitFor();
-      await expect.poll(async () => (await heading.boundingBox())!.y).toBeLessThan(100);
+      const body = page.locator(".doc-reader-body");
+      const inset = async () => (await heading.boundingBox())!.y - (await body.boundingBox())!.y;
+      await expect.poll(inset).toBeLessThan(24);
       expect(await page.locator("#doc-comments").isVisible()).toBe(false);
       peek.resolve();
       await page.locator("#doc-comments").waitFor();
-      const y = (await heading.boundingBox())!.y;
-      expect(y).toBeGreaterThan(76);
-      expect(y).toBeLessThan(100);
+      const gap = await inset();
+      expect(gap).toBeGreaterThan(0);
+      expect(gap).toBeLessThan(24);
     } finally {
       peek.resolve();
       await context.close();

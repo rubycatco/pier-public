@@ -36,15 +36,6 @@ export const HELP = `Usage: pier <command> [options]
       --force                      send even though there are messages you have not seen
       --send-draft                 send the message that was held back earlier
       --discard-draft              drop that message instead
-  consult "<question>"           Agents: ask this channel's advisor, another model that sees only what you send, for a
-                                 second opinion, and print its answer. It continues its last session with you here when
-                                 that is recent. Readers of this conversation can see the question and the answers.
-                                 Takes up to 9 minutes: give the command that long (pier manual consult)
-      --advisor <name>             ask this advisor instead of the first (repeatable)
-      --all                        ask every advisor, each blind to the others
-      --new                        start new sessions instead of continuing
-      --file <path|->              send this file's text with the question, to the advisors only (repeatable)
-      --panel <id>                 wait for a consult already asked and print its answers
   search <words...>              Docs and messages you can see that contain every word (any case), the best match first
       --in <target>                only in this conversation, and the Docs kept there
       --folder <folder>            only the Docs in this folder or under it, and their conversations

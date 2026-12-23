@@ -142,6 +142,7 @@ describe("HTML and Service Worker manifest parsers and budget checks", () => {
     expect(parseEntryScriptsFromHtml(html)).toEqual({
       entryScript: "/assets/index-111.js",
       preloadedScripts: ["/assets/vendor-react-222.js", "/assets/vendor-ui-333.js"],
+      stylesheets: ["/assets/index-444.css"],
     });
   });
 
@@ -170,6 +171,8 @@ describe("HTML and Service Worker manifest parsers and budget checks", () => {
         initialJsPaths: ["/assets/index-1.js", "/assets/vendor-react-2.js"],
         initialJsTotalBytes: 1_500_000,
         initialJsBrotliBytes: 420_000,
+        initialCssTotalBytes: 500_000,
+        initialCssBrotliBytes: 60_000,
         precachedFonts: [
           { path: "/assets/nunito-sans-latin-wght-normal-a.woff2", bytes: 50_000 },
           { path: "/assets/nunito-sans-latin-ext-wght-normal-b.woff2", bytes: 35_000 },
@@ -181,11 +184,15 @@ describe("HTML and Service Worker manifest parsers and budget checks", () => {
         maxEntryScriptBrotliBytes: 50_000,
         maxInitialJsTotalBytes: 1_300_000,
         maxInitialJsBrotliBytes: 360_000,
+        maxInitialCssTotalBytes: 480_000,
+        maxInitialCssBrotliBytes: 55_000,
         expectedPrecachedFontCount: 5,
         maxPrecachedFontBytes: 120_000,
       },
     );
-    expect(violations).toHaveLength(7);
+    expect(violations).toHaveLength(9);
+    expect(violations).toContain("Initial channel-page CSS is 500000 bytes, exceeding the 480000-byte budget.");
+    expect(violations).toContain("Precompressed initial channel-page CSS is 60000 bytes, exceeding the 55000-byte budget.");
     expect(violations.some((line) => line.includes("Entry script"))).toBe(true);
     expect(violations.some((line) => line.includes("Precompressed entry script"))).toBe(true);
     expect(violations.some((line) => line.includes("Initial channel-page JS"))).toBe(true);

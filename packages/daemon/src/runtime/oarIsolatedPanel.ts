@@ -11,9 +11,6 @@
  *   computer_use, hooks, goals, and `--strict-config` + `ephemeral: true`), verified via `--strict-config` startup check
  *   and `thread/start` `ephemeral === true` readback.
  *
- * - agy (Antigravity CLI) >= 1.6.1, for consult only (no output schema channel): a zero-tool agent of the session's own
- *   in a private gemini directory, confirmed from that directory's conversation store (`oarIsolatedAntigravity.ts`).
- *
  * On macOS (`sandbox-exec`), all of them additionally run inside an OS sandbox denying `file-write*` outside the
  * per-invocation scratch directory and denying `signal` outside the sandbox. Any unexpected tool or subagent event
  * aborts the session and fails closed.
@@ -28,7 +25,6 @@ import { promisify } from "node:util";
 import type { AvailableInstallation, RawEvent, Runtime } from "@botiverse/oar/browser";
 import { RUNTIME_CATALOG_LIMITS } from "@pier/shared/protocol";
 
-import { ANTIGRAVITY_ISOLATED_PANEL_SINCE, antigravityLoginProblem } from "./oarIsolatedAntigravity.ts";
 import { signalSandboxAvailable } from "./signalSandbox.ts";
 
 export const CLAUDE_ISOLATED_PANEL_SINCE = "2.1.326";
@@ -137,7 +133,7 @@ async function verifyCodexStrictConfig(command: string, version: string): Promis
 }
 
 /** Runtimes whose catalog says whether they run isolated sessions (`isolated_panel`); others are simply not asked. */
-export const ISOLATED_RUNTIME_IDS: ReadonlySet<string> = new Set(["claude", "codex", "antigravity"]);
+export const ISOLATED_RUNTIME_IDS: ReadonlySet<string> = new Set(["claude", "codex"]);
 
 export interface IsolatedPanelCapability {
   readonly isolated_panel?: true;
@@ -193,19 +189,6 @@ export async function isolatedPanelCapability(
     }
     const configProblem = await verifyCodexStrictConfig(installation.command, installation.version ?? "unknown");
     if (configProblem !== undefined) return failCapability(configProblem);
-    return { isolated_panel: true };
-  }
-  if (runtime.id === "antigravity") {
-    if (!versionAtLeast(installation.version, ANTIGRAVITY_ISOLATED_PANEL_SINCE)) {
-      return failCapability(
-        `agy ${ANTIGRAVITY_ISOLATED_PANEL_SINCE} or later is required for isolated advisor sessions (${installation.version ?? "unknown"} installed).`,
-      );
-    }
-    if (refused.mcpServers !== undefined || refused.launchArgs !== undefined) {
-      return failCapability("This Antigravity adapter version refuses mcpServers or launchArgs.");
-    }
-    const loginProblem = antigravityLoginProblem();
-    if (loginProblem !== undefined) return failCapability(loginProblem);
     return { isolated_panel: true };
   }
   return failCapability(`The ${runtime.id} runtime has no verified zero-tool ephemeral session channel.`);
@@ -337,14 +320,4 @@ export function extractStructuredPanelOutput(
   const nonCommentary = entries.findLast((entry) => entry.phase !== "commentary");
   if (nonCommentary !== undefined) return nonCommentary.text.trim();
   return unkeyedText.trim() || undefined;
-}
-
-/**
- * The plain answer of a completed turn without an output schema (consult, T-1386): Codex's `final_answer`, else the last
- * message that is not commentary, else text that came without a message id.
- */
-export function extractAnswerText(messages: ReadonlyMap<string, TrackedMessage>, unkeyedText: string): string | undefined {
-  const entries = [...messages.values()].filter((entry) => entry.text.trim() !== "");
-  const answer = entries.findLast((entry) => entry.phase === "final_answer") ?? entries.findLast((entry) => entry.phase !== "commentary");
-  return answer?.text.trim() ?? (unkeyedText.trim() || undefined);
 }

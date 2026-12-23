@@ -83,7 +83,7 @@ export function BoardHeaderActions({
           </button>
           {showDecisions && <button type="button" className={`${segmentClass(onlyMine)} ${PHONE_TARGET} max-sm:min-h-6.5`} aria-pressed={onlyMine} onClick={() => onFocus("waiting_on_me")}>
             Decisions
-            {waitingCount > 0 && <span className="font-semibold text-signal-700 tabular-nums dark:text-signal-300">{count}</span>}
+            {waitingCount > 0 && <span className="font-semibold text-you tabular-nums">{count}</span>}
           </button>}
           {showReview && <button type="button" title="GTD's weekly review: what is stuck, what waits long, what closed, and the Backlog" className={`${segmentClass(reviewing)} ${TAP_AREA} max-sm:min-h-6.5`} aria-pressed={reviewing} onClick={() => onFocus("review")}>
             Review

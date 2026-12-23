@@ -9,7 +9,10 @@ import { expect } from "vitest";
 
 import type { TaskResponse } from "../packages/shared/src/protocol/index.ts";
 
-import { describeWeb, webTest as it } from "./web/harness.ts";
+import { describeWeb, webTests } from "./web/harness.ts";
+
+// It counts every Task on the Board.
+const it = webTests({ ownPier: true });
 
 const activeAttribute = (page: Page, name: string) =>
   page.evaluate(`document.activeElement?.getAttribute(${JSON.stringify(name)}) ?? null`);

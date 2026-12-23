@@ -58,7 +58,8 @@ export const TASK_HELP = `Usage: pier task <command> [options]
                                    Home first, if everyone there may see it (pier manual tasks)
       --depends-on <T-n>           a Task whose result this one needs (repeatable), not a queue: Tasks run at once
       --assign <@handle>           who is responsible
-      --backlog                    not to be picked up yet
+      --backlog                    not to be picked up yet, as when a decision is still to come. A Task that only
+                                   waits for others (--depends-on) goes in todo: it waits there by itself
       --label <name=value>         (repeatable)
       --no-label <name>            leave this label out (repeatable). Made in the session of a Task labelled
                                    outcome=D-n, the Task gets that label too, unless you give --label outcome=...
@@ -135,8 +136,6 @@ export const TASK_HELP = `Usage: pier task <command> [options]
                                  An agent reopens its own Tasks and nobody's; a person, any
   update <T-n>                   Change a Task
       --status <status>            todo releases nothing by itself; add --unassign to leave it to nobody
-      --waiting-on <answer|approval|external> --note <text>   with --status waiting
-      --waiting-for <@handle>      who is to answer; an approval always waits for the owner
       --result <text>              with --status done or canceled
       --title <text>
       --assign <@handle> | --unassign
@@ -190,6 +189,16 @@ function inheritedOutcome(body: CreateTaskBody, response: TaskResponse): string[
   if (value === undefined || (body.labels !== undefined && Object.hasOwn(body.labels, OUTCOME_LABEL))) return [];
   return [
     `${OUTCOME_LABEL}=${value} comes from the Task this session works on. If ${response.task.ref} is not part of that work: pier task update ${response.task.ref} --no-label ${OUTCOME_LABEL}`,
+  ];
+}
+
+/** In the backlog, a Task is not picked up when what it depends on is done: one that waits for nothing else belongs in todo. */
+function backlogWithDependencies(body: CreateTaskBody, { task }: TaskResponse): string[] {
+  if (body.backlog !== true || task.depends_on.length === 0) return [];
+  const needed = task.depends_on.map((other) => other.ref).join(", ");
+  const areDone = task.depends_on.length === 1 ? "is done" : "are done";
+  return [
+    `${task.ref} is in the backlog, so it is not picked up when ${needed} ${areDone}. If that is all it waits for: pier task update ${task.ref} --status todo. There it waits by itself, and its assignee is woken once ${needed} ${areDone}.`,
   ];
 }
 
@@ -305,6 +314,7 @@ async function create({ client, env, show }: TaskContext, args: string[]): Promi
         ...(body.brief === undefined ? [] : [`Its brief is the first thing said in its workroom.`]),
         formatAudience("Task", response.task.home, inherited),
         ...(fromDoc === undefined ? inheritedOutcome(body, response) : fromDocLines(body, response)),
+        ...backlogWithDependencies(body, response),
       ].join("\n"),
       response,
     ),
@@ -522,15 +532,18 @@ async function reopen({ client, show }: TaskContext, args: string[]): Promise<nu
   return EXIT.done;
 }
 
+/** What says that a Task waits, and for whom: only `pier task block` does, which checks the request (T-1602). */
+const SAID_WITH_BLOCK: ReadonlySet<string | undefined> = new Set(["--waiting-on", "--waiting-for", "--note"]);
+const USE_BLOCK = 'To wait for someone, ask with pier task block T-<n> --on <answer|approval|external> --reason "...", and --for <@handle> for whom.';
+
 function update(context: TaskContext, args: string[]): Promise<number> {
+  const old = args.map((argument) => argument.split("=", 1)[0]).find((name) => SAID_WITH_BLOCK.has(name));
+  if (old !== undefined) throw new UsageError(`pier task update has no ${old}. ${USE_BLOCK}`);
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
     options: {
       status: { type: "string" },
-      "waiting-on": { type: "string" },
-      note: { type: "string" },
-      "waiting-for": { type: "string" },
       result: { type: "string" },
       title: { type: "string" },
       ...assigning,
@@ -542,6 +555,7 @@ function update(context: TaskContext, args: string[]): Promise<number> {
     },
   });
   atMost(1, positionals, "Name one Task, and say what to change with options: pier task update T-<n> --status done.");
+  if (values.status === "waiting") throw new UsageError(USE_BLOCK);
   const assignee = values.assign ?? values.assignee;
   if (values.unassign && assignee !== undefined) throw new UsageError("Use --assign or --unassign, not both.");
   const labels: Record<string, string | null> = {
@@ -550,11 +564,6 @@ function update(context: TaskContext, args: string[]): Promise<number> {
   };
   const body: UpdateTaskBody = {
     ...(values.status === undefined ? {} : { status: values.status as NonNullable<UpdateTaskBody["status"]> }),
-    ...(values["waiting-on"] === undefined
-      ? {}
-      : { waiting_on: values["waiting-on"] as NonNullable<UpdateTaskBody["waiting_on"]> }),
-    ...(values.note === undefined ? {} : { waiting_note: values.note }),
-    ...(values["waiting-for"] === undefined ? {} : { waiting_for: values["waiting-for"] }),
     ...(values.result === undefined ? {} : { result: values.result }),
     ...(values.title === undefined ? {} : { title: values.title }),
     ...(assignee === undefined ? {} : { assignee }),

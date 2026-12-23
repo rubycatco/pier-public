@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { z } from "zod";
-import type { ChangelogResponse, TaskMergedPrDto } from "@pier/shared/protocol";
+import type { ChangelogResponse, PrStatusDto, TaskMergedPrDto } from "@pier/shared/protocol";
 
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 export const buildSchema = z.object({
@@ -67,7 +67,7 @@ export function readChangelog(
 export function isReleasedPr(
   release: Pick<RuntimeRelease, "repo">,
   listed: ReleasePullRequest,
-  merged: TaskMergedPrDto,
+  merged: Pick<TaskMergedPrDto, "repo" | "number" | "merge_commit">,
 ): boolean {
   return (
     release.repo !== undefined &&
@@ -145,6 +145,16 @@ export function isLive(live: LiveReleases | undefined, pr: Pick<TaskMergedPrDto,
   if (repo === undefined) return undefined;
   const known = repo.prs.get(prKey(pr.number, pr.merge_commit));
   return repo.complete ? known === true : known;
+}
+
+/**
+ * Whether Pier can be expected to say when a pull request just seen merged goes live (T-1549): in a repository whose
+ * releases it sees, with a merge commit to look for there, and not live already. Expected, not certain: a deployment
+ * of another repository may be missed, or hold a commit that could not be placed (tasks/releaseWatch.ts).
+ */
+export function expectsToSeeLive(live: LiveReleases | undefined, pr: Pick<PrStatusDto, "repo" | "number" | "head" | "merge_commit">): boolean {
+  if (live?.has(pr.repo.toLowerCase()) !== true || pr.merge_commit === undefined || pr.merge_commit === pr.head) return false;
+  return isLive(live, { repo: pr.repo, number: pr.number, merge_commit: pr.merge_commit }) !== true;
 }
 
 /**

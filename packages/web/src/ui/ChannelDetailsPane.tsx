@@ -39,7 +39,6 @@ import {
   UnreadBadge,
   Working,
 } from "./bits.tsx";
-import { ChannelAdvisors } from "./ChannelAdvisors.tsx";
 import { ChannelRepositories } from "./ChannelRepositories.tsx";
 import { ChannelGuideControl, ChannelJoinedRoster, ChannelRename, useChannelSettingsActions } from "./ChannelRoster.tsx";
 import {
@@ -271,11 +270,9 @@ export function ChannelDetailsPane({
                   <ul className="space-y-1.5">
                     {shownThreads.map((item) => {
                       const href = hashForTarget(threadTarget(channel, item.seq));
-                      const rowTone = item.unread?.mentioned === true
-                        ? "border-red-300/80 bg-red-50/45 hover:border-red-400 dark:border-red-800/70 dark:bg-red-950/25 dark:hover:border-red-700"
-                        : item.unread !== undefined
-                          ? "border-signal-200 bg-signal-50/40 hover:border-signal-400 dark:border-signal-800/70 dark:bg-signal-950/20 dark:hover:border-signal-700"
-                          : "border-ink-200 bg-white hover:border-ink-300 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700";
+                      const rowTone = item.unread !== undefined
+                        ? "border-signal-200 bg-signal-50/40 hover:border-signal-400 dark:border-signal-800/70 dark:bg-signal-950/20 dark:hover:border-signal-700"
+                        : "border-ink-200 bg-white hover:border-ink-300 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700";
                       return (
                         <li key={item.seq}>
                           <a
@@ -359,27 +356,22 @@ export function ChannelDetailsPane({
               ) : (
                 <>
                   <ul className="mt-2 space-y-2">
-                    {activeTasks.items.map((item) => {
-                      const borderTone = item.waitsOnMe
-                        ? "border-amber-400 bg-amber-50/40 ring-1 ring-amber-400/30 hover:border-amber-500 dark:border-amber-500/70 dark:bg-amber-950/25 dark:ring-amber-500/30"
-                        : "border-ink-200 bg-white hover:border-ink-300 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700";
-                      return (
-                        <li key={item.task.id}>
-                          <a
-                            href={hashForChannelTask(channel, item.task.ref)}
-                            onClick={(event) => {
-                              if (!isPlainLeftClick(event)) return;
-                              event.preventDefault();
-                              onOpenTask(item.task.ref, event.currentTarget);
-                            }}
-                            className={`block rounded-xl border px-3 py-2.5 transition-colors ${borderTone}`}
-                          >
-                            <div className={STATUS_ROW} title={item.line.title}><ShortLineCells line={item.line} /></div>
-                            <p className="mt-1 text-sm leading-snug font-medium break-words">{item.task.title}</p>
-                          </a>
-                        </li>
-                      );
-                    })}
+                    {activeTasks.items.map((item) => (
+                      <li key={item.task.id}>
+                        <a
+                          href={hashForChannelTask(channel, item.task.ref)}
+                          onClick={(event) => {
+                            if (!isPlainLeftClick(event)) return;
+                            event.preventDefault();
+                            onOpenTask(item.task.ref, event.currentTarget);
+                          }}
+                          className="block rounded-xl border border-ink-200 bg-white px-3 py-2.5 transition-colors hover:border-ink-300 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700"
+                        >
+                          <div className={STATUS_ROW} title={item.line.title}><ShortLineCells line={item.line} /></div>
+                          <p className="mt-1 text-sm leading-snug font-medium break-words">{item.task.title}</p>
+                        </a>
+                      </li>
+                    ))}
                   </ul>
                   {activeTasks.truncatedNote !== null && (
                     <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">{activeTasks.truncatedNote}</p>
@@ -440,16 +432,11 @@ export function ChannelDetailsPane({
           </div>
         </section>
 
-        {(channelInfo?.advisors !== undefined || channelInfo?.github_repos !== undefined) && (
+        {channelInfo?.github_repos !== undefined && (
           <section>
             <h3 className={`${GROUP_LABEL} mb-2`}>Settings</h3>
             <div className={LIST_PANEL}>
-              {channelInfo.advisors !== undefined && (
-                <ChannelAdvisors key={channelInfo.id} channelId={channelInfo.id} advisors={channelInfo.advisors} />
-              )}
-              {channelInfo.github_repos !== undefined && (
-                <ChannelRepositories key={channelInfo.id} channelId={channelInfo.id} repos={channelInfo.github_repos} />
-              )}
+              <ChannelRepositories key={channelInfo.id} channelId={channelInfo.id} repos={channelInfo.github_repos} />
             </div>
           </section>
         )}

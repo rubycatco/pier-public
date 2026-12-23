@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
-import { changeEmail, emailOffered, myEmail, removeEmail } from "../api/email.ts";
+import { emailOffered } from "../api/email.ts";
 import { ALERT, FIELD, FIELD_HELP, FIELD_LABEL, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { toasts } from "./kit.tsx";
-import { messageOf } from "./session.ts";
+import { messageOf, useSession } from "./session.ts";
 
 const PANEL = "mt-3 space-y-3 rounded-xl bg-ink-50 p-4 ring-1 ring-ink-200 dark:bg-ink-900 dark:ring-ink-800";
 const INPUT = `${FIELD} mt-1.5 w-full max-w-xs py-1.5`;
@@ -17,9 +17,10 @@ type Step = { readonly kind: "idle" } | { readonly kind: "change" } | { readonly
  * (or the API token) again.
  */
 export function EmailSettings() {
+  const { api } = useSession();
   const queries = useQueryClient();
   const offered = useQuery({ queryKey: ["auth-options", "email"], queryFn: emailOffered, staleTime: Infinity }).data === true;
-  const email = useQuery({ queryKey: ["me", "email"], queryFn: myEmail, enabled: offered });
+  const email = useQuery({ queryKey: ["me", "email"], queryFn: api.myEmail, enabled: offered });
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [sentTo, setSentTo] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -50,11 +51,13 @@ export function EmailSettings() {
         <div className="min-w-48 flex-1">
           <h3 className="font-semibold">Email</h3>
           <p className={FIELD_HELP} data-testid="email-state">
-            {email.data === undefined
-              ? "Checking…"
-              : current === null
-                ? "None. With a confirmed address, you can set a new password by email if you forget yours."
-                : <><span className="font-medium text-ink-900 dark:text-ink-100">{current}</span>. If you forget your password, the sign-in page can send a link here.</>}
+            {email.isError
+              ? <span role="alert" className={ALERT}>{messageOf(email.error)}</span>
+              : email.data === undefined
+                ? "Checking…"
+                : current === null
+                  ? "None. With a confirmed address, you can set a new password by email if you forget yours."
+                  : <><span className="font-medium text-ink-900 dark:text-ink-100">{current}</span>. If you forget your password, the sign-in page can send a link here.</>}
           </p>
           {sentTo !== undefined && (
             <p className={FIELD_HELP} data-testid="email-sent">
@@ -63,6 +66,11 @@ export function EmailSettings() {
             </p>
           )}
         </div>
+        {email.isError && (
+          <button type="button" className={OUTLINE_BUTTON} disabled={email.isFetching} onClick={() => void email.refetch()}>
+            Retry
+          </button>
+        )}
         {step.kind === "idle" && current !== undefined && (
           <span className="flex flex-wrap gap-2">
             <button type="button" className={OUTLINE_BUTTON} onClick={() => go({ kind: "change" })}>{current === null ? "Add" : "Change"}</button>
@@ -78,9 +86,9 @@ export function EmailSettings() {
           onCancel={() => go({ kind: "idle" })}
           onSubmit={(address, confirmation) => void run(async () => {
             if (step.kind === "change") {
-              setSentTo((await changeEmail({ email: address, ...confirmation })).sent_to);
+              setSentTo((await api.changeEmail({ email: address, ...confirmation })).sent_to);
             } else {
-              await removeEmail(confirmation);
+              await api.removeEmail(confirmation);
               setSentTo(undefined);
               toasts.add({ title: "Email address removed", timeout: 2500 });
             }

@@ -1,4 +1,4 @@
-import { Children, createContext, isValidElement, memo, useContext, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, memo, useContext, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkBreaks from "remark-breaks";
@@ -18,7 +18,7 @@ import { Avatar, Icon, OUTLINE_BUTTON } from "../ui/bits.tsx";
 import { CodeBlock, CodeFoldContext, type CodeFold } from "./CodeBlock.tsx";
 import { Diagram } from "./Diagram.tsx";
 import { autolinkEnd } from "./autolinkEnd.ts";
-import { codeBlockInfo, isLongHash } from "./codeBlock.ts";
+import { codeBlockInfo } from "./codeBlock.ts";
 import type { MarkdownNode } from "./diagram.ts";
 import { htmlAsText } from "./htmlAsText.ts";
 import { attachmentFilename, createAttachmentScope, type HastNode } from "./imagePreview.ts";
@@ -37,9 +37,9 @@ export const INLINE_REF_TAG =
 export const INLINE_MENTION_LINK =
   "inline-flex max-w-full cursor-pointer items-baseline rounded bg-sky-50 px-1 py-px font-sans leading-[1.35] font-medium break-all text-sky-800 no-underline ring-1 ring-sky-700/20 ring-inset outline-signal-500 transition-colors hover:bg-sky-100 hover:text-sky-950 hover:ring-sky-700/35 focus-visible:outline-offset-1 dark:bg-sky-950/65 dark:text-sky-200 dark:ring-sky-400/30 dark:hover:bg-sky-900/70 dark:hover:text-sky-100 dark:hover:ring-sky-400/50";
 
-/** Inline button pill for a valid `@handle` mention of the signed-in reader, standing out even on `mentionsMe` amber rows. */
+/** Inline button for a valid `@handle` mention of the signed-in reader, in the red of what is meant for them. */
 export const INLINE_MENTION_SELF =
-  "inline-flex max-w-full cursor-pointer items-baseline rounded bg-amber-200/80 px-1 py-px font-sans leading-[1.35] font-semibold break-all text-amber-950 ring-1 ring-amber-600/35 ring-inset outline-signal-500 transition-colors hover:bg-amber-200 hover:ring-amber-700/45 active:bg-amber-300/80 focus-visible:outline-offset-1 dark:bg-amber-500/25 dark:text-amber-100 dark:ring-amber-400/45 dark:hover:bg-amber-500/35 dark:hover:ring-amber-300/60 dark:active:bg-amber-500/45";
+  "inline-flex max-w-full cursor-pointer items-baseline rounded font-sans leading-[1.35] font-semibold break-all text-you no-underline outline-signal-500 hover:underline focus-visible:outline-offset-1";
 
 interface PierRefsContextValue {
   /** Lowercase channel names (without `#`) known in the signed-in workspace. */
@@ -68,15 +68,17 @@ const MarkdownMentionsContext = createContext<MarkdownMentionOptions | undefined
 
 export interface DocReadingOptions {
   readonly scope: DocReadingScope;
+  readonly components: Components;
   readonly omittedLeadingH1Slug?: string | null | undefined;
   readonly copiedSlug?: string | undefined;
   readonly highlightedBlockId?: string | undefined;
+  readonly highlightedRow?: { readonly from: number; readonly to: number } | undefined;
   readonly highlightedHeadingSlug?: string | undefined;
   onCopySectionLink(heading: DocHeading): void;
   onSelectComment(commentNumber: number): void;
 }
 
-const DocReadingContext = createContext<DocReadingOptions | undefined>(undefined);
+export const DocReadingContext = createContext<DocReadingOptions | undefined>(undefined);
 
 interface RichBlocksOptions {
   /** The text's `html` blocks are pages (`richBlockOf`). */
@@ -146,111 +148,7 @@ function wrapsAttachmentImage(node: HastNode | undefined): boolean {
   return false;
 }
 
-function InlineCommentBadges({
-  numbers,
-  onSelect,
-}: {
-  readonly numbers: readonly number[];
-  onSelect(commentNumber: number): void;
-}) {
-  if (numbers.length === 0) return null;
-  return (
-    <span data-doc-comment-badges="" className="ml-1.5 inline-flex flex-wrap items-center gap-1 align-baseline font-sans whitespace-nowrap select-none">
-      {numbers.map((num) => (
-        <button
-          key={num}
-          type="button"
-          aria-label={`Jump to comment ${num}`}
-          title={`Jump to comment [${num}]`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onSelect(num);
-          }}
-          className="inline-flex h-[18px] items-center gap-0.5 rounded-full border border-signal-300 bg-signal-50 pr-1.5 pl-1 align-[0.1em] text-[11px] leading-none font-semibold text-signal-800 tabular-nums transition-colors hover:border-signal-500 hover:bg-signal-100 dark:border-signal-700/80 dark:bg-signal-950/70 dark:text-signal-200 dark:hover:border-signal-500"
-        >
-          <Icon name="thread" className="size-3" />
-          {num}
-        </button>
-      ))}
-    </span>
-  );
-}
-
-function appendBeforeNestedList(children: ReactNode, badge: ReactNode): ReactNode {
-  if (badge === null) return children;
-  const items = Children.toArray(children);
-  const listIndex = items.findIndex(
-    (item) => isValidElement(item) && (item.type === "ul" || item.type === "ol"),
-  );
-  if (listIndex === -1) {
-    return (
-      <>
-        {children}
-        {badge}
-      </>
-    );
-  }
-  return (
-    <>
-      {items.slice(0, listIndex)}
-      {badge}
-      {items.slice(listIndex)}
-    </>
-  );
-}
-
-function DocHeadingBlock({
-  Tag,
-  node,
-  children,
-}: {
-  readonly Tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
-  readonly node: object | undefined;
-  readonly children: ReactNode;
-}) {
-  const docReading = useContext(DocReadingContext);
-  if (docReading === undefined) return <Tag>{children}</Tag>;
-  const heading = docReading.scope.headingFor(node);
-  const block = docReading.scope.blockFor(node);
-  const highlighted =
-    (block !== undefined && docReading.highlightedBlockId === block.blockId) ||
-    (heading !== undefined && docReading.highlightedHeadingSlug === heading.slug);
-  const copied = heading !== undefined && docReading.copiedSlug === heading.slug;
-  const badges =
-    block !== undefined && block.commentNumbers.length > 0 ? (
-      <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
-    ) : null;
-
-  return (
-    <Tag
-      id={heading?.domId}
-      data-doc-heading={heading?.slug}
-      data-doc-block={block?.blockId}
-      data-doc-highlighted={highlighted ? "true" : undefined}
-      className="group/heading scroll-mt-14 md:scroll-mt-5"
-    >
-      {children}
-      {badges}
-      {heading !== undefined && heading.depth <= 3 && heading.slug !== docReading.omittedLeadingH1Slug && (
-        <button
-          type="button"
-          aria-label={copied ? `Copied link to ${heading.text}` : `Copy link to ${heading.text}`}
-          title={copied ? "Copied link" : "Copy link to section"}
-          onClick={() => docReading.onCopySectionLink(heading)}
-          className={`ml-1.5 inline-flex items-center justify-center rounded px-1.5 py-0.5 align-middle font-sans text-xs font-medium select-none transition-opacity ${
-            copied
-              ? "bg-signal-50 text-signal-700 opacity-100 ring-1 ring-signal-300 ring-inset dark:bg-signal-950/70 dark:text-signal-300 dark:ring-signal-700"
-              : "text-ink-400 opacity-0 pointer-coarse:opacity-70 group-hover/heading:opacity-100 focus-visible:opacity-100 hover:bg-ink-100 hover:text-signal-600 dark:text-ink-500 dark:hover:bg-ink-800 dark:hover:text-signal-400"
-          }`}
-        >
-          {copied ? "Copied" : "#"}
-        </button>
-      )}
-    </Tag>
-  );
-}
-
-function DocPreBlock({
+export function MarkdownPreBlock({
   node,
   deferMedia,
   children,
@@ -259,149 +157,12 @@ function DocPreBlock({
   readonly deferMedia: boolean;
   readonly children: ReactNode;
 }) {
-  const docReading = useContext(DocReadingContext);
   const blocks = useContext(RichBlocksContext);
-  const block = docReading?.scope.blockFor(node);
-  const highlighted = block !== undefined && docReading?.highlightedBlockId === block.blockId;
-  const badges =
-    docReading !== undefined && block !== undefined && block.commentNumbers.length > 0 ? (
-      <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
-    ) : null;
-  const rendered = (() => {
-    const info = deferMedia ? undefined : codeBlockInfo(node);
-    const code = info === undefined ? <pre>{children}</pre> : <CodeBlock info={info}>{children}</CodeBlock>;
-    const rich = richBlockOf(node, blocks);
-    if (rich === undefined) return code;
-    return blocks.defer ? <DeferredRichBlock block={rich} code={code} /> : <ShownRichBlock block={rich} code={code} />;
-  })();
-  if (block === undefined) return rendered;
-  return (
-    <div
-      data-doc-block={block.blockId}
-      data-doc-highlighted={highlighted ? "true" : undefined}
-      className="scroll-mt-14 md:scroll-mt-5"
-    >
-      {rendered}
-      {badges !== null && <div className="mt-1 flex justify-end">{badges}</div>}
-    </div>
-  );
-}
-
-function DocParagraph({ node, children }: { readonly node?: object | undefined; readonly children?: ReactNode }) {
-  const docReading = useContext(DocReadingContext);
-  const block = docReading?.scope.blockFor(node);
-  const highlighted = block !== undefined && docReading?.highlightedBlockId === block.blockId;
-  return (
-    <p
-      data-doc-block={block?.blockId}
-      data-doc-highlighted={highlighted ? "true" : undefined}
-      className="scroll-mt-14 md:scroll-mt-5"
-    >
-      {children}
-      {docReading !== undefined && block !== undefined && block.commentNumbers.length > 0 && (
-        <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
-      )}
-    </p>
-  );
-}
-
-function DocListItem({
-  node,
-  children,
-  className,
-}: {
-  readonly node?: object | undefined;
-  readonly children?: ReactNode;
-  readonly className?: string | undefined;
-}) {
-  const docReading = useContext(DocReadingContext);
-  const block = docReading?.scope.blockFor(node);
-  const highlighted = block !== undefined && docReading?.highlightedBlockId === block.blockId;
-  const badge =
-    docReading !== undefined && block !== undefined && block.commentNumbers.length > 0 ? (
-      <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
-    ) : null;
-  return (
-    <li
-      data-doc-block={block?.blockId}
-      data-doc-highlighted={highlighted ? "true" : undefined}
-      className={["scroll-mt-14 md:scroll-mt-5", className].filter(Boolean).join(" ")}
-    >
-      {appendBeforeNestedList(children, badge)}
-    </li>
-  );
-}
-
-function DocBlockquote({ node, children }: { readonly node?: object | undefined; readonly children?: ReactNode }) {
-  const docReading = useContext(DocReadingContext);
-  const block = docReading?.scope.blockFor(node);
-  const highlighted = block !== undefined && docReading?.highlightedBlockId === block.blockId;
-  return (
-    <blockquote
-      data-doc-block={block?.blockId}
-      data-doc-highlighted={highlighted ? "true" : undefined}
-      className="scroll-mt-14 md:scroll-mt-5"
-    >
-      {children}
-      {docReading !== undefined && block !== undefined && block.commentNumbers.length > 0 && (
-        <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
-      )}
-    </blockquote>
-  );
-}
-
-function DocTableCell({
-  node,
-  children,
-  style,
-}: {
-  readonly node?: object | undefined;
-  readonly children?: ReactNode;
-  readonly style?: CSSProperties | undefined;
-}) {
-  const docReading = useContext(DocReadingContext);
-  const block = docReading?.scope.blockFor(node);
-  const highlighted = block !== undefined && docReading?.highlightedBlockId === block.blockId;
-  return (
-    <td
-      style={style}
-      data-doc-block={block?.blockId}
-      data-doc-highlighted={highlighted ? "true" : undefined}
-      className="scroll-mt-14 md:scroll-mt-5"
-    >
-      {children}
-      {docReading !== undefined && block !== undefined && block.commentNumbers.length > 0 && (
-        <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
-      )}
-    </td>
-  );
-}
-
-function DocTableHeader({
-  node,
-  children,
-  style,
-}: {
-  readonly node?: object | undefined;
-  readonly children?: ReactNode;
-  readonly style?: CSSProperties | undefined;
-}) {
-  const docReading = useContext(DocReadingContext);
-  const block = docReading?.scope.blockFor(node);
-  const highlighted = block !== undefined && docReading?.highlightedBlockId === block.blockId;
-  return (
-    <th
-      style={style}
-      data-doc-block={block?.blockId}
-      data-doc-highlighted={highlighted ? "true" : undefined}
-      className="scroll-mt-14 md:scroll-mt-5"
-    >
-      {children}
-      {docReading !== undefined && block !== undefined && block.commentNumbers.length > 0 && (
-        <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
-      )}
-    </th>
-  );
+  const info = deferMedia ? undefined : codeBlockInfo(node);
+  const code = info === undefined ? <pre>{children}</pre> : <CodeBlock info={info}>{children}</CodeBlock>;
+  const rich = richBlockOf(node, blocks);
+  if (rich === undefined) return code;
+  return blocks.defer ? <DeferredRichBlock block={rich} code={code} /> : <ShownRichBlock block={rich} code={code} />;
 }
 
 function MarkdownLink({
@@ -497,7 +258,7 @@ function MarkdownLink({
   );
 }
 
-function createComponents(deferMedia: boolean, enableDocReading: boolean): Components {
+function createComponents(deferMedia: boolean): Components {
   const base: Components = {
     a: ({ node, href, children }) => (
       <MarkdownLink node={node} href={href}>
@@ -526,32 +287,14 @@ function createComponents(deferMedia: boolean, enableDocReading: boolean): Compo
       );
     },
     // A diagram, a Task view or an html block where it is a page is drawn (`richBlockOf`); other code is coloured when its language is known.
-    pre: ({ node, children }) => <DocPreBlock node={node} deferMedia={deferMedia}>{children}</DocPreBlock>,
+    pre: ({ node, children }) => <MarkdownPreBlock node={node} deferMedia={deferMedia}>{children}</MarkdownPreBlock>,
   };
 
-  if (!enableDocReading) return base;
-
-  return {
-    ...base,
-    code: ({ node: _node, ...props }) => <code {...props} data-doc-hash={isLongHash(props.children) || undefined} />,
-    h1: ({ node, children }) => <DocHeadingBlock Tag="h1" node={node}>{children}</DocHeadingBlock>,
-    h2: ({ node, children }) => <DocHeadingBlock Tag="h2" node={node}>{children}</DocHeadingBlock>,
-    h3: ({ node, children }) => <DocHeadingBlock Tag="h3" node={node}>{children}</DocHeadingBlock>,
-    h4: ({ node, children }) => <DocHeadingBlock Tag="h4" node={node}>{children}</DocHeadingBlock>,
-    h5: ({ node, children }) => <DocHeadingBlock Tag="h5" node={node}>{children}</DocHeadingBlock>,
-    h6: ({ node, children }) => <DocHeadingBlock Tag="h6" node={node}>{children}</DocHeadingBlock>,
-    p: DocParagraph,
-    li: DocListItem,
-    blockquote: DocBlockquote,
-    td: DocTableCell,
-    th: DocTableHeader,
-  };
+  return base;
 }
 
-const COMPONENTS = createComponents(false, false);
-const DEFERRED_MEDIA_COMPONENTS = createComponents(true, false);
-const DOC_COMPONENTS = createComponents(false, true);
-const DEFERRED_DOC_COMPONENTS = createComponents(true, true);
+const COMPONENTS = createComponents(false);
+const DEFERRED_MEDIA_COMPONENTS = createComponents(true);
 
 export const Markdown = memo(function Markdown({
   text,
@@ -632,14 +375,26 @@ export const Markdown = memo(function Markdown({
     [scope, docPlugin, chat, deferMedia, grouped],
   );
   const blocks = useMemo(() => ({ htmlBlocks, defer: deferBlocks }), [htmlBlocks, deferBlocks]);
-  const components =
-    docReading === undefined
-      ? deferMedia
-        ? DEFERRED_MEDIA_COMPONENTS
-        : COMPONENTS
-      : deferMedia
-        ? DEFERRED_DOC_COMPONENTS
-        : DOC_COMPONENTS;
+  const base = deferMedia ? DEFERRED_MEDIA_COMPONENTS : COMPONENTS;
+  const docComponents = docReading?.components;
+  const components = useMemo<Components>(() => {
+    if (docComponents) return { ...base, ...docComponents };
+    if (!text.includes("> From D-")) return base;
+    return {
+      ...base,
+      blockquote: ({ node, children }) => (
+        <blockquote onClick={(event) => {
+          if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          const link = (event.target as Element).closest("a");
+          if (!link || link.hash !== event.currentTarget.querySelector("a")?.hash) return;
+          const source = text.slice(node?.position?.start.offset, node?.position?.end.offset);
+          if (!source.startsWith("> From D-")) return;
+          const href = link.hash;
+          requestAnimationFrame(() => void import("../docs/passageLink.ts").then(({ followPassage }) => followPassage(source, href)));
+        }}>{children}</blockquote>
+      ),
+    };
+  }, [base, text, docComponents]);
   return (
     <MarkdownAttachmentContext value={scope}>
       <MarkdownMentionsContext value={mentions}>

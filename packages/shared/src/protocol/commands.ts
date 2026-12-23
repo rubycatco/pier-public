@@ -10,7 +10,6 @@ export const PIER_COMMANDS = {
   inbox: [],
   read: [],
   send: [],
-  consult: [],
   search: [],
   channels: ["create", "add", "remove", "rename"],
   guide: [],

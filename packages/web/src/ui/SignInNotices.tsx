@@ -3,7 +3,8 @@ import { useState, type FormEvent } from "react";
 
 import type { LoginBody } from "@pier/shared/protocol";
 
-import { ApiError, signIn } from "../api/client.ts";
+import { ApiError } from "../api/client.ts";
+import { signIn } from "../api/signIn.ts";
 import { clearPushResume, loadPushResume } from "../pwa/pushSettings.ts";
 import { offersPushResume, renewalDaysLeft, renewalNotice } from "../pwa/signInNotices.ts";
 import { asksForCode, codeProblem, codeReady, typedCode } from "../twoFactor.ts";
@@ -49,11 +50,11 @@ function RenewalNotice({ notificationsOn }: { readonly notificationsOn: boolean 
     setProblem(undefined);
     try {
       // On failure nothing changes: the current sign-in goes on until it ends.
-      const { actor } = await signIn(body);
+      await signIn(body);
       // The page stays (see `signedInAgain`): so does this notice, for the next time it is due.
       close();
       setChecking(false);
-      signedInAgain(actor);
+      signedInAgain();
       return;
     } catch (error) {
       if (asksForCode(error)) setCode("");

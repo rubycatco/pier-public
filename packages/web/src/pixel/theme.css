@@ -15,13 +15,9 @@ html[data-theme="pixel-pier"] {
   --icon-gold: var(--color-amber-300);
   --icon-coral: var(--color-rose-400);
   --icon-mint: var(--color-emerald-300);
-  --sidebar: #e5f3fb;
-  --active-row: #155487;
   --welcome: #e7f5ff;
+  --welcome-mark: #155487;
   --welcome-shadow: 0 2px 0 #163f5c22;
-  --alert-bg: #ffded0;
-  --alert-text: #9f321c;
-  --thread-rule: #96c8e4;
 
   /* The worker does not precache Inter. Wait for the workspace because WebKit will not retry an offline font request. */
   &:not(:has(main)) {
@@ -33,35 +29,32 @@ html[data-theme="pixel-pier"] {
     --color-ink-100: #dce9f6;
     --color-ink-200: #c6daed;
     --color-ink-300: #bbd1e5;
-    --color-ink-400: #a1b7d0;
+    --color-ink-400: #a7bfd3;
     --color-ink-500: #9db5ce;
     --color-ink-600: #406382;
-    --color-ink-700: #294561;
-    --color-ink-800: #1e3955;
-    --color-ink-900: #11243b;
+    --color-ink-700: #284e70;
+    --color-ink-800: #18324c;
+    --color-ink-900: #11253a;
     --color-ink-950: #0c1c30;
     --color-signal-500: #46a7e0;
     --color-signal-950: #21578b;
+    --color-you: #ff9977;
+    --color-on-you: #2a0d04;
     --color-brand: #e0f4ff;
-    --color-working: #c2abff;
+    --color-working: #c7b4ff;
     --color-beacon: #ff986d;
     --icon-sky: var(--color-signal-400);
     --icon-foam: var(--color-brand);
     --icon-gold: #ffc67a;
     --icon-coral: var(--color-beacon);
-    --sidebar: #0c1b31;
-    --active-row: #21578b;
+    --color-sidebar: #0a0e23;
+    --color-sidebar-open: #284e70;
+    --color-sidebar-line: #1c3450;
+    --color-sidebar-water: #071324;
     --welcome: #162f4b;
-    --alert-bg: #663331;
-    --alert-text: #ffcfb9;
-    --thread-rule: #37577d;
+    --welcome-mark: #21578b;
     --welcome-shadow: 0 2px 0 #030a1888;
   }
-}
-
-/* Keep the wordmark and the jump shortcut on one line in a narrow sidebar. */
-@container (max-width: 16.5rem) {
-  nav .pixel-wordmark { width: 69px; }
 }
 
 /* The beacon over the i still flashes the name in Morse code. */
@@ -69,6 +62,11 @@ html[data-theme="pixel-pier"] {
   position: relative;
   aspect-ratio: 46 / 16;
   background: url("./cat.svg") left / auto 100% no-repeat;
+}
+.pixel-wordmark[data-compact] {
+  aspect-ratio: 1;
+  &::before { display: none; }
+  &::after { top: 0; left: 100%; }
 }
 .pixel-wordmark::before,
 .pixel-wordmark::after {
@@ -93,27 +91,53 @@ html[data-theme="pixel-pier"] {
 
 html[data-theme="pixel-pier"] {
   .page-title { color: var(--color-brand); }
-  .message-prose { font-size: .9rem; }
+  .message-prose { font-size: .875rem; }
+  @container messages (width >= 58rem) {
+    .message-prose { font-size: .9375rem; }
+  }
   .chat-stream time { font-family: var(--font-mono); }
 
   [data-pier-mark] { background: url("./cat.svg") center / contain no-repeat; }
 
-  nav:has(.sidebar-sections), .sidebar-sections > section > h2 { background-color: var(--sidebar); }
-  [data-sidebar-row] { border-radius: 3px; }
-  [data-sidebar-open] { background-color: var(--active-row); box-shadow: inset 0 -2px #09284065; }
-  [data-sidebar-row]:not([data-sidebar-open]) .action-badge {
-    background-color: var(--alert-bg);
-    color: var(--alert-text);
+  /* Words, marks and lines on the light sky need more contrast than on a white page. */
+  .on-sky:not(:where([data-scheme="dark"] *, .desktop-sky)) {
+    --color-ink-200: #d3eaf6;
+    --color-ink-300: #4e7590;
+    --color-ink-400: #34556f;
+    --color-ink-500: #34556f;
+    --color-ink-600: #2b4c66;
+    --color-ink-700: #234863;
+    --color-signal-400: #0d669f;
+    --color-signal-500: #0b5488;
+    --color-amber-700: #7a4a00;
+    --color-amber-800: #6b4100;
+    --color-working: #523795;
   }
+  [data-sidebar-open]:where([data-scheme="dark"] *) { --color-you: #ffb59a; }
 
-  /* Give the harbor only unused list space. The sections keep their intrinsic height and scroll as before. */
-  .sidebar-sections {
-    display: flex;
-    flex-direction: column;
-    margin-right: 0;
-    padding: 0;
+  /* The desktop list and sticky headings share one solid surface. Only spare space fades into the sky. */
+  .desktop-sky {
+    --color-sidebar: #f4faff;
+    --color-sidebar-open: #183e5e;
+    --sidebar-sky: linear-gradient(var(--color-sidebar), #eaf6fe 24%, #abdaf4 78%);
+    &:where([data-scheme="dark"] *) {
+      --color-sidebar: #122a41;
+      --color-sidebar-open: #366084;
+      --sidebar-sky: linear-gradient(var(--color-sidebar), var(--color-ink-900) 24%, #0a0e23 78%);
+    }
+
+    /* On a selected row, keep thread mentions, activity, the pin and keyboard focus legible in either scheme. */
+    .sidebar-sections [data-sidebar-open] {
+      --color-working: var(--color-signal-100);
+      --color-you: #ffcfbb;
+      --color-on-you: #2a0d04;
+      --color-signal-500: var(--color-signal-200);
+      & + button {
+        --color-ink-500: var(--color-ink-50);
+        --color-signal-500: var(--color-signal-200);
+      }
+    }
   }
-  .sidebar-sections > section { margin-inline: .5625rem; flex: none; }
   .sidebar-harbor {
     display: block;
     position: relative;
@@ -129,7 +153,7 @@ html[data-theme="pixel-pier"] {
     box-shadow: var(--welcome-shadow);
   }
   [data-channel-welcome] > div:first-child > span[aria-hidden] {
-    background: var(--active-row);
+    background: var(--welcome-mark);
     color: white;
   }
   [data-channel-welcome] > div:first-child > span + span {
@@ -214,48 +238,28 @@ html[data-theme="pixel-pier"] {
     }
   }
 
-  [data-thread-replies-divider] > span:last-child {
-    height: 2px;
-    position: relative;
-    background: repeating-linear-gradient(90deg, var(--thread-rule) 0 4px, transparent 4px 7px);
-  }
-  [data-thread-replies-divider] > span:last-child::after {
-    content: "";
-    position: absolute;
-    right: 4px;
-    bottom: -10px;
-    width: 32px;
-    height: 32px;
-    background: url("./cat.svg") center / contain no-repeat;
-  }
-
   [data-composer-box]:focus-within {
     border-color: var(--color-signal-500);
-    box-shadow: 0 2px var(--color-signal-500);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-signal-500) 20%, transparent);
   }
   [data-composer-box] button:enabled:active { transform: translateY(1px); }
 }
 
 @container harbor (min-height: 80px) {
+  .sidebar-harbor::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--sidebar-sky);
+  }
   .sidebar-harbor::after {
     content: "";
     position: absolute;
     inset: auto 0 0;
-    height: min(100%, 106cqw);
-    /* Scale the mist with the 2:1 scene so it stays over the lighthouse and horizon. */
-    --scene-height: clamp(50cqw, 160cqh, 106cqw);
-    --harbor: url("./harbor-day.webp");
-    --lighthouse-haze: #fff4e689;
-    --sea-mist: #dceaf979;
-    --horizon-mist: #f3f5f34d;
-    /* The clear center of the sea mist keeps the figures and the cat distinct. */
-    background-image:
-      radial-gradient(ellipse 23% 24% at 9% 70%, var(--lighthouse-haze), transparent),
-      radial-gradient(ellipse 19% 20% at 30% 75%, transparent 10%, var(--sea-mist)),
-      linear-gradient(transparent 21%, var(--horizon-mist) 80%, transparent 110%),
-      var(--harbor);
-    background-size: calc(2 * var(--scene-height)) var(--scene-height);
-    background-position: left bottom;
+    /* Twice as wide as high. In little room the scene shrinks, so the lighthouse and the figures stay in it. */
+    --scene-height: clamp(50cqw, 160cqh, 100cqw);
+    height: min(100%, var(--scene-height));
+    background: var(--harbor, url("./harbor-day.webp")) left bottom / auto var(--scene-height) no-repeat;
     /* Keep the pixels square and the hat below the fade even with only 80px of room. */
     --fade: min(38%, 100% - 17cqw);
     /* At multiples of 11px in height, the 56 × 22 mask tiles have whole-pixel widths and leave no seams in WebKit. */
@@ -266,113 +270,27 @@ html[data-theme="pixel-pier"] {
       url("./harbor-fade.svg") left top / auto var(--fade) repeat-x,
       linear-gradient(transparent calc(var(--fade) - 2px), #000 0);
   }
-  :where([data-scheme="dark"]) {
-    .sidebar-harbor::after {
-      --harbor: url("./harbor-night.webp");
-      --lighthouse-haze: #b9b0bd40;
-      --sea-mist: #344d7666;
-      --horizon-mist: #a6bee636;
-    }
-  }
+  :where([data-scheme="dark"]) .sidebar-harbor::after { --harbor: url("./harbor-night.webp"); }
 }
 
-/*
- * Workspace destinations on the harbor's water (T-1325). The row keeps its 36px in the layout and reaches 6px up into
- * the harbor, so the harbor's height never depends on which way the row is drawn. A boat floats over the link that has
- * keyboard focus, else the one under the pointer, else the current page, and only ever over one.
- */
-html[data-theme="pixel-pier"] .sidebar-wharf {
-  --wharf-water: #b3ccd9;
-  --wharf-wave: #e9f4f9;
-  --wharf-foam: #fffbea;
-  --wharf-deep: #7198ac;
-  --wharf-haze: #c3d7e1;
-  --wharf-boat: url("./launch-day.svg?no-inline");
-  --boat-opacity: .88;
-  position: relative;
-  /* Keep the water below the icons but above the sidebar's own background. */
-  isolation: isolate;
-  height: 42px;
-  margin-top: -6px;
-  &:where([data-scheme="dark"] *) {
-    --wharf-water: #22375a;
-    --wharf-wave: #5f7592;
-    --wharf-foam: #dac49b;
-    --wharf-deep: #162746;
-    --wharf-haze: #253857;
-    --wharf-boat: url("./launch-night.svg?no-inline");
-    --boat-opacity: 1;
+/* The rail stays dark in both schemes. Keep a readable icon silhouette and keyboard focus on it. */
+html[data-theme="pixel-pier"] .sidebar-rail {
+  background: var(--color-sidebar-water);
+  color: #e2f0fa;
+  --color-signal-500: #a4d6fc;
+  --icon-ink: #d7eeff;
+  --icon-sky: #45748c;
+  --icon-foam: #163552;
+  --icon-mint: #0c8464;
+  --icon-gold: #b96f06;
+  --icon-coral: #c9563c;
+  scrollbar-width: none;
+  .sidebar-wharf {
+    background: var(--color-sidebar-water);
+    --color-ink-700: #e2f0fa;
+    --color-signal-700: #fff3c4;
   }
-
-  /* The water fades the bottom of the harbor into the sidebar. */
-  &::before, &::after {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    pointer-events: none;
-  }
-  &::before {
-    inset: auto 0 20px;
-    height: 62px;
-    background: linear-gradient(transparent, color-mix(in srgb, var(--wharf-water) 64%, transparent) 41%, var(--wharf-haze) 59%, var(--sidebar) 98%);
-  }
-  &::after {
-    inset: auto 0 27px;
-    height: 55px;
-    opacity: .55;
-    background:
-      linear-gradient(var(--wharf-wave) 0 0) -2px 59% / 12px 1px,
-      linear-gradient(var(--wharf-wave) 0 0) 5% 67% / 5px 1px,
-      linear-gradient(var(--wharf-deep) 0 0) 10% 73% / 8px 1px,
-      linear-gradient(var(--wharf-wave) 0 0) 16% 76% / 16px 1px,
-      linear-gradient(var(--wharf-foam) 0 0) 13% 61% / 6px 1px,
-      linear-gradient(var(--wharf-foam) 0 0) 21% 55% / 8px 1px,
-      linear-gradient(var(--wharf-wave) 0 0) 24% 64% / 12px 1px,
-      linear-gradient(var(--wharf-deep) 0 0) 30% 75% / 6px 1px,
-      linear-gradient(var(--wharf-wave) 0 0) 33% 70% / 7px 1px,
-      linear-gradient(var(--wharf-wave) 0 0) 36% 66% / 13px 1px,
-      linear-gradient(var(--wharf-foam) 0 0) 39% 56% / 7px 1px,
-      linear-gradient(var(--wharf-deep) 0 0) 46% 67% / 6px 1px,
-      linear-gradient(var(--wharf-wave) 0 0) 51% 70% / 22px 1px,
-      linear-gradient(var(--wharf-wave) 0 0) 54% 77% / 9px 1px,
-      linear-gradient(var(--wharf-foam) 0 0) 59% 51% / 8px 1px,
-      linear-gradient(var(--wharf-deep) 0 0) 63% 69% / 8px 1px,
-      linear-gradient(var(--wharf-wave) 0 0) 67% 60% / 10px 1px,
-      linear-gradient(var(--wharf-wave) 0 0) 71% 71% / 18px 1px,
-      linear-gradient(var(--wharf-foam) 0 0) 79% 63% / 5px 1px,
-      linear-gradient(var(--wharf-wave) 0 0) 86% 69% / 15px 1px,
-      linear-gradient(var(--wharf-wave) 0 0) 89% 72% / 6px 1px,
-      linear-gradient(var(--wharf-foam) 0 0) 93% 54% / 8px 1px,
-      linear-gradient(var(--wharf-deep) 0 0) 97% 63% / 8px 1px,
-      linear-gradient(var(--wharf-wave) 0 0) 100% 77% / 14px 1px;
-    background-repeat: no-repeat;
-  }
-
-  > a { padding-top: 6px; }
-  /* Pointing at the boat counts as pointing at its link. */
-  > a::before {
-    content: "";
-    position: absolute;
-    inset: -18px 0 80%;
-  }
-  > a::after {
-    content: "";
-    display: none;
-    position: absolute;
-    inset: auto 0 calc(100% - 12px);
-    height: 30px;
-    background: var(--wharf-boat) center bottom / contain no-repeat;
-    image-rendering: pixelated;
-    pointer-events: none;
-    opacity: var(--boat-opacity);
-  }
-  /* Keyboard focus first, then the pointer, then the current page. The current page's underline gives way to the boat. */
-  > a:focus-visible,
-  &:not(:has(> a:focus-visible)) > a:hover,
-  &:not(:has(> a:hover, > a:focus-visible)) > a[aria-current="page"] {
-    &::after { display: block; }
-    [data-place-name]::after { display: none; }
-  }
+  [data-sidebar-row] { outline-offset: -2px; }
 }
 
 html[data-theme="pixel-pier"] {
@@ -388,45 +306,43 @@ html[data-theme="pixel-pier"] {
     }
   }
   [data-phone-topic] {
-    .message-prose { font-size: .96875rem; }
-    time { font-family: var(--font-sans); }
-    [data-thread-tone="read"] { background-color: #f0f6fc; }
-    [data-thread-tone="read"]:active { background-color: var(--color-signal-100); }
+    .message-prose { font-size: .9375rem; }
+    [data-reply-bar]:active { background-color: var(--color-signal-100); }
     [data-reply-age]::before { content: "· "; }
   }
   @media (width < 40rem) {
     [data-channel-chat] {
-      > header {
-        border-bottom-color: transparent;
-        background: linear-gradient(#f7fcff, white);
-      }
-      > header .page-title { font-weight: var(--font-weight-bold); }
-      [data-composer-box] { padding: .375rem .5rem; border-radius: 15px; }
-      [data-composer-box] > button:disabled { background: transparent; }
       [data-channel-activity] time { font-family: var(--font-sans); font-size: .75rem; }
       &:where([data-scheme="dark"] *) {
-        background: var(--sidebar);
         > header, [data-channel-views] { background: var(--color-ink-900); }
-        [data-composer-box]:not(:focus-within) { background: #172d49; border-color: #334e6b; }
-        [data-thread-tone="read"] { background-color: #172d49; }
-        [data-thread-tone="read"]:active { background-color: #243f5c; }
+        [data-reply-bar]:active { background-color: #243f5c; }
       }
     }
-    /* Mark the current destination the same way on the list and inside a channel. */
-    & [data-mobile-bottom-nav] {
-      background: #f6fafd;
-      [data-tab-indicator] {
-        inset: calc(3px + min(var(--safe-bottom), 2px)) auto auto;
-        width: 42px;
-        height: 20px;
-        border-radius: 12px;
-        background: var(--color-signal-50);
-      }
-      &:where([data-scheme="dark"] *) {
-        background: var(--color-ink-900);
-        [data-tab-indicator] { background: #1b4262; }
-      }
-    }
+  }
+}
+
+/* Paper at the top of Channels fades into the same sky as the bottom bar. */
+html[data-theme="pixel-pier"] nav.mobile-sky {
+  background-image: linear-gradient(var(--color-sidebar-open) 51%, #d4effe 78%, var(--color-sidebar) 98%);
+  &:where([data-scheme="dark"] *) {
+    background-image: linear-gradient(var(--color-ink-900), #0b1329 79%, var(--color-sidebar));
+  }
+
+  /* One gull per list, perched on the first public channel with a working agent. */
+  :nth-child(1 of [data-working-channel]) .mobile-sigil::after {
+    content: "";
+    position: absolute;
+    top: -4px;
+    left: 14px;
+    width: 20px;
+    height: 14px;
+    background: url("./gull.svg") center / contain no-repeat;
+    pointer-events: none;
+  }
+  .mobile-fishing {
+    width: 104px;
+    height: 46px;
+    background: url("./fishing.svg") center / contain no-repeat;
   }
 }
 
@@ -447,7 +363,7 @@ html[data-theme="pixel-pier"] .mobile-harbor {
     inset: auto 0 0;
     height: min(100%, 50cqw);
     background: url("./harbor-day.webp") left bottom / 100% auto no-repeat;
-    mask-image: linear-gradient(transparent, black min(50%, 100% - 16cqw));
+    mask-image: linear-gradient(transparent, black min(24%, 100% - 16cqw));
   }
   :where([data-scheme="dark"]) .mobile-harbor::after {
     background-image: url("./harbor-night.webp");

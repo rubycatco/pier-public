@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canceledReminder, pairFollowUps } from "./followUps.ts";
+import { canceledReminder, outcomeRowText, pairFollowUps } from "./followUps.ts";
 
 const at = (seq: number) => `2026-12-14T10:${String(seq).padStart(2, "0")}:00.000Z`;
 const row = (seq: number, handle: string, content: string) => ({ seq, handle, at: at(seq), content });
@@ -81,6 +81,13 @@ describe("pairFollowUps: returns", () => {
     expect(pairs.get(6)?.ends).toEqual([{ outcome: { seq: 9, handle: "muse", at: at(9), kind: "closed" } }]);
   });
 
+  it("ends a return with a Task canceled before it was started, or while it waited (T-1599)", () => {
+    for (const from of ["todo", "backlog", "waiting"]) {
+      const pairs = pairFollowUps([row(5, "muse", SET_874), row(8, "ada", `${from} → canceled; called off @muse's wake 874`)]);
+      expect(pairs.get(5)?.ends, from).toEqual([{ outcome: { seq: 8, handle: "ada", at: at(8), kind: "closed" } }]);
+    }
+  });
+
   it("counts the returns of one that repeats, and never folds them into it", () => {
     const pairs = pairFollowUps([
       row(5, "pick", "will come back here every day at 00:20 UTC, first at 2026-12-15 00:20 UTC (wake 573): Morning digest."),
@@ -123,6 +130,18 @@ describe("pairFollowUps: Tasks needed first", () => {
       start: { kind: "needs", tasks: ["T-865"] },
       ends: [{ task: "T-865" }],
     });
+  });
+
+  it("keeps the row of a Task done when what needed it is still in the backlog, as only that row says so (T-1551)", () => {
+    const done = "T-865, which this needed first, is done. This is still in the backlog: it is not picked up until it is moved to todo.";
+    const pairs = pairFollowUps([row(3, "pick", "now needs T-865 first"), row(4, "v50", done)]);
+    expect(pairs.get(3)).toEqual({
+      start: { kind: "needs", tasks: ["T-865"] },
+      ends: [{ task: "T-865", outcome: { seq: 4, handle: "v50", at: at(4), kind: "done" } }],
+    });
+    expect(pairs.get(4)).toEqual({ request: { seq: 3, handle: "pick", at: at(3), kind: "needs" }, marker: true });
+    expect(outcomeRowText(done)).toBe(done);
+    expect(outcomeRowText("T-865, which this needed first, is done. Nothing holds this up now.")).toBe("T-865, which this needed first, is done.");
   });
 
   it("ends each Task needed on its own: one dropped, the others done by the time the last is", () => {

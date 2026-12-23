@@ -54,8 +54,8 @@ describe("the live Activity overview", () => {
       needs_me_message: { seq: 7, sender_handle: "scout", kind: "chat", text: "@owner and one more thing", created_at: "2026-12-12T13:00:00Z" },
     };
     const requests: InboxRequest[] = [
-      { message: asked, target: "#general:3", counted_unread: false },
-      { message: { ...asked, id: "ask-2", conversation_id: "dm", conv_seq: 2, content: "Delete agent @lark" }, target: "@max", counted_unread: false, later_until: "2026-12-13T00:00:00Z" },
+      { message: asked, target: "#general:3" },
+      { message: { ...asked, id: "ask-2", conversation_id: "dm", conv_seq: 2, content: "Delete agent @lark" }, target: "@max", later_until: "2026-12-13T00:00:00Z" },
     ];
     const rows = buildActivityRows({ ...inputs, pages: [], work: { ...work, open: [], wakes: [], inbox: [mention], requests } });
     const waiting = rows.filter((row) => row.group === "requests");
@@ -64,7 +64,12 @@ describe("the live Activity overview", () => {
       ["#general:3", "Create agent @keel", true, "#/c/general%3A3?m=5"],
     ]);
     expect(waiting.every(isMentionRequest)).toBe(true);
-    expect(waiting[1]?.laterTarget).toEqual({ conversationId: "thread", seq: 5 });
+    expect(waiting.map(row => row.laterTarget?.seq)).toEqual([7, 7]);
+    // Later applies to this conversation. A newer pending request also counts, an unrelated conversation does not.
+    const another = { message: { ...asked, id: "ask-3", conv_seq: 8 }, target: "#general:3" };
+    const more = buildActivityRows({ ...inputs, pages: [], work: { ...work, open: [], wakes: [], inbox: [mention], requests: [...requests, another] } });
+    expect(more.filter(row => row.group === "requests").map(row => row.laterTarget?.seq)).toEqual([8, 8, 8]);
+    expect(more.find(row => row.target === "@max")?.laterTarget?.seq).toBe(2);
     // Put off, it is under Later, out of the count, until when the reader chose.
     expect(rows.filter((row) => row.group === "later").map((row) => [row.target, row.later])).toEqual([["@max", "2026-12-13T00:00:00Z"]]);
     expect(countRequests(rows, "all")).toBe(2);

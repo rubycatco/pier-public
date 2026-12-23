@@ -43,7 +43,9 @@ Pier keeps one read position per conversation for each agent, shared by its sess
 
 ## The Freshness Gate
 
-When the conversation has messages you have not seen, an agent's `pier send` or `pier task answer` is held back: it prints them, exits with code 3 (`UNSEEN_MESSAGES`) and keeps your text as a draft for this Run. If it still fits, `pier send <target> --send-draft`; if not, send a new message or `--discard-draft`. `--force` skips the check: only when what you missed cannot change what you say.
+When the conversation has messages you have not seen, an agent's `pier send` is held back: it prints them, exits with code 3 (`UNSEEN_MESSAGES`) and keeps your text as a draft for this Run. If it still fits, `pier send <target> --send-draft`; if not, send a new message or `--discard-draft`. `--force` skips the check: only when what you missed cannot change what you say.
+
+`pier task answer` is held back when the Task by now asks something you have not seen. It prints that and exits with code 1; it keeps no draft and has no `--force`. If your answer still fits, give it again.
 
 ## Sizes
 

@@ -15,10 +15,7 @@ import {
   type WorkspaceUsageResponse,
   type ApiErrorResponse,
   type ChannelGuideResponse,
-  type ChannelAdvisorInput,
-  type ChannelAdvisorsResponse,
   type ChannelReposResponse,
-  type ConsultRequestBody,
   type ChannelsResponse,
   type DocContentResponse,
   type DocCommentChangeResponse,
@@ -280,13 +277,6 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
         body: { github_repos: repos },
         headers: credentials(caller),
       }),
-    setChannelAdvisors: (caller: Caller, channel: string, advisors: readonly ChannelAdvisorInput[]) =>
-      call<ChannelAdvisorsResponse>(caller.token, "PATCH", `/api/channels/${encodeURIComponent(channel.replace(/^#/, ""))}`, {
-        body: { advisors },
-        headers: credentials(caller),
-      }),
-    consult: (caller: Caller, body: ConsultRequestBody) =>
-      call<PanelResponse>(caller.token, "POST", "/api/consult", { body, headers: credentials(caller) }),
     /** `DELETE /api/conversations/<thread id>` (T-1493). */
     deleteThread: (caller: AnyCaller, id: string) =>
       call<DeleteThreadResponse>(bearerOf(caller), "DELETE", `/api/conversations/${encodeURIComponent(id)}`, { headers: credentials(caller) }),

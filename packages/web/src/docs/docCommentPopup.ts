@@ -32,7 +32,7 @@ export interface Box {
 export interface PopoverPlacement {
   readonly top: number;
   readonly left: number;
-  readonly side: "below" | "above";
+  readonly side: "below" | "above" | "right";
 }
 
 /**
@@ -49,6 +49,17 @@ export function placeBesideAnchor(anchor: Box, bounds: Box, width: number, heigh
   const top = clamp(wanted, bounds.top + gap, bounds.bottom - gap - height);
   const left = clamp(anchor.left, bounds.left + gap, bounds.right - gap - width);
   return { top: Math.round(top), left: Math.round(left), side };
+}
+
+/** For a whole block, leave the surrounding paragraphs visible when the reader has a wide margin. */
+export function placeBlockComment(anchor: Box, bounds: Box, width: number, height: number, proseRight: number, readerRight: number): PopoverPlacement {
+  const gap = 12;
+  if (readerRight - proseRight < width + 2 * gap) return placeBesideAnchor(anchor, bounds, width, height);
+  return {
+    top: Math.round(clamp(anchor.top, bounds.top + gap, bounds.bottom - gap - height)),
+    left: Math.round(proseRight + gap),
+    side: "right",
+  };
 }
 
 function clamp(value: number, min: number, max: number): number {

@@ -155,14 +155,16 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       // uncovers the line where the press began, whose link must not start a drag of its own and end the resize.
       await pane.getByRole("button", { name: "Float over page" }).click();
       expect(await layout()).toEqual(alone);
+      const sidebar = page.getByRole("navigation", { name: "Conversations" });
+      const widest = 1440 - (await sidebar.boundingBox())!.width - 320;
       await dragTo(300);
-      await expect.poll(paneWidth).toBe(832);
+      await expect.poll(paneWidth).toBe(widest);
       expect(await layout()).toEqual(alone);
       await dragTo(1400);
       await expect.poll(paneWidth).toBe(320);
       expect(await layout()).toEqual(alone);
       await dragTo(300);
-      await expect.poll(paneWidth).toBe(832);
+      await expect.poll(paneWidth).toBe(widest);
       await pane.getByRole("button", { name: /^Maximize / }).click();
       await expect.poll(paneWidth).toBeGreaterThan(1000);
       expect(await layout()).toEqual(alone);

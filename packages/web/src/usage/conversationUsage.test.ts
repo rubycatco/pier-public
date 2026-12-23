@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { RunContextPartsDto, UsageSummaryDto } from "@pier/shared/protocol";
 
-import { badgeText, contextRows, laterLine, startedByLine, startLabel, startsLine, summarizeContext, topParts } from "./conversationUsage.ts";
+import { badgeParts, contextRows, laterLine, startedByLine, startLabel, startsLine, summarizeContext, topParts } from "./conversationUsage.ts";
 
 const value = (count: number | null, status: "complete" | "partial" | "unknown" = "complete") => ({ value: count, status });
 const summary = (runs: number, cost: UsageSummaryDto["cost"], input = 900_000, output = 100_000): UsageSummaryDto => ({
@@ -23,10 +23,10 @@ const parts = (values: Partial<RunContextPartsDto>): RunContextPartsDto => ({
 
 describe("the badge", () => {
   it("shows the cost where priced, else the tokens, and nothing where no Run was", () => {
-    expect(badgeText(summary(6, { usd: 3.2, status: "complete" }))).toBe("$3.20 · 6 runs");
-    expect(badgeText(summary(1, { usd: 0.5, status: "partial" }))).toBe("≥$0.50 · 1 run");
-    expect(badgeText(summary(2, { usd: null, status: "unknown" }))).toBe("1M tokens · 2 runs");
-    expect(badgeText(summary(0, { usd: 0, status: "complete" }, 0, 0))).toBeNull();
+    expect(badgeParts(summary(6, { usd: 3.2, status: "complete" }))).toEqual({ spent: "$3.20", runs: "6 runs" });
+    expect(badgeParts(summary(1, { usd: 0.5, status: "partial" }))).toEqual({ spent: "≥$0.50", runs: "1 run" });
+    expect(badgeParts(summary(2, { usd: null, status: "unknown" }))).toEqual({ spent: "1M tokens", runs: "2 runs" });
+    expect(badgeParts(summary(0, { usd: 0, status: "complete" }, 0, 0))).toBeNull();
   });
 });
 
@@ -78,6 +78,6 @@ describe("what transcripts record", () => {
     });
     expect(context.coverage).toBe("1 of 25 runs");
     expect(context.missing).toEqual(["2 runs: its computer's daemon is too old", "1 run: its computer is offline", "21 older runs: not read (only the newest 4 are)"]);
-    expect([context.totalChars, context.partial, context.compactions]).toEqual([10, true, 1]);
+    expect([context.partial, context.compactions]).toEqual([true, 1]);
   });
 });

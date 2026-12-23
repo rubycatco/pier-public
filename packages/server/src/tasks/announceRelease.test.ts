@@ -62,6 +62,8 @@ async function task(homeId: string | null, mergedPrs: readonly TaskMergedPrDto[]
   });
 }
 
+const announce = (release: RuntimeRelease | undefined) => announceRelease(db, release, { wakeDepthLimit: 4 });
+
 const messagesIn = (conversationId: string) =>
   db.select().from(messages).where(eq(messages.conversationId, conversationId)).orderBy(asc(messages.convSeq));
 
@@ -83,7 +85,7 @@ describe("what a new build says went live with it", () => {
     const earlier = await task(workspace.channelId, [merged(1)]);
     const fork = await task(workspace.channelId, [merged(2, FORK)]);
 
-    const written = await announceRelease(db, releaseAt());
+    const written = await announce(releaseAt());
 
     expect((await messagesIn(two.workroomId)).map((m) => m.content)).toEqual(["is live at bbbbbbb, with PRs #2, #3 of this Task."]);
     for (const shipped of [four, hidden, direct, homeless, shelved]) expect(await messagesIn(shipped.workroomId)).toHaveLength(1);
@@ -118,7 +120,7 @@ describe("what a new build says went live with it", () => {
     const shipped = await task(workspace.channelId, [merged(2)]);
     const owner = { id: workspace.ownerId, kind: "human" as const, handle: workspace.owner.handle, role: "owner" as const };
     // Followed, as whoever follows the Task would.
-    await announceRelease(db, releaseAt());
+    await announce(releaseAt());
 
     const [summary] = await messagesIn(workspace.channelId);
     const dto = toMessageDto({ ...summary!, senderHandle: workspace.owner.handle });
@@ -132,29 +134,29 @@ describe("what a new build says went live with it", () => {
 
   it("says nothing again when the same build starts again, even about a Task done since", async () => {
     await task(workspace.channelId, [merged(2)]);
-    expect(await announceRelease(db, releaseAt())).toHaveLength(2);
+    expect(await announce(releaseAt())).toHaveLength(2);
     // Done the next day, with a PR that went live with this build.
     const later = await task(workspace.channelId, [merged(3)]);
 
-    expect(await announceRelease(db, releaseAt())).toEqual([]);
+    expect(await announce(releaseAt())).toEqual([]);
     expect(await messagesIn(later.workroomId)).toEqual([]);
     expect(await messagesIn(workspace.channelId)).toHaveLength(1);
   });
 
   it("remembers a start that found no Task, so a Task done after it is not reported as going live", async () => {
-    expect(await announceRelease(db, releaseAt())).toEqual([]);
+    expect(await announce(releaseAt())).toEqual([]);
     expect(await db.select().from(releaseAnnouncements)).toMatchObject([{ commit: B, tasks: [] }]);
     const later = await task(workspace.channelId, [merged(2)]);
 
-    expect(await announceRelease(db, releaseAt())).toEqual([]);
+    expect(await announce(releaseAt())).toEqual([]);
     expect(await messagesIn(later.workroomId)).toEqual([]);
   });
 
   it("says it again for the same commit built anew, as after a rollback: it went live again", async () => {
     const shipped = await task(workspace.channelId, [merged(2)]);
-    await announceRelease(db, releaseAt("2026-12-08T12:00:00.000Z"));
+    await announce(releaseAt("2026-12-08T12:00:00.000Z"));
     // Rolled back to A, then B built again from A and deployed.
-    await announceRelease(db, releaseAt("2026-12-09T09:00:00.000Z"));
+    await announce(releaseAt("2026-12-09T09:00:00.000Z"));
 
     expect(await messagesIn(shipped.workroomId)).toHaveLength(2);
     expect(await messagesIn(workspace.channelId)).toHaveLength(2);
@@ -187,7 +189,7 @@ describe("what a new build says went live with it", () => {
     await db.update(conversations).set({ lastSeq: 1 }).where(eq(conversations.id, first.workroomId));
     const since = await task(workspace.channelId, [merged(4)]);
 
-    expect((await announceRelease(db, releaseAt())).toSorted()).toEqual([second.workroomId, workspace.channelId].toSorted());
+    expect((await announce(releaseAt())).toSorted()).toEqual([second.workroomId, workspace.channelId].toSorted());
     expect(await messagesIn(first.workroomId)).toHaveLength(1);
     expect(await messagesIn(since.workroomId)).toEqual([]);
     expect((await messagesIn(workspace.channelId)).map((m) => m.content)).toEqual([
@@ -198,16 +200,16 @@ describe("what a new build says went live with it", () => {
   it("says nothing without a repository, a build time or new pull requests, and keeps no record then", async () => {
     await task(workspace.channelId, [merged(2)]);
     const { repo: _repo, ...withoutRepo } = releaseAt();
-    expect(await announceRelease(db, withoutRepo)).toEqual([]);
-    expect(await announceRelease(db, releaseAt(undefined, { added_pr_count: 0 }))).toEqual([]);
-    expect(await announceRelease(db, { ...releaseAt(), build: { commit: B } })).toEqual([]);
-    expect(await announceRelease(db, undefined)).toEqual([]);
+    expect(await announce(withoutRepo)).toEqual([]);
+    expect(await announce(releaseAt(undefined, { added_pr_count: 0 }))).toEqual([]);
+    expect(await announce({ ...releaseAt(), build: { commit: B } })).toEqual([]);
+    expect(await announce(undefined)).toEqual([]);
     expect(await db.select().from(releaseAnnouncements)).toEqual([]);
   });
 
   it("names a tagged version with its commit, and matches the repository whatever its case", async () => {
     await task(workspace.channelId, [merged(2, "RubyCatCo/Pier")]);
-    await announceRelease(db, releaseAt(undefined, { build: { version: "v1.4.0", commit: B, built_at: "2026-12-08T12:00:00.000Z" } }));
+    await announce(releaseAt(undefined, { build: { version: "v1.4.0", commit: B, built_at: "2026-12-08T12:00:00.000Z" } }));
     expect((await messagesIn(workspace.channelId)).map((m) => m.content)).toEqual([
       expect.stringMatching(/^is live at v1\.4\.0 \(bbbbbbb\), with 4 new pull requests\./),
     ]);
@@ -230,7 +232,7 @@ describe("what a new build says went live with it", () => {
     const original = console.error;
     console.error = (...args: unknown[]) => void errors.push(args);
     try {
-      const announcement = startReleaseAnnouncement({ db: flaky, release: releaseAt(), onConversationUpdated: (id) => told.push(id), retryDelaysMs: [1] });
+      const announcement = startReleaseAnnouncement({ db: flaky, release: releaseAt(), wakeDepthLimit: 4, onWritten: (id) => told.push(id), retryDelaysMs: [1] });
       await announcement.done;
     } finally {
       console.error = original;
@@ -257,7 +259,7 @@ describe("what a new build says went live with it", () => {
     const original = console.error;
     console.error = () => {};
     try {
-      await startReleaseAnnouncement({ db: flaky, release: releaseAt(), onConversationUpdated: (id) => told.push(id), retryDelaysMs: [1] }).done;
+      await startReleaseAnnouncement({ db: flaky, release: releaseAt(), wakeDepthLimit: 4, onWritten: (id) => told.push(id), retryDelaysMs: [1] }).done;
     } finally {
       console.error = original;
     }
@@ -276,8 +278,8 @@ describe("what a new build says went live with it", () => {
     const original = console.error;
     console.error = () => {};
     try {
-      await startReleaseAnnouncement({ db: failing, release: releaseAt(), onConversationUpdated: () => {}, retryDelaysMs: [1, 1] }).done;
-      const waiting = startReleaseAnnouncement({ db: failing, release: releaseAt(), onConversationUpdated: () => {}, retryDelaysMs: [60_000] });
+      await startReleaseAnnouncement({ db: failing, release: releaseAt(), wakeDepthLimit: 4, onWritten: () => {}, retryDelaysMs: [1, 1] }).done;
+      const waiting = startReleaseAnnouncement({ db: failing, release: releaseAt(), wakeDepthLimit: 4, onWritten: () => {}, retryDelaysMs: [60_000] });
       await new Promise((resolve) => setTimeout(resolve, 10));
       await waiting.stop();
     } finally {

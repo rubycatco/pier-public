@@ -34,7 +34,7 @@ import {
   verbOf,
 } from "@pier/shared/protocol";
 
-import { ApiError, UsageError, type Client } from "./api.ts";
+import { answerLost, ApiError, UsageError, type Client } from "./api.ts";
 import { atMost, conversationTarget, parseArgs } from "./arguments.ts";
 import {
   formatAudience,
@@ -181,6 +181,7 @@ function docsNamed(references: readonly string[], usage: string): string[] {
 /**
  * Makes the same change to each Doc in turn, one request each, and says how each went. One that fails is
  * reported and the rest are still changed; then the command fails, so that the failed ones can be run again.
+ * One whose answer was lost may have been changed (`answerLost`), so it is said to be unknown, never unchanged.
  */
 async function eachDoc(
   { client, show }: DocContext,
@@ -194,17 +195,27 @@ async function eachDoc(
       const { doc } = await client.patch<DocResponse>(docPath(reference), body);
       results.push({ ref: doc.ref, doc });
     } catch (error) {
-      if (!(error instanceof ApiError)) throw error;
-      results.push({ ref: reference.toUpperCase(), error: error.message });
+      // Any failure, a broken connection too: what was done before it must still be listed.
+      const message = error instanceof Error ? error.message : String(error);
+      results.push({ ref: reference.toUpperCase(), error: message, ...(answerLost(error) ? { answer_lost: true } : {}) });
     }
   }
-  show({ results }, (response) =>
-    response.results.map((result) => ("doc" in result ? done(result.doc) : `${result.ref}  not changed: ${result.error}`)).join("\n"),
-  );
+  show({ results }, (response) => response.results.map((result) => ("doc" in result ? done(result.doc) : notDone(result))).join("\n"));
   return results.some((result) => "error" in result) ? EXIT.failed : EXIT.done;
 }
 
-type DocChangeResult = { readonly ref: string; readonly doc: DocDto } | { readonly ref: string; readonly error: string };
+interface DocChangeFailure {
+  readonly ref: string;
+  readonly error: string;
+  /** Whether the Doc was changed is not known. */
+  readonly answer_lost?: true;
+}
+type DocChangeResult = { readonly ref: string; readonly doc: DocDto } | DocChangeFailure;
+
+const notDone = ({ ref, error, answer_lost }: DocChangeFailure): string =>
+  answer_lost === true
+    ? `${ref}  not known whether it changed: ${error} Look before you try again: pier doc show ${ref}`
+    : `${ref}  not changed: ${error}`;
 
 async function move(context: DocContext, args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { root: { type: "boolean", default: false } } });

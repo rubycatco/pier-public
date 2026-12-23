@@ -5,6 +5,7 @@ import {
   CHECK_IN_AFTER_MS,
   PANEL_LIMITS,
   PANEL_RUN_FEATURE,
+  type ChannelsResponse,
   type PanelStartFrame,
   type PanelSubjectDto,
   type PanelStopFrame,
@@ -14,7 +15,7 @@ import {
   type TaskReviewMaterialFrame,
   type TaskReviewMaterialRequestFrame,
 } from "@pier/shared/protocol";
-import { panelStartFrameSchema, REVIEW_OUTPUT_JSON_SCHEMA } from "@pier/shared/core";
+import { panelAnswerFrameSchema, panelStartFrameSchema, REVIEW_OUTPUT_JSON_SCHEMA } from "@pier/shared/core";
 
 import { generateToken, hashToken } from "../auth/tokens.ts";
 import type { Database } from "../db/client.ts";
@@ -361,6 +362,77 @@ describe("retired pier discuss (T-1397)", () => {
     expect(stoppedFrames).toEqual([{ runnerId: workspace.runnerId, frame: { type: "panel:stop", panel_run_id: runIds[1], reason: "ended" } }]);
     const inThread = await database.db.select({ metadata: messages.metadata }).from(messages).where(eq(messages.conversationId, thread.id));
     expect(inThread.filter((message) => Object.hasOwn(message.metadata, PANEL_CONCLUSION_KEY))).toEqual([]);
+  });
+});
+
+describe("retired pier consult (T-1554)", () => {
+  const question: PanelSubjectDto = {
+    kind: "question",
+    channel: "#ops",
+    question: "Is this sound?",
+    files: [{ name: "plan.md", length: 1_200 }],
+    advisors: [{ id: "a1", name: "astra", runtime: "codex", model: "gpt-6.2-astra", effort: "high" }],
+  };
+
+  it("answers its route with 404, and a channel neither has nor takes advisors", async () => {
+    const asked = await api.call<unknown>(workspace.agent.token, "POST", "/api/consult", { body: { question: "Is this sound?" } });
+    expect([asked.status, asked.error?.code]).toEqual([404, "NOT_FOUND"]);
+    expect(await database.db.select({ id: panels.id }).from(panels)).toEqual([]);
+
+    const set = await api.call<unknown>(workspace.owner.token, "PATCH", `/api/channels/${encodeURIComponent(workspace.channelName)}`, {
+      body: { advisors: [{ runtime: "codex" }] },
+    });
+    expect([set.status, set.error?.code]).toEqual([400, "INVALID_REQUEST"]);
+    const listed = await api.call<ChannelsResponse>(workspace.owner.token, "GET", "/api/channels");
+    expect(listed.body.channels.map((channel) => Object.hasOwn(channel, "advisors"))).toEqual([false]);
+  });
+
+  it("still shows the card of a consult from before, with each answer's advisor, session and tokens", async () => {
+    const asked = (await api.send(workspace.owner, `#${workspace.channelName}`, "Sound?")).body.message;
+    const { panelId, runIds } = await insertPanel(
+      { kind: "consult", status: "completed", conversationId: workspace.channelId, subject: question },
+      [{ runtime: "codex", body: "It holds." }],
+    );
+    const shown = (await api.panel(workspace.owner, panelId)).body.panel;
+    expect([shown.kind, shown.status, shown.subject]).toEqual(["consult", "completed", question]);
+    expect(shown.models.map((run) => [run.id, run.body])).toEqual([[runIds[0], "It holds."]]);
+
+    // What settling wrote then: the card holds the session and the tokens itself, so it needs no column for them.
+    const model = { ...shown.models[0]!, advisor: "astra", effort: "high", session: { turn: 2 }, tokens: { input: 41_234, cache_read: 39_800, output: 1_300 } };
+    const conclusion = { panel_id: panelId, kind: "consult" as const, trigger: "manual" as const, status: "completed" as const, subject: question, summary: "astra answered.", models: [model] };
+    await database.db.transaction((tx) =>
+      appendMessage(tx, {
+        conversationId: workspace.channelId,
+        senderId: workspace.agent.id,
+        kind: "event",
+        content: conclusion.summary,
+        metadata: { ...BY_SERVER, [PANEL_CONCLUSION_KEY]: conclusion },
+        countsUnread: false,
+        breaksFreshness: false,
+      }),
+    );
+    const card = (await api.read(workspace.owner, `#${workspace.channelName}`)).body.messages.find((message) => message.conv_seq > asked.conv_seq);
+    expect(card?.panel).toMatchObject({ panel_id: panelId, kind: "consult", status: "completed", subject: question, models: [model] });
+  });
+
+  it("cancels a consult still running from before the retirement when its answer comes, writing no card", async () => {
+    const { panelId, runIds } = await insertPanel(
+      { kind: "consult", status: "running", conversationId: workspace.channelId, subject: question },
+      [{ runtime: "codex" }],
+    );
+    // As an older daemon answers it: with the session's turn, which nothing reads now.
+    const answer = panelAnswerFrameSchema.parse({
+      type: "panel:answer",
+      panel_run_id: runIds[0]!,
+      outcome: "completed",
+      model: "gpt-6.2-astra",
+      output: "It holds.",
+      session_turn: 1,
+    });
+    await panelsSvc.answered(workspace.runnerId, answer);
+    expect((await api.panel(workspace.owner, panelId)).body.panel.status).toBe("canceled");
+    const inChannel = await database.db.select({ metadata: messages.metadata }).from(messages).where(eq(messages.conversationId, workspace.channelId));
+    expect(inChannel.filter((message) => Object.hasOwn(message.metadata, PANEL_CONCLUSION_KEY))).toEqual([]);
   });
 });
 
@@ -1312,6 +1384,7 @@ describe("carry-forward (T-881:20 seed 13326), plan vs code resolution, deadline
         repro: "r".repeat(1_000),
         status: "open" as const,
       })),
+      recordedFindings: Array.from({ length: 60 }, (_, idx) => ({ id: `F${idx + 41}`, summary: "n".repeat(500), status: "recorded" as const })),
       materialBody: diffWithSentinel,
       incrementalBody: "i".repeat(PANEL_LIMITS.incrementalDiffLength),
       expandedRefs: Array.from({ length: 6 }, (_, idx) => `Ref ${idx}: ${"e".repeat(6_000)}`),
@@ -1350,10 +1423,108 @@ describe("carry-forward (T-881:20 seed 13326), plan vs code resolution, deadline
       },
       guide: null,
       carriedFindings: [],
+      recordedFindings: [],
       materialBody: "d".repeat(PANEL_LIMITS.promptLength + 1_000),
       expandedRefs: [],
     });
     expect(coreOverflow.prompt.length).toBeLessThanOrEqual(PANEL_LIMITS.promptLength);
     expect(coreOverflow.subject).toMatchObject({ kind: "code", diff_truncated: true });
+  });
+});
+
+/** Runs one review of the Task's code to its card. `resolve` closes these findings; `fail` has the runtime fail. */
+async function review(ref: string, answer: { readonly found?: readonly unknown[]; readonly resolve?: readonly string[]; readonly fail?: true }, options: Record<string, unknown> = {}) {
+  startedFrames = [];
+  const asked = await api.reviewTask(workspace.owner, ref, options);
+  expect(asked.error).toBeUndefined();
+  const { frame } = startedFrames[0]!;
+  clock.now = new Date(clock.now.getTime() + 60_000);
+  const found = answer.found ?? [];
+  await panelsSvc.answered(workspace.runnerId, {
+    type: "panel:answer",
+    panel_run_id: frame.panel_run_id,
+    ...(answer.fail
+      ? { outcome: "failed", reason: "The runtime stopped." }
+      : {
+          outcome: "completed",
+          output: JSON.stringify({
+            verdict: found.length === 0 ? "pass" : "findings",
+            summary: "Read it all.",
+            body: "Analysis.",
+            prior_findings: (answer.resolve ?? []).map((id) => ({ id, status: "resolved", evidence: "Line 4 checks it." })),
+            new_findings: found,
+          }),
+        }),
+  });
+  const { panel } = (await api.panel(workspace.owner, asked.body.panel.id)).body;
+  const card = (await api.read(workspace.owner, ref, "?limit=100")).body.messages.find((m) => m.panel?.panel_id === panel.id)!;
+  return { frame, panel, card };
+}
+
+async function newTask(creator: { readonly token: string } = workspace.owner): Promise<string> {
+  const { ref, id } = (await api.createTask(creator as never, { title: "Exports", brief: "Exports open in a spreadsheet.", assignee: workspace.agent.handle, home: null })).body.task;
+  await addTaskWorkspace(id);
+  return ref;
+}
+
+describe("what blocks and what is only recorded, round after round (T-1595)", () => {
+  const promised = { basis: "task", citation: "The brief: “exports open in a spreadsheet”.", summary: "Commas split a cell.", repro: null };
+  const oddInput = { basis: "none", citation: "parse()", summary: "An odd input is read wrongly.", repro: "parse('<a b=/>')" };
+
+  it("passes with something recorded, keeps it out of the open column, and shows it to the next round instead of asking again", async () => {
+    const ref = await newTask();
+    const first = await review(ref, { found: [oddInput] });
+    expect(first.frame.prompt).not.toContain("<recorded-findings>");
+    expect(first.panel).toMatchObject({ verdict: "pass", open_findings: [], recorded_findings: [{ id: "F1", summary: oddInput.summary, status: "recorded" }] });
+    expect(first.card.panel).toMatchObject({ verdict: "pass", recorded_findings: [{ id: "F1", repro: oddInput.repro }] });
+    expect(first.card.content).toContain("TL;DR: Pass, 1 recorded, not blocking");
+    expect(first.card.content).toContain("### Recorded, not blocking (1)");
+    const [row] = await database.db.select({ open: panels.openFindings }).from(panels).where(eq(panels.id, first.panel.id));
+    expect(row!.open).toEqual([]);
+
+    // Its number is not given again, and it stays on the later cards, where whoever merges looks.
+    const second = await review(ref, { found: [promised] });
+    expect(second.frame.prompt).toContain(`<recorded-findings>\n- F1: ${oddInput.summary}`);
+    expect(second.frame.prompt).toContain("<prior-open-findings>\n(none)");
+    expect(second.panel.open_findings).toEqual([{ id: "F2", summary: promised.summary, basis: "task", citation: promised.citation, status: "open" }]);
+    expect(second.panel.recorded_findings).toEqual([{ id: "F1", summary: oddInput.summary, citation: "parse()", status: "recorded" }]);
+
+    const third = await review(ref, { resolve: ["F2"] });
+    expect(third.frame.prompt).toContain(`- F2 (task: ${promised.citation}): ${promised.summary}`);
+    expect(third.panel).toMatchObject({ verdict: "pass", resolved_findings: [{ id: "F2" }], recorded_findings: [{ id: "F1" }] });
+  });
+
+  it("asks whoever made the Task about its scope at the third completed round, a failed one not counted", async () => {
+    const maker = await database.db.transaction((tx) => createActor(tx, "agent", { handle: "keel", runtime: "claude", defaultRunnerId: workspace.runnerId }));
+    const ref = await newTask(maker);
+    expect((await review(ref, { found: [promised] })).panel.scope_question).toBeUndefined();
+    expect((await review(ref, { fail: true })).panel).toMatchObject({ status: "failed", verdict: "error", open_findings: [{ id: "F1", basis: "task" }] });
+    expect((await review(ref, { found: [promised], resolve: ["F1"] })).panel.scope_question).toBeUndefined();
+
+    const third = await review(ref, { found: [promised], resolve: ["F2"] });
+    expect(third.panel.scope_question).toEqual({ round: 3, ask: "keel" });
+    expect(third.card.panel?.scope_question).toEqual({ round: 3, ask: "keel" });
+    expect(third.card.content).toContain(`pier task block ${ref} --on answer --for @keel`);
+    // The handle on the card is part of a command: it calls no one.
+    const [event] = await database.db.select({ mentions: messages.mentions }).from(messages).where(eq(messages.id, third.card.id));
+    expect(event!.mentions).toEqual([]);
+  });
+
+  it("counts rounds again after a pass, and numbers on", async () => {
+    const ref = await newTask();
+    expect((await review(ref, {})).panel.verdict).toBe("pass");
+    expect((await review(ref, { found: [promised] })).panel).toMatchObject({ verdict: "findings", open_findings: [{ id: "F1" }] });
+    const third = await review(ref, { found: [promised], resolve: ["F1"] });
+    expect(third.panel).toMatchObject({ verdict: "findings", open_findings: [{ id: "F2" }] });
+    expect(third.panel.scope_question).toBeUndefined();
+  });
+
+  it("asks the owner when an agent made the Task for itself, and counts a plan's rounds apart from the code's", async () => {
+    const ref = await newTask(workspace.agent);
+    const plan = (await api.createDoc(workspace.owner, { title: "Plan", home: `#${workspace.channelName}`, content: "Write commas." })).body.doc;
+    await review(ref, { found: [promised] }, { plan: plan.ref });
+    await review(ref, { found: [promised] }, { plan: plan.ref });
+    expect((await review(ref, { found: [promised] })).panel.scope_question).toBeUndefined();
+    expect((await review(ref, { found: [promised] }, { plan: plan.ref })).panel.scope_question).toEqual({ round: 3, ask: workspace.owner.handle });
   });
 });

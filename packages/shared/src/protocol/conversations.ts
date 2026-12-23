@@ -1,7 +1,6 @@
 /** Conversations and their messages on the HTTP API: reading, sending, threads, receipts, search and the channel list. */
 
 import type { ApiErrorResponse } from "./apiErrors.ts";
-import type { ChannelAdvisorDto } from "./consult.ts";
 import type { DocDto } from "./docs.ts";
 import type { ChannelGuideDto } from "./manage.ts";
 import type { PanelConclusionDto } from "./panels.ts";
@@ -149,7 +148,37 @@ export interface ThreadsResponse {
     readonly latest_replies?: readonly ThreadReplyPreview[] | undefined;
     /** Only with these as well: the Task that was done or canceled after the last `chat` reply, the newest one; absent when none was. */
     readonly latest_report?: TaskReportDto | undefined;
+    /** Only with these as well (T-1666): what the thread came to. Absent while nobody spoke in it and no Task in it tells anything. */
+    readonly conclusion?: ThreadConclusionDto | undefined;
   }[];
+}
+
+/**
+ * What a thread came to, to be read under its message without opening it (T-1666): the answers since a person last spoke
+ * in it, or, while nothing answers that yet, those to what came before.
+ */
+export interface ThreadConclusionDto {
+  /** The newest 3, oldest first: each agent's last reply and what each Task told last. Empty when nothing answered yet. */
+  readonly answers: readonly ThreadAnswerDto[];
+  /** What a person said last in the thread, as one line of plain text, at most 120 characters. Absent when none spoke there. */
+  readonly asked?: { readonly seq: number; readonly line: string } | undefined;
+  /** Nothing answers `asked` yet. */
+  readonly pending: boolean;
+}
+
+/** An agent's reply, or a Task that ended or waits for a person now. */
+export interface ThreadAnswerDto {
+  /** Its `conv_seq` in the thread. */
+  readonly seq: number;
+  /** The handle of whoever sent it; of a Task's, whoever ended it or asked. */
+  readonly by: string;
+  readonly at: string;
+  /** Its conclusion, as Markdown: what follows its `TL;DR:`, or the sentences it opens with, about 300 columns of them. */
+  readonly line: string;
+  /** Nothing it says is left out of `line`. */
+  readonly whole: boolean;
+  /** Which Task it is of, and how that stood then; absent on a reply. */
+  readonly report?: Pick<TaskReportDto, "task_ref" | "status" | "waiting_on"> | undefined;
 }
 
 /** One thread under a message of a page, as `ReadMessagesResponse.thread_summaries` holds it. */
@@ -334,8 +363,6 @@ export interface ChannelsResponse {
     readonly former_names?: readonly string[];
     /** The GitHub repositories it follows (`owner/name`, lower case; protocol/repoPulls.ts). Absent from an older server. */
     readonly github_repos?: readonly string[];
-    /** The advisors `pier consult` asks there, the first by default (protocol/consult.ts). Absent from an older server. */
-    readonly advisors?: readonly ChannelAdvisorDto[];
   })[];
 }
 

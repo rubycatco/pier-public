@@ -10,6 +10,7 @@ import { hashForDoc, hashForSearch, hashForTarget, navigateHash, type SearchSort
 import { searchContent, searchDocLine, searchExcerpt, searchHighlights, searchWords, type FoundImage } from "../search.ts";
 import { ALERT, BackLink, CHIP, FIELD, formatTime, HEADER, Icon, ICON_BUTTON_SM, LINK, REF, TONE, PAGE_TITLE, SEGMENT_GROUP, segmentClass, EMPTY_LIST } from "./bits.tsx";
 import { useAttachmentObjectUrl, useNearby } from "./ImagePreview.tsx";
+import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
 import { LIST, NOTE } from "./ManageShared.tsx";
 import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
 import { Who } from "./Who.tsx";
@@ -154,7 +155,8 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
   const { api } = useSession();
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(q);
-  const [composing, setComposing] = useState(false);
+  const composition = useCompositionTracker();
+  const { composing } = composition;
   // When the fragment changes by itself (Back, a link), the field follows it, unless it already says the same.
   const [shownQ, setShownQ] = useState(q);
   if (shownQ !== q) {
@@ -210,10 +212,12 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
                 placeholder="Search messages and Docs…"
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
-                onCompositionStart={() => setComposing(true)}
-                onCompositionEnd={() => setComposing(false)}
+                onCompositionStart={composition.onCompositionStart}
+                onCompositionEnd={composition.onCompositionEnd}
+                onKeyUp={composition.onKeyUp}
+                onBlur={composition.onBlur}
                 onKeyDown={(event) => {
-                  if (event.key === "Escape" && draft !== "" && !composing) {
+                  if (event.key === "Escape" && draft !== "" && !composition.isComposingKey(event.nativeEvent)) {
                     event.preventDefault();
                     event.stopPropagation();
                     setDraft("");

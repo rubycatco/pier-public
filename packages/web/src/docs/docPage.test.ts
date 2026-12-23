@@ -129,7 +129,7 @@ describe("the Doc pages", () => {
     store.setCollapsed(true);
     expect(notifications).toBe(0);
 
-    store.toggle();
+    store.setCollapsed(false);
     expect([store.isCollapsed(), notifications, map.has(DOC_COMMENTS_COLLAPSED_STORAGE_KEY)]).toEqual([false, 1, false]);
 
     // External tab updating storage while no DocPage is mounted is seen immediately on the first read.
@@ -158,7 +158,7 @@ describe("the Doc pages", () => {
     };
     const fallbackStore = createDocCommentsPaneStore(broken);
     expect(fallbackStore.isCollapsed()).toBe(false);
-    fallbackStore.toggle();
+    fallbackStore.setCollapsed(true);
     expect(fallbackStore.isCollapsed()).toBe(true);
 
     // Quota-full storage (`getItem` still reads stale value, `setItem` throws): keep the new choice in memory.
@@ -177,9 +177,9 @@ describe("the Doc pages", () => {
       quotaEvents += 1;
     });
     expect(quotaStore.isCollapsed()).toBe(false);
-    quotaStore.toggle();
+    quotaStore.setCollapsed(true);
     expect([quotaStore.isCollapsed(), quotaEvents]).toEqual([true, 1]);
-    quotaStore.toggle();
+    quotaStore.setCollapsed(false);
     expect([quotaStore.isCollapsed(), quotaEvents]).toEqual([false, 2]);
     quotaStore.setCollapsed(true);
     expect([quotaStore.isCollapsed(), quotaEvents]).toEqual([true, 3]);

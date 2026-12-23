@@ -231,6 +231,14 @@ Another paragraph.`);
       expect(await modal.getByRole("group", { name: "Images" }).count()).toBe(0);
       await modal.getByRole("button", { name: "Close preview" }).tap();
       await modal.waitFor({ state: "detached" });
+      await page.evaluate("location.hash = '#/docs'");
+      await page.getByRole("heading", { name: "Docs", exact: true }).first().waitFor();
+      await page.evaluate(`location.hash = '#/c/${web.workspace.channelName}'`);
+      await sent.tap();
+      await modal.locator("[data-image-stage] img").waitFor();
+      await page.goBack();
+      await expect.poll(() => page.url()).toContain("#/docs");
+      await expect.poll(() => modal.count()).toBe(0);
     } finally {
       await context.close();
     }

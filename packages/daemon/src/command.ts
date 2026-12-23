@@ -16,6 +16,7 @@ import { MAX_IDLE_STOP_MINUTES, RUNNER_PROTOCOLS, verbOf, type PierVerb } from "
 import { currentBuild, type Build } from "./build.ts";
 import { startDaemon } from "./daemon.ts";
 import { login, readSavedRunner, savedRunnerPath } from "./link/login.ts";
+import { ORPHAN_LIMIT_MS } from "./runs/host/runProcess.ts";
 import { endRunProcesses } from "./runs/host/runProcesses.ts";
 import type { ServiceManager } from "./service/serviceManager.ts";
 import { readService, removeServiceFiles, systemService, writeService } from "./service/services.ts";
@@ -24,17 +25,23 @@ import { UPGRADE_LIMITS, upgrade, type SelfReport } from "./service/upgrade.ts";
 import { holdingUpgradeLock, realPorts, UpgradeRefusal } from "./service/upgradePorts.ts";
 import { currentEntry, currentVersion, keepVersion, keptVersions, pointCurrent } from "./service/versions.ts";
 
+/** How long Runs go on without a daemon. */
+const ORPHAN_LIMIT_MINUTES = ORPHAN_LIMIT_MS / 60_000;
+
 export const DAEMON_HELP = `Usage: pier daemon <command>
 
   run                 Run this machine's agents in the foreground; what the service runs. Stop with Ctrl-C:
-                      it stops its agents first
+                      its Runs go on for the next daemon to take over, and stop by themselves when none
+                      has come for ${ORPHAN_LIMIT_MINUTES} minutes
   login               Add this computer to the server at PIER_URL: shows a link and a code for an owner
                       to approve in the web page, then keeps the runner token in PIER_HOME
   install [NAME...]   Keep this version in PIER_HOME/runner/versions, make it the current one, and run it
                       as a service, a launchd agent on macOS or a systemd user service on Linux: now, at
                       every login (on Linux, at boot with lingering on), and again whenever it exits. Takes
                       this shell's PATH along, which must reach node and the agents' runtimes (claude,
-                      codex, agy), and the variables NAMEd, such as ANTHROPIC_API_KEY; nothing else
+                      codex, agy), and the variables NAMEd, such as ANTHROPIC_API_KEY; nothing else.
+                      Run again, it takes the PATH anew and keeps the variables NAMEd before; to drop
+                      them, uninstall first
       --no-service      only keep the version and make it current, for running
                         PIER_HOME/runner/current/dist/pier.js daemon run under a supervisor of your own
       --replace         replace a service this command did not install, such as one running a checkout.
@@ -48,13 +55,6 @@ export const DAEMON_HELP = `Usage: pier daemon <command>
       --from <file>     install this package file (npm pack) instead of the server's
       --wait <minutes>  how long the daemon may take to finish (default 15). Past it, nothing changes, and
                         what is still running is listed
-      --interrupt-after <minutes>
-                        once paused, have the server announce in each busy Task that its Run is stopped
-                        after this long (1 to 10), then stop those Runs: what their turns were given is
-                        handed to them again, and an agent whose runtime ran tasks of its own is woken to
-                        start them again. Nothing is stopped while work outside Tasks keeps the computer
-                        busy. Once asked, the server may have stopped them even if this command is called
-                        off or does not hear its answer
   version             What this version is: the version, its commit, and the protocol versions it speaks
       --json            as JSON
   uninstall           Stop the service and remove it. The versions kept stay
@@ -236,8 +236,8 @@ async function run({ args, env, pierHome, build, print }: Context): Promise<numb
   const shutDown = (signal: string): void => {
     if (stopping) return;
     stopping = true;
-    print(`${signal} received: stopping this machine's Runs.`);
-    // The process must not outlive its welcome: a Run that will not die is left to the next daemon's cleanup.
+    print(`${signal} received: the daemon stops. Its Runs go on for the next daemon, and stop by themselves when none has come for ${ORPHAN_LIMIT_MINUTES} minutes.`);
+    // The process must not outlive its welcome: the Runs are in processes of their own, and the next daemon finds them.
     setTimeout(() => process.exit(1), 20_000).unref();
     void daemon.close().then(() => process.exit(0));
   };
@@ -301,6 +301,7 @@ async function install(context: Context): Promise<number> {
   } else if (names.length > 0) {
     throw new Refusal("--no-service installs no service to take variables to.", EXIT.usage);
   }
+  const kept: string[] = [];
   if (service !== undefined) {
     // A daemon started by hand, or from a checkout, would meet this one on the same home and token.
     const other = await runningDaemon(pierHome);
@@ -313,6 +314,12 @@ async function install(context: Context): Promise<number> {
         `${service.path} is there, written by something else, and runs: ${existing.program.join(" ")}\n` +
           "Replacing it stops that daemon and its agents at once, mid-turn or not. Run install again with --replace to do so.",
       );
+    }
+    // Installing again to take a new PATH must not drop what was named the first time.
+    for (const [name, value] of Object.entries(existing?.ours === true ? existing.environment : {})) {
+      if (SET_BY_INSTALL.has(name) || environment[name] !== undefined) continue;
+      environment[name] = value;
+      kept.push(name);
     }
   }
 
@@ -329,6 +336,7 @@ async function install(context: Context): Promise<number> {
   await service.bootout();
   await service.bootstrap();
   print(`Installed ${service.label} with version ${build.version}: the daemon runs now and at every login, and is restarted when it exits.`);
+  if (kept.length > 0) print(`Kept the variables named before: ${kept.join(", ")}.`);
   for (const caveat of await service.caveats()) print(caveat);
   print(`Log: pier daemon logs -f (${join(pierHome, "daemon.log")})`);
   return EXIT.done;
@@ -384,7 +392,7 @@ async function upgradeCommand(context: Context): Promise<number> {
   const { args, env, pierHome, build, platform, print, printError } = context;
   const { values, positionals } = parseArgs({
     args: [...args],
-    options: { from: { type: "string" }, wait: { type: "string" }, "interrupt-after": { type: "string" } },
+    options: { from: { type: "string" }, wait: { type: "string" } },
     allowPositionals: true,
   });
   // Checked now, before anything changes; used only where the service is written for the first time.
@@ -394,10 +402,6 @@ async function upgradeCommand(context: Context): Promise<number> {
   const waitMinutes = values.wait === undefined ? undefined : Number(values.wait);
   if (waitMinutes !== undefined && !(Number.isFinite(waitMinutes) && waitMinutes > 0 && waitMinutes <= MAX_WAIT_MINUTES)) {
     throw new Refusal(`--wait takes a number of minutes up to ${MAX_WAIT_MINUTES}, not "${values.wait}".`, EXIT.usage);
-  }
-  const interruptAfter = values["interrupt-after"] === undefined ? undefined : Number(values["interrupt-after"]);
-  if (interruptAfter !== undefined && !(Number.isFinite(interruptAfter) && interruptAfter >= 1 && interruptAfter <= 10)) {
-    throw new Refusal(`--interrupt-after takes a number of minutes from 1 to 10, not "${values["interrupt-after"]}".`, EXIT.usage);
   }
   const from = values.from === undefined ? undefined : resolve(values.from);
   if (from !== undefined && !existsSync(from)) throw new Refusal(`${from} does not exist.`, EXIT.usage);
@@ -446,11 +450,7 @@ async function upgradeCommand(context: Context): Promise<number> {
             await writeServiceFile(service, pierHome, environment);
           },
         }),
-        {
-          ...UPGRADE_LIMITS,
-          ...(waitMinutes === undefined ? {} : { waitMs: Math.round(waitMinutes * 60_000) }),
-          ...(interruptAfter === undefined ? {} : { interruptAfterMs: Math.round(interruptAfter * 60_000) }),
-        },
+        { ...UPGRADE_LIMITS, ...(waitMinutes === undefined ? {} : { waitMs: Math.round(waitMinutes * 60_000) }) },
       ),
     );
     switch (outcome.kind) {
@@ -470,7 +470,7 @@ async function upgradeCommand(context: Context): Promise<number> {
         print(`${outcome.version} runs already. Nothing changed.`);
         return EXIT.done;
       case "refused":
-        throw new Refusal(outcome.reason);
+        throw new Refusal(outcome.stillPaused === undefined ? outcome.reason : `${outcome.reason}\nThe pause could not be lifted, so the computer takes no work yet. ${resumeHint}`);
       case "timed_out":
         printError(`The daemon did not come to rest in time, so nothing changed:\n${outcome.busy.map((line) => `  ${line}`).join("\n")}`);
         printError(outcome.stillPaused === undefined ? "It takes work again. Try again later, or with a longer --wait." : `But the pause could not be lifted, so it takes no work yet. ${resumeHint}`);

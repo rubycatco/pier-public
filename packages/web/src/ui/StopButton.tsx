@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
-import { DANGER_BUTTON, OUTLINE_BUTTON } from "./bits.tsx";
+import { ALERT, DANGER_BUTTON, OUTLINE_BUTTON } from "./bits.tsx";
 import { messageOf } from "./session.ts";
 
 /** A row's description, and a button that asks once before it stops something for good. */
@@ -50,7 +50,7 @@ export function StopButton({
           <p className="mt-1 text-xs break-words text-ink-500 dark:text-ink-400">{confirmNote}</p>
         )}
         {problem !== undefined && (
-          <p role="alert" className="mt-1 text-sm text-red-700 dark:text-red-400">
+          <p role="alert" className={`mt-1 ${ALERT}`}>
             {problem}
           </p>
         )}

@@ -6,6 +6,8 @@
 
 import { expect } from "vitest";
 
+import * as schema from "../packages/server/src/db/schema.ts";
+import { createActor } from "../packages/server/src/db/testing.ts";
 import type { InboxResponse, MessageDto, TaskDto } from "../packages/shared/src/protocol/index.ts";
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
 import { describeWeb, webTest as it, type WebApi } from "./web/harness.ts";
@@ -100,6 +102,67 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
       await expect.poll(() => unreadOf(ended.conv_seq), { timeout: 15_000 }).toBe(0);
       await update(parts[3]!, { status: "todo" });
       await expect.poll(() => reports(ended.conv_seq)).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 120_000);
+
+  it("shows how each report begins before it is read, in the narrowest list with one line a message and beside many old replies (T-1538:16)", async ({
+    web: { api, browser, database, server, signIn, workspace },
+  }) => {
+    const { agent } = workspace;
+    const channel = `#${workspace.channelName}`;
+    const { post, update, makeTask, unreadOf } = helpers(api, agent, channel);
+    const repliers = await database.db.transaction(async (tx) => {
+      const made = [await createActor(tx, "agent"), await createActor(tx, "agent"), await createActor(tx, "agent")];
+      await tx.insert(schema.conversationMembers).values(made.map(({ id }) => ({ conversationId: workspace.channelId, actorId: id })));
+      return made;
+    });
+    const daysAgo = new Date(Date.now() - 3 * 24 * 60 * 60_000);
+    const threads: { readonly seq: number; readonly refs: readonly string[] }[] = [];
+    for (const replies of [3, 12]) {
+      const { conv_seq: seq } = await post(channel, `Please confirm, with ${replies} replies.`);
+      const refs = [await makeTask(seq, "One"), await makeTask(seq, "Two")];
+      let last = 0;
+      for (let n = 0; n < replies; n += 1) {
+        const reply = await post(`${channel}:${seq}`, `Reply ${n + 1}.`, repliers[n % 3]!.token);
+        last = reply.conv_seq;
+        await database.db.insert(schema.messages)
+          .values({ id: reply.id, conversationId: reply.conversation_id, convSeq: last, senderId: reply.sender_id, kind: "chat", content: reply.content, createdAt: daysAgo })
+          .onConflictDoUpdate({ target: schema.messages.id, set: { createdAt: daysAgo } });
+      }
+      await api("POST", `/api/conversations/${encodeURIComponent(`${channel}:${seq}`)}/read`, { up_to_seq: last });
+      threads.push({ seq, refs });
+    }
+
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/${hashForTarget(channel)}`, { waitUntil: "networkidle" });
+      await page.locator("main [data-message-scroller]").locator("..").evaluate((node) => { (node as unknown as { style: Record<string, string> }).style.width = "544px"; });
+      // What is read waits, so that the lines are measured as they are while they count as unread.
+      const reading = Promise.withResolvers<void>();
+      await page.route(/\/read$/, async (route) => { await reading.promise; await route.continue(); });
+      for (const { seq, refs } of threads) {
+        for (const ref of refs) await update(ref, { status: "done", result: "Both sides have the same numbers, so it is safe to release." });
+        const bar = page.locator(`a[data-reply-bar="${seq}"]`);
+        const lines = bar.locator("[data-task-report]");
+        await expect.poll(() => lines.count()).toBe(2);
+        expect(await bar.getAttribute("data-thread-tone")).toBe("unread");
+        const box = (await bar.boundingBox())!;
+        for (const [n, ref] of refs.entries()) {
+          const line = lines.nth(n);
+          expect(await line.textContent()).toContain(`${ref} is done: Both sides`);
+          // Room for the number, what became of it and how its words begin: the text alone is there however little shows.
+          const shown = (await line.boundingBox())!;
+          expect(shown.width).toBeGreaterThanOrEqual(280);
+          expect(shown.x).toBeGreaterThanOrEqual(box.x);
+          expect(shown.x + shown.width).toBeLessThanOrEqual(box.x + box.width);
+        }
+      }
+      reading.resolve();
+      for (const { seq } of threads) await expect.poll(() => unreadOf(seq), { timeout: 15_000 }).toBe(0);
     } finally {
       await context.close();
     }
@@ -217,11 +280,13 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
       ["#/activity", { width: 1280, height: 800 }],
       [THREADS_HASH, { width: 375, height: 812 }],
     ] as const) {
-      await update(ref, { status: "done", result: `The header is 44px at ${viewport.width}.` });
       const context = await browser.newContext({ serviceWorkers: "block", viewport });
       const page = await context.newPage();
       try {
         await signIn(page);
+        // The channel or Threads opened on sign-in can read a visible report before we visit the row under test.
+        await page.goto("about:blank");
+        await update(ref, { status: "done", result: `The header is 44px at ${viewport.width}.` });
         expect(await unreadOf(root.conv_seq)).toBe(1);
         await page.goto(`${server.url}/${hash}`, { waitUntil: "networkidle" });
         const threads = hash === THREADS_HASH;

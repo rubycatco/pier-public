@@ -203,7 +203,10 @@ export function describeAttachments(where: string, open: () => Promise<Backend>)
       expect([signedOut.status, ((await signedOut.json()) as ApiErrorResponse).error.code]).toEqual([401, "UNAUTHENTICATED"]);
 
       // Kept files lost, as from a volume restored without them: neither the original nor its preview is there.
-      expect((await download(owner, path)).status).toBe(200);
+      const kept = await download(owner, path);
+      expect(kept.status).toBe(200);
+      // Read to its end, as a browser does: the file it streams from stays open until then, and removing it fails a later test.
+      await kept.arrayBuffer();
       await backend.store.remove(key);
       await backend.store.remove(previewKeyOf(key));
       using log = vi.spyOn(console, "error").mockImplementation(() => {});

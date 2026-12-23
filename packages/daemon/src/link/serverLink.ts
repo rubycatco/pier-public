@@ -16,8 +16,13 @@
  * and the next one has them only so (a side question's answer, T-849). One no server has answered yet is kept
  * until one does, whatever its time: what it carries, such as the usage it reports, must not be lost.
  *
- * A server that is restarting, or handing over to another of several, closes the connection with 1012 (Service
- * Restart), or refuses a new one with 503 while it hands over: the link reconnects at once and says nothing alarming.
+ * A server can also be reached and say nothing: it takes the connection and never finishes the handshake, or answers
+ * heartbeats and never the announcement, and until it does it gives this runner no work. Both are given up after a
+ * while and tried again (T-1596). The waits between attempts grow until a `runner:welcome` comes, not only until a
+ * connection opens, so that a server that takes connections and drops them is not called without pause.
+ *
+ * A server that is restarting closes the connection with 1012 (Service Restart), and the proxy in front of it may
+ * refuse a new one with 503 until it is back: the link reconnects at once and says nothing alarming.
  *
  * With `outboxPath`, what is kept is also written there (T-1138): a daemon that stops or dies before the server
  * confirmed a frame leaves it for the next daemon, whose Runs went on meanwhile. The next sends it first.
@@ -51,6 +56,10 @@ export interface ServerLinkOptions {
   /** Wait before the first reconnection attempt; doubled after each failure, up to `reconnectMaxMs`. */
   readonly reconnectBaseMs?: number;
   readonly reconnectMaxMs?: number;
+  /** How long the server may take to accept a connection. */
+  readonly handshakeMs?: number;
+  /** How long it may then take to answer the announcement. */
+  readonly welcomeMs?: number;
   /** Where the frames still to be sent are kept for the next daemon, and read from at the start. */
   readonly outboxPath?: string;
 }
@@ -73,6 +82,13 @@ export interface ServerLink {
 
 /** Enough for every Run of a busy machine to end while the server is away, and for the ends of a long connection's latest Runs. */
 const MAX_KEPT_FRAMES = 1_000;
+
+const HANDSHAKE_MS = 15_000;
+/**
+ * The server records what was kept before it answers, up to `MAX_KEPT_FRAMES` one after another, at some 40 ms each.
+ * Given up sooner, it would be sent all of them again on top of those it is still at.
+ */
+const WELCOME_MS = 120_000;
 
 interface KeptFrame {
   readonly frame: DaemonFrame;
@@ -121,6 +137,7 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
   const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_INTERVAL_MS;
   const reconnectBaseMs = options.reconnectBaseMs ?? 500;
   const reconnectMaxMs = options.reconnectMaxMs ?? 15_000;
+  const welcomeMs = options.welcomeMs ?? WELCOME_MS;
   const url = new URL(DAEMON_CONNECT_PATH, options.serverUrl);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
 
@@ -174,22 +191,27 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
   const transmit = (frame: DaemonFrame): void => socket?.send(JSON.stringify(frame));
 
   const connect = (): void => {
-    const current = new WebSocket(url, { headers: { authorization: `Bearer ${options.runnerToken}` } });
+    const current = new WebSocket(url, {
+      headers: { authorization: `Bearer ${options.runnerToken}` },
+      handshakeTimeout: options.handshakeMs ?? HANDSHAKE_MS,
+    });
     socket = current;
     let reason = "";
     let wasOpen = false;
-    /** The server refused the connection while it hands over: tried again quietly. */
+    /** The connection was refused with 503 while the server restarts: tried again quietly. */
     let restarting = false;
+    let unanswered: NodeJS.Timeout | undefined;
 
     current.on("open", () => {
       if (!everConnected) console.log(`Connected to ${options.serverUrl}.`);
-      else if (failureReported) console.log(`Connected to ${options.serverUrl} again.`);
       everConnected = true;
-      failureReported = false;
       wasOpen = true;
       open = true;
-      failures = 0;
       lastHeardAt = Date.now();
+      unanswered = setTimeout(() => {
+        reason = `it did not answer this daemon within ${welcomeMs / 1_000} s`;
+        current.terminate();
+      }, welcomeMs);
       // What happened while the link was down first, so the announcement that follows is read in its light.
       kept = kept.filter((each) => stillKept(each, Date.now()));
       for (const { frame } of kept) transmit(frame);
@@ -206,6 +228,10 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
         return;
       }
       if (parsed.value.type === "runner:welcome" && socket === current) {
+        clearTimeout(unanswered);
+        if (failureReported) console.log(`Connected to ${options.serverUrl} again.`);
+        failureReported = false;
+        failures = 0;
         for (const each of announcedAfter) each.arrived = true;
         kept = kept.filter((each) => stillKept(each, Date.now()));
         announcedAfter = new Set();
@@ -216,7 +242,7 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
     });
     current.on("unexpected-response", (_request, response) => {
       if (response.statusCode === 503) {
-        // A server handing over to another: the next attempt reaches the one that took over.
+        // The proxy in front of a server that is restarting: a later attempt reaches it.
         restarting = true;
       } else {
         console.error(
@@ -232,8 +258,10 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
     current.on("error", (error) => {
       reason = error.message;
     });
-    current.on("close", (code) => {
+    current.on("close", (code, said) => {
+      clearTimeout(unanswered);
       if (socket !== current) return;
+      if (reason === "") reason = said.toString();
       open = false;
       socket = undefined;
       if (closed) return;
@@ -243,7 +271,7 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
         reconnectTimer = setTimeout(connect, restartWaitMs());
         return;
       }
-      // Refused while a server hands over: tried again as any failure is, but nothing is said of it.
+      // Refused while the server restarts: tried again as any failure is, but nothing is said of it.
       if (restarting) failureReported = true;
       // Once per run of failures: a daemon that cannot reach its server must not look like one that is connected.
       if (!failureReported) {

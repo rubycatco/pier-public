@@ -41,6 +41,8 @@ import {
   type Unread,
   UnreadBadge,
   Wordmark,
+  ICON_BUTTON,
+  navRowClass,
   Working,
 } from "./bits.tsx";
 import { cliFileName } from "../manage/cliInstall.ts";
@@ -68,8 +70,8 @@ import {
 
 export const LIVENESS: Record<Liveness, { readonly label: string; readonly dot: string }> = {
   live: { label: "Live", dot: "bg-emerald-500" },
-  connecting: { label: "Connecting…", dot: "bg-amber-500" },
-  offline: { label: "Offline, retrying", dot: "bg-red-500" },
+  connecting: { label: "Connecting…", dot: "bg-ink-400" },
+  offline: { label: "Offline, retrying", dot: "bg-amber-500" },
 };
 
 type ListedChannel = ChannelsResponse["channels"][number];
@@ -82,11 +84,25 @@ const unreadOf = (
     ? undefined
     : { count: entry.unread, capped: entry.unread_capped, mentioned: entry.mentioned };
 
-const CONVERSATION_ROW =
-  "peer flex min-h-8 focus-visible:-outline-offset-2 min-w-0 flex-1 items-center gap-2.5 rounded-[7px] px-2.25 py-1 text-sm transition-colors pointer-coarse:min-h-11 pointer-fine:group-hover:pr-8 pointer-fine:group-focus-within:pr-8";
+const CONVERSATION_ROW = `${navRowClass("item")} flex-1`;
+const PIN_BUTTON = `${navRowClass("action")} absolute right-1`;
 
-const PIN_BUTTON =
-  "pointer-coarse:hidden absolute right-1 inline-flex size-6 items-center justify-center rounded text-ink-400 opacity-0 transition-[opacity,color,background-color] group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-ink-200 hover:text-ink-800 focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:outline-none peer-data-sidebar-open:bg-ink-100 dark:text-ink-500 dark:hover:bg-ink-700 dark:hover:text-ink-100 dark:peer-data-sidebar-open:bg-ink-900";
+/** Keep the marks together. With little room, give them a second line even before the pin appears. */
+function RowMarks({ threads, open, working, unread }: {
+  readonly threads?: ThreadUnreadMark | undefined;
+  readonly open: boolean;
+  readonly working: string | undefined;
+  readonly unread: Unread | undefined;
+}) {
+  if (!threads && !working && !unread) return null;
+  return (
+    <span className="ml-auto flex flex-wrap items-center justify-end gap-1 @max-[13rem]:has-[>:nth-child(3)]:basis-full @max-[11.25rem]:has-[>:nth-child(2)]:basis-full">
+      <ThreadMark mark={threads} open={open} />
+      {working !== undefined && <Working label={working} />}
+      <UnreadBadge unread={unread} sidebar />
+    </span>
+  );
+}
 
 function ChannelSidebarItem({
   channel,
@@ -120,17 +136,15 @@ function ChannelSidebarItem({
         href={hashForTarget(channel.target)} data-sidebar-row="" data-sidebar-open={open || undefined} data-sidebar-unread={hasAttention || undefined}
         aria-current={current ? "page" : undefined}
         aria-keyshortcuts={sortable === undefined ? undefined : REORDER_KEYS}
-        className={`${CONVERSATION_ROW} ${rowTone(open, hasAttention, !channel.member)}`}
+        className={`${CONVERSATION_ROW} ${rowTone(open, hasAttention || threads !== undefined, !channel.member)}`}
       >
         <ChannelIcon
           kind={kind}
           className={rowIcon(open)}
         />
-        <span className="truncate" title={channel.target}>{label}</span>
+        <span className="flex-1 truncate" title={channel.target}>{label}</span>
         {kind === "private" && <span className="sr-only"> (private channel)</span>}
-        <ThreadMark mark={threads} open={open} />
-        {working !== undefined && <Working label={working} />}
-        <UnreadBadge unread={unread} className="ml-auto" sidebar />
+        <RowMarks threads={threads} open={open} working={working} unread={unread} />
       </a>
       <button
         type="button"
@@ -140,7 +154,7 @@ function ChannelSidebarItem({
         onClick={() => onTogglePin(channel)}
         className={PIN_BUTTON}
       >
-        <PinIcon pinned={pinned} className={`size-3.5 ${pinned ? "text-signal-600 dark:text-signal-400" : ""}`} />
+        <PinIcon pinned={pinned} />
       </button>
     </li>
   );
@@ -181,10 +195,9 @@ function DocSidebarItem({
       >
         <Icon name="docs" className={rowIcon(open)} />
         <span className="sr-only">{doc.ref} </span>
-        <span className="truncate">{doc.title}</span>
+        <span className="flex-1 truncate">{doc.title}</span>
         {isPrivateHome && <span className="sr-only"> (private channel)</span>}
-        {working !== undefined && <Working label={working} />}
-        <UnreadBadge unread={unread} className="ml-auto" sidebar />
+        <RowMarks open={open} working={working} unread={unread} />
       </a>
       <button
         type="button"
@@ -194,7 +207,7 @@ function DocSidebarItem({
         onClick={() => onUnpin(doc)}
         className={PIN_BUTTON}
       >
-        <PinIcon pinned className="size-3.5 text-signal-600 dark:text-signal-400" />
+        <PinIcon pinned />
       </button>
     </li>
   );
@@ -229,14 +242,12 @@ function DirectMessageSidebarItem({
         href={hashForTarget(`@${actor.handle}`)} data-sidebar-row="" data-sidebar-open={open || undefined} data-sidebar-unread={hasAttention || undefined}
         aria-current={current ? "page" : undefined}
         aria-keyshortcuts={sortable === undefined ? undefined : REORDER_KEYS}
-        className={`${CONVERSATION_ROW} ${rowTone(open, hasAttention)}`}
+        className={`${CONVERSATION_ROW} ${rowTone(open, hasAttention || threads !== undefined)}`}
       >
-        <Avatar handle={actor.handle} agent={isAgent} size={pinned ? "icon" : "tiny"} seed={actor.avatar_seed} runtime={actor.runtime} />
-        <span className="truncate" title={`@${actor.handle}`}>{actor.handle}</span>
+        <Avatar handle={actor.handle} agent={isAgent} size="icon" seed={actor.avatar_seed} runtime={actor.runtime} />
+        <span className="flex-1 truncate" title={`@${actor.handle}`}>{actor.handle}</span>
         {isAgent && <span className="sr-only"> (agent)</span>}
-        <ThreadMark mark={threads} open={open} />
-        {working !== undefined && <Working label={working} />}
-        <UnreadBadge unread={unread} className="ml-auto" sidebar />
+        <RowMarks threads={threads} open={open} working={working} unread={unread} />
       </a>
       <button
         type="button"
@@ -246,14 +257,14 @@ function DirectMessageSidebarItem({
         onClick={() => onTogglePin(actor)}
         className={PIN_BUTTON}
       >
-        <PinIcon pinned={pinned} className={`size-3.5 ${pinned ? "text-signal-600 dark:text-signal-400" : ""}`} />
+        <PinIcon pinned={pinned} />
       </button>
     </li>
   );
 }
 
 export interface AccountMenuItemsProps {
-  /** The phone's More menu lists the workspace destinations first; the desktop sidebar shows them in its own row. */
+  /** The phone's More menu lists the workspace destinations first; the desktop sidebar shows them on the rail. */
   readonly footerPlaces?: readonly SidebarFooterPlaceItem[] | undefined;
   onWillOpenDialog(): void;
   onOpenReleaseFromMenu(): void;
@@ -419,7 +430,6 @@ export function Sidebar({
   const { effectiveChannels, effectiveOthers, pinnedDocRefSet, isPinned, isDmPinned, togglePin } = sections;
   const { pinnedEntries, unpinnedChannels, unpinnedOthers } = sections;
   const navRef = useRef<HTMLElement>(null);
-  const harborRef = useRef<HTMLDivElement>(null);
   const handingFocusToDialogRef = useRef(false);
   const pendingFocusPinRef = useRef<{ readonly id: string; readonly kind: "channel" | "doc" | "dm" } | undefined>(undefined);
 
@@ -447,7 +457,7 @@ export function Sidebar({
   const threadsOpen = place?.kind === "activity" && place.threads === true;
   const boardOpen = place?.kind === "board" && channelView === undefined;
   const docsOpen = (place?.kind === "docs" && channelView === undefined) || (place?.kind === "doc" && !openPinnedDoc);
-  const docsAction = sidebarActionIndicator(inboxResponse?.docs, { open: place?.kind === "docs" || place?.kind === "doc" });
+  const docsAction = sidebarActionIndicator(inboxResponse?.docs);
   const atWork = useRuns().data?.runs.filter((run) => run.status !== "idle") ?? [];
   const footerPlaces = useMemo(
     () => sidebarFooterPlaces({ place, atWorkCount: atWork.length }),
@@ -557,7 +567,7 @@ export function Sidebar({
       <nav
         ref={navRef}
         aria-label="Conversations"
-        className={`w-full shrink-0 flex-col bg-ink-100 pt-[var(--safe-top)] dark:bg-ink-950 ${
+        className={`on-sky mobile-sky w-full shrink-0 flex-col bg-sidebar pt-[var(--safe-top)] ${
           place === undefined && !resolvingMobileLanding ? "flex" : "hidden"
         }`}
       >
@@ -586,36 +596,62 @@ export function Sidebar({
 
   return (
     <DesktopSidebar navRef={navRef}>
-      <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="flex h-11 shrink-0 items-center justify-between pr-3.25 pl-4">
-          <Wordmark />
-          <button
-            type="button"
-            onClick={onJump}
-            aria-haspopup="dialog"
-            className="flex items-center gap-2.25 rounded-md border border-ink-200 bg-white py-1 pr-1.75 pl-2.5 text-[13px] leading-4.25 font-medium text-ink-700 shadow-xs hover:border-ink-300 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-200 dark:hover:border-ink-500"
+      <div className="sidebar-rail flex w-[57px] shrink-0 flex-col items-center overflow-y-auto py-2">
+        <div className="flex h-10 shrink-0 items-center"><Wordmark compact /></div>
+        <ul className="my-2 w-full space-y-1 px-1">
+          <NavItem
+            href={THREADS_HASH} open={threadsOpen} sigil="thread" label="Threads"
+            unread={threadsMark === undefined ? undefined : { count: threadsMark.threads, capped: false, mentioned: threadsMark.mentioned }}
+          />
+          <NavItem open={boardOpen} sigil="board" label="Board" {...boardLink} />
+          <NavItem href={DOCS_HASH} open={docsOpen} sigil="docs" label="Docs" action={docsAction} />
+          <NavItem href={SAVED_HASH} open={place?.kind === "saved"} sigil="saved" label="Saved" />
+          <NavItem href={SEARCH_HASH} open={place?.kind === "search"} sigil="search" label="Search" />
+        </ul>
+        <SidebarWharf places={footerPlaces} />
+        <Menu.Root
+          onOpenChange={(open) => {
+            if (open) handingFocusToDialogRef.current = false;
+          }}
+        >
+          <Menu.Trigger
+            ref={accountTriggerRef}
+            className={`${ICON_BUTTON} relative my-2`}
+            aria-label={`@${me.handle}, ${LIVENESS[liveness].label}`}
+            title={`@${me.handle} · ${LIVENESS[liveness].label}`}
           >
+            <Avatar handle={me.handle} agent={me.kind === "agent"} size="small" seed={me.avatar_seed} />
+            <span aria-hidden="true" className={`absolute right-0 bottom-0 size-2 rounded-full ring-1 ring-white ${LIVENESS[liveness].dot}`} />
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Positioner side="top" align="start" sideOffset={6} className="z-50 outline-none">
+              <Menu.Popup
+                finalFocus={() => !handingFocusToDialogRef.current}
+                className={`${SURFACE} ${POP} max-h-[calc(var(--available-height)-var(--safe-top))] w-[var(--anchor-width)] min-w-52 max-w-[calc(100vw-0.75rem-var(--safe-left)-var(--safe-right))] overflow-y-auto overscroll-contain p-1`}
+              >
+                <AccountMenuItems
+                  onWillOpenDialog={() => {
+                    handingFocusToDialogRef.current = true;
+                  }}
+                  onOpenReleaseFromMenu={onOpenReleaseFromMenu}
+                  onOpenShortcuts={onOpenShortcuts}
+                />
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
+      </div>
+      <div className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+        <div className="shrink-0 px-2.5 pt-3 pb-2.5 @max-[11.25rem]:px-1.5">
+          <button type="button" onClick={onJump} aria-haspopup="dialog" className={`${navRowClass("jump")} w-full`}>
+            <Icon name="search" monochrome className="mx-px size-3.5" />
             Jump to…
-            <kbd aria-hidden="true" className="border-l border-ink-200 pl-1.75 font-sans text-xs text-ink-500 @max-[14.5rem]:hidden dark:border-ink-700 dark:text-ink-400">
+            <kbd aria-hidden="true" className="ml-auto font-sans text-[11px] @max-[10rem]:hidden">
               {isApplePlatform(navigator) ? "⌘ K" : "Ctrl K"}
             </kbd>
           </button>
         </div>
-        <div className="shrink-0 border-b border-ink-200 px-2.25 pt-1.25 pb-1.5 dark:border-ink-800">
-          <ul>
-            <NavItem
-              href={THREADS_HASH} open={threadsOpen} sigil="thread" label="Threads"
-              unread={threadsMark === undefined ? undefined : { count: threadsMark.threads, capped: false, mentioned: threadsMark.mentioned }}
-            />
-            <NavItem open={boardOpen} sigil="board" label="Board" {...boardLink} />
-          </ul>
-          <ul className="mt-1 flex items-stretch justify-between px-0.5 @max-[17rem]:*:flex-1">
-            <NavItem href={DOCS_HASH} open={docsOpen} sigil="docs" label="Docs" action={docsAction} />
-            <NavItem href={SAVED_HASH} open={place?.kind === "saved"} sigil="saved" label="Saved" />
-            <NavItem href={SEARCH_HASH} open={place?.kind === "search"} sigil="search" label="Search" />
-          </ul>
-        </div>
-        <div className="sidebar-sections mr-2.25 min-h-24 flex-1 scroll-pt-8 overflow-y-auto pl-2.25 pb-4 pointer-coarse:scroll-pt-12 [@media(max-height:24rem)]:flex-none [@media(max-height:24rem)]:overflow-visible">
+        <div className="sidebar-sections flex min-h-24 flex-1 flex-col scroll-pt-8 overflow-y-auto overscroll-contain pointer-coarse:scroll-pt-12">
           {pinnedEntries.length > 0 && (
             <SidebarSection
               id="pinned"
@@ -702,8 +738,8 @@ export function Sidebar({
             >
               <SortableRows
                 section="dms"
-                rows={dmsUnfolded ? sections.rows.dms : sections.rows.dms.filter((row) => shownDmIds.has(row.key))}
-                enabled={sections.ready.dms && dmsUnfolded}
+                rows={dmFold.hidden.length === 0 ? sections.rows.dms : sections.rows.dms.filter((row) => shownDmIds.has(row.key))}
+                enabled={sections.ready.dms && dmFold.hidden.length === 0}
                 grab="row"
                 reorder={sections.reorder}
               >
@@ -727,49 +763,8 @@ export function Sidebar({
               )}
             </SidebarSection>
           )}
-          <div ref={harborRef} aria-hidden="true" className="sidebar-harbor hidden" />
+          <div aria-hidden="true" className="sidebar-harbor hidden" />
         </div>
-      </div>
-      <SidebarWharf harbor={harborRef} places={footerPlaces} />
-      <div className="shrink-0 border-t border-ink-200 p-1.5 dark:border-ink-800">
-        <Menu.Root
-          onOpenChange={(open) => {
-            if (open) handingFocusToDialogRef.current = false;
-          }}
-        >
-          <Menu.Trigger
-            ref={accountTriggerRef}
-            className="flex min-h-10 w-full items-center gap-2.25 rounded-md px-2.5 py-1.5 pointer-coarse:min-h-11 text-left transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-signal-500/50 hover:bg-ink-200/60 data-popup-open:bg-ink-200/70 dark:hover:bg-ink-800/70 dark:data-popup-open:bg-ink-800"
-          >
-            <Avatar handle={me.handle} agent={me.kind === "agent"} size="small" seed={me.avatar_seed} />
-            <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2">
-              <span className="block truncate text-sm leading-tight font-medium text-ink-900 dark:text-ink-100">
-                @{me.handle}
-              </span>
-              <span className="flex min-w-0 items-center gap-1.5 text-xs leading-tight text-ink-500 dark:text-ink-400">
-                <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${LIVENESS[liveness].dot}`} />
-                <span className="truncate">{LIVENESS[liveness].label}</span>
-              </span>
-            </span>
-            <Icon name="updown" className="size-3.5 shrink-0 text-ink-400 dark:text-ink-500" />
-          </Menu.Trigger>
-          <Menu.Portal>
-            <Menu.Positioner side="top" align="start" sideOffset={6} className="z-50 outline-none">
-              <Menu.Popup
-                finalFocus={() => !handingFocusToDialogRef.current}
-                className={`${SURFACE} ${POP} max-h-[calc(var(--available-height)-var(--safe-top))] w-[var(--anchor-width)] min-w-52 max-w-[calc(100vw-0.75rem-var(--safe-left)-var(--safe-right))] overflow-y-auto overscroll-contain p-1`}
-              >
-                <AccountMenuItems
-                  onWillOpenDialog={() => {
-                    handingFocusToDialogRef.current = true;
-                  }}
-                  onOpenReleaseFromMenu={onOpenReleaseFromMenu}
-                  onOpenShortcuts={onOpenShortcuts}
-                />
-              </Menu.Popup>
-            </Menu.Positioner>
-          </Menu.Portal>
-        </Menu.Root>
       </div>
     </DesktopSidebar>
   );

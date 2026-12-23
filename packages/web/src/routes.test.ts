@@ -227,9 +227,10 @@ describe("the place in the URL", () => {
 
   it("opens Computers, Token usage and Manage from current and legacy links", () => {
     expect(placeFromHash("#/settings")).toEqual({ kind: "settings" });
-    for (const section of ["agents", "github", "channels", "repeating-wakes"] as const) {
+    for (const section of ["agents", "github", "channels"] as const) {
       expect(placeFromHash(hashForManageSection(section))).toEqual({ kind: "manage", section });
     }
+    expect(placeFromHash("#/manage?section=repeating-wakes")).toEqual({ kind: "manage" });
     expect(placeFromHash("#/manage?section=unknown")).toEqual({ kind: "manage" });
     // The retired Agent review page (T-690): bookmarks open Manage at its Agents.
     expect(placeFromHash("#/manage/review?period=30d")).toEqual({ kind: "manage", section: "agents" });

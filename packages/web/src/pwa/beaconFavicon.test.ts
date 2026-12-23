@@ -33,7 +33,7 @@ function needing(kind: ConversationKind): InboxEntry {
 
 function request(laterUntil?: string): InboxRequest {
   return {
-    message: { id: "m1", conversation_id: "thread-1" } as InboxRequest["message"], target: "#general:2", counted_unread: false,
+    message: { id: "m1", conversation_id: "thread-1" } as InboxRequest["message"], target: "#general:2",
     ...(laterUntil === undefined ? {} : { later_until: laterUntil }),
   };
 }

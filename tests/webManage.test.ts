@@ -394,10 +394,10 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await draft.fill("Unfinished");
       await jump("Channels", "channels");
       await page.locator("#manage-channels-body").waitFor();
-      await jump("Wakes", "repeating-wakes");
+      expect(await nav.getByRole("link", { name: "Wakes" }).count()).toBe(0);
       await jump("GitHub", "github");
       await page.goBack();
-      await expect.poll(() => page.evaluate("document.activeElement.id")).toBe("manage-repeating-wakes");
+      await expect.poll(() => page.evaluate("document.activeElement.id")).toBe("manage-channels");
       await jump("Agents", "agents");
       expect(await draft.inputValue()).toBe("Unfinished");
       await search.fill("nobody-here");
@@ -425,7 +425,6 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await first.waitFor();
       expect(await page.locator("[data-mobile-nav=more]").getAttribute("aria-label")).toContain("Computers");
     } finally {
-      await page.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   }, 45_000);
@@ -525,7 +524,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await computersSection.getByRole("button", { name: /Filter agents on workstation-local/ }).click();
       await page.getByRole("heading", { name: "Manage", level: 1 }).waitFor();
       expect(await page.getByRole("navigation", { name: "Manage sections" }).getByRole("link").allTextContents())
-        .toEqual(["Agents", "Channels", "Wakes", "GitHub"]);
+        .toEqual(["Agents", "Channels", "GitHub"]);
       expect(await computersSection.count()).toBe(0);
       expect(await page.locator("main").getByRole("link", { name: /^Token usage/ }).count()).toBe(0);
       await expect.poll(() => agentsSection.locator("ul > li").count()).toBe(1);
@@ -753,8 +752,6 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await assertMobileFit("Settings with Time zone picker open on 375px");
       await page.keyboard.press("Escape");
     } finally {
-      // A poll may still be inside a `route.fetch()` handler: closing the context under it is an unhandled error (T-372).
-      await page.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   }, 45_000);
@@ -1115,8 +1112,6 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await card.getByText("17%").waitFor();
       await card.getByText("ada@keel.example", { exact: true }).waitFor();
     } finally {
-      // A list the page asked for as the test ended may still be in the handlers above.
-      await page.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   }, 60_000);

@@ -11,7 +11,7 @@ import { DAEMON_CONNECT_PATH, type DaemonFrame, type ServerFrame } from "@pier/s
 import type { Database } from "../db/client.ts";
 import { createPgliteDatabase, seedWorkspace, type Workspace } from "../db/testing.ts";
 import { routeUpgrades } from "../http/upgrades.ts";
-import { createDaemonHub, type DaemonHub } from "./daemonHub.ts";
+import { createDaemonHub, type DaemonConnection, type DaemonHub } from "./daemonHub.ts";
 
 const READY: DaemonFrame = { type: "runner:ready", runner_version: "test", active_run_ids: [] };
 const HEARTBEAT_MS = 40;
@@ -20,12 +20,13 @@ let database: Database;
 let workspace: Workspace;
 let server: Server;
 let hub: DaemonHub;
+let stopRouting: () => void;
 let url: string;
 let frames: [string, DaemonFrame][];
+/** The connection each frame came on. */
+let lines: DaemonConnection[];
 let disconnects: string[];
 let restarting: boolean[];
-/** Whether this server may still send frames: false once it stopped being the primary of several (T-849). */
-let mayStillSend = true;
 const clients: WebSocket[] = [];
 
 beforeAll(async () => {
@@ -37,24 +38,14 @@ afterAll(async () => {
 beforeEach(async () => {
   workspace = await database.db.transaction(seedWorkspace);
   frames = [];
+  lines = [];
   disconnects = [];
   restarting = [];
   server = createServer((_request, response) => response.writeHead(404).end());
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  hub = createDaemonHub({
-    db: database.db,
-    onFrame: (runnerId, frame) => frames.push([runnerId, frame]),
-    onDisconnect: (runnerId, how) => {
-      disconnects.push(runnerId);
-      restarting.push(how.restarting);
-    },
-    heartbeatMs: HEARTBEAT_MS,
-    canSend: () => mayStillSend,
-  });
-  mayStillSend = true;
-  routeUpgrades(server, { [DAEMON_CONNECT_PATH]: hub.handleUpgrade });
+  openHub(HEARTBEAT_MS);
 });
 afterEach(async () => {
   for (const client of clients.splice(0)) client.terminate();
@@ -62,6 +53,24 @@ afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
   vi.restoreAllMocks();
 });
+
+/** The hub under test, on the server of this test. */
+function openHub(heartbeatMs: number): void {
+  hub = createDaemonHub({
+    db: database.db,
+    onFrame: (runnerId, frame, connection) => {
+      frames.push([runnerId, frame]);
+      lines.push(connection);
+    },
+    onDisconnect: (runnerId, how) => {
+      disconnects.push(runnerId);
+      restarting.push(how.restarting);
+    },
+    heartbeatMs,
+    giveUpWait: { baseMs: 10, maxMs: 40 },
+  });
+  stopRouting = routeUpgrades(server, { [DAEMON_CONNECT_PATH]: hub.handleUpgrade });
+}
 
 interface Client {
   readonly socket: WebSocket;
@@ -96,6 +105,17 @@ function connect(options: { path?: string; authorization?: string | undefined; a
     });
     socket.on("error", () => {});
   });
+}
+
+/** Connects, and has what the connection brings given up, after a welcome or without one. */
+async function giveUpNext(welcomeFirst = false): Promise<void> {
+  const client = await connect();
+  const before = lines.length;
+  client.send(READY);
+  await eventually(() => lines.length > before);
+  if (welcomeFirst) hub.send(workspace.runnerId, { type: "runner:welcome", live_run_ids: [] });
+  lines.at(-1)!.giveUp();
+  expect(await client.closed).toBe(1011);
 }
 
 async function eventually(holds: () => boolean): Promise<void> {
@@ -178,6 +198,19 @@ describe("frames", () => {
     expect(warn).toHaveBeenCalledTimes(3);
   });
 
+  it("are passed on with a NUL written out, which the database could not store, and other text as it is (T-1596)", async () => {
+    const client = await connect();
+    const end = { type: "run:turn_end", run_id: "5e000000-0000-4000-8000-0000000000b1", outcome: "error", usage: { input_new: 1, cache_read: 0, cache_write: 0, output: 2 } } as const;
+    client.send({ ...end, reason: "exit \0 and \\u0000", by_model: [{ model: "m\0", usage: end.usage }] });
+    client.send({ ...end, reason: "said \\u0000 itself" });
+
+    await eventually(() => frames.length === 2);
+    expect(frames.map(([, frame]) => frame)).toEqual([
+      { ...end, reason: "exit \\u0000 and \\u0000", by_model: [{ model: "m\\u0000", usage: end.usage }] },
+      { ...end, reason: "said \\u0000 itself" },
+    ]);
+  });
+
   it("that are heartbeats are answered and not passed on", async () => {
     const client = await connect();
 
@@ -186,18 +219,6 @@ describe("frames", () => {
 
     await eventually(() => client.received.some((frame) => frame.type === "pong"));
     expect(frames).toEqual([]);
-  });
-});
-
-describe("a server that stopped being the primary (T-849)", () => {
-  it("sends its daemons nothing more", async () => {
-    const client = await connect();
-    expect(hub.send(workspace.runnerId, { type: "runner:resumed" })).toBe(true);
-    await eventually(() => client.received.some((frame) => frame.type === "runner:resumed"));
-    mayStillSend = false;
-    expect(hub.send(workspace.runnerId, { type: "runner:resumed" })).toBe(false);
-    await sleep(50);
-    expect(client.received.filter((frame) => frame.type === "runner:resumed")).toHaveLength(1);
   });
 });
 
@@ -278,5 +299,66 @@ describe("a runner's connection", () => {
     expect(await client.closed).toBe(1012);
     await eventually(() => disconnects.length > 0);
     expect(restarting).toEqual([true]);
+  });
+});
+
+describe("a connection given up (T-1596)", () => {
+  // Here the hub alone closes connections: a heartbeat of 40 ms also drops them when the machine is short of CPU.
+  beforeEach(async () => {
+    stopRouting();
+    await hub.close();
+    openHub(60_000);
+  });
+
+  it("is gone at once, though it is closed only after a wait, and nothing it still brings is read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const client = await connect();
+    client.send(READY);
+    await eventually(() => lines.length === 1);
+    expect(lines[0]!.isCurrent()).toBe(true);
+
+    lines[0]!.giveUp();
+    expect(lines[0]!.isCurrent()).toBe(false);
+    expect([hub.isConnected(workspace.runnerId), hub.send(workspace.runnerId, { type: "runner:welcome", live_run_ids: [] })]).toEqual([false, false]);
+    expect([disconnects, restarting]).toEqual([[workspace.runnerId], [false]]);
+    client.send(READY);
+    expect(await client.closed).toBe(1011);
+    // Once is all: it neither reports the connection gone twice, nor reads what came after.
+    lines[0]!.giveUp();
+    expect([disconnects.length, frames.length]).toEqual([1, 1]);
+  });
+
+  it("is not closed in place of the one that followed it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const older = await connect();
+    older.send(READY);
+    await eventually(() => lines.length === 1);
+    lines[0]!.giveUp();
+    const newer = await connect();
+    expect(await older.closed).toBe(1011);
+
+    newer.send(READY);
+    await eventually(() => lines.length === 2);
+    lines[0]!.giveUp();
+    expect([lines[1]!.isCurrent(), hub.isConnected(workspace.runnerId), disconnects.length]).toEqual([true, true, 1]);
+  });
+
+  it("time after time is closed after a wait that grows until the daemon is welcomed", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (let time = 0; time < 5; time += 1) await giveUpNext();
+    await giveUpNext(true);
+    expect(error.mock.calls.map(([said]) => Number(/closed in (\d+) ms/.exec(String(said))?.[1]))).toEqual([10, 20, 40, 40, 40, 10]);
+  });
+
+  it("and not closed yet does not hold up the server's shutdown", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const patient = createDaemonHub({ db: database.db, onFrame: (_runnerId, _frame, connection) => connection.giveUp(), onDisconnect: () => {}, giveUpWait: { baseMs: 600_000, maxMs: 600_000 } });
+    stopRouting();
+    routeUpgrades(server, { [DAEMON_CONNECT_PATH]: patient.handleUpgrade });
+    const client = await connect();
+    client.send(READY);
+    await eventually(() => !patient.isConnected(workspace.runnerId));
+    await patient.close();
+    expect(await client.closed).toBe(1012);
   });
 });

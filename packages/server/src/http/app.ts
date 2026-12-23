@@ -38,7 +38,6 @@ import type { DbPool, DbTx } from "../db/client.ts";
 import { ApiError, PairingNotFoundError } from "../errors.ts";
 import { servePushSettings } from "../push/routes.ts";
 import { search } from "../search/search.ts";
-import type { MemoryRoot } from "../memory/sharedMemory.ts";
 import { serveMemoryRepositories } from "../memory/memoryRepositories.ts";
 import { sayWhoIsArchived, sayWhoWasNotWoken } from "../runs/notWoken.ts";
 import type { EndedRun } from "../runs/runLifecycle.ts";
@@ -71,7 +70,6 @@ import { serveInstallScript } from "../install/installScript.ts";
 import { serveRunnerPackage, type RunnerPackage } from "./runnerPackage.ts";
 import { serveRunnerControl, type RunnerPauses } from "./runnerControl.ts";
 import { errorBody, jsonBody, valid, type Env } from "./requestHelpers.ts";
-import { leadershipLostIn } from "../ha/writeFence.ts";
 import { serveRobotsTxt, serveWebPage } from "./webPage.ts";
 import { serveGithubSetup, serveGithubWebhook, type GithubWebhookDependencies } from "./githubRoutes.ts";
 
@@ -148,8 +146,8 @@ export interface AppDependencies {
   readonly now?: (() => Date) | undefined;
   /** Directory of the built web page (`packages/web/dist`). Without it the server is the API alone. */
   readonly webRoot?: string | undefined;
-  /** Local directory or shared repository checkout. Omit to disable memory. */
-  readonly memoryRoot?: MemoryRoot | undefined;
+  /** Directory the agents' memory repositories are kept in. Without it the server serves none. */
+  readonly memoryRoot?: string | undefined;
   /** The key two-factor sign-in's secrets are encrypted with (auth/twoFactorKey.ts). Without it two-factor sign-in cannot be turned on. */
   readonly twoFactorKey?: TwoFactorKey | undefined;
   /** How the server sends email (email/sender.ts). Without it, or twoFactorKey, nothing that emails is offered. */
@@ -304,10 +302,10 @@ export function createApp({
   serveInbox(app, { db, wakeDepthLimit: wakeLimits.depthLimit });
   serveRunners(app, { db, liveness, runtimeUsage, runnerPauses, onRunnerChanged });
   serveAgents(app, { db, now, onActorsChanged, onRunEnded });
-  serveChannels(app, { db, now, panels, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded });
+  serveChannels(app, { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded });
   const fileStore = attachmentStore ?? (attachmentsRoot === undefined ? undefined : diskStore(attachmentsRoot));
   const files = fileStore === undefined ? undefined : attachmentFiles(db, fileStore);
-  serveThreadDeletion(app, { db, now, files, panels, onRunEnded, onThreadDeleted, onInboxChanged });
+  serveThreadDeletion(app, { db, now, files, onRunEnded, onThreadDeleted, onInboxChanged });
   serveRuns(app, { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, panels, onRunEnded, onRunsChanged });
   servePanels(app, { db, panels });
   serveWakes(app, { db, wakeLimits, now, onMessageSent });
@@ -334,9 +332,7 @@ export function createApp({
     return c.json(errorBody("NOT_FOUND", `No route for ${c.req.method} ${c.req.path}.`), 404);
   });
 
-  app.onError((caught, c) => {
-    // A write refused by the fence of a primary that lost its term comes wrapped by Drizzle (ha/writeFence.ts).
-    const error = leadershipLostIn(caught) ?? caught;
+  app.onError((error, c) => {
     if (error instanceof ApiError) {
       return c.json({ ...errorBody(error.code, error.message), ...error.details }, error.status);
     }

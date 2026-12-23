@@ -11,17 +11,22 @@
  */
 
 import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 
 import { AGENT_RUNTIMES, type DaemonFrame } from "@pier/shared/protocol";
 
 import { fakeServer } from "../../daemon/src/link/testing.ts";
+import { readActiveRunIds } from "../../daemon/src/runs/activeRuns.ts";
+import { endRunProcesses } from "../../daemon/src/runs/host/runProcesses.ts";
+import { findRunProcesses } from "../../daemon/src/runs/processSweep.ts";
 import { PI_PACKAGES_MINIMUM } from "../../daemon/src/runtime/piPackages.ts";
 
 const packageDirectory = fileURLToPath(new URL("..", import.meta.url));
@@ -99,6 +104,7 @@ check(outside.length === 0, `the daemon's files import one another, Node's modul
 
 const servers: { close(): unknown }[] = [];
 let child: ReturnType<typeof spawn> | undefined;
+const pierHome = join(scratch, "home");
 try {
   await mkdir(home);
   const filename = supplied ?? JSON.parse((await run("npm", ["pack", "--json", "--pack-destination", scratch], { cwd: packageDirectory })).stdout)[0].filename;
@@ -154,7 +160,6 @@ try {
 
   // --- The version directory ---
 
-  const pierHome = join(scratch, "home");
   const kept = await run(pier, ["daemon", "install", "--no-service"], { cwd: scratch, env: cleanEnv({ PIER_HOME: pierHome }) });
   const version = /^Version (\S+) is current/m.exec(kept.stdout)?.[1] ?? "";
   check(version === `${build.version}+${sha.slice(0, 12)}${build.dirty ? ".dirty" : ""}`, `install --no-service keeps version ${version}, stamped with its commit`);
@@ -207,7 +212,7 @@ try {
     `with pi ${PI_PACKAGES_MINIMUM} from npm on its PATH, the daemon loads Pi's packages from it and asks pi, signed in nowhere, for its models: ${JSON.stringify(piCatalog)}`,
   );
 
-  const runId = "6f1c2a52-8d0e-4b8e-9a37-3c0c6f0f2b11";
+  const runId = randomUUID();
   server.send({ type: "run:start", run_id: runId, agent_handle: "verify", runtime: "claude", resume: "56f53859-2390-46ad-abe1-c7db97072b91" });
   const wrapper = join(pierHome, "runs", runId, "bin", "pier");
   // The first Run heartbeat acknowledges registration of the resumed conversation.
@@ -256,7 +261,17 @@ try {
     "in the Run, pier inbox goes to the proxy with the Run's token",
   );
 
+  // The Run ends before the daemon does: a daemon that goes leaves its Runs running for the next one.
   server.send({ type: "run:stop", run_id: runId, reason: "ended" });
+  const stopped = () => server.frames().some((frame) => frame.type === "run:stopped" && frame.run_id === runId);
+  await within(server.until(stopped), 30_000);
+  const left = async (): Promise<string[]> => [
+    ...((await readActiveRunIds(pierHome)).includes(runId) ? ["its entry in active-runs.json"] : []),
+    ...(await findRunProcesses(runId)).map((pid) => `process ${pid}`),
+  ];
+  let remaining = await left();
+  for (const until = Date.now() + 15_000; remaining.length > 0 && Date.now() < until; remaining = await left()) await sleep(100);
+  check(stopped() && remaining.length === 0, `the Run stops when told to, and leaves nothing (${stopped() ? "" : "not reported stopped; "}${remaining.join(", ") || "so"})`);
   daemon.kill("SIGTERM");
   const exitCode = await within(new Promise<number | null>((done) => daemon.on("exit", done)), 30_000);
   check(exitCode === 0, `the daemon stops on SIGTERM (exit ${exitCode})`);
@@ -281,6 +296,9 @@ try {
   if (keep) console.log(`Kept ${scratch}`);
 } finally {
   if (child && child.exitCode === null && !child.signalCode) child.kill("SIGKILL");
+  // Before its records go with the directory: a Run's process outlives its daemon, by about ten minutes.
+  const ended = await endRunProcesses(pierHome);
+  if (ended > 0) console.log(`Ended ${ended} Run process${ended === 1 ? "" : "es"} this check left running.\n${await readFile(join(pierHome, "daemon.log"), "utf8").catch(() => "")}`);
   for (const server of servers) await server.close();
   if (!keep) await rm(scratch, { recursive: true, force: true });
 }

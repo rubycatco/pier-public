@@ -23,7 +23,7 @@ import {
   type DocFolderTree,
 } from "../docs/docsIndex.ts";
 import { hashForDocs, type DocsStatusTab } from "../routes.ts";
-import { ALERT, FIELD, Icon, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, ALERT_TEXT, FIELD, Icon, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { ModalDialog, SuggestInput } from "./kit.tsx";
 import { messageOf } from "./session.ts";
 
@@ -139,7 +139,7 @@ export function DocFolderField({
         inputRef={inputRef}
       />
       {!check.ok ? (
-        <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className={`mt-1 text-xs ${ALERT_TEXT}`}>
           {check.reason}
         </p>
       ) : (

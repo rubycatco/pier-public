@@ -38,6 +38,7 @@ import { discussionsBySeq } from "../panels/livePanels.ts";
 import { channelBareName } from "../sidebar.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
 import {
+  ALERT,
   AgentTag,
   ChannelIcon,
   CHIP,
@@ -650,6 +651,7 @@ function Stream({
                     />
                   ) : (
                     <Composer
+                      acceptsQuote={!asDetail}
                       {...composer}
                       fullWidth={fullWidth}
                       ariaLabel={isChannel ? `Message ${channelLabel}` : undefined}
@@ -668,7 +670,7 @@ function Stream({
               <p className={PAGE_NOTICE}>Loading…</p>
             ) : (
               <div className="m-auto flex max-w-full flex-col items-center gap-3 p-4 text-center">
-                <p role="alert" className="text-sm break-words text-red-700 dark:text-red-400">
+                <p role="alert" className={ALERT}>
                   {timeline.error instanceof ApiError && timeline.error.code === "CONVERSATION_NOT_FOUND"
                     ? `There is no conversation ${target}, or you cannot see it.`
                     : messageOf(timeline.error)}

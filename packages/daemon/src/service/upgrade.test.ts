@@ -61,19 +61,22 @@ function world(
     alreadyNew?: boolean;
     /** No daemon runs: none is connected, and no process holds the home. */
     nothingRuns?: boolean;
-    /** The server cannot announce or stop Runs for an upgrade (older than T-737). */
-    interruptUnsupported?: boolean;
-    /** Until then, something the server cannot stop keeps the daemon busy, and it stops nothing. */
-    interruptBlockedUntil?: number;
-    /** From then on, one more Run is busy in a Task (it answered a side question before, say). */
-    alsoBusyFrom?: number;
     /** The old daemon's Runs run in processes of their own, which the next daemon takes over (T-1138). */
     keepsRuns?: boolean;
+    /** Whether the new version takes over Runs in processes of their own (its package has `dist/run.js`); default yes. */
+    takesOver?: boolean;
+    /** The Runs the server holds open at first, instead of one in a turn. */
+    runs?: readonly LiveRun[];
+    /** A Run the server starts while the package is being installed, before the pause. */
+    startsDuringPrepare?: LiveRun;
+    /** What `active-runs.json` lists each time it is read, the last answer from then on. */
+    activeHere?: readonly (readonly string[])[];
   } = {},
 ) {
   let now = T0;
   const events: string[] = [];
-  const runs: LiveRun[] = script.nothingRuns === true ? [] : [{ id: "run-1", agent: "scout", atWork: true }];
+  const runs: LiveRun[] = script.runs !== undefined ? script.runs.map((run) => ({ ...run })) : script.nothingRuns === true ? [] : [{ id: "run-1", agent: "scout", atWork: true }];
+  const activeReads = [...(script.activeHere ?? [])];
   let current: string | undefined = (script.service === "none" && script.handFromCurrent !== true) || script.service === "script" ? undefined : OLD;
   let pause: RunnerPauseDto | null = null;
   let connection: { version: string; sha: string; at: number } | null = script.nothingRuns === true ? null : script.alreadyNew === true ? { version: NEW, sha: NEW_SHA, at: T0 - MINUTE } : { version: OLD, sha: OLD_SHA, at: T0 - MINUTE };
@@ -169,31 +172,20 @@ function world(
       pause = { id, by: "upgrade", reason, since: new Date(now).toISOString() };
       return { kind: "paused", pause };
     },
-    async announce(id, minutes) {
-      events.push("announce");
-      if (script.interruptUnsupported === true) return { kind: "unsupported" };
-      if (pause?.id !== id) return { kind: "not_paused" };
-      return { kind: "announced", interrupt_at: new Date(now + minutes * MINUTE).toISOString(), announced: [...runs.filter((run) => run.atWork).map((run) => run.id), ...(script.alsoBusyFrom !== undefined && now >= script.alsoBusyFrom ? ["late-1"] : [])], blocking: [] };
-    },
-    async interrupt(id) {
-      advance();
-      events.push("interrupt");
-      if (pause?.id !== id) return { kind: "not_paused" };
-      if (script.interruptBlockedUntil !== undefined && now < script.interruptBlockedUntil) return { kind: "blocked", blocking: ["Run other-1 works outside a Task"] };
-      const stopped = runs.filter((run) => run.atWork).map((run) => run.id);
-      // The server ends them and their daemon stops them: busy no more.
-      for (const run of runs) run.atWork = false;
-      return { kind: "interrupted", stopped };
-    },
     async resume(id) {
       events.push("resume");
       if (pause?.id === id) pause = null;
     },
-    prepare: async () => ({
-      versionDirectory: `/home/runner/versions/${script.report?.version ?? NEW}`,
-      report: { version: NEW, sha: NEW_SHA, protocols: [1], ...script.report },
-      offered: script.offered,
-    }),
+    async prepare() {
+      if (script.startsDuringPrepare !== undefined) runs.push({ ...script.startsDuringPrepare });
+      return {
+        versionDirectory: `/home/runner/versions/${script.report?.version ?? NEW}`,
+        report: { version: NEW, sha: NEW_SHA, protocols: [1], ...script.report },
+        offered: script.offered,
+        takesOver: script.takesOver ?? true,
+      };
+    },
+    activeRunIds: async () => (activeReads.length > 1 ? activeReads.shift() : activeReads[0]) ?? [],
     async readDrainStatus(): Promise<DrainStatus | undefined> {
       advance();
       if (script.drains === false || pause === null || !alive) return undefined;
@@ -303,6 +295,15 @@ function world(
     },
   };
 }
+
+/** `text` matched as it is in a regular expression. */
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A refusal to change to a version that cannot take Runs over, naming these Runs in this order (T-1319). */
+const refusedFor = (...runIds: string[]) => ({
+  kind: "refused",
+  reason: expect.stringMatching(new RegExp(`^${escaped(NEW)} cannot take over Runs[^]*${runIds.map(escaped).join("[^]*")}[^]*Wait until every Run`)),
+});
 
 const aborted = (): Error => new DOMException("This operation was aborted", "AbortError");
 
@@ -901,56 +902,82 @@ describe("pier daemon upgrade", () => {
     expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "stop service", "restore script", "resume"]);
   });
 
-  describe("with --interrupt-after (T-737)", () => {
-    const interrupting = { ...UPGRADE_LIMITS, interruptAfterMs: 2 * MINUTE };
+  describe("to a version that cannot take Runs over (T-1319)", () => {
 
-    it("announces, stops what is still busy once it is due, and switches within minutes, saying how long the computer took no work", async () => {
-      const machine = world({ busyUntil: T0 + 60 * MINUTE, runsEndAfterMs: 4_000, newConnectsAfterMs: 10_000 });
+    it("refuses while a Run is in a turn, before it stops anything, and lifts only its own pause", async () => {
+      const machine = world({ keepsRuns: true, takesOver: false, busyUntil: T0 + 60 * MINUTE, newConnectsAfterMs: 10_000 });
 
-      expect(await upgrade(machine.ports, interrupting)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
-
-      // Announced each poll, for Runs that become busy in a Task later; asked to stop once.
-      expect(machine.events.filter((event, at) => event !== machine.events[at - 1])).toEqual(["pause", "announce", "interrupt", "stop service", `current ${NEW}`, `start ${NEW}`, "resume"]);
-      expect(machine.printed.filter((line) => line.startsWith("Announced in"))).toHaveLength(1);
-      expect(machine.now - T0).toBeGreaterThanOrEqual(2 * MINUTE);
-      expect(machine.now - T0).toBeLessThan(3 * MINUTE);
-      expect(machine.printed).toContainEqual(expect.stringMatching(/^The computer took no work for 2 min \d\d s\.$/));
-    });
-
-    it("asks again while something it cannot stop keeps the computer busy, and stops nothing until it can", async () => {
-      const machine = world({ busyUntil: T0 + 60 * MINUTE, newConnectsAfterMs: 10_000, interruptBlockedUntil: T0 + 4 * MINUTE });
-
-      expect(await upgrade(machine.ports, interrupting)).toMatchObject({ kind: "upgraded" });
-
-      expect(machine.events.filter((event) => event === "interrupt").length).toBeGreaterThan(1);
-      expect(machine.printed.filter((line) => line.startsWith("Nothing stopped yet"))).toHaveLength(1);
-      expect(machine.now - T0).toBeGreaterThanOrEqual(4 * MINUTE);
-    });
-
-    it("announces a Run that becomes busy in a Task after the first announcement, and says so", async () => {
-      const machine = world({ busyUntil: T0 + 60 * MINUTE, newConnectsAfterMs: 10_000, alsoBusyFrom: T0 + MINUTE });
-
-      expect(await upgrade(machine.ports, interrupting)).toMatchObject({ kind: "upgraded" });
-
-      expect(machine.printed.filter((line) => line.startsWith("Announced in"))).toEqual([expect.stringContaining("in 1 Task(s)"), expect.stringContaining("in 2 Task(s)")]);
-    });
-
-    it("stops nothing when called off before it is due", async () => {
-      const machine = world({ busyUntil: T0 + 60 * MINUTE });
-
-      await expect(upgrade(callingOff(machine, T0 + MINUTE), interrupting)).rejects.toThrow();
-
-      expect(machine.events).not.toContain("interrupt");
-      expect(machine.events.at(-1)).toBe("resume");
+      expect(await upgrade(machine.ports)).toEqual(refusedFor("run-1"));
+      expect(machine.events).toEqual(["pause", "resume"]);
       expect(machine.current).toBe(OLD);
+      expect(machine.stoppedAt).toBeUndefined();
+      expect(machine.message()).toBe(OLD);
     });
 
-    it("waits as without it when the server cannot stop Runs for an upgrade", async () => {
-      const machine = world({ busyUntil: T0 + 60 * MINUTE, interruptUnsupported: true });
+    it("refuses while the only Runs are idle, which a version from before would end as it starts", async () => {
+      const machine = world({ keepsRuns: true, takesOver: false, runs: [{ id: "run-1", agent: "scout", atWork: false }, { id: "run-2", agent: "ada", atWork: false }] });
 
-      expect(await upgrade(machine.ports, interrupting)).toMatchObject({ kind: "timed_out" });
+      expect(await upgrade(machine.ports)).toEqual(refusedFor("run-1", "run-2"));
+      expect(machine.events).toEqual(["pause", "resume"]);
+    });
 
-      expect(machine.events).toEqual(["pause", "announce", "resume"]);
+    it("refuses for a Run the server started while the package was being installed", async () => {
+      const machine = world({ keepsRuns: true, takesOver: false, runs: [], startsDuringPrepare: { id: "run-late", agent: "ada", atWork: true } });
+
+      expect(await upgrade(machine.ports)).toEqual(refusedFor("run-late"));
+      expect(machine.events).toEqual(["pause", "resume"]);
+    });
+
+    it("refuses for a Run whose processes active-runs.json says may still run, though the server no longer holds it", async () => {
+      const machine = world({ keepsRuns: true, takesOver: false, runs: [], activeHere: [["11111111-1111-4111-8111-111111111111"]] });
+
+      expect(await upgrade(machine.ports)).toEqual(refusedFor("11111111-1111-4111-8111-111111111111: its processes may still run here"));
+      expect(machine.events).toEqual(["pause", "resume"]);
+    });
+
+    it("looks again last, before it stops the daemon, and refuses for what it finds then", async () => {
+      const machine = world({ keepsRuns: true, takesOver: false, runs: [], activeHere: [[], ["22222222-2222-4222-8222-222222222222"]] });
+
+      expect(await upgrade(machine.ports)).toEqual(refusedFor("22222222-2222-4222-8222-222222222222"));
+      expect(machine.events).toEqual(["pause", "resume"]);
+    });
+
+    it("changes to it once no Run is open, here or on the server", async () => {
+      const machine = world({ keepsRuns: true, takesOver: false, runs: [], newConnectsAfterMs: 10_000 });
+
+      expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+      expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "resume"]);
+    });
+
+    it("drains a daemon that does not keep its Runs as before, whatever the new version can take over", async () => {
+      const machine = world({ takesOver: false, busyUntil: T0 + 5 * MINUTE, runsEndAfterMs: 4_000, newConnectsAfterMs: 10_000 });
+
+      expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+      expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "resume"]);
+      expect(machine.runsAtSwitch).toEqual([0]);
+    });
+
+    it("starts nothing where no daemon runs while a Run it left is still open, and lifts only its own pause", async () => {
+      const machine = world({ nothingRuns: true, service: "none", takesOver: false, runs: [{ id: "run-1", agent: "scout", atWork: true }], newConnectsAfterMs: 5_000 });
+
+      expect(await upgrade(machine.ports)).toEqual(refusedFor("run-1"));
+      expect(machine.events).toEqual(["pause", "resume"]);
+      expect(machine.current).toBeUndefined();
+    });
+
+    it("leaves an owner's pause as it is when it refuses where no daemon runs", async () => {
+      const owners: RunnerPauseDto = { id: "owner-1", by: "owner", reason: "maintenance", since: new Date(T0).toISOString() };
+      const machine = world({ nothingRuns: true, service: "none", takesOver: false, pauseAnswer: owners, activeHere: [["33333333-3333-4333-8333-333333333333"]] });
+
+      expect(await upgrade(machine.ports)).toEqual(refusedFor("33333333-3333-4333-8333-333333333333"));
+      expect(machine.events).toEqual(["pause"]);
+    });
+
+    it("starts it where no daemon runs and nothing is open", async () => {
+      const machine = world({ nothingRuns: true, service: "none", takesOver: false, newConnectsAfterMs: 5_000 });
+
+      expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+      expect(machine.events).toEqual(["pause", `current ${NEW}`, `start ${NEW}`, "resume"]);
     });
   });
 });

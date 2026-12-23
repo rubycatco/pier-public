@@ -87,7 +87,7 @@ const PAGES: readonly PaletteItem[] = [
   page("activity", "Activity", ACTIVITY_HASH, ["G", "A"], ["inbox"]),
   page("computers", "Computers", COMPUTERS_HASH, undefined, ["pair", "runners", "account limits"]),
   page("usage", "Token usage", USAGE_HASH, undefined, ["tokens", "cost"]),
-  page("manage", "Manage", MANAGE_HASH, undefined, ["agents", "channels", "wakes", "github"]),
+  page("manage", "Manage", MANAGE_HASH, undefined, ["agents", "channels", "github"]),
   page("settings", "Settings", SETTINGS_HASH, undefined, ["preferences", "time zone", "avatar", "notifications", "chime", "idle"]),
 ];
 

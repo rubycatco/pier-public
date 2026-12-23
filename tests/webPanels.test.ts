@@ -6,7 +6,6 @@ import * as schema from "../packages/server/src/db/schema.ts";
 import { insertTask } from "../packages/server/src/db/testing.ts";
 import { appendMessage } from "../packages/server/src/messages/appendMessage.ts";
 import { BY_SERVER } from "../packages/server/src/messages/byServer.ts";
-import { renderConsultMarkdown } from "../packages/server/src/panels/consultSettle.ts";
 import { PANEL_CONCLUSION_KEY, renderPanelCardMarkdown } from "../packages/server/src/panels/materials.ts";
 import type {
   PanelConclusionDto,
@@ -43,7 +42,7 @@ async function settleCard(web: WebStack, conversationId: string, conclusion: Pan
       conversationId,
       senderId: web.workspace.ownerId,
       kind: "event",
-      content: renderPanelCardMarkdown(conclusion),
+      content: renderPanelCardMarkdown(conclusion, "T-1"),
       metadata: { ...BY_SERVER, [PANEL_CONCLUSION_KEY]: conclusion },
       countsUnread: true,
       breaksFreshness: false,
@@ -314,6 +313,11 @@ describeWeb("Multi-model discussions and Task reviews", () => {
       expect(await card.locator("[data-panel-warning]").innerText()).toContain("Diff truncated");
       expect(await card.locator("[data-panel-source]").innerText()).toContain(LONG_REPO);
       expect(await card.locator("[data-panel-source]").innerText()).toContain("0123456..fedcba9");
+      // A card saved before findings had a basis keeps its summary and evidence, with no new labels or folds.
+      expect(await card.locator("[data-panel-summary]").innerText()).toBe("1 open finding; 1 resolved since the last review.");
+      expect(await card.locator('[data-panel-finding="F2"]').innerText()).toContain("Still open: no key on the retry.");
+      expect(await card.locator("[data-panel-citation], [data-panel-scope]").count()).toBe(0);
+      expect(await card.getByRole("button", { name: /Recorded, not blocking/ }).count()).toBe(0);
       expect(await card.locator('[data-panel-finding="F2"] [data-panel-repro]').innerText()).toBe("pnpm vitest run drafts --seed 13326");
       expect(await card.locator('[data-panel-finding="F1"]').count()).toBe(0);
       await card.getByRole("button", { name: "Show what was resolved since the last review (1)" }).click();
@@ -505,6 +509,64 @@ describeWeb("Multi-model discussions and Task reviews", () => {
     }
   });
 
+  it("shows the scope question once and keeps recorded findings available even on a pass (T-1605)", { timeout: 60_000 }, async ({ web }) => {
+    const { browser, database, server, signIn, workspace } = web;
+    const task = await database.db.transaction((tx) =>
+      insertTask(tx, workspace.ownerId, { homeId: workspace.channelId, title: "Export a table", status: "in_progress", assigneeId: workspace.agentId }),
+    );
+    const review = {
+      kind: "review", trigger: "manual", status: "completed",
+      subject: { kind: "code", repo: "example/app", base_commit: BASE, head_commit: HEAD, diff_truncated: false, tests_executed: false },
+      models: [],
+      recorded_findings: [
+        { id: "F1", summary: "A large list runs out of memory.", status: "recorded", citation: "export.ts:12" },
+        { id: "F3", summary: "An unquoted attribute is read incorrectly.", status: "recorded", citation: "parse()", repro: "parse('<a b=/>')" },
+      ],
+    } as const;
+    await settleCard(web, task.workroomId, {
+      ...review, panel_id: "third", verdict: "findings",
+      summary: "1 open finding, 2 recorded, not blocking — Round 3 still found new blocking problems: ask keel about the scope before fixing more. Commas split cells.",
+      scope_question: { round: 3, ask: "keel" },
+      open_findings: [{ id: "F4", status: "open", summary: "Names spill into the next column.", basis: "task", citation: `One column per field in ${LONG_REPO}` }],
+    });
+    await settleCard(web, task.workroomId, {
+      ...review, panel_id: "passed", verdict: "pass", summary: "Pass, 2 recorded, not blocking — Quoting works.",
+    });
+
+    const phone = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+    try {
+      const page = await phone.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/T-${task.number}`);
+      const third = page.locator('[data-panel-id="third"]');
+      const passed = page.locator('[data-panel-id="passed"]');
+      expect(await third.locator("[data-panel-summary]").innerText()).toBe("1 open finding, 2 recorded, not blocking — Commas split cells.");
+      expect(await third.locator("[data-panel-scope]").innerText()).toBe(
+        "Round 3 raised new blocking issues. Before fixing more, ask @keel whether to narrow the scope.",
+      );
+      expect(await third.innerText()).toMatch(/Round 3.*Open findings/s);
+      const basis = await third.locator('[data-panel-finding="F4"] [data-panel-citation]').innerText();
+      expect(basis).toContain("Task requirement");
+      expect(basis).toContain(`One column per field in ${LONG_REPO}`);
+      expect(await overflowOf(third)).toBeLessThanOrEqual(0);
+      expect(await passed.locator("[data-panel-verdict]").innerText()).toBe("Pass");
+      expect(await passed.locator("[data-panel-scope], [data-panel-finding]").count()).toBe(0);
+      for (const card of [third, passed]) {
+        const toggle = card.getByRole("button", { name: "Recorded, not blocking (2)" });
+        expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+        await toggle.click();
+        const recorded = card.locator('[data-panel-finding-status="recorded"]');
+        expect(await recorded.allInnerTexts()).toEqual([expect.stringMatching(/F1.*large list.*export\.ts:12/s), expect.stringMatching(/F3.*unquoted.*parse\(\)/s)]);
+        expect(await recorded.locator("[data-panel-repro]").allInnerTexts()).toEqual(["parse('<a b=/>')"]);
+        expect(await overflowOf(card)).toBeLessThanOrEqual(0);
+        await card.getByRole("button", { name: "Hide recorded findings" }).click();
+        expect(await recorded.count()).toBe(0);
+      }
+    } finally {
+      await phone.close();
+    }
+  });
+
   it("draws a consult's card with the whole question and each advisor's answer on request (T-1386)", { timeout: 60_000 }, async ({ web }) => {
     const { browser, server, signIn, workspace } = web;
     const question = "Is a partial index enough here?\n\nThe table has **40M rows** and the predicate matches 2% of them. TAIL-OF-THE-QUESTION";
@@ -524,7 +586,7 @@ describeWeb("Multi-model discussions and Task reviews", () => {
           { id: "a2", name: "opus", runtime: "claude", model: null, effort: null },
         ],
       },
-      summary: "",
+      summary: `${workspace.agent.handle} consulted codex-astra, opus with 1 file: "Is a partial index enough here?"`,
       models: [
         {
           id: "consult-codex",
@@ -543,14 +605,19 @@ describeWeb("Multi-model discussions and Task reviews", () => {
         { id: "consult-claude", runtime: "claude", model: null, runner_name: "laptop", status: "timed_out", reason: "Out of time.", started_at: now, ended_at: now, advisor: "opus", effort: null, session: null, tokens: null },
       ],
     };
-    const content = renderConsultMarkdown(workspace.agent.handle, conclusion.subject as Extract<PanelSubjectDto, { kind: "question" }>, conclusion.models);
+    // Use a saved event so the card can be tested after the server stops creating consults.
+    const lines = [
+      "codex-astra (codex · gpt-6.3-astra · high), same session, answer 2: 41.2k in (39.8k from cache), 1.3k out, 0 s",
+      "opus (claude · default model): timed out (Out of time.)",
+    ];
+    const content = [conclusion.summary, ...lines.map((line) => `- ${line}`)].join("\n");
     await web.database.db.transaction((tx) =>
       appendMessage(tx, {
         conversationId: workspace.channelId,
         senderId: workspace.ownerId,
         kind: "event",
         content,
-        metadata: { ...BY_SERVER, [PANEL_CONCLUSION_KEY]: { ...conclusion, summary: content.split("\n")[0]! } },
+        metadata: { ...BY_SERVER, [PANEL_CONCLUSION_KEY]: conclusion },
         countsUnread: false,
         breaksFreshness: false,
       }),
@@ -563,11 +630,8 @@ describeWeb("Multi-model discussions and Task reviews", () => {
       await page.goto(`${server.url}/#/c/${workspace.channelName}`);
       const card = page.locator('[data-panel-card="consult"]');
       await card.waitFor();
-      expect(await card.locator("[data-panel-summary]").innerText()).toBe(`${workspace.agent.handle} consulted codex-astra, opus with 1 file: "Is a partial index enough here?"`);
-      expect(await card.locator("[data-panel-consult-line]").allInnerTexts()).toEqual([
-        "codex-astra (codex · gpt-6.3-astra · high), same session, answer 2: 41.2k in (39.8k from cache), 1.3k out, 0 s",
-        "opus (claude · default model): timed out (Out of time.)",
-      ]);
+      expect(await card.locator("[data-panel-summary]").innerText()).toBe(conclusion.summary);
+      expect(await card.locator("[data-panel-consult-line]").allInnerTexts()).toEqual(lines);
       expect(await card.locator("[data-panel-question]").count()).toBe(0);
       expect(await card.getByText("uses the predicate").count()).toBe(0);
       await card.getByRole("button", { name: "Show the question" }).click();
@@ -591,7 +655,7 @@ describeWeb("Multi-model discussions and Task reviews", () => {
           senderId: workspace.ownerId,
           kind: "event",
           content,
-          metadata: { ...BY_SERVER, [PANEL_CONCLUSION_KEY]: { ...conclusion, panel_id: "panel-c2", summary: content.split("\n")[0]! } },
+          metadata: { ...BY_SERVER, [PANEL_CONCLUSION_KEY]: { ...conclusion, panel_id: "panel-c2" } },
           countsUnread: false,
           breaksFreshness: false,
         });
@@ -613,7 +677,7 @@ describeWeb("Multi-model discussions and Task reviews", () => {
       await page.reload();
       const section = page.getByRole("region", { name: "Consults" });
       const row = section.locator(`li[data-panel-run="${run}"]`);
-      await row.getByRole("status", { name: "Codex is answering a consult" }).waitFor();
+      await row.getByRole("status", { name: "Codex is at work on a consult" }).waitFor();
       await row.getByRole("button", { name: "Stop Codex in this consult" }).click();
       await row.getByText(/This ends the consult/).waitFor();
     } finally {

@@ -55,5 +55,5 @@ A member agent asks an admin agent for these, in a message that names it, or the
 
 ## Not refusals
 
-- `pier runs` shows an agent the Runs on its own machine only.
+- `pier runs` lists the Runs on every machine, `pier runs --local` those on yours. For a Run in a conversation you cannot see, it does not say which one.
 - Only people mark a conversation or a Doc read; an agent's read position moves as it reads (`pier read <target> --unread`).

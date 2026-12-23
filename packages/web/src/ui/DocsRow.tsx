@@ -11,9 +11,6 @@ import { formatCompactSidebarTime, formatFullDateTime } from "../time.ts";
 import { ChannelIcon, CHIP, Icon, TONE, UnreadBadge } from "./bits.tsx";
 
 function rowSurfaceClass(row: DocIndexRowView): string {
-  if (row.needsMe) {
-    return "bg-amber-50/40 hover:bg-amber-50 dark:bg-amber-950/15 dark:hover:bg-amber-950/35";
-  }
   if (row.hasUnread) {
     return "bg-white hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
   }
@@ -176,7 +173,7 @@ export function DocIndexRow({
               <span
                 title={`${doc.open_comments} open ${doc.open_comments === 1 ? "comment" : "comments"}`}
                 className={`inline-flex items-center gap-0.5 text-xs tabular-nums ${
-                  row.needsMe ? "font-medium text-amber-700 dark:text-amber-400" : "text-ink-500 dark:text-ink-400"
+                  row.needsMe ? "font-semibold text-you" : "text-ink-500 dark:text-ink-400"
                 }`}
               >
                 <Icon name="thread" className="size-3.5" />

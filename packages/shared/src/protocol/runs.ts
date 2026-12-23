@@ -163,7 +163,7 @@ export interface RunsResponse {
    * Absent for anyone else, from a server older than this, and when there is none.
    */
   readonly background?: readonly ConversationBackgroundDto[];
-  /** In-flight isolated `task review` and `consult` model runs (`panels.ts`), on the same machines as `runs`. */
+  /** In-flight isolated `task review` model runs (`panels.ts`), on the same machines as `runs`. */
   readonly panels?: readonly LivePanelRunDto[];
 }
 

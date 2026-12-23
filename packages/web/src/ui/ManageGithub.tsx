@@ -3,7 +3,6 @@ import { useState } from "react";
 
 import type { GithubSecretResponse, GithubSetupResponse } from "@pier/shared/protocol";
 
-import { githubSetup, makeGithubSecret, removeGithubSecret } from "../api/github.ts";
 import {
   APP_EVENTS, APP_PERMISSIONS, appsUrl, githubStatus, REACHABLE_GUIDE_URL, registrationUrl, unreachableReason, validOrganization, type GithubAccount,
 } from "../manage/githubSetup.ts";
@@ -12,7 +11,7 @@ import { formatFullDateTime } from "../time.ts";
 import { ALERT, CHIP, DANGER_BUTTON, FIELD, FIELD_HELP, Icon, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
 import { reportFailure, toasts } from "./kit.tsx";
 import { NOTE, SectionHead } from "./ManageShared.tsx";
-import { messageOf, useDisplayTimeZone } from "./session.ts";
+import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
 
 const SETUP_KEY = ["github-setup"] as const;
 const PANEL = "mt-3 rounded-xl bg-ink-50 p-4 ring-1 ring-ink-200 dark:bg-ink-900 dark:ring-ink-800";
@@ -49,7 +48,8 @@ function Copyable({ value, what, testId }: { readonly value: string; readonly wh
  */
 export function GithubSection({ nowMs, expanded }: { readonly nowMs: number; readonly expanded: boolean }) {
   const { effective: timeZone } = useDisplayTimeZone();
-  const setup = useQuery({ queryKey: SETUP_KEY, queryFn: githubSetup, refetchOnWindowFocus: "always" });
+  const { api } = useSession();
+  const setup = useQuery({ queryKey: SETUP_KEY, queryFn: api.githubSetup, refetchOnWindowFocus: "always" });
   const data = setup.data;
   const status = data === undefined ? undefined : githubStatus(data, nowMs, timeZone);
   return (
@@ -83,6 +83,7 @@ function GithubSettings({ data, status, timeZone, error }: {
   readonly timeZone: string;
   readonly error: unknown;
 }) {
+  const { api } = useSession();
   const queries = useQueryClient();
   const [made, setMade] = useState<GithubSecretResponse>();
   const [confirming, setConfirming] = useState<"renew" | "remove">();
@@ -161,7 +162,7 @@ function GithubSettings({ data, status, timeZone, error }: {
                 {confirming === undefined ? (
                   <div className="flex flex-wrap gap-2">
                     {data.secret === "none" && (
-                      <button type="button" className={PRIMARY_BUTTON} disabled={busy} onClick={() => void change(makeGithubSecret)}>Make a secret</button>
+                      <button type="button" className={PRIMARY_BUTTON} disabled={busy} onClick={() => void change(api.makeGithubSecret)}>Make a secret</button>
                     )}
                     {data.secret === "pier" && (
                       <button type="button" className={OUTLINE_BUTTON} disabled={busy} onClick={() => setConfirming("renew")}>Make a new secret</button>
@@ -186,7 +187,7 @@ function GithubSettings({ data, status, timeZone, error }: {
                         type="button"
                         className={confirming === "renew" ? PRIMARY_BUTTON : DANGER_BUTTON}
                         disabled={busy}
-                        onClick={() => void change(confirming === "renew" ? makeGithubSecret : removeGithubSecret)}
+                        onClick={() => void change(confirming === "renew" ? api.makeGithubSecret : api.removeGithubSecret)}
                       >
                         {confirming === "renew" ? "Make a new secret" : "Remove the secret"}
                       </button>

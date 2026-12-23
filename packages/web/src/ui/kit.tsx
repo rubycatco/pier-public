@@ -12,7 +12,7 @@ import { Tooltip } from "@base-ui/react/tooltip";
 import { useEffect, useRef, useState, type ReactElement, type ReactNode, type Ref } from "react";
 
 import type { IconName } from "./icons.ts";
-import { Icon, ICON_BUTTON, ICON_BUTTON_SM } from "./bits.tsx";
+import { ALERT_TEXT, Icon, ICON_BUTTON, ICON_BUTTON_SM } from "./bits.tsx";
 
 /** Every popup's surface: paper on paper, lifted by a hairline and a soft shadow. */
 export const SURFACE =
@@ -213,15 +213,16 @@ export interface PlaceLink {
   readonly count?: { readonly value: number; readonly label: string } | undefined;
 }
 
-/** One equal share per destination in a 36px row. A theme may decorate the links and their current underline. */
-export function PlaceLinks({ label: groupLabel, links, className = "", tipOffset }: {
+/** Give each destination equal room in a row or a vertical rail. */
+export function PlaceLinks({ label: groupLabel, links, className = "", tipOffset, vertical = false }: {
+  readonly vertical?: boolean;
   readonly label: string;
   readonly links: readonly PlaceLink[];
   readonly className?: string;
   readonly tipOffset?: number;
 }) {
   return (
-    <nav aria-label={groupLabel} className={`grid h-[36px] shrink-0 auto-cols-fr grid-flow-col px-1.5 ${className}`}>
+    <nav aria-label={groupLabel} className={`grid shrink-0 ${vertical ? "auto-rows-[2.375rem]" : "h-[36px] auto-cols-fr grid-flow-col px-1.5"} ${className}`}>
       {links.map(({ href, label, icon, current, count }) => {
         const name = count ? `${label}, ${count.label}` : label;
         return (
@@ -304,7 +305,7 @@ export function MoreMenu({
                   handingOffFocusRef.current = action.handsOffFocus === true;
                   action.onSelect();
                 }}
-                className={`${MENU_ITEM} ${action.danger === true ? "text-red-700 data-highlighted:bg-red-50 dark:text-red-400 dark:data-highlighted:bg-red-950/60" : ""}`}
+                className={`${MENU_ITEM} ${action.danger === true ? `${ALERT_TEXT} data-highlighted:bg-amber-50 dark:data-highlighted:bg-amber-950/60` : ""}`}
               >
                 {action.label}
               </Menu.Item>
@@ -449,7 +450,7 @@ function Toasts() {
             toast={toast}
             className={`${SURFACE} relative flex items-start gap-3 py-2.5 pr-2 pl-3.5 transition-[opacity,translate] duration-200 ease-out data-ending-style:-translate-y-2 data-ending-style:opacity-0 data-starting-style:-translate-y-2 data-starting-style:opacity-0`}
           >
-            <span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${toast.type === "error" ? "bg-red-600" : "bg-signal-500"}`} />
+            <span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${toast.type === "error" ? "bg-amber-500" : "bg-signal-500"}`} />
             <div className="min-w-0 flex-1">
               <Toast.Title className="text-sm font-medium" />
               <Toast.Description className="mt-0.5 text-sm break-words text-ink-600 dark:text-ink-300" />

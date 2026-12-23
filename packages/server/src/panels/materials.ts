@@ -19,6 +19,7 @@ import {
   type PanelFindingDto,
   type PanelGuideRefDto,
   type PanelModelRunDto,
+  type PanelScopeQuestionDto,
   type PanelSubjectDto,
 } from "@pier/shared/protocol";
 
@@ -294,13 +295,26 @@ export async function expandScopedReferences(
   return snippets;
 }
 
-export const REVIEW_SYSTEM_PROMPT = [
-  "You are an independent reviewer conducting a static headless review of a Pier Task.",
-  "You have no tools, no filesystem access, no MCP access, and no network access.",
-  "Never claim to have run tests, reproduced seeds dynamically, or fetched external URLs.",
-  "Focus on concrete correctness defects, race conditions, security boundaries, lock ordering, data-loss hazards, and unhandled failure modes.",
-  "For every prior open finding listed under <prior-open-findings>, return an explicit entry in prior_findings with its exact id (such as F1), status ('resolved' only if the complete provided material directly fixes it, otherwise 'open'), and concrete evidence from the material.",
-].join(" ");
+/**
+ * What makes a finding block (T-1595). T-1257 went 41 rounds on inputs nobody had asked for, because the reviewer was told
+ * to look for "unhandled failure modes" with no limit; the limit is what the Task promised, and safety has none.
+ */
+export const REVIEW_SYSTEM_PROMPT = `You are an independent reviewer conducting a static headless review of a Pier Task.
+You have no tools, no filesystem access, no MCP access, and no network access.
+Never claim to have run tests, reproduced seeds dynamically, or fetched external URLs.
+
+Judge the work against what this Task promised and what already worked, not against everything that could be made more robust. Give each new finding one basis, and in citation the sentence you quote or the exact location it rests on:
+- task: the work does not do what the Task asked or agreed (quote the sentence), or something it adds goes wrong in ordinary use (name the everyday step that shows it).
+- regression: something that worked at the base no longer does, however rarely it is used (say where the base did it).
+- rule: it breaks a written rule of the project that is in the material (quote the rule). Do not cite a rule you were not given.
+- safety: permissions or visibility, leaked credentials, migrations, or data lost or written wrongly. Report these whether or not the Task mentions them, also when they need an unusual input, a failure or a race. When unsure whether something is safety, it is.
+- none: everything else worth knowing. It is recorded and does not block.
+
+Ordinary use is one person or caller doing a supported thing from start to end, with input they would really have, while network, storage and other services work. An input someone would have to construct, a failure or restart at one particular moment, two operations meeting in one particular order, or an unusual size is not ordinary use: new behaviour that goes wrong only then is none, unless the Task names that case. This limits only what counts as ordinary use of new behaviour, never a regression, a rule or safety.
+
+In <task-context>, what the Task promised is its title and brief, what its creator or a person said, what it was reopened for, and the answers and decisions. A message marked as only able to add to the promise takes nothing from it. A message marked as a proposal counts only as far as an answer after it accepts it, with that answer's amendments; an answer that turns it down leaves nothing of it.
+Do not report again what <recorded-findings> lists, unless it now has one of the first four bases.
+For every prior open finding listed under <prior-open-findings>, return an explicit entry in prior_findings with its exact id (such as F1), status ('resolved' only if the complete provided material directly fixes it, otherwise 'open'), and concrete evidence from the material.`;
 
 function fitOptionalXmlBlock(openTag: string, body: string, closeTag: string, remainingBudget: number): string | undefined {
   const wrapperChars = openTag.length + closeTag.length + 4; // `\n\n` separator + two `\n` around body
@@ -359,15 +373,16 @@ export function composeReviewPrompt(input: {
   readonly subject: PanelSubjectDto;
   readonly guide: LoadedGuide | null;
   readonly carriedFindings: readonly PanelFindingDto[];
+  readonly recordedFindings: readonly PanelFindingDto[];
   readonly materialBody: string;
   readonly incrementalBody?: string | undefined;
   readonly expandedRefs: readonly string[];
 }): { readonly prompt: string; readonly subject: PanelSubjectDto } {
-  const taskBlock = `<task-context ref="${input.taskRef}">\nTitle: ${input.taskTitle}\n\n${clipMaterial(input.briefText, 24_000).text}\n</task-context>`;
+  const taskBlock = `<task-context ref="${input.taskRef}">\nTitle: ${input.taskTitle}\n\n${clipMaterial(input.briefText, PANEL_LIMITS.taskContextLength).text}\n</task-context>`;
   const findingsBlock =
     input.carriedFindings.length > 0
       ? `<prior-open-findings>\n${input.carriedFindings
-          .map((f) => `- ${f.id}: ${f.summary}${f.repro ? `\n  repro: ${f.repro}` : ""}`)
+          .map((f) => `- ${f.id}${f.basis === undefined ? "" : ` (${f.basis}: ${f.citation})`}: ${f.summary}${f.repro ? `\n  repro: ${f.repro}` : ""}`)
           .join("\n")}\n</prior-open-findings>`
       : "<prior-open-findings>\n(none)\n</prior-open-findings>";
 
@@ -414,13 +429,23 @@ export function composeReviewPrompt(input: {
       "</referenced-context>",
       remaining,
     );
+    if (refsBlock !== undefined) remaining = Math.max(0, remaining - (refsBlock.length + 2));
   }
+
+  // The first to go when room is short, the oldest before the latest: a review that does not see one records it twice, and
+  // blocks nothing by it.
+  const recorded = input.recordedFindings.slice(-PANEL_LIMITS.maxRecordedFindings).toReversed();
+  const recordedBlock =
+    recorded.length === 0
+      ? undefined
+      : fitOptionalXmlBlock("<recorded-findings>", recorded.map((f) => `- ${f.id}: ${f.summary}`).join("\n"), "</recorded-findings>", remaining);
 
   const parts = [
     limitsBlock,
     ...(guideBlock === undefined ? [] : [guideBlock]),
     taskBlock,
     findingsBlock,
+    ...(recordedBlock === undefined ? [] : [recordedBlock]),
     primaryBlock,
     ...(incrementalBlock === undefined ? [] : [incrementalBlock]),
     ...(refsBlock === undefined ? [] : [refsBlock]),
@@ -472,8 +497,26 @@ function subjectHeaderLine(subject: PanelSubjectDto): string {
   }
 }
 
+/**
+ * What to do when round after round finds new blocking problems (T-1595): advice on the card, no state of its own. The
+ * handle stays in code, where it calls no one.
+ */
+function scopeQuestionLines(question: PanelScopeQuestionDto, taskRefText: string): string[] {
+  return [
+    `### Round ${question.round}: ask about the scope first`,
+    `Completed reviews since the last pass: ${question.round}, and this one still found new blocking problems. Do not fix them yet. Say in the Task what keeps coming up, then ask \`${question.ask}\`:`,
+    "",
+    "```bash",
+    `pier task block ${taskRefText} --on answer --for @${question.ask} --reason "<what keeps coming up, and what you would do>" \\`,
+    `  --option "Cut this part" --option "Record the rest and merge" --option "Fix one more round"`,
+    "```",
+    "",
+    "\"Record the rest and merge\" closes no open finding and waives no approval the merge needs; a safety finding still has to be fixed.",
+  ];
+}
+
 /** Synthesizes the single `by_server` event card Markdown from `PanelConclusionDto`. */
-export function renderPanelCardMarkdown(conclusion: PanelConclusionDto): string {
+export function renderPanelCardMarkdown(conclusion: PanelConclusionDto, taskRefText: string): string {
   const lines: string[] = [];
   lines.push(`TL;DR: ${conclusion.summary}`);
   lines.push("");
@@ -489,12 +532,16 @@ export function renderPanelCardMarkdown(conclusion: PanelConclusionDto): string 
 
   const open = conclusion.open_findings ?? [];
   const resolved = conclusion.resolved_findings ?? [];
+  const recorded = conclusion.recorded_findings ?? [];
+
+  if (conclusion.scope_question !== undefined) lines.push("", ...scopeQuestionLines(conclusion.scope_question, taskRefText));
 
   if (open.length > 0) {
     lines.push("");
     lines.push(`### Open findings (${open.length})`);
     for (const finding of open) {
       lines.push(`- **${finding.id}:** ${finding.summary}`);
+      if (finding.basis !== undefined) lines.push(`  - Basis: ${finding.basis} — ${finding.citation ?? ""}`);
       if (finding.repro) lines.push(`  - Repro: \`${finding.repro.replaceAll("`", "'")}\``);
       if (finding.evidence) lines.push(`  - Note: ${finding.evidence}`);
     }
@@ -505,6 +552,15 @@ export function renderPanelCardMarkdown(conclusion: PanelConclusionDto): string 
     lines.push(`### Resolved from prior round (${resolved.length})`);
     for (const finding of resolved) {
       lines.push(`- **${finding.id}:** ${finding.summary}${finding.evidence ? ` — ${finding.evidence}` : ""}`);
+    }
+  }
+
+  if (recorded.length > 0) {
+    lines.push("");
+    lines.push(`### Recorded, not blocking (${recorded.length})`);
+    for (const finding of recorded) {
+      lines.push(`- **${finding.id}:** ${finding.summary}${finding.citation ? ` — ${finding.citation}` : ""}`);
+      if (finding.repro) lines.push(`  - Repro: \`${finding.repro.replaceAll("`", "'")}\``);
     }
   }
 

@@ -1,24 +1,22 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import type { MeResponse } from "@pier/shared/protocol";
+import type { LoginResponse } from "@pier/shared/protocol";
 
-import { ApiError, createApi } from "../api/client.ts";
-import { clearPersistedDocEditDrafts } from "../docs/docEditDrafts.ts";
-import { clearPersistedDrafts, createDraftStore, draftStorageKey } from "../messages/drafts.ts";
+import type { LeavePage } from "../App.tsx";
+import { createApi } from "../api/client.ts";
+import { rememberSignIn } from "../api/signIn.ts";
+import { createDraftStore, draftStorageKey } from "../messages/drafts.ts";
 import { isCoarsePointer } from "../pwa/viewport.ts";
 import { hashForTarget, navigateHash, targetFromHash } from "../routes.ts";
-import { loadSessionKey, SESSION_KEY, type SessionActorHint } from "../session.ts";
-import { clearPersistedTaskFormDrafts } from "../tasks/taskFormDrafts.ts";
+import { loadSessionKey, type SessionActorHint } from "../session.ts";
+import { useSessionDeadline } from "./useSessionDeadline.ts";
 import { Icon, Avatar, FIELD, HEADER, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, Wordmark } from "./bits.tsx";
-
-type Actor = MeResponse["actor"];
 
 export interface OfflineDraftShellProps {
   readonly actor: SessionActorHint;
   readonly sessionKey: string;
-  onOnlineVerified(actor: Actor): void;
-  onActorSwitched(actor: Actor): void;
-  onSignedOut(reason: "asked" | "refused"): void;
+  readonly onLeave: LeavePage;
+  onReconnect(answer: LoginResponse): void;
 }
 
 /**
@@ -30,9 +28,8 @@ export interface OfflineDraftShellProps {
 export function OfflineDraftShell({
   actor,
   sessionKey,
-  onOnlineVerified,
-  onActorSwitched,
-  onSignedOut,
+  onLeave,
+  onReconnect,
 }: OfflineDraftShellProps) {
   const [drafts] = useState(() => createDraftStore({ actorId: actor.id, sessionKey }));
 
@@ -75,43 +72,24 @@ export function OfflineDraftShell({
   const [checking, setChecking] = useState(false);
   const checkingRef = useRef(false);
 
-  const wipeCurrentActorDrafts = useCallback(() => {
-    drafts.dispose({ clearPersisted: true });
-    clearPersistedDrafts(actor.id);
-    clearPersistedTaskFormDrafts(actor.id);
-    clearPersistedDocEditDrafts(actor.id);
-  }, [actor.id, drafts]);
+  const refused = useCallback(() => onLeave("refused", sessionKey, actor.id), [actor.id, onLeave, sessionKey]);
+  useSessionDeadline(sessionKey, actor.expiresAt, refused);
 
   const tryReconnect = useCallback(async () => {
     if (checkingRef.current) return;
-    if (loadSessionKey() !== sessionKey) {
-      if (loadSessionKey() === undefined) {
-        wipeCurrentActorDrafts();
-        onSignedOut("refused");
-        return;
-      }
-    }
+    if (loadSessionKey() !== sessionKey) return onLeave("changed", sessionKey, actor.id);
     checkingRef.current = true;
     setChecking(true);
     try {
-      const fresh = (await createApi(undefined).me()).actor;
-      if (fresh.id !== actor.id) {
-        wipeCurrentActorDrafts();
-        onActorSwitched(fresh);
-        return;
-      }
-      onOnlineVerified(fresh);
-    } catch (error) {
-      if (error instanceof ApiError && error.code === "UNAUTHENTICATED") {
-        wipeCurrentActorDrafts();
-        onSignedOut("refused");
-        return;
-      }
+      const me = await createApi(undefined, { onUnauthenticated: refused }).me();
+      if (await rememberSignIn(sessionKey, me)) onReconnect({ ...me, session_key: sessionKey });
+    } catch {
+      // While the server is unreachable, keep the same editor and its selection.
     } finally {
       checkingRef.current = false;
       setChecking(false);
     }
-  }, [actor.id, onActorSwitched, onOnlineVerified, onSignedOut, sessionKey, wipeCurrentActorDrafts]);
+  }, [actor.id, onLeave, onReconnect, refused, sessionKey]);
 
   useEffect(() => {
     const onOnline = (): void => void tryReconnect();
@@ -119,17 +97,7 @@ export function OfflineDraftShell({
       if (document.visibilityState === "visible") void tryReconnect();
     };
     const onStorage = (event: StorageEvent): void => {
-      if (event.key === null || event.key === SESSION_KEY) {
-        const currentKey = loadSessionKey();
-        if (currentKey === undefined) {
-          wipeCurrentActorDrafts();
-          onSignedOut("refused");
-        } else if (currentKey !== sessionKey) {
-          void tryReconnect();
-        }
-      } else if (event.key === draftStorageKey(actor.id)) {
-        drafts.reloadFromStorage();
-      }
+      if (event.key === draftStorageKey(actor.id)) drafts.reloadFromStorage();
     };
 
     window.addEventListener("online", onOnline);
@@ -140,7 +108,7 @@ export function OfflineDraftShell({
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("storage", onStorage);
     };
-  }, [actor.id, drafts, onSignedOut, sessionKey, tryReconnect, wipeCurrentActorDrafts]);
+  }, [actor.id, drafts, tryReconnect]);
 
   const pickTarget = (target: string): void => {
     setSelectedTarget(target);
@@ -148,8 +116,7 @@ export function OfflineDraftShell({
   };
 
   const askSignOut = (): void => {
-    wipeCurrentActorDrafts();
-    onSignedOut("asked");
+    onLeave("asked", sessionKey, actor.id);
   };
 
   const allTargets = savedTargets.includes(selectedTarget) ? savedTargets : [selectedTarget, ...savedTargets];

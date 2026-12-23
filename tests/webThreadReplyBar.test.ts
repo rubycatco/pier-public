@@ -10,9 +10,12 @@ import { expect } from "vitest";
 import { legacyDirectReply } from "../packages/server/src/db/testing.ts";
 import type { MessageDto, ReadMessagesResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
+import { expectReadable } from "./web/contrast.ts";
 import { describeWeb, webTest as it, type WebApi } from "./web/harness.ts";
 
 const THREADS_HASH = "#/threads";
+
+const bytesOf = (part: unknown) => Buffer.byteLength(JSON.stringify(part));
 
 /** A long Chinese reply, as agents write them: a TL;DR line, then far more than one line of text. */
 const longReply = (n: number) => `TL;DR: 第 ${n} 条回复的结论。\n\n${"这是一段很长的中文回复，用来测预览只取一行。".repeat(40)}`;
@@ -49,7 +52,7 @@ const painting = (rows: Locator) =>
 
 // The socket's initial ready event refreshes every active list. Measure channel opens after that refresh starts.
 async function waitForLiveSidebar(page: Page) {
-  await page.locator('nav[aria-label="Conversations"]').getByText("Live", { exact: true }).waitFor();
+  await page.locator('nav[aria-label="Conversations"]').getByRole("button", { name: /, Live$/ }).waitFor();
 }
 
 async function post(api: WebApi, target: string, content: string, token?: string): Promise<MessageDto> {
@@ -129,6 +132,7 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       expect(await dmThreadPane.getByRole("textbox", { name: "Reply…" }).count()).toBe(0);
       expect(await dmThreadPane.locator("[data-direct-thread-notice] a").getAttribute("href")).toBe(hashForTarget(dm));
       await expect.poll(async () => (await threadsEntry.textContent())?.replace(/\s+/g, "")).toBe("Threads1");
+      await expectReadable(page, `.sidebar-rail a[href="${THREADS_HASH}"]`, 2);
       // Read, it keeps its place in the list until the page is opened again.
       await expect.poll(() => rows.first().getAttribute("data-read")).toBe("true");
       expect(await rows.nth(1).getAttribute("data-read")).toBeNull();
@@ -151,6 +155,7 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       expect(await plainRow.getByRole("link", { name: /Reply in thread/ }).count()).toBe(0);
       const dmBar = page.locator(`a[data-reply-bar="${dmRoot.conv_seq}"]`);
       await expect.poll(() => dmBar.getAttribute("data-thread-tone")).toBe("read");
+      expect(await dmBar.evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el).borderTopWidth)).toBe("0px");
       const dmBox = (await dmBar.boundingBox())!;
       await page.mouse.click(dmBox.x + dmBox.width - 6, dmBox.y + dmBox.height / 2);
       await dmThreadPane.getByText("Read-only scope").waitFor();
@@ -247,7 +252,9 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       const askedSeqs = summaries.map((summary) => summary.seq);
       expect(new Set(askedSeqs).size).toBe(askedSeqs.length);
       expect(askedSeqs).toHaveLength(31);
-      expect(Buffer.byteLength(JSON.stringify(summaries))).toBeLessThan(40_000);
+      // Until the page reads `conclusion` alone (T-1667), it comes beside the lines it replaces: each has its own limit.
+      expect(bytesOf(summaries.map((summary) => ({ ...summary, conclusion: undefined })))).toBeLessThan(40_000);
+      expect(bytesOf(summaries.map(({ conclusion }) => conclusion))).toBeLessThan(6_000);
       expect(await page.locator("[data-reply-preview]").count()).toBe(30);
       expect(previewCalls()).toEqual([]);
       expect(listCalls()).toEqual([]);

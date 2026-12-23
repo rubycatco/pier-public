@@ -30,8 +30,8 @@ import {
   RUNNER_PROTOCOLS, SIDE_ANSWER_KEPT_MS,
   type RunStartFrame, type ServerFrame,
   STEERS_PER_END,
-  TASK_PR_WATCH_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE,
-  CONSULT_RUN_FEATURE, PANEL_RUN_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, TASK_PRS_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE,
+  TASK_PR_WATCH_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE,
+  PANEL_RUN_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, TASK_PRS_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE,
   type TaskPrsRequestFrame, type TaskPrWatchRequestFrame, type TaskReviewMaterialRequestFrame,
   type TokenUsage, type WorkspaceSettleFrame,
 } from "@pier/shared/protocol";
@@ -42,11 +42,13 @@ import { createPanelRunner } from "./panels/panelRunner.ts";
 import { loadRuntimeDriver } from "./runtime/oarAdapter.ts";
 import { createRuntimeAccounts, signInChecks, type Exec } from "./runtime/runtimeAccounts.ts";
 import { reportRuntimeModels, RUNTIME_MODELS_INTERVAL_MS, runtimeModelsLister } from "./runtimeModels.ts";
+import { checkSandboxOnce } from "./runtime/sandboxCheck.ts";
 import { isRuntimeKind, RUNTIME_KINDS, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "./runtime/runtimeSession.ts";
 import { pierVersions } from "./release/pierVersions.ts";
 import { DebugLog } from "./runs/debugLog.ts";
-import { IDLE_LIMIT_MS, type RunEvent, type RunSupervisorOptions } from "./runs/runSupervisor.ts";
-import { runInThisProcess, startRunProcesses, type RunProcessesOptions } from "./runs/host/runProcesses.ts";
+import { IDLE_LIMIT_MS, type RunEvent, type RunSupervisorOptions, type StopReason } from "./runs/runSupervisor.ts";
+import { runInThisProcess } from "./runs/host/launchRunProcess.ts";
+import { startRunProcesses, type RunProcessesOptions } from "./runs/host/runProcesses.ts";
 import { contextOfRuns } from "./runs/contextParts.ts";
 import { createMcpReader } from "./runs/mcpCalls.ts";
 import { readTranscript } from "./runs/transcripts.ts";
@@ -68,7 +70,7 @@ export interface DaemonOptions {
   /** Absolute path of the built CLI, `packages/cli/dist/pier.js`. */
   readonly cliEntry: string;
   /** How each Run's own process is started (T-1138). Without `processEntry` (build.ts), as in tests, in this one. */
-  readonly runProcess?: Pick<RunProcessesOptions, "processEntry" | "driverModule" | "orphanLimitMs">;
+  readonly runProcess?: Pick<RunProcessesOptions, "processEntry" | "driverModule" | "orphanLimitMs" | "stopLimits">;
   readonly version: string;
   /** The full commit it was built from, reported to the server beside the version. */
   readonly buildSha?: string | undefined;
@@ -250,6 +252,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   });
   /** The main checkouts Runs here may not change, moved on to their remote's default branch (T-1258). */
   const mainCheckouts = followMainCheckouts({ pierHome: options.pierHome });
+  // Only where Runs have processes of their own, which are what is put in a sandbox: not in tests.
+  const sandboxCheck = options.runProcess?.processEntry === undefined ? undefined : checkSandboxOnce({ pierHome: options.pierHome, onOpen: () => debugLog.recordSandboxOpen() });
 
   const panels = createPanelRunner({
     pierHome: options.pierHome, loginOf: accounts.gateOf,
@@ -299,7 +303,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         background: background.list(),
         background_ended: background.ended(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
-        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE, PANEL_RUN_FEATURE, CONSULT_RUN_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE],
+        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, PANEL_RUN_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE],
         protocols: RUNNER_PROTOCOLS,
         ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
       };
@@ -500,6 +504,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     void done.then(() => {
       if (workByRun.get(runId) === done) workByRun.delete(runId);
     });
+  }
+
+  /** Stops a Run after what came before for it, which may never end: its limit, and its Task's wait for it, begin now. */
+  function stopInRunOrder(runId: string, reason: StopReason): void {
+    supervisor.stopAsked(runId);
+    inRunOrder(runId, () => supervisor.stop(runId, reason), "stop_failed");
   }
 
   async function start(frame: RunStartFrame): Promise<void> {
@@ -732,9 +742,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     });
   }
 
-  /** What keeps the daemon from being quiet: what it has in hand, and under an owner's pause its Runs' business (T-1138). */
+  /** What keeps the daemon from being quiet: what it has in hand, and under an owner's pause its busy Runs, named only then (T-1138). */
   function standing() {
-    const busy = supervisor.busy();
+    const busy = drain?.pause.by === "upgrade" ? [] : supervisor.busy();
     const inHand =
       workByRun.size > 0 ||
       panels.count() > 0 ||
@@ -742,7 +752,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       inFlight.limitResets > 0 ||
       inFlight.settles > 0 ||
       inFlight.accounts > 0;
-    return { busy, quiet: !inHand && (drain?.pause.by === "upgrade" || busy.length === 0) };
+    return { busy, quiet: !inHand && busy.length === 0 };
   }
 
   function writeStanding(): void {
@@ -805,7 +815,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         // Also a Run with a frame still being handled: one that is being started is not yet among the running ones.
         const here = new Set([...supervisor.activity().map((run) => run.runId), ...workByRun.keys()]);
         for (const runId of here) {
-          if (!live.has(runId)) inRunOrder(runId, () => supervisor.stop(runId, "fenced"), "stop_failed");
+          if (!live.has(runId)) stopInRunOrder(runId, "fenced");
         }
         panels.reconcileWelcome(frame.live_panel_run_ids);
         break;
@@ -832,7 +842,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         inRunOrder(frame.run_id, () => deliver(frame), "delivery_failed");
         break;
       case "run:stop":
-        inRunOrder(frame.run_id, () => supervisor.stop(frame.run_id, frame.reason === "ended" ? "fenced" : "requested"), "stop_failed");
+        stopInRunOrder(frame.run_id, frame.reason === "ended" ? "fenced" : "requested");
         break;
       case "workspace:settle":
         counted("settles", () => settle(frame)).catch((error: unknown) => {
@@ -954,6 +964,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         await supervisor.close();
         // After the last settle: a merge already begun is waited for, never cut off.
         await mainCheckouts.close();
+        await sandboxCheck?.close();
         // Background processes outlive the daemon on purpose; the next one picks them up.
         await background.close();
         await statusWrites;
