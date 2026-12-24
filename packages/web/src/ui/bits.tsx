@@ -13,7 +13,7 @@ import {
   type MorseBeaconPhase,
   type WordmarkMorseController,
 } from "../pwa/wordmarkMorse.ts";
-import { backLabelFor, currentPushedFrom } from "../backTo.ts";
+import { backLabelFor, currentPushedFrom, goBackFromPage } from "../backTo.ts";
 import { CHANNELS_HASH, isPlainLeftClick } from "../routes.ts";
 import { ICONS, type IconName } from "./icons.ts";
 
@@ -344,6 +344,12 @@ export const PAGE_NOTICE =
 export const PANEL = "border border-line bg-paper";
 /** What is set inside a card or a message: a quote, code, a group in a group. Add its padding. */
 export const INSET = "border border-hairline bg-ink-50 dark:bg-ink-900";
+/**
+ * A row set inside a message or a card that opens its details under it, or is a link to them: an icon, a name that is
+ * cut when there is no room, and what stays whole at the end.
+ */
+export const INSET_ROW_BUTTON =
+  "flex min-h-7 w-full min-w-0 items-center gap-2 border border-hairline bg-paper px-2 py-0.5 text-left text-xs text-ink-700 no-underline transition-colors hover:bg-ink-100 pointer-coarse:min-h-10 dark:text-ink-300 dark:hover:bg-ink-800";
 /** A box that says something went wrong or needs care. Add its padding and text size. */
 const AMBER_BOX = "border-amber-800 bg-amber-50 text-amber-950 dark:border-amber-300 dark:bg-amber-950 dark:text-amber-100";
 export const NOTICE = `border ${AMBER_BOX}`;
@@ -362,7 +368,7 @@ export const TONE = {
   neutral: "bg-ink-50 text-ink-600 ring-ink-500/20 dark:bg-ink-800/60 dark:text-ink-300 dark:ring-ink-400/20",
   signal: "bg-signal-50 text-signal-800 ring-signal-600/25 dark:bg-signal-950/60 dark:text-signal-300 dark:ring-signal-400/30",
   /** In motion: solid paper ink, a step darker than what stands still. */
-  sea: "bg-ink-100 text-ink-900 ring-ink-500/40 dark:bg-ink-700 dark:text-ink-50 dark:ring-ink-400/40",
+  active: "bg-ink-100 text-ink-900 ring-ink-500/40 dark:bg-ink-700 dark:text-ink-50 dark:ring-ink-400/40",
   /** Something went wrong, stopped or runs low, and nobody asks the reader about it. */
   amber: "bg-amber-50 text-amber-800 ring-amber-600/25 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-400/30",
   emerald: "bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-400/30",
@@ -379,7 +385,27 @@ const STATUS_CELLS =
 
 /** A short progress note under its source. Size it to the content and leave the wording room to shrink. */
 export const STATUS_ROW =
-  `${STATUS_CELLS} w-fit grid-cols-[auto_auto_minmax(0,auto)_minmax(0,1fr)_auto] gap-x-1.5 rounded-xl bg-ink-50 px-2 py-1 dark:bg-ink-800`;
+  `${STATUS_CELLS} w-fit grid-cols-[auto_minmax(0,auto)_minmax(0,1fr)_auto] gap-x-1.5 rounded-xl bg-ink-50 py-0.5 pr-2 pl-0.5 dark:bg-ink-800`;
+
+/** A mark, a dashed tear and a Task's number, like a ticket. */
+const STUB = "task-stub inline-flex h-5 shrink-0 items-center gap-1 border bg-paper pr-1.5 pl-1 whitespace-nowrap";
+
+/**
+ * A Doc's Tasks in the order they are done (`OutcomeProgress`). The `frame` lies between two light lines at the width of
+ * the text. A `line` goes only before a stub that needs one of the stubs before it, and a `drop` does the same down a
+ * list. Put the mark and the number in a stub with `routeStubClass`.
+ */
+export const TASK_ROUTE = {
+  frame: "border-y border-hairline py-2",
+  strip: "flex flex-wrap items-center gap-x-3 gap-y-1.5",
+  chain: "flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5",
+  stop: "inline-flex items-center gap-1",
+  line: "h-px w-6 shrink-0 bg-ink-400 dark:bg-ink-500",
+  drop: "after:absolute after:top-[22px] after:-bottom-2.5 after:left-[11px] after:w-px after:bg-ink-400 dark:after:bg-ink-500",
+} as const;
+/** The stub of a stop on a route: dark while there is work on it or it waits, faint before and after. */
+export const routeStubClass = (underWay: boolean): string =>
+  `${STUB} no-underline outline-focus hover:bg-ink-100 focus-visible:outline-2 focus-visible:outline-solid dark:hover:bg-ink-800 ${underWay ? "border-line text-ink-950 dark:text-ink-50" : "border-ink-300 text-ink-500 dark:border-ink-600 dark:text-ink-400"}`;
 
 const MESSAGE_FOLD = "flex min-w-0 max-w-full items-center gap-1.5 rounded-md text-left leading-[18px] outline-focus focus-visible:outline-2 focus-visible:outline-solid @line/messages:gap-2";
 
@@ -400,12 +426,12 @@ export const MESSAGE_ROW = {
   preview: "reply-summary grid min-w-0 items-start gap-x-1.5 text-[13px] leading-5 no-underline outline-focus focus-visible:outline-2 focus-visible:outline-solid",
   joined: "reply-joined grid min-w-0 items-start gap-x-2 gap-y-1 text-xs",
   sharedProgress: "-mx-1.5 -mb-1 grid min-h-6 min-w-0 items-center justify-start gap-x-1.5 rounded-md px-1.5 pb-1 no-underline hover:bg-ink-900/5 focus-visible:outline-focus dark:hover:bg-white/10",
-  stub: "task-stub inline-flex h-5 shrink-0 items-center gap-1 border border-ink-300 bg-paper pr-1.5 pl-1 whitespace-nowrap text-ink-800 dark:border-ink-500 dark:text-ink-100",
+  stub: `${STUB} border-ink-300 text-ink-800 dark:border-ink-500 dark:text-ink-100`,
   receipt: `${INLINE_QUIET_BUTTON} -mx-1.5 -my-px`,
   branches: "message-branches @container/branches mt-1.5",
   line: "release-line flex items-center gap-3",
   fold: `${MESSAGE_FOLD} min-h-5 w-fit px-1 text-[11px] text-ink-500 hover:text-ink-900 pointer-coarse:-my-2 pointer-coarse:min-h-9 dark:text-ink-400 dark:hover:text-ink-50`,
-  detail: "grid min-h-6 min-w-0 grid-cols-[auto_minmax(0,auto)_minmax(0,1fr)] items-center gap-x-1.5 rounded-md px-1 py-0.5 text-xs hover:bg-ink-50 focus-visible:outline-focus pointer-coarse:min-h-11 @md:grid-cols-[auto_minmax(0,auto)_minmax(0,1fr)_fit-content(35%)] dark:hover:bg-ink-800",
+  detail: "grid min-h-6 min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 rounded-md px-1 py-0.5 text-xs hover:bg-ink-50 focus-visible:outline-focus pointer-coarse:min-h-11 @md:grid-cols-[auto_minmax(0,1fr)_fit-content(35%)] dark:hover:bg-ink-800",
   branchFold: `${MESSAGE_FOLD} min-h-[25px] w-full px-1.5 text-xs text-ink-600 hover:bg-ink-50 aria-expanded:text-ink-900 pointer-coarse:min-h-[37px] dark:text-ink-300 dark:hover:bg-ink-800 dark:aria-expanded:text-ink-50`,
   more: `${CHIP_BUTTON} pointer-coarse:min-h-7`,
   progress: `${STATUS_CELLS} min-h-6 w-full grid-cols-[auto_minmax(0,auto)_minmax(0,auto)_auto] justify-start gap-x-1 rounded-md pr-1.5 no-underline hover:bg-ink-100 focus-visible:outline-focus pointer-coarse:min-h-9 @line/messages:gap-x-1.5 dark:hover:bg-ink-800`,
@@ -440,6 +466,16 @@ export function navRowClass(kind: "jump" | "heading" | "item" | "action" | "more
 export const LIST_CHOICE =
   "flex w-full min-w-0 min-h-11 items-start gap-2.5 px-3 py-2.5 text-left no-underline transition-colors hover:bg-ink-100/60 aria-current:bg-ink-100 aria-pressed:bg-ink-100 focus-visible:-outline-offset-2 dark:hover:bg-ink-800 dark:aria-current:bg-ink-700 dark:aria-pressed:bg-ink-700";
 
+/**
+ * One picture of several to show large. A fill cannot show behind a picture, so the open one has the thicker line.
+ * The lines are rings: the outline is left for keyboard focus, which goes around them.
+ */
+export const PICTURE_CHOICE =
+  "grid place-items-center overflow-hidden ring-1 ring-hairline ring-offset-paper hover:ring-line focus-visible:outline-offset-2 aria-current:ring-2 aria-current:ring-line aria-current:ring-offset-2 aria-current:focus-visible:outline-offset-6";
+/** Takes a picture back out of what is being written, from its corner. The page places it. */
+export const PICTURE_REMOVE =
+  "grid size-5 place-items-center bg-ink-950 text-paper ring-2 ring-paper after:absolute after:-inset-1.5 hover:bg-ink-700 disabled:opacity-55 dark:bg-ink-50 dark:hover:bg-ink-200";
+
 /** As wide as its words, in the face of the question above it. A long label takes a line of its own and wraps there. */
 const ANSWER_SHAPE =
   "inline-flex min-h-11 min-w-28 max-w-full items-center justify-center px-5 py-2 text-left title-type text-[17px] leading-tight text-balance wrap-anywhere disabled:cursor-not-allowed disabled:opacity-55";
@@ -460,9 +496,11 @@ export const QUESTION_BOX = {
   others: "rounded-2xl bg-ink-50 p-3 dark:bg-ink-800/60",
 } as const;
 
-/** A Task's or Doc's reference, like the number plate on a berth. */
-export const REF =
-  "inline-flex shrink-0 items-center border border-hairline px-1 font-mono text-[11px] leading-4 font-medium text-ink-600 tabular-nums dark:text-ink-300";
+/**
+ * A reference in a line of text, drawn like a ticket (`messageBranches.css`): put `RefParts` in it. It takes no height
+ * from its line, and a long one breaks across two.
+ */
+export const REF_STUB = "ref-stub text-ink-800 no-underline outline-focus hover:bg-ink-100 dark:text-ink-100 dark:hover:bg-ink-700";
 
 export function PierMark({ className }: { readonly className: string }) {
   return <span aria-hidden="true" data-pier-mark="" className={`block shrink-0 ${className}`} />;
@@ -504,9 +542,9 @@ export function Wordmark({ large = false, compact = false }: { readonly large?: 
   );
 }
 
-/** Every screen's top bar: the same height, the title first. */
+/** Every screen's top bar: the same height, the title first. A page takes `PageHeader`, which has the sky in it. */
 export const HEADER =
-  "flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-hairline bg-paper px-3 py-1.5 sm:min-h-13 sm:px-4 max-[360px]:gap-x-1 max-[360px]:px-2";
+  "relative isolate flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-hairline bg-paper px-3 py-1.5 sm:min-h-13 sm:px-4 max-[360px]:gap-x-1 max-[360px]:px-2";
 
 export const LIST_PANEL = `${PANEL} divide-y divide-hairline overflow-hidden`;
 
@@ -605,7 +643,7 @@ export function ReturningBackLink(props: Parameters<typeof BackLink>[0]) {
     <BackLink {...props} href={from} label={backLabelFor(from)} onClick={(event) => {
       if (!isPlainLeftClick(event)) return;
       event.preventDefault();
-      history.back();
+      goBackFromPage();
     }} />
   );
 }

@@ -11,6 +11,7 @@ import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { reportFailure } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 import { Who } from "./Who.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 export interface ReviewSettings {
   readonly selectedTaskRef: string | undefined;
@@ -76,7 +77,7 @@ function ReviewLine({ row, settings }: { readonly row: ReviewRow; readonly setti
   return (
     <li>
       <div className="overview-line" data-active={settings.selectedTaskRef === ref ? "" : undefined} onClick={openFromCell}>
-        <span className="overview-ref">{ref}</span>
+        <span className="overview-ref"><RefStub text={ref} /></span>
         <div className="overview-subject">
           <a
             href={hashForTarget(ref)}

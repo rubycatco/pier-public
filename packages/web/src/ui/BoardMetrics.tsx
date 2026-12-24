@@ -3,9 +3,9 @@ import { useState } from "react";
 
 import { formatUsd } from "../agents/agentUsage.ts";
 import { hashForUsage } from "../routes.ts";
-import { countText, dayFigures, tokenText, usdText, waitText, type DayFigures } from "../tasks/boardMetrics.ts";
+import { countText, dayFigures, todayWords, tokenText, usdText, waitText, type DayFigures } from "../tasks/boardMetrics.ts";
 import { calendarDayKey } from "../time.ts";
-import { Icon, QUIET_BUTTON, PANEL } from "./bits.tsx";
+import { Icon, LINK_BUTTON, PANEL, QUIET_BUTTON, TEXT_BUTTON } from "./bits.tsx";
 import { Tip } from "./kit.tsx";
 import { useDisplayTimeZone, useNow, useSession } from "./session.ts";
 
@@ -32,11 +32,57 @@ function Usually({ children }: { readonly children: string }) {
   return <span className="block text-xs text-ink-500 dark:text-ink-400" title="Average over the previous six days">Usually {children}</span>;
 }
 
-/** The first line of the owner's overview. A narrower desk defers the supporting figures to the same disclosure as the comparisons. */
-export function BoardMetrics({ figures, onShowClosed }: {
+interface MetricsProps {
   readonly figures: DayFigures;
   readonly onShowClosed: () => void;
-}) {
+}
+
+/**
+ * Today on a phone (T-1774): one line with no frame, saying only the figures there are. A tap on it shows all of them
+ * with what is usual. Until one is read, or where none can be, it says Today alone.
+ */
+function TodayLine({ figures, onShowClosed }: MetricsProps) {
+  const [open, setOpen] = useState(false);
+  const { short, full } = todayWords(figures);
+  const expanded = open && full.length > 0;
+  const line = (
+    <span className="flex flex-wrap items-center gap-x-3 py-2">
+      <span className="font-medium">Today</span>
+      {short.map(({ value, label }) => <span key={label}><strong className={VALUE}>{value}</strong> {label}</span>)}
+      {full.length > 0 && <Icon name="chevronDown" monochrome className={`size-3.5 ${expanded ? "rotate-180" : ""}`} />}
+    </span>
+  );
+  return (
+    <section aria-label="Today" data-board-metrics className="mx-2 border-b border-hairline text-[13px] leading-[18px] text-ink-600 tabular-nums dark:text-ink-300">
+      <div className="flex items-center gap-x-3">
+        {full.length === 0 ? <div className="min-w-0 flex-1">{line}</div> : (
+          <button type="button" className={`${TEXT_BUTTON} min-w-0 flex-1`} aria-expanded={expanded} aria-controls={expanded ? "board-figures" : undefined} onClick={() => setOpen(!expanded)}>{line}</button>
+        )}
+        <button type="button" aria-label="Recently closed" className={LINK_BUTTON} onClick={onShowClosed}>Closed</button>
+      </div>
+      {expanded && (
+        <dl id="board-figures" className="grid gap-y-1.5 pb-2.5">
+          {full.map(({ value, label, more, usually, usage }) => {
+            const told = <><strong className={VALUE}>{value}</strong> {label}{more && ` · ${more}`}</>;
+            return (
+              <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <dt>{usage ? <a href={hashForUsage({ by: "agent", period: "7d" })} className="underline underline-offset-2">{told}</a> : told}</dt>
+                {usually && <dd className="text-xs text-ink-500 dark:text-ink-400">Usually {usually}</dd>}
+              </div>
+            );
+          })}
+        </dl>
+      )}
+    </section>
+  );
+}
+
+/** The first line of the owner's overview. A narrower desk defers the supporting figures to the same disclosure as the comparisons. */
+export function BoardMetrics({ phone, ...props }: MetricsProps & { readonly phone: boolean }) {
+  return phone ? <TodayLine {...props} /> : <TodayStrip {...props} />;
+}
+
+function TodayStrip({ figures, onShowClosed }: MetricsProps) {
   const [expanded, setExpanded] = useState(false);
   const { done, merged, asks, waitMs, usd, tokens, costPartial } = figures;
   const amount = usdText(usd.today) + (costPartial ? "+" : "");

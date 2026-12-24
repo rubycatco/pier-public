@@ -35,13 +35,15 @@ export const docFolder = z
     return normalized.folder;
   });
 
+const docTitle = z.string().trim().min(1).max(MAX_DOC_TITLE_LENGTH);
+
 const docContent = z
   .string()
   .max(MAX_DOC_CONTENT_LENGTH)
   .refine(withinDocLines, { message: `A Doc has at most ${MAX_DOC_LINES} lines` });
 
 export const createDocBodySchema: z.ZodType<CreateDocBody> = z.strictObject({
-  title: z.string().trim().min(1).max(MAX_DOC_TITLE_LENGTH),
+  title: docTitle,
   content: docContent,
   home: z.string().min(1).max(200).nullable().optional(),
   folder: docFolder.nullable().optional(),
@@ -102,9 +104,13 @@ export const updateDocBodySchema: z.ZodType<UpdateDocBody> = z
     status: z.enum(["settled", "working"]).optional(),
     archived: z.boolean().optional(),
     folder: docFolder.nullable().optional(),
+    title: docTitle.optional(),
   })
-  .refine((body) => body.status !== undefined || body.archived !== undefined || body.folder !== undefined, {
-    message: "Say what to change: status, archived or folder.",
+  .refine((body) => body.status !== undefined || body.archived !== undefined || body.folder !== undefined || body.title !== undefined, {
+    message: "Say what to change: status, archived, folder or title.",
+  })
+  .refine((body) => body.title === undefined || (body.status === undefined && body.archived === undefined && body.folder === undefined), {
+    message: "Rename a Doc with title alone.",
   })
   .refine((body) => body.status === undefined || body.archived === undefined, { message: "Use status or archived, not both." });
 

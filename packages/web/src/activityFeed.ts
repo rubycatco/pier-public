@@ -34,7 +34,7 @@ const MAX_WAITING_PREVIEW_CHARS = 100;
 
 export type ActivityKind = "thread" | "task" | "doc" | "chat";
 export type ActivityKindFilter = "all" | Exclude<ActivityKind, "chat">;
-export type ActivityChipTone = "signal" | "neutral" | "sea" | "amber" | "emerald";
+export type ActivityChipTone = "signal" | "neutral" | "active" | "amber" | "emerald";
 
 export interface ActivityChip {
   readonly label: string;
@@ -360,7 +360,7 @@ export function describeActivityRow(entry: InboxEntry, options: DescribeActivity
   const task = entry.task;
   const laterTarget: LaterTarget = {
     conversationId: entry.conversation.id,
-    waitingEventId: task !== undefined && "waiting_event_id" in task ? (task as Pick<TaskDto, "waiting_event_id">).waiting_event_id : undefined,
+    waitingEventId: row.waitsOnMe && task !== undefined && "waiting_event_id" in task ? (task as Pick<TaskDto, "waiting_event_id">).waiting_event_id : undefined,
     seq: entry.needs_me_message?.seq,
   };
   return entry.later_until === undefined ? { ...row, laterTarget } : putOff(row, entry.later_until, laterTarget);
@@ -431,7 +431,7 @@ function describeEntry(entry: InboxEntry, options: DescribeActivityRowOptions): 
     const title = task?.title ?? target;
     const waitsOnMe = task !== undefined && waitsForViewer(task, options.myHandle);
     const chips: ActivityChip[] = [];
-    if (task?.status === "waiting") chips.push({ label: waitLabel(task, waitsOnMe), tone: waitsOnMe ? "signal" : "sea" });
+    if (task?.status === "waiting") chips.push({ label: waitLabel(task, waitsOnMe), tone: waitsOnMe ? "signal" : "active" });
     else if (task && task.status !== "in_progress") chips.push({ label: statusLabel(task), tone: task.status === "done" ? "emerald" : "neutral" });
     const waitingPreview =
       task?.status === "waiting" && task.waiting_note !== null
@@ -477,7 +477,7 @@ function describeEntry(entry: InboxEntry, options: DescribeActivityRowOptions): 
   if (doc !== undefined) {
     if (doc.status !== "working" || (!doc.needs_me && !workingLabel)) {
       const statusTone: ActivityChipTone =
-        doc.status === "working" ? "sea" : doc.status === "settled" ? "emerald" : "neutral";
+        doc.status === "working" ? "active" : doc.status === "settled" ? "emerald" : "neutral";
       chips.push({ label: doc.status, tone: statusTone });
     }
     if (doc.needs_me) {

@@ -1,4 +1,4 @@
-import type { ConversationKind, InboxEntry, InboxRequest, InboxResponse } from "@pier/shared/protocol";
+import { SOMEDAY, type ConversationKind, type InboxEntry, type InboxRequest, type InboxResponse } from "@pier/shared/protocol";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -135,6 +135,7 @@ describe("dynamic beacon favicon", () => {
     // A request in a message, read or not, until decided; not while put off.
     expect(deriveBeaconFaviconState({ inbox: { ...routineInbox, requests: [request()] }, runs: [] })).toBe("attention");
     expect(deriveBeaconFaviconState({ inbox: { ...routineInbox, requests: [request("2026-12-10T12:00:00.000Z")] }, runs: [] })).toBe("quiet");
+    expect(deriveBeaconFaviconState({ inbox: { ...routineInbox, requests: [request(SOMEDAY)] }, runs: [] })).toBe("quiet");
     // A Task waiting on the reader, from the server's summary; capped counts too.
     expect(deriveBeaconFaviconState({ inbox: { ...routineInbox, board: { needs_me: 1, needs_me_capped: false, has_unread: true } }, runs: [] })).toBe("attention");
     expect(deriveBeaconFaviconState({ inbox: { ...routineInbox, docs: { needs_me: 99, needs_me_capped: true, has_unread: true } }, runs: [] })).toBe("attention");
@@ -151,6 +152,7 @@ describe("dynamic beacon favicon", () => {
     expect(
       deriveBeaconFaviconState({ inbox: undefined, runs: [], waitingOnMeTasks: [{ ...waits[0], waiting_later_until: "2026-12-10T12:00:00.000Z" }] }),
     ).toBe("quiet");
+    expect(deriveBeaconFaviconState({ inbox: undefined, runs: [], waitingOnMeTasks: [{ ...waits[0], waiting_later_until: SOMEDAY }] })).toBe("quiet");
     expect(deriveBeaconFaviconState({ inbox: undefined, runs: [], waitingOnMeTasks: [{ status: "waiting", waiting_on: "external" }] })).toBe("quiet");
   });
 

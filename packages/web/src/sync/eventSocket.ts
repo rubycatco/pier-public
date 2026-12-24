@@ -2,13 +2,14 @@
  * The page's end of the event socket at `/ws/web`: signs in with the first
  * frame, answers heartbeats, and reconnects for as long as the token is good.
  *
- * Events say only that something changed. Whatever was missed while the socket
+ * Events say only that something changed, but for what a Run is doing now (`run:status`). Whatever was missed while the socket
  * was away is not replayed, so every `ready` means "fetch again".
  */
 
 import {
   DOC_REF_PATTERN,
   WEB_CLOSE_UNAUTHENTICATED,
+  type RunActivityUpdate,
   type WebClientFrame,
   type WebServerFrame,
 } from "@pier/shared/protocol";
@@ -108,6 +109,17 @@ function hasType<K extends string>(types: Record<K, true>, type: unknown): type 
   return typeof type === "string" && Object.hasOwn(types, type);
 }
 
+const isTextOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
+
+function isRunActivity(value: unknown): value is RunActivityUpdate {
+  return (
+    typeof value === "object" && value !== null &&
+    "run_id" in value && typeof value.run_id === "string" &&
+    "summary" in value && isTextOrNull(value.summary) &&
+    "last_activity_at" in value && isTextOrNull(value.last_activity_at)
+  );
+}
+
 function serverFrame(data: unknown): ChangeEvent | { type: "ready" } | { type: "ping" } | { type: "pong" } | undefined {
   if (typeof data !== "string") return undefined;
   let frame: unknown;
@@ -124,6 +136,8 @@ function serverFrame(data: unknown): ChangeEvent | { type: "ready" } | { type: "
   if (frame.type === "doc:updated" && "doc_ref" in frame && typeof frame.doc_ref === "string" && DOC_REF_PATTERN.test(frame.doc_ref)) {
     return { type: "doc:updated", doc_ref: frame.doc_ref.toUpperCase() };
   }
+  // Without what one Run is doing, or when that cannot be read, any Run may have changed (T-1742).
+  if (frame.type === "run:status" && "activity" in frame && isRunActivity(frame.activity)) return { type: "run:status", activity: frame.activity };
   if (hasType(otherChanges, frame.type)) return { type: frame.type };
   if (
     frame.type === "thread:deleted" &&

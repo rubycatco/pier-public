@@ -97,15 +97,37 @@ const lineEnd = (content: string, start: number): number => {
 
 const trimBlankLines = (text: string): string => text.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
 
-export function docStructure(content: string): DocStructure {
+interface DocOpeningParts {
+  readonly title: HeadingLine | undefined;
+  readonly numbered: readonly HeadingLine[];
+  readonly opening: string;
+}
+
+/** Splits a Doc's headings into its optional title, numbered section headings, and opening text. */
+function splitOpening(content: string): DocOpeningParts {
   const headings = headingLines(content);
   const first = headings[0];
   const title = first !== undefined && first.level === 1 && headings.filter((heading) => heading.level === 1).length === 1 ? first : undefined;
   const numbered = title === undefined ? headings : headings.slice(1);
+  const openingEnd = numbered[0]?.start ?? content.length;
+  const opening =
+    title === undefined
+      ? content.slice(0, openingEnd)
+      : content.slice(0, title.start) + content.slice(lineEnd(content, title.start), openingEnd);
+  return { title, numbered, opening: trimBlankLines(opening) };
+}
+
+export function docStructure(content: string): DocStructure {
+  const { title, numbered, opening } = splitOpening(content);
 
   const sections = numbered.map((heading, index): DocSection => {
-    const next = numbered.slice(index + 1).find((later) => later.level <= heading.level);
-    const end = next?.start ?? content.length;
+    let end = content.length;
+    for (let later = index + 1; later < numbered.length; later += 1) {
+      if (numbered[later]!.level <= heading.level) {
+        end = numbered[later]!.start;
+        break;
+      }
+    }
     return {
       number: index + 1,
       level: heading.level,
@@ -117,12 +139,7 @@ export function docStructure(content: string): DocStructure {
     };
   });
 
-  const openingEnd = numbered[0]?.start ?? content.length;
-  const opening =
-    title === undefined
-      ? content.slice(0, openingEnd)
-      : content.slice(0, title.start) + content.slice(lineEnd(content, title.start), openingEnd);
-  return { title: title?.line ?? null, opening: trimBlankLines(opening), sections };
+  return { title: title?.line ?? null, opening, sections };
 }
 
 /** A section's text as it is in the Doc, so that it can be quoted to edit it. */
@@ -186,7 +203,7 @@ function plainLine(line: string): string {
  * `Status`; null when the opening is empty or starts otherwise. Cut to `DOC_STATUS_LINE_MAX` characters.
  */
 export function docStatusLine(content: string): string | null {
-  const first = docStructure(content)
+  const first = splitOpening(content)
     .opening.split("\n")
     .find((line) => line.trim() !== "");
   if (first === undefined) return null;

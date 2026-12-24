@@ -56,6 +56,15 @@ describe("the person's last answer to a question card", () => {
     expect(cardAnswerIn(newestFirst(card(), answered("A"), approval, answered("Not yet\n\nNothing was approved.")))).toBeUndefined();
   });
 
+  it("is the card's that the answer names, when the Task asked several things at once (T-1155)", () => {
+    const asked = card();
+    const also = event("also waits for a person's answer from @ada: Ship it?", { asks: "p", waiting_on: "answer", waiting_options: [{ text: "Yes" }] });
+    const first = event(`answered [${asked.seq}]: A; and B; still waiting`, { answers: asked.id }, "human");
+    expect(cardAnswerIn(newestFirst(asked, also, first))).toEqual({ eventId: first.id, seq: first.seq, by: "ada", text: "A; and B" });
+    // Then the buttons, which end the wait: the newest answer, and no card's.
+    expect(cardAnswerIn(newestFirst(asked, also, first, event("answered: Yes; waiting → in progress", { answers: also.id }, "human")))).toBeUndefined();
+  });
+
   it("is not an agent's answer, nor a decision: those are passed over for the person's answer before them", () => {
     const answer = answered("A");
     const asksAgent = event("in progress → waiting; waits for an answer from @bot: Review?", { asks: "a" });

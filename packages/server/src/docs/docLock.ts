@@ -16,6 +16,7 @@ export interface LockedDoc {
   readonly id: string;
   readonly ref: string;
   readonly conversationId: string;
+  readonly title: string;
   readonly status: DocStatus;
   readonly settledVersion: number | null;
   readonly version: number;
@@ -37,6 +38,7 @@ export async function lockDoc(tx: DbTx, writer: Actor, reference: string): Promi
   const [doc] = await tx
     .select({
       conversationId: docs.conversationId,
+      title: docs.title,
       status: docs.status,
       settledVersion: docs.settledVersion,
       version: docs.currentVersion,

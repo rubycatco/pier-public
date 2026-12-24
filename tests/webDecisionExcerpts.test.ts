@@ -155,6 +155,8 @@ describeWeb("Decision excerpts and follow-ups (T-1388)", () => {
       await log.getByText("The checks will be done.").waitFor();
       expect(await log.innerText()).not.toContain("Previous discussion.");
       expect((await api<TaskResponse>("GET", "/api/tasks/" + ref)).task.waiting_event_id).toBe(task.waiting_event_id);
+      // What takes the place of another request sends nothing for 500 ms.
+      await page.waitForTimeout(600);
       await view.getByRole("button", { name: "Approve", exact: true }).click();
       await view.getByText("Nothing waits on you here now", { exact: false }).waitFor();
     } finally {

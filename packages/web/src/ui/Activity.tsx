@@ -23,6 +23,7 @@ import {
   type ActivityFilter,
   type ActivityKindFilter,
 } from "../activityFeed.ts";
+import { createRequestKeys } from "../activityRequests.ts";
 import { buildHarbourWatchLog } from "../harbourWatch.ts";
 import { buildActivityRows, canConfirmNoRequests, countRequests } from "../liveActivity.ts";
 import { withoutReopenedReports } from "../messages/taskReports.ts";
@@ -36,7 +37,6 @@ import { ACTIVITY_HASH, INBOX_HASH, isPlainLeftClick } from "../routes.ts";
 import {
   BackLink,
   CheckSquare,
-  HEADER,
   Icon,
   OUTLINE_BUTTON,
   PRIMARY_BUTTON,
@@ -48,6 +48,7 @@ import {
   EMPTY_LIST,
   SECTION_TITLE,
 } from "./bits.tsx";
+import { PageHeader } from "./PageSky.tsx";
 import "./activity.css";
 import { ActivityMentionRow } from "./ActivityMentionRow.tsx";
 import { ActivityRequestRow } from "./ActivityRequestRow.tsx";
@@ -55,6 +56,7 @@ import { ActivityRow } from "./ActivityRow.tsx";
 import { ActivityLaterRowSlot, LaterFoldSlot } from "./LazyLater.tsx";
 import { messageOf, useActivity, useDisplayTimeZone, useDocInbox, useNow, useSession, useThreadInbox } from "./session.ts";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
+import { useRequestListGuard } from "./requestGuard.ts";
 import { useReadReports } from "./TaskReports.tsx";
 import { MAX_AVATARS, WorkingAgents } from "./WorkingAgents.tsx";
 
@@ -105,6 +107,9 @@ export function Activity({ taskRef }: ActivityProps) {
     listRef.current?.scrollTo(0, 0);
   }, [filter]);
   const primaryPaneRef = useRef<HTMLDivElement>(null);
+  const questionsRef = useRef<HTMLUListElement>(null);
+  const requestGuard = useRequestListGuard(questionsRef);
+  const [requestKeysOf] = useState(createRequestKeys);
   // By each row's own id: a request in a message has a row of its own beside its thread's, both for one target (T-1186).
   const rowElementsRef = useRef(new Map<string, HTMLAnchorElement>());
   const registerRow = useCallback((id: string, element: HTMLAnchorElement | null) => {
@@ -306,6 +311,7 @@ export function Activity({ taskRef }: ActivityProps) {
   // Questions and Doc comments, then mentions and messages in a box of their own (T-585); `groupActivityRows` orders
   // them so, which keyboard stepping follows.
   const questions = requests.filter((row) => !isMentionRequest(row));
+  const requestKeys = requestKeysOf(questions.flatMap((row) => row.request?.task ?? []));
   const mentions = requests.filter(isMentionRequest);
   const later = dayGroups.find((group) => group.key === "later")?.rows ?? [];
   const showSummary = requestsReady && filter.kind === "all" && !onlyRequests;
@@ -324,13 +330,13 @@ export function Activity({ taskRef }: ActivityProps) {
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <div
         ref={primaryPaneRef}
-        className="activity flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        className="activity @container/page flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
-        <header className={HEADER}>
+        <PageHeader>
           <BackLink />
           <h1 className={PAGE_TITLE}>Activity</h1>
           {showSummary && (headerSummary || foldEmpty) && (
-            <div className="activity-summary min-w-0 text-xs text-ink-500 tabular-nums dark:text-ink-400">
+            <div className="activity-summary min-w-0 md:flex-1 md:basis-0 md:truncate text-xs text-ink-500 tabular-nums dark:text-ink-400">
               {headerSummary && <span title="Unread conversations in loaded activity">{headerSummary}</span>}
               {foldEmpty && (
                 <button type="button" className="md:hidden" aria-label="Show only Waiting on you (0)" onClick={toggleRequests}>
@@ -340,7 +346,7 @@ export function Activity({ taskRef }: ActivityProps) {
             </div>
           )}
           {watchLog && watchLog.atWorkCount > 0 && <WorkingAgents log={watchLog} />}
-        </header>
+        </PageHeader>
 
         <div ref={listRef} onClickCapture={openOutside} className="activity-list min-h-0 flex-1 scroll-pt-20 overflow-y-auto px-3 pb-4 sm:px-4">
           <div className="@container">
@@ -416,9 +422,9 @@ export function Activity({ taskRef }: ActivityProps) {
                 </button>
               </div>
               {questions.length > 0 && (
-                <ul className={LIST_PANEL}>
+                <ul ref={questionsRef} {...requestGuard} className={LIST_PANEL}>
                   {questions.map((row) => (
-                    <ActivityRequestRow key={row.id} row={row} compact={compact} backHref={baseHash} onRegisterRow={(_, element) => registerRow(row.id, element)} onOpenTask={openTaskFromList} />
+                    <ActivityRequestRow key={(row.request && requestKeys.get(row.request.task)) ?? row.id} row={row} compact={compact} backHref={baseHash} onRegisterRow={(_, element) => registerRow(row.id, element)} onOpenTask={openTaskFromList} />
                   ))}
                 </ul>
               )}

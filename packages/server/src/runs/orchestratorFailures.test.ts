@@ -420,6 +420,101 @@ describe("a turn that fails after the agent read what it was given (T-13)", () =
   });
 });
 
+const latestRunOf = async (agentId: string) => (await allRuns()).filter((run) => run.agentId === agentId).at(-1);
+
+/** Two agents call on each other from a person's message on, in their direct conversation, until `second` is woken at hop 3, the last. */
+async function calledOnAtTheLastHop() {
+  const second = await anotherAgent();
+  const toSecond = `@${second.handle}`;
+  /** One agent writes to the other from its Run, whose turn then ends well. */
+  const passesOn = async (from: string, to: string, text: string) => {
+    advance(1_000);
+    const run = await latestRunOf(from);
+    await say(to, text, asRunOf(run?.id ?? ""));
+    await turnEnds(run?.id ?? "", "ok");
+    await orchestrator.handleFrame(workspace.runnerId, { type: "run:stopped", run_id: run?.id ?? "", reason: "idle", usage: NO_USAGE });
+    await orchestrator.reconcile();
+  };
+  await say(mention, "start");
+  await passesOn(workspace.agentId, toSecond, "one");
+  await passesOn(second.id, mention, "two");
+  await passesOn(workspace.agentId, toSecond, "three");
+  const run = await latestRunOf(second.id);
+  expect(run).toMatchObject({ status: "starting", wakeDepth: 3 });
+  // It reads what it was given, and so its reply answers that: nothing it was given is owed any more.
+  expect((await api.read(asRunOf(run?.id ?? ""), mention)).status).toBe(200);
+  return { second, toSecond, runId: run?.id ?? "", latest: () => latestRunOf(second.id), first: () => latestRunOf(workspace.agentId) };
+}
+
+describe("a turn done again keeps its hop (T-1771)", () => {
+  beforeEach(() => ready());
+
+  it("when it had answered all that brought it before it failed: what it sends still wakes no agent", async () => {
+    const { runId, latest, first } = await calledOnAtTheLastHop();
+    const before = (await first())?.id;
+    await say(mention, "four", asRunOf(runId));
+    expect((await first())?.id).toBe(before);
+    await turnEnds(runId, "error");
+    forgetSent();
+    advance(15_001);
+    await orchestrator.reconcile();
+
+    const again = await latest();
+    expect(again?.id).not.toBe(runId);
+    expect(again).toMatchObject({ status: "starting", wakeDepth: 3 });
+    // Nothing new woke it, and it is told all the same how far it is from a person.
+    const text = deliveries().at(-1)?.text ?? "";
+    expect(text).toContain("ended before it finished");
+    expect(text).toContain("\n\nHops since a person's message: 3 of 4. What you say now wakes no agent;");
+    expect(text).not.toContain("Woken by:");
+
+    await say(mention, "four, again", asRunOf(again?.id ?? ""));
+    expect((await first())?.id).toBe(before);
+    // Nor does a second failure start it over.
+    await turnEnds(again?.id ?? "", "error");
+    advance(30_001);
+    await orchestrator.reconcile();
+    expect(await latest()).toMatchObject({ status: "starting", wakeDepth: 3 });
+  });
+
+  it("unless a person spoke there meanwhile, which starts the count over", async () => {
+    const { second, toSecond, runId, latest } = await calledOnAtTheLastHop();
+    await say(mention, "four", asRunOf(runId));
+    await turnEnds(runId, "error");
+    const run = await latest();
+    // A person's message in the conversation the turn failed in: written as the server stores one.
+    await database.db.transaction((tx) =>
+      appendMessage(tx, {
+        conversationId: run?.targetConversationId ?? "", senderId: workspace.ownerId, kind: "chat", content: `${toSecond} go on`,
+        mentions: [second.id], wakeDepth: 0, countsUnread: true, breaksFreshness: true,
+      }),
+    );
+    advance(15_001);
+    await orchestrator.reconcile();
+    expect(await latest()).toMatchObject({ status: "starting", wakeDepth: 0 });
+  });
+
+  it("in the workroom of a Task whose question it had answered", async () => {
+    const other = await anotherAgent();
+    const task = await give();
+    const asking = asRunOf((await runFor(task))?.id ?? "");
+    await changeTask(asking, task, { status: "in_progress" });
+    await changeTask(asking, task, { status: "waiting", waiting_on: "answer", waiting_for: other.handle, waiting_note: "Is this right?" });
+    const run = await latestRunOf(other.id);
+    expect(run).toMatchObject({ wakeDepth: 1 });
+    expect((await api.read(asRunOf(run?.id ?? ""), task.ref)).status).toBe(200);
+    const answered = await api.answerTask(asRunOf(run?.id ?? ""), task.ref, { answer: "Yes." });
+    expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+    await turnEnds(run?.id ?? "", "error");
+    advance(15_001);
+    await orchestrator.reconcile();
+
+    const again = await latestRunOf(other.id);
+    expect(again?.id).not.toBe(run?.id);
+    expect(again).toMatchObject({ targetConversationId: task.workroom_conversation_id, wakeDepth: 1 });
+  });
+});
+
 const exits = (runId: string) =>
   turnEnds(runId, "error", { errorClass: "runtime_exited", reason: "The runtime's process ended before the turn did." });
 /** What the conversation was told of failed Runs. */

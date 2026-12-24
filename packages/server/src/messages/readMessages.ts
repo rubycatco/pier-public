@@ -87,12 +87,6 @@ export async function readMessages(
   const session = query.peek === "true" || looksOn ? { upTo: 0, own: false } : await sessionReadsUpTo(tx, reader, conversation.id, page, wakeDepthLimit);
   const upTo = session.upTo;
   const through = Math.min(last?.convSeq ?? 0, upTo);
-  // Read by the Run serving it there, what is on the page is done with once that turn ends well; read anywhere else,
-  // or by a turn that fails, it is still owed (obligations/settle.ts).
-  if (session.own && reader.run !== undefined && first !== undefined) {
-    await markRead(tx, reader.id, reader.run.id, conversation.id, { from: first.convSeq, through }, readAt);
-  }
-
   const readThrough =
     continuesFromCursor && through > cursor ? await advanceReadCursor(tx, reader.id, conversation, through) : cursor;
   // What was meant for the reader and is on the page has been read, even where the cursor cannot move over it.
@@ -107,6 +101,12 @@ export async function readMessages(
   }
 
   const refs = query.refs === undefined ? undefined : await refsWithRead(tx, reader, conversation, query.refs);
+  // Read by the Run serving it there, what is on the page is done with once that turn ends well; read anywhere else,
+  // or by a turn that fails, it is still owed (obligations/settle.ts). After the cursor and the references, which are
+  // kept in the read state.
+  if (session.own && reader.run !== undefined && first !== undefined) {
+    await markRead(tx, reader.id, reader.run.id, conversation.id, { from: first.convSeq, through }, readAt);
+  }
   // What the web page draws under the page's messages, read with them (T-1133): only the threads under this page.
   const summaries =
     query.include_previews !== "true"
@@ -114,7 +114,8 @@ export async function readMessages(
       : isThreadParent(conversation.kind)
         ? await threadSummaries(tx, conversation, page.filter((row) => (row.threadReplies ?? 0) > 0).map((row) => row.convSeq))
         : [];
-  const docChanges = query.include_previews === "true" ? await docChangesUnder(tx, reader.id, page.map((row) => row.id)) : undefined;
+  // The web page adds new messages to those it holds without asking for previews, and shows this under them too (T-1723).
+  const docChanges = reader.webSession === true || query.include_previews === "true" ? await docChangesUnder(tx, reader.id, page.map((row) => row.id)) : undefined;
   const comments = reader.webSession && conversation.kind === "doc" ? await reviewComments(tx, conversation.id, page) : undefined;
   const imageSizes = query.include_previews === "true" ? await linkedPictureSizes(tx, reader, page.map((row) => row.content)) : undefined;
 

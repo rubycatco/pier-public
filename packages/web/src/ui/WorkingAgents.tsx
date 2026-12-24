@@ -4,11 +4,11 @@ import { Avatar } from "./bits.tsx";
 /** How many agents at work a page header shows before `+N`. */
 export const MAX_AVATARS = 4;
 
-/** The agents at work now, as a page header shows them (Activity, Threads). */
+/** The agents at work now, as a page header shows them (Activity, Threads). Beside a wide pane they give way, so the header keeps to one line. */
 export function WorkingAgents({ log }: { readonly log: HarbourWatchLog }) {
   const overflow = log.atWorkCount - MAX_AVATARS;
   return (
-    <ul aria-label="Agents at work" data-harbour-watch-log="banner" className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
+    <ul aria-label="Agents at work" data-harbour-watch-log="banner" className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5 sm:@max-[27rem]/page:hidden">
       {log.critters.filter((agent) => agent.state === "at_work").map((agent) => (
         <li
           key={agent.handle}

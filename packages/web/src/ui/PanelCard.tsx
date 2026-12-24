@@ -25,10 +25,10 @@ import {
   type SourceRef,
   type SourceView,
 } from "../panels/panelCard.ts";
-import { ALERT_TEXT, CHIP, Icon, LINK, QUIET_BUTTON, RuntimeIcon, TONE, INSET, PANEL } from "./bits.tsx";
+import { ALERT_TEXT, CHIP, Icon, QUIET_BUTTON, RuntimeIcon, TONE, INSET, PANEL } from "./bits.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 import { useSession } from "./session.ts";
-import { PlaceLink } from "./TaskLink.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 const LABEL = "text-xs font-semibold text-ink-600 dark:text-ink-300";
 const NOTE = "text-xs leading-5 text-ink-600 dark:text-ink-300";
@@ -132,9 +132,7 @@ function SourceLine({ source }: { readonly source: SourceView }) {
 function SourceLink({ source }: { readonly source: SourceRef }) {
   const { me } = useSession();
   return (
-    <PlaceLink href={sourceHref(source, me.handle)} data-pier-ref={source.ref} className={`${LINK} min-w-0 font-mono text-[11px] wrap-anywhere`}>
-      {source.text}
-    </PlaceLink>
+    <RefStub text={source.text} live href={sourceHref(source, me.handle)} />
   );
 }
 

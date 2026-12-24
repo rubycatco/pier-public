@@ -24,6 +24,7 @@ import { activeRunForTask, queuedWakeForTask, type ShownTaskQueuedWake } from ".
 import { sortWakesSoonestFirst } from "../runs/wakesSummary.ts";
 import { isArchived } from "../agents/archived.ts";
 import { soonestBackFirst } from "../later.ts";
+import { agentsAsked, asksOf, type Asking } from "./asks.ts";
 import { comesBackLater } from "./backLater.ts";
 
 /** The Board's groups of live work, in display order. A group is never written back to the Task. */
@@ -54,8 +55,8 @@ export interface TaskCard {
   /** A session of an agent is at work on the Task right now. */
   readonly working: boolean;
   /**
-   * The agent this Task asks (`block --for @agent`) has a Run in its workroom right now: the Task is handed to that
-   * agent and goes under Running, not Waiting (D-166 ①).
+   * An agent this Task asks (`block --for @agent`), when it asks agents alone, has a Run in its workroom right now: the
+   * Task is handed to that agent and goes under Running, not Waiting (D-166 ①).
    */
   readonly handedOffAtWork: boolean;
   /** The Run currently at work in the Task's workroom, when there is one. */
@@ -76,6 +77,8 @@ export interface TaskCard {
   readonly heldUpBy: readonly string[];
   /** True when the Task waits specifically for the signed-in person's answer or approval. */
   readonly waitsOnMe: boolean;
+  /** Each thing it asks of them, the oldest first, as a Task that asks only that (`asksOf`); empty when it asks them nothing. */
+  readonly asksMe: readonly TaskDto[];
   /** Until when that person put its question off ("Later", T-687); only while it waits on them. */
   readonly later?: string | undefined;
 }
@@ -152,31 +155,34 @@ export const DEFAULT_BOARD_FILTERS: BoardFilters = { assignee: "all", home: "all
 
 export const isClosed = (status: TaskStatus): boolean => status === "done" || status === "canceled";
 
-/** Agent questions use a quieter prompt and have no answer buttons for the viewer. */
+/**
+ * Whether it asks agents alone: what it asks a person comes first in its own `waiting_*`. Agent questions use a quieter
+ * prompt and have no answer buttons for the viewer.
+ */
 export const asksAnAgent = (task: Pick<TaskDto, "status" | "waiting_for_kind">): boolean =>
   task.status === "waiting" && task.waiting_for_kind === "agent";
 
-/** Whether the Task waits specifically for `me` (a person's answer or approval). */
-export const waitsOnMe = (
-  task: Pick<TaskDto, "status" | "waiting_on" | "waiting_for" | "waiting_for_kind">,
-  me: string | undefined,
-): boolean =>
-  me !== undefined &&
-  task.status === "waiting" &&
-  (task.waiting_on === "answer" || task.waiting_on === "approval") &&
-  task.waiting_for_kind !== "agent" &&
-  task.waiting_for === me;
+type AskOfSomeone = Asking & Pick<TaskDto, "waiting_on" | "waiting_for" | "waiting_for_kind">;
+
+/** What the Task asks of `me` (a person's answer or approval), the oldest first, as a Task for each (`asksOf`). */
+export const asksOfMe = <T extends AskOfSomeone>(task: T, me: string | undefined): readonly T[] =>
+  me === undefined
+    ? []
+    : asksOf(task).filter(
+        (ask) => (ask.waiting_on === "answer" || ask.waiting_on === "approval") && ask.waiting_for_kind !== "agent" && ask.waiting_for === me,
+      );
+
+/** Whether the Task waits specifically for `me`, with one of the things it asks or several. */
+export const waitsOnMe = (task: AskOfSomeone, me: string | undefined): boolean => asksOfMe(task, me).length > 0;
 
 /** Whether the Task waits for `me` now, not put off with Later: the red dot (`YouDot`) marks only that. */
-export const waitsOnMeNow = (
-  task: Parameters<typeof waitsOnMe>[0] & Pick<TaskDto, "waiting_later_until">,
-  me: string | undefined,
-): boolean => waitsOnMe(task, me) && task.waiting_later_until == null;
+export const waitsOnMeNow = (task: AskOfSomeone & Pick<TaskDto, "waiting_later_until">, me: string | undefined): boolean =>
+  // Putting one off puts off everything the Task asks of them.
+  asksOfMe(task, me).some((ask) => ask.waiting_later_until == null);
 
 /** Whether the Task is waiting for approval. */
-export const mayDecideApproval = (
-  task: Pick<TaskDto, "status" | "waiting_on">,
-): boolean => task.status === "waiting" && task.waiting_on === "approval";
+export const mayDecideApproval = (task: Asking & Pick<TaskDto, "waiting_on">): boolean =>
+  asksOf(task).some((ask) => ask.waiting_on === "approval");
 
 /**
  * A check-in never takes a question away from the person or agent who still owes the answer. A question to an agent
@@ -337,19 +343,20 @@ export function cardFor(
           .toSorted((one, other) => Date.parse(one.started_at) - Date.parse(other.started_at))
       : [];
   const heldUpBy = heldUpByOf(task).map((needed) => needed.ref);
-  const asked = asksAnAgent(task) ? task.waiting_for : null;
+  const asked = new Set(asksAnAgent(task) ? agentsAsked(task) : []);
   const handedOffAtWork =
-    asked !== null &&
+    asked.size > 0 &&
     (runs === undefined
-      ? task.active_run?.agent_handle === asked
-      : runs.some((run) => run.status !== "idle" && run.agent_handle === asked && run.conversation?.id === task.workroom_conversation_id));
+      ? task.active_run != null && asked.has(task.active_run.agent_handle)
+      : runs.some((run) => run.status !== "idle" && asked.has(run.agent_handle) && run.conversation?.id === task.workroom_conversation_id));
+  const asksMe = asksOfMe(task, me);
   const ball = ballPlace({
     status: task.status,
     waiting_on: task.waiting_on,
     waiting_for_kind: task.waiting_for_kind,
     assignee: task.assignee,
     assigneeIsAgent: task.assignee === null || live?.agents === undefined ? undefined : live.agents.has(task.assignee),
-    waitsOnReader: waitsOnMe(task, me),
+    waitsOnReader: asksMe.length > 0,
     handedOffAtWork,
     working,
     queued: queuedWake !== undefined,
@@ -381,8 +388,10 @@ export function cardFor(
     awaitedCommands,
     ball,
     heldUpBy,
-    waitsOnMe: waitsOnMe(task, me),
-    ...(waitsOnMe(task, me) && task.waiting_later_until != null ? { later: task.waiting_later_until } : {}),
+    waitsOnMe: asksMe.length > 0,
+    asksMe,
+    // Everything it asks of them is put off until the same time.
+    ...(asksMe[0]?.waiting_later_until == null ? {} : { later: asksMe[0].waiting_later_until }),
   };
 }
 
@@ -473,16 +482,16 @@ const STATUS_LABEL: Readonly<Record<TaskStatus, string>> = {
 };
 
 /** How far a Task is, in the page's words, with whom it waits for. */
-export const statusLabel = (task: Pick<TaskDto, "status" | "waiting_on" | "waiting_for" | "waiting_for_kind">): string => {
-  if (asksAnAgent(task)) return `Asking @${task.waiting_for ?? "an agent"}`;
+export const statusLabel = (task: AskOfSomeone): string => {
+  if (asksAnAgent(task)) return `Asking ${agentsAsked(task).map((agent) => `@${agent}`).join(", ") || "@an agent"}`;
   return task.status === "waiting" && task.waiting_on !== null
     ? `${WAITING_FOR[task.waiting_on]}${task.waiting_for === null ? "" : ` from @${task.waiting_for}`}`
     : STATUS_LABEL[task.status];
 };
 
 /** Whether the signed-in owner may answer what the Task asks from its page. */
-export const mayAnswer = (task: Pick<TaskDto, "status" | "waiting_on" | "waiting_for" | "waiting_for_kind">, me: string): boolean =>
-  task.status === "waiting" && task.waiting_on === "answer" && task.waiting_for_kind === "human" && task.waiting_for === me;
+export const mayAnswer = (task: AskOfSomeone, me: string): boolean =>
+  asksOf(task).some((ask) => ask.waiting_on === "answer" && ask.waiting_for_kind === "human" && ask.waiting_for === me);
 
 export interface NewTaskChoice {
   readonly value: string | null;

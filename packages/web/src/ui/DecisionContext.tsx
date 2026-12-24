@@ -14,17 +14,18 @@ import type { LinkPrDto, MessageDto, TaskDto } from "@pier/shared/protocol";
 
 import { Markdown } from "../messages/Markdown.tsx";
 import { previewedMessage } from "../messages/refPreview.ts";
+import { askInPlaceOf, asksOf } from "../tasks/asks.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { citedItems, type CitedItem } from "../tasks/decisionContext.ts";
 import { decisionExcerpts, otherCitations } from "../tasks/decisionExcerpts.ts";
 import { waitingHeading } from "../tasks/waitingPrompt.ts";
+import { mayReply } from "./askActions.ts";
 import { GROUP_LABEL, Icon, ICON_BUTTON, OUTLINE_BUTTON, QUESTION_BOX } from "./bits.tsx";
 import { CitedMessageCard, CitedOtherCard, ExcerptCards, messageQuery, MUTED } from "./DecisionContextCards.tsx";
-import { SURFACE } from "./kit.tsx";
+import { BACKDROP, DIALOG_TITLE, SURFACE } from "./kit.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { useSession, useTask } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
-import { useTaskActions } from "./TaskPanel.tsx";
 import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
 import { WhoText } from "./Who.tsx";
 
@@ -116,48 +117,40 @@ function Context({
 }
 
 /** The decision, docked under the view: the card's own controls, or what became of the request. */
-function Dock({ taskRef }: { readonly taskRef: string }) {
-  const actions = useTaskActions(taskRef);
-  const { task, mayDecide, answerable } = actions;
-  if (task === undefined) return null;
-  if (task.status !== "waiting" || !(mayDecide || answerable)) {
-    return (
-      <footer className="shrink-0 border-t border-hairline px-4 py-3 text-sm">
-        <span className={MUTED}>
-          {task.status === "waiting" ? `Waiting on ${task.waiting_for === null ? "someone" : `@${task.waiting_for}`}, not on you.` : `Nothing waits on you here now: ${statusLabel(task)}.`}
-        </span>
-      </footer>
-    );
-  }
+function Dock({ task, ask }: { readonly task: TaskDto; readonly ask: TaskDto | undefined }) {
+  const { me } = useSession();
+  if (ask !== undefined && mayReply(ask, me.handle)) return <TaskWaitingBox task={ask} variant="dock" />;
+  // What it asks now can be something else, which this view does not show: name only whom it waits for, when that is not the reader.
+  const [only, ...others] = asksOf(task);
+  const waitsFor = ask ?? (only && others.length === 0 && !mayReply(only, me.handle) ? only : undefined);
   return (
-    <TaskWaitingBox
-      task={task}
-      mayDecide={mayDecide}
-      answerable={answerable}
-      deciding={actions.deciding}
-      note={actions.note}
-      busy={actions.busy}
-      setDeciding={actions.setDeciding}
-      setNote={actions.setNote}
-      onSubmitDecision={(choice) => void actions.change(choice)}
-      variant="dock"
-    />
+    <footer className="shrink-0 border-t border-hairline px-4 py-3 text-sm">
+      <span className={MUTED}>
+        {task.status !== "waiting" ? `Nothing waits on you here now: ${statusLabel(task)}.`
+          : waitsFor ? `Waiting on ${waitsFor.waiting_for === null ? "someone" : `@${waitsFor.waiting_for}`}, not on you.`
+          : "This request no longer waits on you."}
+      </span>
+    </footer>
   );
 }
 
 export interface DecisionContextProps {
   readonly taskRef: string;
+  /** The event that asked what this shows: a Task can ask several things. */
+  readonly eventId: string | null;
   onClose(): void;
 }
 
-export function DecisionContext({ taskRef, onClose }: DecisionContextProps) {
+export function DecisionContext({ taskRef, eventId, onClose }: DecisionContextProps) {
   const { api, me } = useSession();
   const live = useTask(taskRef).data?.task;
-  // The request as it was asked: once it is decided the Task waits no more, and the view keeps showing what was
-  // decided on (with the Dock saying so) instead of emptying under the reader.
-  const [asked, setAsked] = useState<TaskDto | undefined>(undefined);
-  if (live !== undefined && live.status === "waiting" && live !== asked) setAsked(live);
-  const task = asked ?? live;
+  // The request as it was asked: once it is decided the Task no longer asks it, and the view keeps showing what was
+  // decided on (with the Dock saying so) instead of emptying under the reader. Put anew, it shows as it is asked now.
+  const [asked, setAsked] = useState<{ readonly task: TaskDto; readonly ask: TaskDto }>();
+  const shown = asked?.ask.waiting_event_id ?? eventId;
+  const current = live && (asksOf(live).find((ask) => ask.waiting_event_id === shown) ?? (asked && askInPlaceOf(asked.task, asked.ask.waiting_for, live)));
+  if (live !== undefined && current !== undefined && live !== asked?.task) setAsked({ task: live, ask: current });
+  const task = asked?.ask ?? live;
   const links = useLinks(taskRef);
   const request = useMemo(() => decisionExcerpts(task?.waiting_note ?? "", taskRef, me.handle), [task?.waiting_note, taskRef, me.handle]);
   const cited = useMemo(() => otherCitations(citedItems(request.note, taskRef, me.handle), request.excerpts), [request, taskRef, me.handle]);
@@ -179,17 +172,17 @@ export function DecisionContext({ taskRef, onClose }: DecisionContextProps) {
       }}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-50 bg-ink-950/45 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0 dark:bg-ink-950/70" />
+        <Dialog.Backdrop className={BACKDROP} />
         <Dialog.Viewport className="fixed inset-x-0 top-[var(--app-offset-top,0px)] z-50 flex h-[var(--app-height,100dvh)] items-stretch justify-center sm:items-center sm:p-4 lg:p-6">
           <Dialog.Popup
             aria-modal="true"
             data-decision-context={taskRef}
-            className={`${SURFACE} flex w-full max-w-[56rem] flex-col overflow-hidden sm:max-h-full max-sm:rounded-none max-sm:border-0 max-sm:pt-[var(--safe-top)] max-sm:pb-[var(--safe-bottom)]`}
+            className={`${SURFACE} flex w-full max-w-[56rem] flex-col overflow-hidden sm:max-h-full max-sm:border-0 max-sm:pt-[var(--safe-top)] max-sm:pb-[var(--safe-bottom)]`}
           >
             <header className="flex shrink-0 items-start gap-3 border-b border-hairline px-4 py-3">
               <div className="min-w-0 flex-1">
                 <p className={`text-xs ${MUTED}`}>All context for {taskRef}</p>
-                <Dialog.Title className="mt-0.5 text-base leading-snug font-semibold tracking-tight break-words sm:text-lg">
+                <Dialog.Title className={`${DIALOG_TITLE} mt-0.5`}>
                   {task?.title ?? taskRef}
                 </Dialog.Title>
               </div>
@@ -209,7 +202,7 @@ export function DecisionContext({ taskRef, onClose }: DecisionContextProps) {
                 <Context key={task.waiting_event_id} task={task} request={request} messages={messages} reads={reads} others={others} prs={prs} />
               )}
             </div>
-            <Dock taskRef={taskRef} />
+            {live !== undefined && <Dock task={live} ask={current} />}
           </Dialog.Popup>
         </Dialog.Viewport>
       </Dialog.Portal>

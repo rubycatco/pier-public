@@ -26,6 +26,8 @@ export default defineConfig({
         extends: true,
         test: {
           name: "unit",
+          // Web date formatters intentionally follow the reader's locale; pin unit tests so assertions stay deterministic on any machine.
+          env: { LC_ALL: "en_US.UTF-8" },
           include: ["tests/**/*.test.ts", "packages/*/src/**/*.test.ts", "deploy/*.test.ts"],
           exclude: [...configDefaults.exclude, "**/*.realPg.test.ts", "**/*.realS3.test.ts", WEBKIT_TESTS],
           sequence: { groupOrder: 0 },

@@ -161,10 +161,14 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     reportedSummary: string | null | undefined;
     lastSummarySentAt: number;
     sentSinceHeartbeat: boolean;
+    /** When the Run was last reported at rest: since its last turn, and on the open connection. */
+    restSentAt?: number | undefined;
     throttleTimer?: NodeJS.Timeout | undefined;
   }
   /** What was last reported for each Run on the open connection, and any coalesced summary timer. */
   const reportedRuns = new Map<string, ReportedRun>();
+  /** How often the server connected to wants to hear of a Run at rest; undefined until it says: at every heartbeat. */
+  let idleReportMs: number | undefined;
   const clearThrottle = (state: ReportedRun | undefined): void => {
     if (state?.throttleTimer !== undefined) {
       clearTimeout(state.throttleTimer);
@@ -281,10 +285,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       const panelRunIds = panels.activeIds();
       const now = Date.now();
       const runActivities: Record<string, RunActivityReport> = {};
+      idleReportMs = undefined;
       for (const run of activities) {
         const state = stateOf(run.runId);
         clearThrottle(state);
         state.sentSinceHeartbeat = false;
+        state.restSentAt = undefined;
         if (run.atWork && (run.summary !== null || run.lastRuntimeEventAt !== null)) {
           runActivities[run.runId] = {
             summary: run.summary,
@@ -337,6 +343,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     clearThrottle(state);
     state.reportedLeaseAt = run.lastActivityAt;
     state.sentSinceHeartbeat = source === "summary";
+    state.restSentAt = run.atWork ? undefined : now;
     if (run.atWork) {
       state.reportedSummary = run.summary;
       state.lastSummarySentAt = now;
@@ -417,7 +424,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       case "turn_ended": {
         const state = reportedRuns.get(runId);
         clearThrottle(state);
-        if (state !== undefined) state.reportedSummary = null;
+        if (state !== undefined) Object.assign(state, { reportedSummary: null, restSentAt: undefined } satisfies Partial<ReportedRun>);
         const { outcome } = event;
         if (outcome.kind === "failed") debugLog.record(runId, outcome.failure);
         link.send(
@@ -471,7 +478,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         break;
       }
       case "given":
-        // Only for the receipts people see: lost with a connection, it is made up for when the turn ends.
+        // Not kept for the next connection: a receipt is made up for when the turn ends, and a turn stopped without it
+        // has its agent given the messages once more.
         link.send({
           type: "run:received",
           run_id: runId,
@@ -807,6 +815,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       case "runner:welcome": {
         // A deployment always drops the connection: what the server runs is asked again on each one.
         versions.refresh();
+        idleReportMs = frame.idle_report_ms;
         supervisor.welcomed();
         wakeReports.send({ again: true });
         // Says on each connection whether the runner is paused: a pause lifted while the daemon was away is over.
@@ -940,6 +949,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         sendRunEvent(run, "heartbeat", now);
       } else {
         state.sentSinceHeartbeat = false;
+        if (idleReportMs !== undefined && state.restSentAt !== undefined && now - state.restSentAt < idleReportMs - heartbeatMs / 2) continue;
         sendRunEvent(run, "heartbeat", now);
       }
     }

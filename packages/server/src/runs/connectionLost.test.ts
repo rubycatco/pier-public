@@ -178,10 +178,12 @@ describe("a frame that cannot be recorded", () => {
   it("costs the runner nothing more when the daemon would not say it again", async () => {
     const line = connect();
     await ready(line);
-    // The pass that follows a ready is over: it writes too.
+    await say("one");
+    // The passes that follow are over: they write too.
     await orchestrator.reconcile();
+    const [run] = await runList();
     refuseNextUpdate();
-    await expect(orchestrator.handleFrame(workspace.runnerId, { type: "run:event", run_id: randomUUID() }, line)).rejects.toThrow("the database is away");
+    await expect(orchestrator.handleFrame(workspace.runnerId, { type: "run:event", run_id: run?.id ?? "" }, line)).rejects.toThrow("the database is away");
     expect(line.gaveUp).toBe(0);
     expect(orchestrator.acceptsWork(workspace.runnerId)).toBe(true);
   });

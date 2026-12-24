@@ -5,7 +5,7 @@ import { DOC_REF_PATTERN } from "@pier/shared/protocol";
 import { loadSidePaneDocked, saveSidePaneDocked } from "../sidePane.ts";
 import { withMessage } from "../routeHash.ts";
 import { paneHref, paneRoute, samePaneSource } from "../paneRoute.ts";
-import { currentPushedFrom } from "../backTo.ts";
+import { currentPushedFrom, goBackFromPage, keptDepth } from "../backTo.ts";
 import { hashForDoc, hashForTarget, isPlainLeftClick, navigateHash, placeFromHash, threadOf } from "../routes.ts";
 import type { MenuAction } from "./kit.tsx";
 import { DiscussionDocLink } from "./DiscussionDocLink.tsx";
@@ -48,7 +48,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
 
   // Only entries we pushed ourselves can safely go back. A pasted or bookmarked link has no such parent.
   const close = useCallback(() => {
-    if (history.state?.pierPane === location.hash || currentPushedFrom() !== undefined) history.back();
+    if (history.state?.pierPane === location.hash || currentPushedFrom() !== undefined) goBackFromPage();
     else navigateHash(base, "replace");
   }, [base]);
 
@@ -56,7 +56,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
     if (next === location.hash) return;
     const replace = open && !nested;
     const owned = !replace || history.state?.pierPane === location.hash;
-    navigateHash(next, replace ? "replace" : "push", { ...state, ...(owned ? { pierPane: next } : {}) });
+    navigateHash(next, replace ? "replace" : "push", { ...state, ...(replace ? keptDepth() : {}), ...(owned ? { pierPane: next } : {}) });
   }, [open]);
 
   const show = useCallback((href: string, trigger?: HTMLElement | null, nested = false) => {
@@ -127,7 +127,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
   const backLabel = source?.kind === "board" ? "Back to Board"
     : source?.kind === "activity" ? (source.threads ? "Back to Threads" : "Back to Activity") : source?.kind === "conversation" ? `Back to ${source.target}`
     : "Back to Doc";
-  const href = detail?.kind === "doc" ? hashForDoc(detail.ref, detail.section, detail.heading) : detail ? withMessage(hashForTarget(detail.target), detail.message) : "";
+  const href = detail?.kind === "doc" ? hashForDoc(detail.ref, detail.section, detail.heading, detail.only) : detail ? withMessage(hashForTarget(detail.target), detail.message) : "";
   const title = detail?.kind === "doc" ? detail.ref : detail?.target ?? "";
   const isThread = detail?.kind === "conversation" && threadOf(detail.target) !== undefined;
   const conversation = detail?.kind === "conversation" && (
@@ -161,7 +161,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
           >
             {detail.kind === "doc" ? (
               <LazySlot resetKey={detail.ref} label="this Doc">
-                <Doc docRef={detail.ref} comment={detail.comment} section={detail.section} heading={detail.heading} />
+                <Doc docRef={detail.ref} comment={detail.comment} section={detail.section} heading={detail.heading} only={detail.only} />
               </LazySlot>
             ) : conversation}
           </DetailPane>

@@ -10,7 +10,7 @@ import { DocFolderBreadcrumb } from "./DocFolder.tsx";
 import { ReferencesChip } from "./References.tsx";
 import { Segmented } from "./Segmented.tsx";
 
-const STATUS_TONE = { working: TONE.sea, settled: TONE.emerald, archived: TONE.neutral } as const;
+const STATUS_TONE = { working: TONE.active, settled: TONE.emerald, archived: TONE.neutral } as const;
 
 /** A Doc's page shows its text, or what changed in it since an earlier version (T-1270). */
 export type DocView = "text" | "changes";
@@ -39,7 +39,7 @@ export function DocMastheadMeta({ info, blocks, actorsByHandle, view, onView }: 
         status={info.status === "archived" ? "archived" : undefined}
         rootLabel="Docs"
       />
-      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 max-md:order-last max-md:basis-full md:gap-x-2 md:border-l md:border-ink-200 md:pl-3 dark:md:border-ink-700">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 max-md:order-last max-md:basis-full md:gap-x-2 md:border-l md:border-hairline md:pl-3">
         <span className={`${CHIP} ${STATUS_TONE[info.status]}`}>{info.status}</span>
         {info.status === "working" && info.settled_version !== null && (
           <span className="font-mono text-[11px] text-ink-400 tabular-nums dark:text-ink-500">

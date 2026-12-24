@@ -8,7 +8,7 @@
 import { type InfiniteData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext } from "react";
 
-import type { MessageDto, SavedListResponse } from "@pier/shared/protocol";
+import type { MessageDto, SavedIdsResponse, SavedListResponse } from "@pier/shared/protocol";
 
 import { pagesWithout, SAVED_IDS_KEY, SAVED_LIST_KEY, updateSavedIds, withoutSaved, withSaved } from "../saved/saved.ts";
 import { type MenuAction, reportFailure, toasts } from "./kit.tsx";
@@ -17,9 +17,13 @@ import { messageOf, useSession } from "./session.ts";
 /** False where the reader only looks on (two others' direct conversation, T-235): nothing there can be saved. */
 export const SaveAllowedContext = createContext(true);
 
-export function useSavedIds(enabled = true) {
+/** The map of saved message ids, for the menus of a message list: the list reads it once for all its rows. */
+export const SavedIdsContext = createContext<SavedIdsResponse | undefined>(undefined);
+
+export function useSavedIds(): SavedIdsResponse | undefined {
   const { api } = useSession();
-  return useQuery({ queryKey: SAVED_IDS_KEY, queryFn: () => api.savedIds(), enabled });
+  const enabled = useContext(SaveAllowedContext);
+  return useQuery({ queryKey: SAVED_IDS_KEY, queryFn: () => api.savedIds(), enabled }).data;
 }
 
 export function useSavedToggle() {
@@ -51,11 +55,11 @@ export function useSavedToggle() {
 /** "Save" or "Unsave" for a chat message's "⋯" menu; "Save thread" for one with replies, which saves its thread. */
 export function useSaveActions(message: MessageDto): MenuAction[] {
   const allowed = useContext(SaveAllowedContext) && message.kind === "chat";
-  const ids = useSavedIds(allowed);
+  const ids = useContext(SavedIdsContext);
   const { save, unsave } = useSavedToggle();
   if (!allowed) return [];
   const noun = (message.thread_replies ?? 0) > 0 ? " thread" : "";
-  const savedId = ids.data?.saved[message.id];
+  const savedId = ids?.saved[message.id];
   return [
     savedId === undefined
       ? { label: `Save${noun}`, onSelect: () => void save(message.id) }

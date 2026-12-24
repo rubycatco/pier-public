@@ -11,6 +11,7 @@ import {
   type TaskDto,
 } from "@pier/shared/protocol";
 
+import { asksOf, type Asking } from "../tasks/asks.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { releaseLabel } from "../tasks/mergedPrs.ts";
 import {
@@ -21,7 +22,7 @@ import {
 import { parseReleaseAnnouncement, type ReleaseAnnouncement } from "./releaseAnnouncement.ts";
 import { parseProjection, summarizeProjectionDetail, type ParsedProjection } from "./taskCard.ts";
 import { pairFollowUps, type FollowUp } from "./followUps.ts";
-import { pairHandoffs, type Handoff } from "./handoff.ts";
+import { handoffRows, pairHandoffs, type Handoff } from "./handoff.ts";
 import { describePrStates, parsePrEvent, prEventText, prStates, type PrEvent, type PrState } from "./prEvents.ts";
 import { parseTaskWait, type TaskWait } from "./taskWait.ts";
 
@@ -33,9 +34,9 @@ export interface ProjectionEntry {
   readonly message: MessageDto;
   readonly parsed: ParsedProjection;
   readonly liveTask: TaskDto | undefined;
-  /** Another projection for the same Task appears later in this timeline. */
+  /** Another projection for the same Task appears later in this timeline, and this one is not `activeWaiting`. */
   readonly superseded: boolean;
-  /** Latest projection for this Task, and it still matches the human question or approval `liveTask` currently waits on. */
+  /** The Task still asks what this one asked a person: `liveTask` is then the Task as `asksOf` gives it for that. */
   readonly activeWaiting: boolean;
   /** `activeWaiting` is true, and the Task currently waits specifically for `myHandle`. */
   readonly waitingOnMe: boolean;
@@ -106,12 +107,13 @@ export function sameLocalDay(one: Date, other: Date, timeZone?: string): boolean
 
 export { formatDayDivider, formatHourMinute };
 
-/** True when the Task currently waits for `myHandle` (a person, not another agent). */
+/** True when the Task currently waits for `myHandle` (a person, not another agent), for an `on` where that is given. */
 export function waitsForMe(
-  task: Pick<TaskDto, "status" | "waiting_for" | "waiting_for_kind">,
+  task: Asking & Pick<TaskDto, "waiting_for" | "waiting_for_kind" | "waiting_on">,
   myHandle: string,
+  on?: TaskDto["waiting_on"] | undefined,
 ): boolean {
-  return task.status === "waiting" && task.waiting_for_kind !== "agent" && task.waiting_for === myHandle;
+  return asksOf(task).some((ask) => ask.waiting_for_kind !== "agent" && ask.waiting_for === myHandle && (on == null || ask.waiting_on === on));
 }
 
 const isClosedStatus = (status: string | undefined): boolean => status === "done" || status === "canceled";
@@ -374,20 +376,14 @@ function describeEvents(all: readonly ActivityEntry[]): string {
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
-function projectionMatchesLiveWait(
-  message: MessageDto,
-  parsed: ParsedProjection,
-  liveTask: TaskDto | undefined,
-  superseded: boolean,
-): boolean {
-  if (superseded || parsed.projectedStatus !== "waiting" || liveTask === undefined) return false;
-  if (
-    liveTask.status !== "waiting" ||
-    liveTask.waiting_for_kind === "agent" ||
-    (liveTask.waiting_on !== "answer" && liveTask.waiting_on !== "approval")
-  ) {
-    return false;
-  }
+/** Of what the Task still asks a person, the one this message asked: the Task as `asksOf` gives it for that. */
+function askStillOpen(message: MessageDto, parsed: ParsedProjection, liveTask: TaskDto | undefined): TaskDto | undefined {
+  if (parsed.projectedStatus !== "waiting" || liveTask === undefined) return undefined;
+  return asksOf(liveTask).find((ask) => ask.waiting_for_kind !== "agent" && matchesAsk(message, parsed, ask));
+}
+
+function matchesAsk(message: MessageDto, parsed: ParsedProjection, liveTask: TaskDto): boolean {
+  if (liveTask.waiting_on !== "answer" && liveTask.waiting_on !== "approval") return false;
   if (message.waiting_event_id !== undefined && liveTask.waiting_event_id !== null) {
     return message.waiting_event_id === liveTask.waiting_event_id;
   }
@@ -450,7 +446,7 @@ export function buildTimelineItems(
   const now = options.now ?? new Date();
   const timeZone = options.timeZone;
   const parsedByMessageId = new Map<string, ParsedProjection>();
-  const latestProjectionSeq = new Map<string, number>();
+  const latestProjection = new Map<string, { readonly seq: number; readonly status: ParsedProjection["projectedStatus"] }>();
   // Tasks whose last projection here says they ended, and when each Task's creation was projected here.
   const endedHere = new Set<string>();
   const createdHere = new Map<string, string>();
@@ -461,8 +457,8 @@ export function buildTimelineItems(
     const parsed = parseProjection(message.content, message.task_ref);
     parsedByMessageId.set(message.id, parsed);
     if (parsed.ref !== undefined) {
-      const prev = latestProjectionSeq.get(parsed.ref) ?? 0;
-      if (message.conv_seq > prev) latestProjectionSeq.set(parsed.ref, message.conv_seq);
+      const prev = latestProjection.get(parsed.ref)?.seq ?? 0;
+      if (message.conv_seq > prev) latestProjection.set(parsed.ref, { seq: message.conv_seq, status: parsed.projectedStatus });
       if (isClosedStatus(parsed.projectedStatus)) endedHere.add(parsed.ref);
       else endedHere.delete(parsed.ref);
       if (parsed.projectedStatus === "open" && !createdHere.has(parsed.ref)) createdHere.set(parsed.ref, message.created_at);
@@ -470,11 +466,7 @@ export function buildTimelineItems(
   }
 
   const handoffs = absorbReplies(
-    pairHandoffs(
-      messages
-        .filter((message) => message.kind === "event" && message.by_server !== true)
-        .map((message) => ({ seq: message.conv_seq, handle: message.sender_handle, at: message.created_at, wait: parseTaskWait(message.content), content: message.content })),
-    ),
+    pairHandoffs(handoffRows(messages)),
     options.newFrom,
     timeZone,
   );
@@ -606,9 +598,15 @@ export function buildTimelineItems(
     if (message.kind === "projection") {
       const parsed = parsedByMessageId.get(message.id) ?? parseProjection(message.content, message.task_ref);
       const ref = parsed.ref;
-      const superseded = ref !== undefined && (latestProjectionSeq.get(ref) ?? message.conv_seq) > message.conv_seq;
-      const liveTask = ref === undefined ? undefined : options.tasksByRef.get(ref);
-      const activeWaiting = projectionMatchesLiveWait(message, parsed, liveTask, superseded);
+      const latest = ref === undefined ? undefined : latestProjection.get(ref);
+      const followed = latest !== undefined && latest.seq > message.conv_seq;
+      const task = ref === undefined ? undefined : options.tasksByRef.get(ref);
+      // A later request may stand beside this one (T-1155): which one the Task still asks, its event says.
+      const mayBeOpen = !followed || (latest.status === "waiting" && message.waiting_event_id !== undefined);
+      const ask = mayBeOpen ? askStillOpen(message, parsed, task) : undefined;
+      const activeWaiting = ask !== undefined;
+      const liveTask = ask ?? task;
+      const superseded = followed && !activeWaiting;
       const waitingOnMe = activeWaiting && liveTask !== undefined && waitsForMe(liveTask, options.myHandle);
       const settled =
         superseded ||
@@ -649,7 +647,9 @@ export function buildTimelineItems(
       previous.conv_seq + 1 === message.conv_seq && !crossesDay && !startsNew
       ? last.entry.wait
       : undefined;
-    const wait = message.by_server ? undefined : parseTaskWait(message.content, adjacent);
+    const read = message.by_server ? undefined : parseTaskWait(message.content);
+    // Of several requests, a reply names its own, which need not be the one right above it.
+    const wait = read && adjacent && (read.replyTo ?? previous?.conv_seq) === previous?.conv_seq ? parseTaskWait(message.content, adjacent) : read;
     const release = parseReleaseAnnouncement(message, options.tasksByRef);
     const handoff = wait === undefined ? undefined : handoffs.get(message.conv_seq);
     // Its request shows it in full, right above: it needs no row of its own.
@@ -683,7 +683,7 @@ export function buildTimelineItems(
       parseJoinEvent(message.content) !== undefined ||
       message.by_server === true ||
       wait !== undefined ||
-      message.content.startsWith("answered: ")
+      /^answered(?: \[\d+\])?: /.test(message.content)
     ) {
       breakRun();
       items.push({ kind: "activity", entry, startsNew, ...dayProp });

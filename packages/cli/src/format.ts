@@ -8,15 +8,16 @@
 import {
   docStructure, formatCredentialLimit, describeStoredEvery, formatSectionLine, lengthWithinTokens, topLevelOf,
   formatDuration, foldWakeReturns, formatMessage, formatMinute as minute, formatWakeReturns, formatNotWoken,
-  formatNotWokenArchived, formatNotWokenFollowers, formatWakeWait, QUOTE_GUTTER, SIDE_QUESTION_LIMITS, threadOf,
-  waitingQuestionLines,
+  formatNotWokenArchived, formatNotWokenFollowers, formatWakeWait, QUOTE_GUTTER, SIDE_QUESTION_LIMITS, textWidth, threadOf,
+  SOMEDAY, waitingQuestionLines,
   type ActiveRunStatus, type ActorsResponse, type ChannelGuideResponse, type ChannelMembersResponse,
   type ChannelMembershipResponse, type ChannelsResponse, type ConversationDto, type CreateChannelResponse,
   type DocCommentDto, type DocConflictDetails, type DocContentResponse, type DocSection, type EditDocResponse,
   type InboxResponse, type ListedMessage, type MessageDto, type OverwritesOthersDetails, type ReadMessagesResponse,
   type RefSourceDto, type RefsResponse, type RefusedDocEdit, type RenameChannelResponse, type RunLogEntry,
   type RunLogsResponse, type RunsResponse, type SearchResponse, type SendMessageResponse, type SideQuestionDto,
-  type SubmitDocResponse, type TaskDto, type TasksResponse, type TaskWorkspaceResponse, type WakeDto,
+  type SubmitDocResponse, type TaskAskDto,
+  type TaskDto, type TasksResponse, type TaskWorkspaceResponse, type WakeDto,
   type WakeResponse, type WakesResponse, type WatchResponse,
 } from "@pier/shared/protocol";
 import { formatLivePanelRuns, formatTaskActivePanel } from "./panels.ts";
@@ -167,16 +168,18 @@ function threadLine(conversation: ReadMessagesResponse["conversation"], message:
   return `\n  └ ${replies} ${replies === 1 ? "reply" : "replies"} in thread: pier read '${conversation.target}:${message.conv_seq}'`;
 }
 
+const padEndWidth = (text: string, width: number): string => `${text}${" ".repeat(Math.max(0, width - textWidth(text)))}`;
+
 /** Rows as columns, each as wide as its widest cell, two spaces apart. */
 export function table(rows: readonly (readonly string[])[]): string {
   const widths = rows.reduce<number[]>(
-    (widest, row) => row.map((cell, column) => Math.max(widest[column] ?? 0, cell.length)),
+    (widest, row) => row.map((cell, column) => Math.max(widest[column] ?? 0, textWidth(cell))),
     [],
   );
   return rows
     .map((row) =>
       row
-        .map((cell, column) => cell.padEnd(widths[column] ?? 0))
+        .map((cell, column) => padEndWidth(cell, widths[column] ?? 0))
         .join("  ")
         .trimEnd(),
     )
@@ -203,17 +206,33 @@ export function formatSearch({ results, truncated, docs, docs_truncated: docsTru
   return `${sections.join("\n\n")}${narrow}`;
 }
 
-/** `pier inbox`: conversations with something unread, and the Tasks that wait for the caller's answer or approval. */
-/** `owed`: the entries are an agent's, only those where it owes a response (T-1262), so none does not mean nothing is new. */
+/** Everything a Task asks now, or, from a server that lists none, the one thing it says it asks. */
+const asksOf = (task: TaskDto): readonly (TaskAskDto | TaskDto)[] => (task.asks === undefined || task.asks.length === 0 ? [task] : task.asks);
+
+/** How one of the things a Task asks is named: `T-42`, and `T-42:12` when it asks several. */
+const askRef = (task: TaskDto, ask: TaskAskDto | TaskDto): string =>
+  (task.asks ?? []).length > 1 && "waiting_seq" in ask && ask.waiting_seq !== null ? `${task.ref}:${ask.waiting_seq}` : task.ref;
+
+/**
+ * `pier inbox`: conversations with something unread, and the Tasks that wait for the caller's answer or approval.
+ * `owed`: the entries are an agent's, only those where it owes a response (T-1262), so none does not mean nothing is new.
+ * `me`: the caller's handle, by which the questions of a Task that asks several are told apart.
+ */
 export function formatInbox(
   response: Pick<InboxResponse, "entries"> & { readonly waiting_on_you?: readonly TaskDto[] },
-  { owed = false }: { readonly owed?: boolean } = {},
+  { owed = false, me }: { readonly owed?: boolean; readonly me?: string | undefined } = {},
 ): string {
   const waiting = response.waiting_on_you ?? [];
   const asked =
     waiting.length === 0
       ? ""
-      : `Waiting on you:\n${table(waiting.map((task) => [`  ${task.ref}`, WAITING_FOR[task.waiting_on ?? "answer"], task.waiting_note ?? task.title]))}\n\n`;
+      : `Waiting on you:\n${table(
+          waiting.flatMap((task) =>
+            asksOf(task)
+              .filter((ask) => me === undefined || ask.waiting_for === me || ask.waiting_for === null)
+              .map((ask) => [`  ${askRef(task, ask)}`, WAITING_FOR[ask.waiting_on ?? "answer"], ask.waiting_note ?? task.title]),
+          ),
+        )}\n\n`;
   if (response.entries.length === 0 && owed) {
     return `${asked}No ${asked === "" ? "" : "other "}unread conversation waits on you. \`pier inbox --all\` lists every one with something new.`;
   }
@@ -470,7 +489,7 @@ const WAITING_FOR = { answer: "an answer", approval: "approval", external: "some
 export function taskState(task: TaskDto): string {
   const status =
     task.status === "waiting" && task.waiting_on !== null
-      ? `waiting for ${WAITING_FOR[task.waiting_on]}${task.waiting_for === null ? "" : ` from @${task.waiting_for}`}`
+      ? `waiting for ${asksOf(task).map((ask) => `${WAITING_FOR[ask.waiting_on ?? "answer"]}${ask.waiting_for === null ? "" : ` from @${ask.waiting_for}`}`).join(" and ")}`
       : task.status.replace("_", " ");
   return `${status}${task.blocked && task.status !== "done" && task.status !== "canceled" ? " (held up)" : ""}`;
 }
@@ -489,6 +508,24 @@ export function formatTasks(response: TasksResponse): string {
       ]),
     ) + more
   );
+}
+
+/** One thing a Task asks, or what else it waits for. `named` when it asks several: what an answer to this one names. */
+function askLines(ask: TaskAskDto | TaskDto, named: string | undefined): string[] {
+  return [
+    ...(named === undefined ? [] : [`  ${named.padEnd(10)}  ${WAITING_FOR[ask.waiting_on ?? "answer"]}${ask.waiting_for === null ? "" : ` from @${ask.waiting_for}`}`]),
+    ...(ask.waiting_note === null ? [] : [`  waits for   ${ask.waiting_note}`]),
+    ...((ask.waiting_options ?? []).length === 0
+      ? []
+      : [`  options     ${(ask.waiting_options ?? []).map((option) => `"${option.text}"${option.decision === undefined ? "" : ` (${option.decision === "approved" ? "approves" : "declines"})`}`).join(", ")}`]),
+    ...((ask.waiting_questions ?? []).length === 0 ? [] : ["  questions", ...waitingQuestionLines(ask.waiting_questions ?? []).map((line) => `    ${line}`)]),
+    ...(ask.waiting_since === null ? [] : [`  asked       ${minute(ask.waiting_since)}`]),
+    ...(ask.waiting_later_until == null || ask.waiting_for === null
+      ? []
+      : [ask.waiting_later_until === SOMEDAY
+        ? `  later       @${ask.waiting_for} chose Someday with no reminder. Asking anew brings it back.`
+        : `  later       @${ask.waiting_for} put it off until ${minute(ask.waiting_later_until)}. Asking anew brings it back.`]),
+  ];
 }
 
 /** One Task in full. Text that people wrote is set off like message text. */
@@ -510,15 +547,7 @@ export function formatTask(task: TaskDto, now: Date = new Date()): string {
     `  status      ${taskState(task)}`,
     ...nowLine,
     ...formatTaskActivePanel(task.active_panel),
-    ...(task.waiting_note === null ? [] : [`  waits for   ${task.waiting_note}`]),
-    ...((task.waiting_options ?? []).length === 0
-      ? []
-      : [`  options     ${(task.waiting_options ?? []).map((option) => `"${option.text}"${option.decision === undefined ? "" : ` (${option.decision === "approved" ? "approves" : "declines"})`}`).join(", ")}`]),
-    ...((task.waiting_questions ?? []).length === 0 ? [] : ["  questions", ...waitingQuestionLines(task.waiting_questions ?? []).map((line) => `    ${line}`)]),
-    ...(task.waiting_since === null ? [] : [`  asked       ${minute(task.waiting_since)}`]),
-    ...(task.waiting_later_until == null || task.waiting_for === null
-      ? []
-      : [`  later       @${task.waiting_for} put it off until ${minute(task.waiting_later_until)}; asking anew brings it back`]),
+    ...asksOf(task).flatMap((ask) => askLines(ask, askRef(task, ask) === task.ref ? undefined : askRef(task, ask))),
     `  assignee    ${task.assignee === null ? "nobody" : `@${task.assignee}`}`,
     `  home        ${task.home === null ? "none: everyone sees it" : task.home.target}`,
     `  created     ${minute(task.created_at)} by @${task.created_by}`,

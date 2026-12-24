@@ -58,4 +58,25 @@ describe("edits to one Doc at the same moment", () => {
       expect(entry?.unread).toBe(1);
     }
   });
+
+  it("reads status lines via VALUES join on real Postgres, caches by version, and serves pinned=true without status_line", async () => {
+    const withLine = (await api.createDoc(workspace.owner, { title: "Real PG status", content: "# Title\n\n> 状态：v1\n" })).body.doc;
+    const withoutLine = (await api.createDoc(workspace.owner, { title: "Real PG plain", content: "No status line.\n" })).body.doc;
+    expect((await api.pin(workspace.owner, withLine.ref, true)).status).toBe(200);
+
+    const listed = (await api.docs(workspace.owner)).body.docs;
+    expect(listed.find((d) => d.id === withLine.id)?.status_line).toBe("状态：v1");
+    expect(listed.find((d) => d.id === withoutLine.id)?.status_line).toBeNull();
+
+    // Editing updates status_line on the next read; pinned=true omits status_line.
+    expect((await api.editDoc(workspace.owner, withLine.ref, { edits: [{ old_text: "v1", new_text: "v2" }] })).status).toBe(200);
+    const afterEdit = (await api.docs(workspace.owner)).body.docs;
+    expect(afterEdit.find((d) => d.id === withLine.id)?.status_line).toBe("状态：v2");
+
+    const pinned = (await api.docs(workspace.owner, "?pinned=true")).body.docs;
+    const pinnedDoc = pinned.find((d) => d.id === withLine.id);
+    expect(pinnedDoc).toBeDefined();
+    expect("status_line" in pinnedDoc!).toBe(false);
+    expect(pinned.some((d) => d.id === withoutLine.id)).toBe(false);
+  });
 });

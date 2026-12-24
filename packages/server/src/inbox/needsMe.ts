@@ -9,6 +9,7 @@ import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, conversationMembers, conversations, docs, messages, obligations, readStates, tasks } from "../db/schema.ts";
 import { DOC_REVIEW_DIRECT_FOR_KEY, isDocVersionOrStatusEventSql } from "../docs/comments.ts";
 import { BY_SERVER, notWrittenBy } from "../messages/byServer.ts";
+import { asksSql } from "../tasks/asks.ts";
 import { REPORT_SOURCE_CHARS, type ReportRow } from "../tasks/taskReports.ts";
 
 /**
@@ -57,8 +58,7 @@ export function isNewsOfTaskSql(actor: Pick<Actor, "kind">): SQL {
     WHEN 'waiting' THEN EXISTS (
       SELECT 1 FROM ${reportedTaskFrom}
        WHERE ${reportedTask.taskNumber} = substring(${messages.metadata}->>'task_ref' from 3)::bigint
-         AND ${reportedTask.status} = 'waiting'
-         AND ${reportedTask.waitingEventId}::text = ${messages.metadata}->>'waiting_event_id'
+         AND ${asksSql(reportedTask, { event: sql`(${messages.metadata}->>'waiting_event_id')::uuid` })}
     )
     ELSE true END)`;
 }
@@ -212,8 +212,7 @@ const owes = (actorId: string, kind: ObligationKind): SQL =>
  * Tasks (obligations/peopleAtStart.ts) must not wait for that (push/queue.ts).
  */
 export const taskWaitsOnSql = (actorId: string, conversationId: string | AnyPgColumn = conversations.id, also: SQL = sql`true`): SQL<boolean> => sql<boolean>`EXISTS (
-  SELECT 1 FROM ${askingTaskFrom} WHERE ${askingTask.workroomConversationId} = ${conversationId} AND ${askingTask.status} = 'waiting'
-     AND ${askingTask.waitingOn} IN ('answer', 'approval') AND ${askingTask.waitingForId} = ${actorId} AND ${also}
+  SELECT 1 FROM ${askingTaskFrom} WHERE ${askingTask.workroomConversationId} = ${conversationId} AND ${asksSql(askingTask, { whom: actorId })} AND ${also}
 )`;
 
 /**

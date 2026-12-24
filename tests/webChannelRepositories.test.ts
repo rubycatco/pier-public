@@ -6,7 +6,10 @@ import { appendMessage } from "../packages/server/src/messages/appendMessage.ts"
 import { BY_SERVER } from "../packages/server/src/messages/byServer.ts";
 import { writeChannelPulls } from "../packages/server/src/tasks/repoPulls.ts";
 import type { ChannelsResponse } from "../packages/shared/src/protocol/index.ts";
-import { describeWeb, webTest as it } from "./web/harness.ts";
+import { describeWeb, webTests } from "./web/harness.ts";
+
+// What a test makes, such as a channel by its name, would fail its second attempt on the same Pier.
+const it = webTests({ ownPier: true });
 
 describeWeb("Repositories in Channel Details (T-1346)", () => {
   it("retries an edit, opens adjacent daily threads on a phone and leaves them readable after removing both repositories", { timeout: 30_000 }, async ({

@@ -6,6 +6,9 @@
  * entry with `history.back()`, so the list comes back as it was (its own entry, scroll and filter) and the
  * history does not grow with every round trip. Without the marker, as for a pasted link, the back control
  * keeps its usual parent.
+ *
+ * A Doc may add an entry of its own above the one it was opened in, for one section shown alone (T-1724). That entry
+ * keeps the marker and counts what is below it (`pierDepth`), so a control that leaves the page passes both.
  */
 
 import { ACTIVITY_HASH, ALL_THREADS_HASH, CHANNELS_HASH, INBOX_HASH, boardScope, hashForBoard, navigateHash, placeFromHash, THREADS_HASH } from "./routes.ts";
@@ -45,6 +48,26 @@ export const backLabelFor = (from: string): string => returnLabel(from) ?? "Back
 export function openFrom(href: string, from: string): void {
   navigateHash(href, "push", { pierBack: from });
 }
+
+/** The state for an entry that `href` adds to the page it is on: the same way back, one entry further. */
+export function stateAbove(state: unknown, href: string): Record<string, unknown> {
+  const { pierPane, pierDepth, ...rest } = (state ?? {}) as Record<string, unknown>;
+  return { ...rest, ...(pierPane === undefined || pierPane !== location.hash ? {} : { pierPane: href }), pierDepth: depthOf({ pierDepth }) + 1 };
+}
+
+const depthOf = (state: unknown): number => {
+  const depth = (state as { readonly pierDepth?: unknown } | null)?.pierDepth;
+  return typeof depth === "number" && Number.isInteger(depth) && depth > 0 ? depth : 0;
+};
+
+/** What an entry that takes the current one's place has to keep: the entries below it are still there. */
+export const keptDepth = (): { readonly pierDepth?: number } => {
+  const depth = depthOf(history.state);
+  return depth === 0 ? {} : { pierDepth: depth };
+};
+
+/** Leaves the page for the entry it was opened from. */
+export const goBackFromPage = (): void => history.go(-1 - depthOf(history.state));
 
 /** The current entry's origin, read when a back control renders or is pressed. */
 export const currentPushedFrom = (): string | undefined =>

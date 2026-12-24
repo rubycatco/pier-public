@@ -2,13 +2,14 @@
  * What a browser and the server say to each other over the WebSocket at
  * `/ws/web`: one JSON object per message, told apart by `type`.
  *
- * The server only says that something changed, never what: the page then asks
- * the HTTP API, which decides what this actor may see. A page that was
+ * The server only says that something changed, not what: the page then asks
+ * the HTTP API, which decides what this actor may see. The one exception is
+ * what a Run at work is doing now (`RunStatusEvent.activity`). A page that was
  * disconnected has missed events, so on every `ready` it asks for everything
  * again (docs/SUBSTRATE_AND_STACK.md §2.4).
  */
 
-import type { PingFrame, PongFrame } from "./daemonFrames.ts";
+import type { PingFrame, PongFrame, RunActivityReport } from "./daemonFrames.ts";
 import type { ActorKind } from "./index.ts";
 
 export const WEB_SOCKET_PATH = "/ws/web";
@@ -76,9 +77,22 @@ export interface ReceiptsUpdatedEvent {
   readonly conversation_id: string;
 }
 
-/** A Run started, ended, or changed between working and waiting: `GET /api/runs` has the details. */
+/** What a Run at work, or a panel's model run, is doing now: `run_id` is the `id` of its row in `GET /api/runs`. */
+export interface RunActivityUpdate extends RunActivityReport {
+  readonly run_id: string;
+}
+
+/**
+ * A Run started, ended, or changed between working and waiting: `GET /api/runs` has the details.
+ *
+ * With `activity`, only what one Run is doing changed, every few seconds for each Run at work, and this is it (T-1742):
+ * the server keeps it in memory, so reading every live Run from the database again for it is waste. Only connections
+ * whose sign-in still stands and whose actor may see the Run's conversation are told. A page that does not know the
+ * field asks for the Runs again, as for any `run:status`.
+ */
 export interface RunStatusEvent {
   readonly type: "run:status";
+  readonly activity?: RunActivityUpdate | undefined;
 }
 
 /**

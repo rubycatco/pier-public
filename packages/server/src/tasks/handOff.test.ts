@@ -6,7 +6,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { RUN_ID_HEADER, type MessageDto, type TaskDto } from "@pier/shared/protocol";
+import { RUN_ID_HEADER, SEEN_UP_TO_SEQ_HEADER, type MessageDto, type TaskDto } from "@pier/shared/protocol";
 
 import type { Database, DbTx } from "../db/client.ts";
 import {
@@ -240,6 +240,63 @@ describe("reopening a Task", () => {
     expect([unseen.status, unseen.error?.code]).toEqual([404, "TASK_NOT_FOUND"]);
     expect([missing.status, missing.error?.code]).toEqual([404, "TASK_NOT_FOUND"]);
     expect(await workroom(others)).toHaveLength(2);
+  });
+});
+
+/** A Task under way, another Task, and the first one's own session, which has said how the work stands and owes nothing there any more. */
+async function underWay() {
+  const { owner, agent } = workspace;
+  const other = await inTx((tx) => createActor(tx, "agent"));
+  const first = await make(owner);
+  const task = await make(owner, { assignee: agent.handle });
+  const own = await inTx((tx) => startRun(tx, workspace, { taskId: task.id, targetConversationId: task.workroom_conversation_id }));
+  const note = await api.send(own.asRun, task.ref, "Half done: the parser is left.", { [SEEN_UP_TO_SEQ_HEADER]: "1" });
+  expect(note.status).toBe(201);
+  expect(await needs(task)).toBe(false);
+  return { owner, other, first, task, own };
+}
+
+describe("a Task its own session gives to another agent (T-1770)", () => {
+  it("wakes nobody while the Task cannot be worked on: put away, held up before it starts, or waiting", async () => {
+    const { owner, other, first, task, own } = await underWay();
+    await change(own.asRun, task.ref, { status: "backlog", assignee: other.handle });
+    expect(await needs(task, other.id)).toBe(false);
+    await change(owner, task.ref, { status: "todo", add_dependencies: [first.ref] });
+    expect(await needs(task, other.id)).toBe(false);
+    await change(owner, task.ref, { remove_dependencies: [first.ref] });
+    expect(await needs(task, other.id)).toBe(true);
+
+    const heldUp = await underWay();
+    await change(heldUp.own.asRun, heldUp.task.ref, { assignee: heldUp.other.handle, add_dependencies: [heldUp.first.ref] });
+    expect(await needs(heldUp.task, heldUp.other.id)).toBe(false);
+    await change(owner, heldUp.first.ref, { status: "in_progress" });
+    await change(owner, heldUp.first.ref, { status: "done" });
+    expect(await needs(heldUp.task, heldUp.other.id)).toBe(true);
+
+    const waiting = await underWay();
+    await change(waiting.own.asRun, waiting.task.ref, { status: "in_progress" });
+    await change(waiting.own.asRun, waiting.task.ref, { status: "waiting", waiting_on: "external", assignee: waiting.other.handle });
+    expect(await needs(waiting.task, waiting.other.id)).toBe(false);
+    await change(owner, waiting.task.ref, { status: "in_progress" });
+    expect(await needs(waiting.task, waiting.other.id)).toBe(true);
+  });
+
+  it("wakes the other agent when it is in progress, though it needs another Task first: only a start is held up", async () => {
+    const { other, first, task, own } = await underWay();
+    await change(own.asRun, task.ref, { status: "in_progress" });
+
+    await change(own.asRun, task.ref, { assignee: other.handle, add_dependencies: [first.ref] });
+
+    expect(await needs(task, other.id)).toBe(true);
+  });
+
+  it("wakes nobody when it is left to nobody, nor by whatever else its own session does to it", async () => {
+    const { other, task, own } = await underWay();
+    await change(own.asRun, task.ref, { status: "in_progress", title: "Fix the flaky clock test", labels: { area: "ci" } });
+    expect(await needs(task)).toBe(false);
+
+    await change(own.asRun, task.ref, { status: "todo", assignee: null });
+    expect([await needs(task), await needs(task, other.id)]).toEqual([false, false]);
   });
 });
 

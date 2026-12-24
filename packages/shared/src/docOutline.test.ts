@@ -169,4 +169,41 @@ describe("a Doc's status line (T-557)", () => {
     expect(line!.endsWith("…")).toBe(true);
     expect(docStatusLine(`Status: ${"😀".repeat(300)}`)!.endsWith("😀…")).toBe(true);
   });
+
+  it("matches docStructure opening across fenced headings, multiple level-1 headings, and long bodies", () => {
+    const cases: readonly [string, string, string | null][] = [
+      [
+        "fenced headings inside code blocks do not count as a second level-1 heading or close the opening",
+        "# Guide\n\n> Status: fenced ok\n\n```md\n# not a second title\n## not a section\n```\n\n~~~\n# also code\n~~~\n",
+        "Status: fenced ok",
+      ],
+      [
+        "inline triple backticks do not swallow a real second level-1 heading",
+        "# One\n\n> Status: hidden by second h1\n\n```inline``` text\n\n# Two\n",
+        null,
+      ],
+      [
+        "a second level-1 heading leaves no title so the text under the first heading is no longer in the opening",
+        "# First\n\n状态：不在开篇\n\n# Second\n\nBody\n",
+        null,
+      ],
+      [
+        "text before a first level-1 heading remains the opening even when a second level-1 heading exists",
+        "> Status: before first h1\n\n# First\n\n# Second\n",
+        "Status: before first h1",
+      ],
+      [
+        "a lone level-1 heading with a fenced second level-1 heading keeps its status line",
+        "# Only\n\n状态：有效\n\n````markdown\n# fake\n````\n\n## Section\n",
+        "状态：有效",
+      ],
+    ];
+    for (const [label, content, expected] of cases) {
+      expect(docStatusLine(content), label).toBe(expected);
+      const openingFirst = docStructure(content)
+        .opening.split("\n")
+        .find((line) => line.trim() !== "");
+      expect(openingFirst === undefined, `${label} opening presence`).toBe(expected === null);
+    }
+  });
 });

@@ -117,3 +117,36 @@ export function usdText(usd: number | null): string {
 export function tokenText(tokens: number | null): string {
   return tokens === null ? "—" : formatCompactTokens(tokens);
 }
+
+export interface TodayFigure {
+  readonly value: string;
+  readonly label: string;
+  readonly more?: string | undefined;
+  /** The daily average of the six days before. */
+  readonly usually?: string | undefined;
+  /** It has a page of its own: Usage. */
+  readonly usage?: boolean;
+}
+
+const usually = ({ before }: Compared, say: (value: number) => string) => before === null ? undefined : say(before);
+
+/**
+ * Today's figures for a narrow screen (T-1774): the few its one line has room for, and all of them. A figure that was
+ * not read, or that this reader may not read, is left out rather than shown as a dash.
+ */
+export function todayWords({ done, merged, asks, waitMs, usd, tokens, costPartial }: DayFigures): { readonly short: readonly TodayFigure[]; readonly full: readonly TodayFigure[] } {
+  const prs = merged.today === 1 ? "PR" : "PRs";
+  const finished = done.today === null ? [] : [{ value: countText(done.today), label: "done" }];
+  const pulls = merged.today === null ? [] : [{ value: countText(merged.today), label: prs }];
+  const full: TodayFigure[] = [];
+  if (done.today !== null) full.push({ value: countText(done.today), label: done.today === 1 ? "Task done" : "Tasks done", usually: usually(done, countText) });
+  if (merged.today !== null) full.push({ value: countText(merged.today), label: `${prs} merged`, usually: usually(merged, countText) });
+  if (asks.today !== null) {
+    full.push({ value: countText(asks.today), label: "asked of you", usually: usually(asks, countText) });
+    if (waitMs.today !== null) full.push({ value: waitText(waitMs.today), label: "average wait", usually: usually(waitMs, waitText) });
+  }
+  const used = tokens.today === null ? undefined : `${tokenText(tokens.today)} tokens`;
+  if (usd.today !== null) full.push({ value: usdText(usd.today) + (costPartial ? "+" : ""), label: "spent", more: used, usually: usually(usd, usdText), usage: true });
+  else if (tokens.today !== null) full.push({ value: tokenText(tokens.today), label: "tokens", usually: usually(tokens, tokenText), usage: true });
+  return { short: [...finished, ...pulls], full };
+}

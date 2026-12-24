@@ -183,12 +183,26 @@ Another paragraph.`);
       await image.waitFor();
       const reset = viewer.getByRole("button", { name: "Reset zoom" });
       await expect.poll(() => reset.isEnabled()).toBe(true);
+      // The page is light, the viewer dark: its buttons need the dark palette too.
+      expect(await viewer.evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el).backgroundColor)).toBe("rgb(18, 16, 13)");
+      expect(await viewer.getByRole("button", { name: "Zoom in" }).evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el).color)).toBe("rgb(176, 165, 152)");
       expect(downloads.filter((url) => !isPreview(url)).map((url) => new URL(url).pathname)).toContainEqual(expect.stringMatching(/\/wide%20%281%29\.png$/));
       const fitted = await reset.textContent();
       await viewer.getByRole("button", { name: "Zoom in" }).click();
       await expect.poll(() => reset.textContent()).not.toBe(fitted);
       await page.keyboard.press("ArrowRight");
       await expect.poll(() => image.getAttribute("alt")).toBe("tall.png");
+      // The open picture has a line of its own, so keyboard focus is an outline apart from it, on that picture and on any other.
+      for (const [name, offset] of [["Show tall.png", "6px"], ["Show wide (1).png", "2px"]] as const) {
+        const choice = viewer.getByRole("button", { name });
+        const outline = () => choice.evaluate((el) => {
+          const { outlineStyle, outlineWidth, outlineOffset } = el.ownerDocument.defaultView!.getComputedStyle(el);
+          return `${outlineStyle} ${outlineWidth} ${outlineOffset}`;
+        });
+        expect(await outline()).toMatch(/^none /);
+        await choice.focus();
+        expect(await outline()).toBe(`solid 2px ${offset}`);
+      }
       await viewer.getByRole("button", { name: "Show wide (1).png" }).click();
       await expect.poll(() => reset.textContent()).toBe(fitted);
       await page.keyboard.press("Escape");

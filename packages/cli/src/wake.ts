@@ -51,7 +51,7 @@ export async function wakeCommand({ client, env, show }: WakeContext, args: stri
     } else if (values.in !== undefined) {
       const seconds = secondsIn(values.in);
       if (seconds === undefined || seconds < 1) {
-        throw new UsageError(`Say how long from now as a length of time such as 90s, 10m, 2h or 1h30m, not "${values.in}".`);
+        throw new UsageError(`Say how long from now as a length of time such as 90s, 10m, 2h, 1h30m or 1d, not "${values.in}".`);
       }
       when = { in_seconds: seconds };
     } else {

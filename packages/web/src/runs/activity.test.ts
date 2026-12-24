@@ -10,6 +10,7 @@ import {
   busyTargetForWake,
   describeRunActivity,
   describeTaskActivity,
+  doingBriefly,
   doingNow,
   heldByForWake,
   queuedWakeForTask,
@@ -114,6 +115,17 @@ describe("doingNow", () => {
   it("before a word is said, tells what a tool works on, and nothing for what every Run reports", () => {
     expect(doingNow({ said: null, summary: "Editing src/app.ts" }, NOW)).toBe("Editing src/app.ts");
     for (const summary of ["Running command", "Using a tool", "Thinking…", "Writing reply…", "Waiting…", null]) expect(doingNow({ said: null, summary }, NOW)).toBeNull();
+  });
+
+  it("keeps the words alone for a short line, without the web addresses in them", () => {
+    const words = (text: string) => doingBriefly({ said: said("2026-12-06T16:20:00.000Z", text), summary: "Running command" }, NOW);
+    expect(words("TL;DR: The server part is done.")).toBe("The server part is done.");
+    expect(words("网页改名做好了，draft PR #807（https://github.com/acme/app/pull/807），等评审。")).toBe("网页改名做好了，draft PR #807，等评审。");
+    expect(words("Opened the PR (https://github.com/acme/app/pull/…")).toBe("Opened the PR");
+    expect(words("https://github.com/acme/app/pull/807/files，请看")).toBe("PR #807，请看");
+    expect(words("See https://docs.example.com/a/b?c=1. Then merge.")).toBe("See docs.example.com. Then merge.");
+    expect(doingBriefly({ said: null, summary: "Editing src/app.ts" }, NOW)).toBe("Editing src/app.ts");
+    expect(doingBriefly({ said: null, summary: "Thinking…" }, NOW)).toBeNull();
   });
 
   it("takes the words of the agent asked, not of the one who asks, when both are at work", () => {

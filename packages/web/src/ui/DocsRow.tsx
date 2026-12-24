@@ -9,6 +9,7 @@ import { hashForDoc } from "../routes.ts";
 import { searchHighlights } from "../search.ts";
 import { formatCompactSidebarTime, formatFullDateTime } from "../time.ts";
 import { ChannelIcon, CHIP, Icon, TONE, UnreadBadge } from "./bits.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 function rowSurfaceClass(row: DocIndexRowView): string {
   if (row.hasUnread) {
@@ -212,19 +213,19 @@ export function DocIndexRow({
           ) : (
             <span className="min-w-0 flex-1" />
           )}
-          <span className="w-12 shrink-0 text-right font-mono text-[11px] leading-4.5 text-ink-400 tabular-nums @max-[42rem]/docs:hidden dark:text-ink-500">
-            {doc.ref}
+          <span className="w-18 shrink-0 text-right leading-4 @max-[42rem]/docs:hidden">
+            <RefStub text={doc.ref} />
           </span>
         </div>
         {/* On a narrow list. Each detail leads with its dot; the line is pulled left by one dot and its gap and clipped,
             so a line that wraps starts with a detail, not a dot (T-405). */}
         <div className="mt-1 flex items-start gap-3 text-xs text-ink-500 @min-[42rem]/docs:hidden dark:text-ink-400">
-          <div data-doc-row-details className="min-w-0 flex-1 overflow-hidden">
+          <div data-doc-row-details className="min-w-0 flex-1 overflow-x-clip">
             <div className="-ml-3.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="inline-flex items-center gap-1.5">
                 <Dot />
                 <DocStatusMark status={doc.status} label={statusLabel} className="size-3" />
-                <span className="font-mono text-[11px] font-medium tabular-nums">{doc.ref}</span>
+                <RefStub text={doc.ref} />
               </span>
               <span className="inline-flex max-w-44 min-w-0 items-center gap-1.5">
                 <Dot />

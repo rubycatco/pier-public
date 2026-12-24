@@ -422,6 +422,7 @@ describeWeb("a card of several questions (T-473)", () => {
       await signIn(page);
       await page.goto(`${server.url}/#/t/${one}`, { waitUntil: "networkidle" });
       const card = page.locator(`[data-question-card="${one}"]`).first();
+      await card.waitFor();
       expect(await card.getByRole("button", { name: /^Send/ }).count()).toBe(0);
       expect(await card.getByRole("button", { name: "Answer in words…" }).count()).toBe(0);
       expect(await card.getByRole("button", { name: "Other…" }).count()).toBe(1);
@@ -471,7 +472,7 @@ describeWeb("a card of several questions (T-473)", () => {
       expect(await page.getByRole("textbox", { name: "Answer" }).count()).toBe(0);
       // The Task's own page has room for the two questions side by side.
       await page.goto(`${server.url}/#/t/${two}`, { waitUntil: "networkidle" });
-      expect((await host.boundingBox())!.y).toBe((await port.boundingBox())!.y);
+      await expect.poll(async () => (await host.boundingBox())!.y - (await port.boundingBox())!.y).toBe(0);
     } finally {
       await context.close();
     }

@@ -45,7 +45,6 @@ import {
   PANEL,
   PRESSED_BUTTON,
   QUIET_BUTTON,
-  REF,
   RuntimeIcon,
   SECTION_TITLE,
   TONE,
@@ -56,10 +55,11 @@ import { CostText, NOTE, UsageSummary } from "./UsageSummary.tsx";
 import { Transcript } from "./RunTranscript.tsx";
 import { AskButton, AskPanel, useAsked } from "./SideQuestion.tsx";
 import { messageOf, useAgentUsage, useNow } from "./session.ts";
+import { RefStub } from "./RefStub.tsx";
 
 const STATUS_TONE = {
-  starting: TONE.sea,
-  running: TONE.sea,
+  starting: TONE.active,
+  running: TONE.active,
   idle: TONE.neutral,
   stopped: TONE.neutral,
   failed: TONE.amber,
@@ -356,7 +356,7 @@ function GroupRow({
         <div className="flex min-w-0 items-center gap-1.5 text-sm">
           {display.kind === "task" ? (
             <>
-              <span className={REF}>{display.ref}</span>
+              <RefStub text={display.ref} live />
               <span className="min-w-0 flex-1 truncate font-medium" title={display.title}>
                 {display.title}
               </span>

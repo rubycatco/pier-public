@@ -3,14 +3,17 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { and, eq, inArray } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 
 import { WEB_SOCKET_PATH, type WebServerFrame } from "@pier/shared/protocol";
 
-import { startWebSession } from "../auth/webSessions.ts";
+import { issueActorToken } from "../auth/tokens.ts";
+import { endWebSession, sessionHash, startWebSession } from "../auth/webSessions.ts";
 import type { Database } from "../db/client.ts";
-import { createActor, createConversation, createPgliteDatabase, seedWorkspace, type Workspace } from "../db/testing.ts";
+import { actors, conversationMembers, conversations, webSessions } from "../db/schema.ts";
+import { createActor, createConversation, createPgliteDatabase, joinConversation, seedWorkspace, type Workspace } from "../db/testing.ts";
 import { routeUpgrades } from "../http/upgrades.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { createWebHub, type WebHub } from "./webHub.ts";
@@ -226,6 +229,106 @@ describe("a change among the Runs", () => {
 
     await eventually(() => events(owner).length === 1);
     expect(events(owner)).toEqual([{ type: "run:status" }]);
+  });
+});
+
+const RUN = "5e000000-0000-4000-8000-000000001742";
+const at = (second: number) => `2026-12-23T16:00:0${second}.000Z`;
+const doing = (summary: string, second: number) => () => ({ summary, lastActivityAt: at(second) });
+const told = (summary: string, second: number) => ({ type: "run:status", activity: { run_id: RUN, summary, last_activity_at: at(second) } });
+
+/** A private channel of the owner and the outsider, and both of them connected. */
+async function secretRoom() {
+  const { secret, outsider } = await database.db.transaction(async (tx) => {
+    const human = await createActor(tx, "human");
+    const channel = await createConversation(tx, { kind: "private", name: `secret-${Math.random().toString(36).slice(2, 10)}` });
+    await joinConversation(tx, channel.id, workspace.ownerId);
+    await joinConversation(tx, channel.id, human.id);
+    return { secret: channel.id, outsider: human };
+  });
+  return { secret, outsider, owner: await connect({ token: workspace.owner.token }), guest: await connect({ token: outsider.token }) };
+}
+const leaves = (conversationId: string, actorId: string) =>
+  database.db.delete(conversationMembers).where(and(eq(conversationMembers.conversationId, conversationId), eq(conversationMembers.actorId, actorId)));
+
+describe("what a Run is doing", () => {
+  it("is told, with nothing else of it, to those who may see its conversation, until they no longer may", async () => {
+    const { secret, outsider, owner, guest } = await secretRoom();
+    const stranger = await connect({ token: (await database.db.transaction((tx) => createActor(tx, "human"))).token });
+    const unsigned = await connect();
+
+    hub.runActivityChanged(RUN, secret, doing("Thinking…", 1));
+    await eventually(() => events(owner).length === 1 && events(guest).length === 1);
+    expect([events(owner), events(guest)]).toEqual([[told("Thinking…", 1)], [told("Thinking…", 1)]]);
+
+    await leaves(secret, outsider.id);
+    hub.runActivityChanged(RUN, secret, doing("Running pnpm test", 2));
+    await eventually(() => events(owner).length === 2);
+    await settle();
+    expect(events(owner).at(-1)).toEqual(told("Running pnpm test", 2));
+    expect([events(guest).length, events(stranger), events(unsigned)]).toEqual([1, [], []]);
+  });
+
+  it("is not told to a connection whose token was replaced, or whose sign-in ended or ran out", async () => {
+    const origin = `http://${new URL(url).host}`;
+    const signIn = async () => {
+      const session = await database.db.transaction((tx) => startWebSession(tx, workspace.ownerId));
+      return { session, page: await connect({ signIn: true, sessionKey: session.key, headers: { cookie: `pier_session=${session.cookie}`, origin } }) };
+    };
+    const [stays, signedOut, ranOut] = [await signIn(), await signIn(), await signIn()];
+    const byToken = await connect({ token: workspace.owner.token });
+    await endWebSession(database.db, signedOut.session);
+    await database.db.update(webSessions).set({ expiresAt: new Date(Date.now() - 1_000) }).where(eq(webSessions.tokenHash, sessionHash(ranOut.session)));
+    await database.db.transaction((tx) => issueActorToken(tx, workspace.ownerId));
+
+    hub.runActivityChanged(RUN, workspace.channelId, doing("Thinking…", 1));
+    await eventually(() => events(stays.page).length === 1);
+    await settle();
+    expect([signedOut.page, ranOut.page, byToken].map((page) => events(page))).toEqual([[], [], []]);
+  });
+
+  it("is not told once its turn has ended, and asks nothing when no page is connected", async () => {
+    const asked = vi.spyOn(database.db, "select");
+    hub.runActivityChanged(RUN, workspace.channelId, doing("Thinking…", 1));
+    expect(asked).not.toHaveBeenCalled();
+    asked.mockRestore();
+
+    const owner = await connect({ token: workspace.owner.token });
+    let current: ReturnType<ReturnType<typeof doing>> | undefined = doing("Thinking…", 1)();
+    hub.runActivityChanged(RUN, workspace.channelId, () => current);
+    // The turn ends while the server asks who may know: the page hears of that, and of nothing from before it.
+    current = undefined;
+    hub.runsChanged();
+    await settle();
+    expect(events(owner)).toEqual([{ type: "run:status" }]);
+  });
+
+  it("that came while who may know was asked is told only on a new answer, and only the newest", async () => {
+    const { secret, outsider, owner, guest } = await secretRoom();
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    const select = database.db.select.bind(database.db);
+    // The first question, of who sees the conversation, is held after it was answered.
+    vi.spyOn(database.db, "select").mockImplementationOnce(((columns: never) => {
+      const from = select(columns).from(actors).innerJoin(conversations, eq(conversations.id, secret));
+      const held = from.where(inArray(actors.id, [workspace.ownerId, outsider.id])).then(async (rows) => {
+        asked.resolve();
+        await answer.promise;
+        return rows;
+      });
+      const query = { from: () => query, innerJoin: () => query, where: () => held };
+      return query;
+    }) as never);
+    hub.runActivityChanged(RUN, secret, doing("Thinking…", 1));
+    await asked.promise;
+    await leaves(secret, outsider.id);
+    hub.runActivityChanged(RUN, secret, doing("Reading a.ts", 2));
+    hub.runActivityChanged(RUN, secret, doing("Running pnpm test", 3));
+    answer.resolve();
+
+    await eventually(() => events(owner).length > 0);
+    await settle();
+    expect([events(owner), events(guest)]).toEqual([[told("Running pnpm test", 3)], []]);
   });
 });
 

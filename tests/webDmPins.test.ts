@@ -16,7 +16,7 @@ import { expect } from "vitest";
 import { readStates } from "../packages/server/src/db/schema.ts";
 import { createActor, startRun, type TestActor } from "../packages/server/src/db/testing.ts";
 import { seedUnreadTasks } from "../packages/server/src/docs/testing.ts";
-import type { SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
+import type { DocResponse, SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
@@ -43,10 +43,10 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
 
   it("keeps usage, pin and details aligned and operable in the agent header", async ({ web }) => {
     const { api, browser, database, server, signIn, workspace } = web;
-    const handle = workspace.agent.handle;
+    const { handle } = quietAgent;
     const { message } = await api<SendMessageResponse>("POST", `/api/conversations/@${handle}/messages`, { content: "Check the layout." });
     await database.db.transaction((tx) => startRun(tx, workspace, {
-      targetConversationId: message.conversation_id, status: "stopped", inputTokens: 7500, outputTokens: 1000,
+      agentId: quietAgent.id, targetConversationId: message.conversation_id, status: "stopped", inputTokens: 12_200_000, outputTokens: 1000,
     }));
 
     for (const width of [375, 1280]) {
@@ -83,6 +83,24 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
         await page.getByRole("tablist", { name: "Agent details sections" }).waitFor();
         await page.keyboard.press("Escape");
         await expect.poll(() => details.getAttribute("aria-pressed")).toBe("false");
+        if (width === 375) continue;
+
+        // Beside the widest pane the name stays whole and the buttons in reach, all in one line.
+        const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Plan", content: "First things first." });
+        await page.setViewportSize({ width: 1177, height: 812 });
+        await page.evaluate(`localStorage.setItem("pier.sidePaneLayout", "docked"); localStorage.setItem("pier.sidePaneWidth", "4000"); location.hash = ${JSON.stringify(`#/dm/${handle}?pane=${encodeURIComponent(`/d/${doc.ref}`)}`)}`);
+        await page.reload();
+        const narrow = header.filter({ hasText: "Scout" });
+        await narrow.getByText("12.2M tokens").waitFor();
+        await page.locator("[data-side-pane] h2").filter({ hasText: doc.ref }).waitFor();
+        const { width: room, height } = (await narrow.boundingBox())!;
+        expect([room, height]).toEqual([320, 52]);
+        expect(await narrow.getByRole("heading").evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+        // A click goes to the middle of a button, and fails where something else lies over it.
+        await pin.click();
+        await pinned.click();
+        await details.click();
+        await page.getByRole("tablist", { name: "Agent details sections" }).waitFor();
       } finally {
         await context.close();
       }

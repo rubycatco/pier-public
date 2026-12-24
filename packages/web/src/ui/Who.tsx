@@ -17,7 +17,8 @@ export function WhoFace({ handle, size = "icon-sm", className = "" }: {
   readonly size?: AvatarSize | undefined;
   readonly className?: string | undefined;
 }) {
-  const actor = useActors().data?.actors.find((each) => each.handle === handle);
+  const actors = useActors().data?.actors;
+  const actor = actors?.find((each) => each.handle === handle) ?? actors?.find((each) => each.former_handles?.includes(handle));
   return (
     <span aria-hidden="true" className={`inline-block align-[-0.2em] ${className}`}>
       <Avatar handle={handle} agent={actor?.kind === "agent"} size={size} seed={actor?.avatar_seed} />

@@ -5,7 +5,7 @@
 
 import { randomUUID } from "node:crypto";
 
-import { and, asc, desc, eq, isNull, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import {
@@ -46,6 +46,7 @@ import {
 } from "../errors.ts";
 import type { LimitPolicy } from "../runs/credentialLimits.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
+import type { RunActivityEntry } from "../runs/runActivity.ts";
 import { taskWakeDepthLimit } from "../runs/wake.ts";
 import { timeTick } from "../slowOperations.ts";
 import type { TaskPrs } from "../tasks/taskPrs.ts";
@@ -105,6 +106,8 @@ export interface CreatePanelsOptions {
   readonly now?: () => Date;
   readonly sweepEveryMs?: number;
   readonly onRunsChanged?: () => void;
+  /** Only what a panel's model run is doing changed: `activity`, as stored. */
+  readonly onRunActivity?: (run: { readonly id: string; readonly conversationId: string; readonly activity: RunActivityEntry }) => void;
   readonly onTasksChanged?: () => void;
   readonly onConversationUpdated?: (conversationId: string) => void;
   readonly onInboxChanged?: (actorId: string) => void;
@@ -663,8 +666,15 @@ export function createPanels(options: CreatePanelsOptions): Panels {
               eq(panelRuns.status, "running"),
             ),
           )
-          .returning({ id: panelRuns.id });
-        if (updated.length > 0) options.onRunsChanged?.();
+          .returning({
+            id: panelRuns.id,
+            conversationId: sql<string>`(SELECT ${panels.conversationId} FROM ${panels} WHERE ${panels.id} = ${panelRuns.panelId})`,
+            summary: panelRuns.activitySummary,
+            lastActivityAt: panelRuns.lastActivityAt,
+          });
+        for (const { id, conversationId, summary, lastActivityAt } of updated) {
+          options.onRunActivity?.({ id, conversationId, activity: { summary, lastActivityAt: lastActivityAt?.toISOString() ?? null } });
+        }
       });
     },
 

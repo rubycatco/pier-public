@@ -135,7 +135,7 @@ describe("taskStage", () => {
       "Claimed ✓ → Merged #502 #505 ✓ → #502 not live yet → Done ✓",
     );
     // Another repository: nothing is known of its release, so nothing is said.
-    expect(line(task({ status: "done", merged_prs: [merged(12, { repo: "farainc/money" })] }))).toBe("Claimed ✓ → Merged #12 ✓ → Done ✓");
+    expect(line(task({ status: "done", merged_prs: [merged(12, { repo: "acme/webapp" })] }))).toBe("Claimed ✓ → Merged #12 ✓ → Done ✓");
     expect(line(task({ status: "done" }))).toBe("Done ✓");
     expect(line(task({ status: "canceled" }))).toBe("Canceled");
     expect(line(task({ status: "canceled", workspaces: [workspace] }))).toBe("Claimed ✓ → Canceled");

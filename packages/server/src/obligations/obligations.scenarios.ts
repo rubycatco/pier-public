@@ -217,6 +217,45 @@ export function describeObligations(where: string, open: () => Promise<{ readonl
       expect((await handed()).filter((need) => need.agentId === second.id)).toEqual([]);
     });
 
+    it("keeps what names the agent asked when the question is asked of someone else, and hands it as a mention (T-1779)", async () => {
+      const { task, run } = await taskFor(world.agent);
+      const ask = (whom: string) => api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: whom, waiting_note: "Which schema?" });
+      await ask(second.handle);
+      const [question] = await owing(second.id);
+      const plain = (await api.send(world.owner, task.ref, "The v1 schema is gone.")).body.message;
+      const named = (await api.send(world.owner, task.ref, `@${second.handle} have a look at the exporter too.`)).body.message;
+      expect((await owing(second.id)).map((row) => row.reason)).toEqual(["question", "asked_chat", "mention"]);
+      // While it is asked, that is what it is told it was woken for, and all of it is one delivery.
+      const deliver = () => composeDelivery(database.db, second, task.workroom_conversation_id, { wakeDepthLimit: DEFAULT_WAKE_DEPTH_LIMIT, firstOfRun: false });
+      const asked = await deliver();
+      expect(asked?.causesHere).toEqual([question?.causeId, plain.id, named.id]);
+      expect(asked?.text).toContain("Woken by: a Task that waits for your answer.");
+
+      await ask(world.owner.handle);
+      expect(await settlementOf(second.id, plain.id)).toBe("replaced");
+      expect(await owing(second.id)).toEqual([expect.objectContaining({ reason: "mention", causeId: named.id })]);
+      expect((await handed()).filter((need) => need.agentId === second.id).map((need) => need.causes)).toEqual([[named.id]]);
+      const after = await deliver();
+      expect(after?.causesHere).toEqual([named.id]);
+      expect(after?.text).toContain("Woken by: a mention.");
+    });
+
+    it("hands the agent asked no more of a message that names it once the turn that was given it and answered ended well (T-1779)", async () => {
+      const { task, run } = await taskFor(world.agent);
+      await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: second.handle, waiting_note: "Which schema?" });
+      const named = (await api.send(world.owner, task.ref, `@${second.handle} have a look at the exporter too.`)).body.message;
+      const elsewhere = await inTx((tx) => startRun(tx, world, { agentId: second.id, targetConversationId: task.workroom_conversation_id }));
+      const delivery = await composeDelivery(database.db, second, task.workroom_conversation_id, { wakeDepthLimit: DEFAULT_WAKE_DEPTH_LIMIT, firstOfRun: false });
+      if (delivery === undefined) throw new Error("nothing to deliver");
+      const answered = await api.answerTask(elsewhere.asRun, task.ref, { answer: "v2." }, { upToSeq: named.conv_seq });
+      expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+      expect(await owing(second.id)).toEqual([expect.objectContaining({ reason: "mention", causeId: named.id })]);
+
+      await inTx((tx) => acknowledgeDeliveries(tx, second.id, { [task.workroom_conversation_id]: pendingOf(delivery) }, { markRead: true, runId: elsewhere.id }));
+      expect(await owing(second.id)).toEqual([]);
+      expect((await handed()).filter((need) => need.agentId === second.id)).toEqual([]);
+    });
+
     it("moves what the Task's assignee owed to whoever has it next, and lets go of its changes once it is closed", async () => {
       const { task } = await taskFor(world.agent);
       await api.send(world.owner, task.ref, "Use the staging bucket.");
@@ -439,7 +478,7 @@ export function describeObligations(where: string, open: () => Promise<{ readonl
           await keepForRetry(tx, ended, "failed");
           await recordFailure(tx, ended, "failed", policy, now);
         });
-        if (failure === 1) expect((await waitsAfterFailures(database.db, now))(need)).toEqual(new Date(now.getTime() + 15_000));
+        if (failure === 1) expect((await waitsAfterFailures(database.db, now, DEFAULT_WAKE_DEPTH_LIMIT))(need)).toEqual(new Date(now.getTime() + 15_000));
       }
       // Given up: what the turns were given counts as given, and the owner is told.
       expect(await settlementOf(world.agentId, third.id)).toBe("given");

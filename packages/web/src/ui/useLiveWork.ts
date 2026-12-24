@@ -4,12 +4,15 @@ import { mergeTasksById } from "../tasks/board.ts";
 import type { LiveSources } from "../tasks/shortLine.ts";
 import { useActors, useInbox, useRuns, useSession, useTasks, useTasksWaitingOnMe, useWakes } from "./session.ts";
 
-/** What is read beside Tasks to say how they stand; what is missing or failed to refresh is left out, not guessed. */
-export function useLiveSources() {
+/**
+ * What is read beside Tasks to say how they stand; what is missing or failed to refresh is left out, not guessed.
+ * `withWakes` is off while none of the Tasks could be waiting for its agent to come back.
+ */
+export function useLiveSources(withWakes = true) {
   const { me } = useSession();
   const actors = useActors();
   const runs = useRuns();
-  const wakes = useWakes();
+  const wakes = useWakes(undefined, withWakes);
   const agents = useMemo(() => new Set(
     actors.data?.actors.filter((actor) => actor.kind === "agent").map((actor) => actor.handle),
   ), [actors.data]);

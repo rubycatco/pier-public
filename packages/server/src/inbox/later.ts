@@ -1,6 +1,7 @@
 /**
  * Later (T-687, docs/DESIGN.md §4.7 item 8): a person puts off what waits on them in one conversation, a Task's
- * question or approval, a request in a message, a message or a Doc comment for them, for an hour, a day or a week. Stored as a member's own
+ * question or approval, a request in a message, a message or a Doc comment for them, for a chosen time.
+ * Decisions can also stay under Someday without a reminder. Stored as a member's own
  * attribute, `read_states.later_until` with `later_seq`, on the row the inbox already reads; nothing else changes:
  * the Task still waits on them, unread stays unread, no agent is told or woken.
  *
@@ -17,10 +18,10 @@
  * Only a person's own web session sets or clears it; agents and API tokens are refused.
  */
 
-import { and, asc, desc, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, lte, notExists, sql } from "drizzle-orm";
 
 import { parseWith } from "@pier/shared/core";
-import { LATER_CHOICE_KEYS, LATER_CHOICES, type LaterResponse, type SetLaterBody } from "@pier/shared/protocol";
+import { laterSeconds, SOMEDAY, type LaterResponse } from "@pier/shared/protocol";
 import { z } from "zod";
 
 import type { Actor } from "../auth/tokens.ts";
@@ -31,10 +32,17 @@ import { actors, conversations, messages, pushDeliveries, pushSubscriptions, rea
 import { ConversationNotFoundError, ForbiddenError, InvalidRequestError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { enqueueReturnPush } from "../push/queue.ts";
+import { openAsksOf } from "../tasks/asks.ts";
 import { newestNeedingMessage, requestAsksSql, taskAsksSql } from "./needsMe.ts";
 
-export const setLaterBodySchema: z.ZodType<SetLaterBody> = z.strictObject({
-  for: z.enum(LATER_CHOICE_KEYS as [keyof typeof LATER_CHOICES, ...(keyof typeof LATER_CHOICES)[]]),
+const setLaterBodySchema = z.strictObject({
+  for: z.string().transform((value, ctx) => {
+    if (value === "someday") return value;
+    const seconds = laterSeconds(value);
+    if (seconds !== undefined) return seconds;
+    ctx.addIssue({ code: "custom", message: "Use whole hours, days or weeks up to 365 days (2h, 3d, 4w), or someday." });
+    return z.NEVER;
+  }),
   waiting_event_id: z.string().nullable().optional(),
   seq: z.number().int().nonnegative().nullable().optional(),
 });
@@ -43,7 +51,7 @@ export const setLaterBodySchema: z.ZodType<SetLaterBody> = z.strictObject({
 const RETURN_BATCH = 50;
 
 interface WhatNeeds {
-  /** The Task's question or approval waiting on them in its workroom. */
+  /** The Task's question or approval waiting on them in its workroom: the newest, when it asks them several (tasks/asks.ts). */
   readonly question?: { readonly id: string; readonly seq: number; readonly senderId: string } | undefined;
   /** The newest request in a message there that still waits for their decision, read or not (requests.ts). */
   readonly request?: { readonly id: string; readonly seq: number; readonly senderId: string } | undefined;
@@ -51,26 +59,31 @@ interface WhatNeeds {
   readonly message?: { readonly id: string; readonly seq: number; readonly senderId: string } | undefined;
 }
 
+const waitingRequestIn = (actorId: string, conversationId: string) => and(
+  eq(messages.conversationId, conversationId), requestAsksSql(actorId),
+);
+
 /** What waits on the person in the conversation now, as the inbox and Web Push see it. */
 async function whatNeeds(db: DbPool | DbTx, actor: Pick<Actor, "id" | "kind">, conversationId: string): Promise<WhatNeeds> {
-  const [question] = await db
-    .select({ id: messages.id, seq: messages.convSeq, senderId: messages.senderId })
+  const [asking] = await db
+    .select({ id: tasks.id })
     .from(tasks)
-    .innerJoin(messages, eq(messages.id, tasks.waitingEventId))
     .innerJoin(conversations, eq(conversations.id, tasks.workroomConversationId))
     .innerJoin(root, isRootOfConversation)
     .where(and(
       eq(tasks.workroomConversationId, conversationId), taskAsksSql(actor.id),
       sql`${conversations.archivedAt} IS NULL`, visibleTo(actor.id),
     ));
+  const asks = asking === undefined ? [] : ((await openAsksOf(db, [asking.id])).get(asking.id) ?? []);
+  const question = asks
+    .flatMap(({ eventId: id, seq, byId: senderId, askedId }) => (id === null || seq === null || senderId === null || askedId !== actor.id ? [] : [{ id, seq, senderId }]))
+    .at(-1);
   const [request] = await db
     .select({ id: messages.id, seq: messages.convSeq, senderId: messages.senderId })
     .from(messages)
     .innerJoin(conversations, eq(conversations.id, messages.conversationId))
     .innerJoin(root, isRootOfConversation)
-    .where(and(
-      eq(messages.conversationId, conversationId), requestAsksSql(actor.id), isNotArchived, visibleTo(actor.id),
-    ))
+    .where(and(waitingRequestIn(actor.id, conversationId), isNotArchived, visibleTo(actor.id)))
     .orderBy(desc(messages.convSeq))
     .limit(1);
   const newest = await newestNeedingMessage(db, actor, conversationId);
@@ -108,6 +121,9 @@ export async function setLater(tx: DbTx, actor: Actor, conversationId: string, b
     throw new InvalidRequestError(`Nothing in ${conversation.target} waits on you now.`);
   }
   const seen = parsed.value;
+  if (seen.for === "someday" && question === undefined && request === undefined) {
+    throw new InvalidRequestError("Only a pending decision can be put off until Someday.");
+  }
   const sameQuestion = question === undefined || question.id === seen.waiting_event_id?.toLowerCase();
   // What came before the question they saw was there when they saw it.
   const seenUpTo = Math.max(seen.seq ?? 0, question === undefined ? 0 : question.seq);
@@ -115,7 +131,7 @@ export async function setLater(tx: DbTx, actor: Actor, conversationId: string, b
     throw new InvalidRequestError(`Something newer in ${conversation.target} waits on you: look at it before putting it off.`);
   }
   const laterSeq = Math.max(question?.seq ?? 0, request?.seq ?? 0, message?.seq ?? 0);
-  const laterUntil = sql`now() + make_interval(secs => ${LATER_CHOICES[seen.for]})`;
+  const laterUntil = seen.for === "someday" ? sql`${SOMEDAY}::timestamptz` : sql`now() + make_interval(secs => ${seen.for})`;
   const [state] = await tx
     .insert(readStates)
     .values({
@@ -130,9 +146,8 @@ export async function setLater(tx: DbTx, actor: Actor, conversationId: string, b
       set: { laterUntil, laterSeq },
     })
     .returning({ laterUntil: readStates.laterUntil });
-  // What waits to tell of it now would ring while it is put off, or, brought back, ring again.
+  // Include retries. After a silent return they could otherwise ring for the question or a newer mention.
   await tx.delete(pushDeliveries).where(and(
-    eq(pushDeliveries.attempts, 0),
     inArray(pushDeliveries.eventId, tx.select({ id: messages.id }).from(messages).where(eq(messages.conversationId, conversation.id))),
     inArray(pushDeliveries.subscriptionId, tx.select({ id: pushSubscriptions.id }).from(pushSubscriptions)
       .innerJoin(webSessions, eq(webSessions.id, pushSubscriptions.sessionId)).where(eq(webSessions.actorId, actor.id))),
@@ -151,6 +166,18 @@ export async function bringBack(tx: DbTx, actor: Actor, conversationId: string):
 }
 
 /**
+ * Under the conversation lock, after recording a decision. Other approvals stay under Someday until the
+ * last one is decided. Release any ordinary unread messages held with them then.
+ */
+export async function clearSomedayAfterDecision(tx: DbTx, actorId: string, conversationId: string): Promise<void> {
+  await tx.update(readStates).set({ laterUntil: null, laterSeq: null }).where(and(
+    eq(readStates.actorId, actorId), eq(readStates.targetKind, "conv"), eq(readStates.targetId, conversationId),
+    sql`${readStates.laterUntil} = ${SOMEDAY}::timestamptz`,
+    notExists(tx.select({ id: messages.id }).from(messages).where(waitingRequestIn(actorId, conversationId))),
+  ));
+}
+
+/**
  * Brings back what came due, at most `RETURN_BATCH` at a time, and queues one push for each that still waits on its
  * person as it did when put off. Returns who and where, so their pages can look again.
  */
@@ -160,7 +187,10 @@ export async function returnDueLater(db: DbPool): Promise<{ readonly actorId: st
       .select({ actorId: readStates.actorId, conversationId: readStates.targetId, laterSeq: readStates.laterSeq, kind: actors.kind })
       .from(readStates)
       .innerJoin(actors, eq(actors.id, readStates.actorId))
-      .where(and(isNotNull(readStates.laterUntil), lte(readStates.laterUntil, sql`now()`), eq(readStates.targetKind, "conv")))
+      .where(and(
+        isNotNull(readStates.laterUntil), lte(readStates.laterUntil, sql`now()`), eq(readStates.targetKind, "conv"),
+        sql`${readStates.laterUntil} <> ${SOMEDAY}::timestamptz`,
+      ))
       .orderBy(asc(readStates.laterUntil))
       .limit(RETURN_BATCH)
       .for("update", { of: readStates, skipLocked: true });

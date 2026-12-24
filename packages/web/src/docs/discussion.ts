@@ -1,6 +1,6 @@
 import type { InboxResponse } from "@pier/shared/protocol";
 
-import { currentPushedFrom, openFrom } from "../backTo.ts";
+import { currentPushedFrom, goBackFromPage, openFrom } from "../backTo.ts";
 import { hashForDoc, hashForTarget } from "../routes.ts";
 
 /** The Doc's total unread count includes versions and comments. Only use an explicit discussion count. */
@@ -17,6 +17,6 @@ export function discussionOf(conversationId: string, hasDiscussion: boolean | un
 /** Preserve the actual return entry, including a section, list filters or a Doc opened beside another page. */
 export function openDiscussion(ref: string): void {
   const href = hashForTarget(ref);
-  if (currentPushedFrom() === href) history.back();
+  if (currentPushedFrom() === href) goBackFromPage();
   else openFrom(href, hashForDoc(ref));
 }

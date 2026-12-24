@@ -1,8 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { MAX_TASK_NOTE_LENGTH, type TaskDto, type TaskResponse, type TaskWaitingQuestion } from "@pier/shared/protocol";
 
+import { keepingDocChanges } from "../docs/docChangeLine.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import {
   answerOfDrafts,
@@ -19,6 +20,7 @@ import {
 } from "../tasks/questionCard.ts";
 import { waitsOnMeNow } from "../tasks/board.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
+import { useAskDraft } from "./askDraft.ts";
 import {
   ALERT_TEXT,
   ANSWER_BUTTON,
@@ -86,9 +88,8 @@ export function QuestionCardForm({
   const { api, me, taskDrafts } = useSession();
   const queries = useQueryClient();
   const request = requestKeyForTask(task);
-  const subscribe = useCallback((notify: () => void) => taskDrafts.subscribe(task.ref, notify), [taskDrafts, task.ref]);
-  const held = useSyncExternalStore(subscribe, () => taskDrafts.get(task.ref).picks);
-  const drafts = draftsFor(questions, held?.request === request ? held.drafts : undefined);
+  const held = useAskDraft(task, request).picks;
+  const drafts = draftsFor(questions, held?.drafts);
   const [triedFor, setTriedFor] = useState<string | null | undefined>(undefined);
   const tried = triedFor !== undefined && triedFor === request;
   const [sending, setSending] = useState(false);
@@ -108,7 +109,7 @@ export function QuestionCardForm({
   const steps = answerable && questions.length > MOST_AT_ONCE;
   // The one kept is where a card opens. One that is open steps only by itself: another tab must not put a different
   // question under the finger.
-  const kept = held?.request === request ? Math.min(held.at ?? 0, questions.length - 1) : 0;
+  const kept = Math.min(held?.at ?? 0, questions.length - 1);
   const [open, setOpen] = useState({ request, at: kept });
   if (open.request !== request) setOpen({ request, at: kept });
   const at = steps ? open.at : 0;
@@ -123,8 +124,7 @@ export function QuestionCardForm({
     moved.current = follow;
     setOpen({ request, at: index });
     // What was chosen while the last choice was still shown counts too.
-    const latest = taskDrafts.get(task.ref).picks;
-    taskDrafts.writePicks(task.ref, draftsFor(questions, latest?.request === request ? latest.drafts : undefined), request, index);
+    taskDrafts.writePicks(task.ref, draftsFor(questions, taskDrafts.get(task.ref, request).picks?.drafts), request, index);
   };
   useEffect(() => () => clearTimeout(goingOn.current), [request]);
   useLayoutEffect(() => {
@@ -152,7 +152,7 @@ export function QuestionCardForm({
     const asked = task.waiting_event_id === null ? {} : { waiting_event_id: task.waiting_event_id };
     try {
       const changed = await api.answerTask(task.ref, { answer: answerOfDrafts(questions, answering), ...asked });
-      queries.setQueryData<TaskResponse>(["tasks", "one", task.ref], changed);
+      queries.setQueryData<TaskResponse>(["tasks", "one", task.ref], keepingDocChanges(changed));
       taskDrafts.clearDecision(task.ref, request);
       void queries.invalidateQueries({ queryKey: ["tasks"] });
       void queries.invalidateQueries({ queryKey: ["inbox"] });

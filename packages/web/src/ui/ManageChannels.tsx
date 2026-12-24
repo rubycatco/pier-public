@@ -29,7 +29,6 @@ import {
   PRESSED_BUTTON,
   PRIMARY_BUTTON,
   QUIET_BUTTON,
-  REF,
   TONE,
   SEGMENT_GROUP,
   segmentClass,
@@ -46,6 +45,7 @@ import {
 } from "./ChannelRoster.tsx";
 import { messageOf, useManagedChannels, useSession } from "./session.ts";
 import { FilterSearchInput, FORM_CARD, LABEL, LIST, NAME_RULE, NOTE, useRefresh } from "./ManageShared.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 export function Channels({
   channelsOpen,
@@ -474,7 +474,7 @@ function ExpandedOpenChannel({
             href={hashForDoc(guide.doc)}
             className={`${INSET} flex max-w-md min-w-0 items-center gap-2 px-2.5 py-1.5 text-xs transition-colors hover:bg-ink-100 dark:hover:bg-ink-800`}
           >
-            <span className={REF}>{guide.doc}</span>
+            <RefStub text={guide.doc} />
             <span className="min-w-0 flex-1 truncate font-medium text-ink-900 dark:text-ink-100">{guide.title}</span>
             <span className="shrink-0 text-ink-400 tabular-nums">v{guide.version}</span>
           </a>
@@ -638,7 +638,7 @@ function ExpandedArchivedChannel({
             href={hashForDoc(guide.doc)}
             className={`${INSET} flex max-w-md min-w-0 items-center gap-2 px-2.5 py-1.5 text-xs transition-colors hover:bg-ink-100 dark:hover:bg-ink-800`}
           >
-            <span className={REF}>{guide.doc}</span>
+            <RefStub text={guide.doc} />
             <span className="min-w-0 flex-1 truncate font-medium text-ink-900 dark:text-ink-100">{guide.title}</span>
             <span className="shrink-0 text-ink-400 tabular-nums">v{guide.version}</span>
           </a>

@@ -6,12 +6,19 @@ import { createActor } from "../packages/server/src/db/testing.ts";
 import type { TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
 import { expectReadable } from "./web/contrast.ts";
-import { describeWeb, webTest as it } from "./web/harness.ts";
+import { describeWeb, type WebApi, webTest as it } from "./web/harness.ts";
 import { buildSolidPng } from "./web/png.ts";
 import { taskReportHelpers } from "./web/taskReports.ts";
 
 /** Whether the dot sits on the line of the letter it follows: drawn with it in one box, one line tall. */
 const ONE_LINE = `[...document.querySelectorAll(".asked-end")].every((end) => end.getClientRects().length === 1)`;
+
+/**
+ * For the end of a test, passed or failed: CI runs a failed test once more on the same Pier, where a second question of the
+ * same name is in its way, and Activity leaves the words of a question out of its row once more than three wait.
+ */
+const cancel = (api: WebApi, ...refs: readonly string[]) =>
+  Promise.all(refs.map((ref) => api("PATCH", `/api/tasks/${ref}`, { status: "canceled" })));
 
 describeWeb("The red dot", () => {
   it("marks each request to the reader and leaves with its answer", { timeout: 60_000 }, async ({ web: { api, browser, server, signIn, workspace: { owner, agent } } }) => {
@@ -22,7 +29,7 @@ describeWeb("The red dot", () => {
       return task.ref;
     };
     const question = "Which of these three names should the next release carry, and may I use it today?";
-    await ask("Name the release", {
+    const answer = await ask("Name the release", {
       waiting_on: "answer", waiting_note: "All three are free.", waiting_questions: [{ text: question, options: [{ text: "Tern" }, { text: "Plover" }] }],
     });
     const approval = await ask("Ship the release", { waiting_on: "approval", waiting_note: "可以现在发布这个版本吗？检查都通过了。" });
@@ -32,7 +39,7 @@ describeWeb("The red dot", () => {
       await signIn(page);
       await page.goto(`${server.url}/#/board?view=decisions`);
       const queue = page.getByRole("navigation", { name: "Decision queue" });
-      const row = (title: string) => queue.locator(":scope > :is(button, span)", { hasText: title });
+      const row = (title: string) => queue.locator('button, [aria-current="true"]', { hasText: title });
       const dots = page.locator(".decision-layout .asked-end");
       for (const title of ["Name the release", "Ship the release"]) await row(title).getByRole("img", { name: "Waits on you" }).waitFor();
 
@@ -55,6 +62,7 @@ describeWeb("The red dot", () => {
       await expectReadable(page, '[data-desk-section="requests"]', 5);
     } finally {
       await context.close();
+      await cancel(api, answer, approval);
     }
   });
 
@@ -104,6 +112,7 @@ describeWeb("The red dot", () => {
       await dots(page, [...cards, message], 0);
     } finally {
       await Promise.all([context.close(), others.close()]);
+      await cancel(api, ref);
     }
   });
 
@@ -132,7 +141,8 @@ describeWeb("The red dot", () => {
       const card = page.locator(`[data-task-waiting="${pictures}"]`);
       await expect.poll(() => card.locator("p:has(> [data-you-dot])").allTextContents()).toEqual(["Which looks better?"]);
       expect(await card.locator(".chat-images").count()).toBe(1);
-      expect(await card.locator(".chat-images img").count()).toBe(2);
+      // Each picture is there only once it has been fetched.
+      await expect.poll(() => card.locator(".chat-images img").count()).toBe(2);
 
       await page.goto(`${server.url}/#/activity`);
       const row = page.locator(`[data-request-target="${quick}"]`);
@@ -140,6 +150,7 @@ describeWeb("The red dot", () => {
       expect(await row.locator("[data-you-dot]").count()).toBe(0);
     } finally {
       await context.close();
+      await cancel(api, pictures, quick);
     }
   });
 });

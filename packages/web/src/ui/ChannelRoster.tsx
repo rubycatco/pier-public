@@ -28,7 +28,8 @@ import {
   TONE,
   Working,
 } from "./bits.tsx";
-import { reportFailure, Select } from "./kit.tsx";
+import { reportFailure } from "./kit.tsx";
+import { Select } from "./kitSelect.tsx";
 import {
   messageOf,
   useActors,

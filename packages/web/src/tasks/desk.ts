@@ -54,8 +54,9 @@ export function arrangeDesk(columns: readonly BoardColumn[], ballOf: (card: Task
   };
 }
 
-/** How many things wait on the person on the desk: Tasks and requests asked in messages. */
-export const waitingOnYou = (desk: Pick<Desk, "requests" | "messages">): number => desk.requests.length + desk.messages.length;
+/** How many things wait on the person on the desk: what each Task asks them, and requests asked in messages. */
+export const waitingOnYou = (desk: Pick<Desk, "requests" | "messages">): number =>
+  desk.requests.reduce((sum, { asksMe }) => sum + asksMe.length, 0) + desk.messages.length;
 
 /** Every Task the desk shows as a card or line, top to bottom, for the keys that step between them. */
 export const deskOrder = (desk: Desk, pulledOut: readonly BoardColumn[]): TaskCard[] => [

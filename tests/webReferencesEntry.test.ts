@@ -139,4 +139,98 @@ describeWeb("References entries in WebKit", () => {
       await wide.close();
     }
   }, 60_000);
+
+  it("shows what a Doc says around the reference, and the row still opens the Doc (T-1724)", async ({ web }) => {
+    const { api, browser, server, signIn, workspace } = web;
+    const home = `#${workspace.channelName}`;
+    const newTask = async (title: string) => (await api<{ task: { ref: string } }>("POST", "/api/tasks", { title, home })).task.ref;
+    const newDoc = async (title: string, content: string) => (await api<{ doc: { ref: string } }>("POST", "/api/docs", { title, content, home })).doc.ref;
+    const task = await newTask("Cited in Docs");
+    const other = await newTask("Named beside it");
+    const table = await newDoc("In a table", `Intro.\n\n| Work | State |\n| --- | --- |\n| ${other} | not this row |\n| ${task} | under way, after ${other} |\n\nAfter.`);
+    const prose = await newDoc("In a paragraph", `Not this.\n\nFirst **bold** line,\nthen ${task} on the second,\nand a third.\n\nNor this.`);
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    const page = await context.newPage();
+    try {
+      await signIn(page);
+      const open = async () => {
+        await page.goto(`${server.url}/#/t/${task}`);
+        await page.locator(`[data-references-entry="${task}"]`).tap();
+        return page.getByRole("dialog", { name: "Mentioned in" });
+      };
+      const dialog = await open();
+      const paragraph = dialog.locator(`[data-ref-source="${prose}"] [data-ref-passage]`);
+      await paragraph.waitFor();
+      expect((await paragraph.innerText()).replace(/\s+/g, " ").trim()).toBe(`First bold line, then ${task} on the second, and a third.`);
+      const row = dialog.locator(`[data-ref-source="${table}"] [data-ref-passage]`);
+      expect(await row.locator("th").allInnerTexts()).toEqual(["Work", "State"]);
+      expect(await row.locator("td").allInnerTexts()).toEqual([task, `under way, after ${other}`]);
+      expect(await dialog.locator("[data-ref-hit]").allInnerTexts()).toEqual([task, task]);
+      const paint = (ref: string) => row.locator(`[data-pier-ref="${ref}"]`).evaluate((link) => link.ownerDocument.defaultView?.getComputedStyle(link).backgroundColor);
+      expect(await paint(task)).not.toBe(await paint(other));
+      expect((await page.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(390);
+
+      // The words open the Doc as the rest of the row does, and so does the table over the row's link.
+      await row.getByText("under way").tap();
+      await expect.poll(() => page.url()).toContain(`/d/${table}`);
+      await dialog.waitFor({ state: "hidden" });
+      await (await open()).locator(`[data-ref-source="${prose}"] [data-ref-passage]`).getByText("on the second").tap({ force: true, position: { x: 4, y: 4 } });
+      await expect.poll(() => page.url()).toContain(`/d/${prose}`);
+
+      // A link in the words is its own.
+      await (await open()).locator(`[data-ref-source="${table}"] [data-pier-ref="${other}"]`).tap();
+      await page.locator(`[data-ref-preview="${other}"]`).getByText("Named beside it").waitFor();
+      expect(page.url()).toContain(`/t/${task}`);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
+
+  it("folds a long passage to the lines around the reference, and opens it in place (T-1724)", async ({ web }) => {
+    const { api, browser, server, signIn, workspace } = web;
+    const home = `#${workspace.channelName}`;
+    const { task } = await api<{ task: { ref: string } }>("POST", "/api/tasks", { title: "Named late", home });
+    const words = "Some more words of one long paragraph. ";
+    const long = (await api<{ doc: { ref: string } }>("POST", "/api/docs", { title: "Long", content: `Its start. ${words.repeat(9)}Here ${task.ref} is named. ${words.repeat(7)}Its end.`, home })).doc.ref;
+    const table = (await api<{ doc: { ref: string } }>("POST", "/api/docs", { title: "Long row", content: `| Work | State |\n| --- | --- |\n| ${task.ref}, \`T-1180:12\` | ${words.repeat(12)} |`, home })).doc.ref;
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    const page = await context.newPage();
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${task.ref}`);
+      await page.locator(`[data-references-entry="${task.ref}"]`).tap();
+      const row = (ref: string) => page.getByRole("dialog", { name: "Mentioned in" }).locator(`[data-ref-source="${ref}"]`);
+      const height = async (ref: string) => (await row(ref).locator("[data-ref-passage]").boundingBox())!.height;
+      /** The reference is in the part of the passage that shows. */
+      const hitShown = async (ref: string) => {
+        const box = (await row(ref).locator("[data-ref-passage]").boundingBox())!;
+        const hit = (await row(ref).locator("[data-ref-hit]").boundingBox())!;
+        return hit.y >= box.y && hit.y + hit.height <= box.y + box.height;
+      };
+      await row(long).getByRole("button", { name: "Show more" }).waitFor();
+      // Five lines of 21 px, once the dialog stands still.
+      const folded = 105;
+      await expect.poll(() => height(long)).toBe(folded);
+      expect(await hitShown(long)).toBe(true);
+      // Opened, the reference stays where it was read.
+      const hitTop = async () => Math.round((await row(long).locator("[data-ref-hit]").boundingBox())!.y);
+      const read = await hitTop();
+      await row(long).getByRole("button", { name: "Show more" }).tap();
+      await expect.poll(() => height(long)).toBeGreaterThan(folded * 2);
+      expect(Math.abs((await hitTop()) - read)).toBeLessThanOrEqual(1);
+      await row(long).getByRole("button", { name: "Show less" }).tap();
+      await expect.poll(() => height(long)).toBe(folded);
+      await expect.poll(() => hitShown(long)).toBe(true);
+      expect(page.url()).toContain(`/t/${task.ref}`);
+
+      // A table keeps its header, and no short number breaks in its narrow column.
+      await row(table).getByRole("button", { name: "Show more" }).waitFor();
+      expect(await hitShown(table)).toBe(true);
+      const top = (await row(table).locator("[data-ref-passage]").boundingBox())!.y;
+      expect((await row(table).locator("th").first().boundingBox())!.y).toBeGreaterThanOrEqual(top);
+      expect(await row(table).locator("td code").evaluate((code) => code.getClientRects().length)).toBe(1);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
 });

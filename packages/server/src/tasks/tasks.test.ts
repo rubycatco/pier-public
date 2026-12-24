@@ -593,7 +593,7 @@ describe("whom a Task waits for, and approving or declining it", () => {
       .select({ metadata: messages.metadata })
       .from(messages)
       .where(and(eq(messages.conversationId, task.workroom_conversation_id), or(like(messages.content, "approved%"), like(messages.content, "declined%"))));
-    expect(metadata.map((row) => row.metadata)).toEqual([{ wakes_assignee: true }, { wakes_assignee: true }, { wakes_assignee: true }]);
+    expect(metadata.map((row) => row.metadata)).toEqual([1, 2, 3].map(() => ({ wakes_assignee: true, answers: expect.any(String) as string })));
   });
 
   it("is answered in words by the owner to discuss it first: nothing approved, no decision, and only the request named", async () => {
@@ -631,7 +631,7 @@ describe("whom a Task waits for, and approving or declining it", () => {
       request: `${task.ref}:${requestSeq}`,
     });
     const [wakes] = await database.db.select({ metadata: messages.metadata }).from(messages).where(eq(messages.content, said));
-    expect(wakes?.metadata).toEqual({ wakes_assignee: true });
+    expect(wakes?.metadata).toEqual({ wakes_assignee: true, answers: expect.any(String) as string });
     // Nothing waits any more: neither approving nor answering again finds a request.
     expect((await api.decideTask(owner, task.ref, "approve", { waiting_event_id: again.waiting_event_id })).status).toBe(409);
     expect(await answer(owner, { waiting_event_id: again.waiting_event_id })).toEqual([409, "TASK_CONFLICT"]);
@@ -993,7 +993,7 @@ describe("an answer asked of another agent", () => {
       .select({ metadata: messages.metadata })
       .from(messages)
       .where(and(eq(messages.conversationId, task.workroom_conversation_id), like(messages.content, "answered:%")));
-    expect(metadata?.metadata).toEqual({ wakes_assignee: true });
+    expect(metadata?.metadata).toEqual({ wakes_assignee: true, answers: expect.any(String) as string });
     // Answered once, it waits for nothing.
     expect(await answer(reviewer, { answer: "Yes." }, await seenAll())).toEqual([409, "TASK_CONFLICT"]);
 
@@ -1119,7 +1119,7 @@ describe("what a Task needs done first", () => {
         .select({ metadata: messages.metadata })
         .from(messages)
         .where(and(eq(messages.conversationId, task.workroom_conversation_id), eq(messages.content, said?.content ?? "")));
-      expect(record?.metadata).toEqual({ wakes_assignee: true });
+      expect(record?.metadata).toEqual({ wakes_assignee: true, answers: asked.waiting_event_id });
       expect((await findNeeds(database.db, 4)).some((need) => need.agentId === agent.id && need.conversationId === task.workroom_conversation_id)).toBe(true);
       // The card is answered: it is not answered twice.
       const again =
@@ -1645,7 +1645,7 @@ const worktreeOf = (task: TaskDto, repo = "/home/luo/code/app") => ({
   path: `/home/luo/.pier/worktrees/${task.ref}/${repo.split("/").at(-1)}`,
   branch: `pier/${task.ref}`,
 });
-const toSettle = (workspace: Workspace) => workspacesToSettle(database.db, workspace.runnerId);
+const toSettle = async (workspace: Workspace) => (await workspacesToSettle(database.db, [workspace.runnerId])).map(({ frame }) => frame);
 const settled = (workspace: Workspace, task: TaskDto, outcome: "removed" | "kept", reason?: string, runnerId = workspace.runnerId) =>
   inTx((tx) => workspaceSettled(tx, runnerId, { type: "workspace:settled", task_ref: task.ref, path: worktreeOf(task).path, outcome, reason }));
 const shownWorkspaces = async (caller: Caller, task: TaskDto) => (await api.task(caller, task.ref)).body.task.workspaces;

@@ -9,7 +9,6 @@
  */
 
 import { and, eq, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
 
 import {
   escapePierTags,
@@ -17,6 +16,7 @@ import {
   formatMinute,
   messageLabel,
   QUOTE_GUTTER,
+  SOMEDAY,
   taskRef,
   threadOf,
   waitingQuestionLines,
@@ -28,6 +28,8 @@ import {
 import { targetFor } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages, readStates, tasks } from "../db/schema.ts";
+import { openAsksOf, type OpenAsk } from "../tasks/asks.ts";
+import { openAsksText } from "../tasks/severalAsks.ts";
 import { findTasks } from "../tasks/taskView.ts";
 import { readStateOf } from "./wake.ts";
 
@@ -43,12 +45,12 @@ export const quoted = (text: string): string =>
       .join("\n"),
   );
 
-/** What the Task waits for, and from whom. */
-function waitsFor(task: TaskDto): string {
-  const from = task.waiting_for === null ? "" : ` from @${task.waiting_for}`;
-  const since = task.waiting_since === null ? "" : ` (since ${formatMinute(task.waiting_since)})`;
-  if (task.waiting_on === "external") return `something outside Pier${since}`;
-  return `${task.waiting_for_kind === "agent" ? "an" : "a person's"} ${task.waiting_on}${from}${since}`;
+/** What the Task waits for, and from whom: something outside Pier, or one thing it asks. */
+function waitsFor(asked: Pick<TaskDto, "waiting_on" | "waiting_for" | "waiting_for_kind" | "waiting_since">): string {
+  const from = asked.waiting_for === null ? "" : ` from @${asked.waiting_for}`;
+  const since = asked.waiting_since === null ? "" : ` (since ${formatMinute(asked.waiting_since)})`;
+  if (asked.waiting_on === "external") return `something outside Pier${since}`;
+  return `${asked.waiting_for_kind === "agent" ? "an" : "a person's"} ${asked.waiting_on}${from}${since}`;
 }
 
 /**
@@ -64,12 +66,19 @@ function lastDecisionLines(decision: TaskDecisionDto): string[] {
   ];
 }
 
+const askedLine = (named: string): string =>
+  `You are asked. Answer with: pier task answer ${named} "..." — what you say here otherwise is a question back and leaves the Task waiting.`;
+
 /**
  * How an agent a Task asks answers it. Only its turns in the Task's workroom are told, never its system prompt
  * (T-1184): in the Task's block on a Run's first delivery there, and with a later delivery that brings the question.
+ * `seqs` are the numbers of all it asks the agent now: with several, an answer has to name its own, as `T-42:12`, and
+ * `first`, else the oldest, is the one shown.
  */
-export const askedLine = (ref: string): string =>
-  `You are asked. Answer with: pier task answer ${ref} "..." — what you say here otherwise is a question back and leaves the Task waiting.`;
+export function askedLines(ref: string, seqs: readonly number[], first: number | undefined = seqs[0]): string {
+  if (seqs.length < 2) return askedLine(ref);
+  return `${askedLine(`${ref}:${first}`)}\nIt asks you ${seqs.length} things: name each one you answer (${seqs.map((seq) => `${ref}:${seq}`).join(", ")}).`;
+}
 
 export interface TaskBlock {
   readonly text: string;
@@ -97,19 +106,28 @@ export async function composeTaskBlock(
   const lastDecision = task.decisions.at(-1);
   if (lastDecision !== undefined) lines.push(...lastDecisionLines(lastDecision));
   if (task.waiting_on !== null) {
-    lines.push(`Waits for ${waitsFor(task)}${task.waiting_note === null ? "" : `:\n${quoted(task.waiting_note)}`}`);
-    // Questions asked at once (T-473): written by whoever asked, so quoted like the note.
-    const questions = task.waiting_questions ?? [];
-    if (questions.length > 0) lines.push("Questions asked with it:", quoted(waitingQuestionLines(questions).join("\n")));
+    const asks = task.asks ?? [];
+    const several = asks.length > 1;
+    if (several) lines.push(`Waits for ${asks.length} answers, each on its own: while one is open the Task waits, and an answer to one leaves the others.`);
+    for (const asked of asks.length === 0 ? [task] : asks) {
+      const which = several && "waiting_seq" in asked && asked.waiting_seq !== null ? `[${asked.waiting_seq}] ` : "";
+      lines.push(`${which}Waits for ${waitsFor(asked)}${asked.waiting_note === null ? "" : `:\n${quoted(asked.waiting_note)}`}`);
+      // Questions asked at once (T-473): written by whoever asked, so quoted like the note.
+      const questions = asked.waiting_questions ?? [];
+      if (questions.length > 0) lines.push("Questions asked with it:", quoted(waitingQuestionLines(questions).join("\n")));
+    }
     // Put off by the person asked (T-687): they know of it, and it comes back to them then.
-    if (task.waiting_later_until != null && task.waiting_for !== null) {
-      lines.push(`@${task.waiting_for} chose Later: it comes back to them around ${formatMinute(task.waiting_later_until)}. Asking anew before then brings it back at once; do so only for something new.`);
+    const later = [...new Map(asks.flatMap((asked) => (asked.waiting_later_until === null || asked.waiting_for === null ? [] : [[asked.waiting_for, asked.waiting_later_until]])))];
+    for (const [who, until] of later) {
+      const choice = until === SOMEDAY ? "chose Someday with no reminder" : `chose Later and will be reminded around ${formatMinute(until)}`;
+      lines.push(`@${who} ${choice}. Asking anew brings it back at once. Do so only for something new.`);
     }
     // The agent asked is here to answer, not to take the Task over.
-    if (task.waiting_on === "answer" && task.waiting_for_kind === "agent" && task.waiting_for !== null && task.assignee !== task.waiting_for) {
-      if ((await handleOfAgent(db, agent.id)) === task.waiting_for) {
-        lines.push(askedLine(task.ref));
-      }
+    const toAgents = asks.filter((asked) => asked.waiting_on === "answer" && asked.waiting_for_kind === "agent" && asked.waiting_for !== null && asked.waiting_for !== task.assignee);
+    if (toAgents.length > 0) {
+      const me = await handleOfAgent(db, agent.id);
+      const mine = toAgents.filter((asked) => asked.waiting_for === me);
+      if (mine.length > 0) lines.push(askedLines(task.ref, mine.flatMap((asked) => asked.waiting_seq ?? [])));
     }
   }
   if (task.result !== null) lines.push("Result:", quoted(task.result.summary));
@@ -146,7 +164,8 @@ export async function composeTaskBlock(
  * results do not wake the agent, so it is the one to say whether the message lets it go on. With every
  * delivery, not only a Run's first: the person often answers while the Run that asked is still going. "After"
  * is by the workroom's own order (`conv_seq`) from the event that began the wait, not by the clock, so a
- * message to an earlier question does not count. Approvals are not taken from a message: they have their buttons.
+ * message to an earlier question does not count. Approvals are not taken from a message: they have their buttons. Of
+ * several questions open to them (tasks/asks.ts), going on ends every one, and what else the Task asks.
  */
 export async function answeredInPassing(
   db: DbPool,
@@ -156,22 +175,23 @@ export async function answeredInPassing(
   // What they replied where the Task reports, passed here, is said to the Task as much (messages/passToTask.ts).
   const chats = given.filter((row) => row.kind === "chat" || (row.passedReply ?? null) !== null);
   if (chats.length === 0) return "";
-  const asked = alias(messages, "asked");
-  const waitingFor = alias(actors, "waiting_for");
   const [task] = await db
-    .select({ number: tasks.taskNumber, waitingFor: waitingFor.handle, askedSeq: asked.convSeq })
+    .select({ id: tasks.id, number: tasks.taskNumber })
     .from(tasks)
-    .innerJoin(asked, eq(asked.id, tasks.waitingEventId))
-    .innerJoin(waitingFor, eq(waitingFor.id, tasks.waitingForId))
-    .where(and(eq(tasks.workroomConversationId, workroomConversationId), eq(tasks.status, "waiting"), eq(tasks.waitingOn, "answer"), eq(waitingFor.kind, "human")));
+    .where(and(eq(tasks.workroomConversationId, workroomConversationId), eq(tasks.status, "waiting")));
   if (task === undefined) return "";
-  const said = chats.filter((row) => row.senderHandle === task.waitingFor && row.convSeq > task.askedSeq).at(-1);
-  if (said === undefined) return "";
+  const open = (await openAsksOf(db, [task.id])).get(task.id) ?? [];
+  const asks = open.filter((ask) => ask.on === "answer" && ask.askedKind === "human");
+  const saidTo = (ask: OpenAsk) => chats.findLast((row) => row.senderHandle === ask.askedHandle && ask.seq !== null && row.convSeq > ask.seq);
+  const asked = asks.find((ask) => saidTo(ask) !== undefined);
+  const said = asked === undefined ? undefined : saidTo(asked);
+  if (asked === undefined || said === undefined) return "";
   const ref = taskRef(task.number);
   return (
-    `@${task.waitingFor} wrote [${said.convSeq}] after ${ref} asked them. A message is not an answer: ${ref} still shows as waiting on them, ` +
+    `@${asked.askedHandle} wrote [${said.convSeq}] after ${ref} asked them. A message is not an answer: ${ref} still shows as waiting on them, ` +
     `and its pull request's checks and reviews are recorded but wake you only once it is back in progress. ` +
-    `If what they wrote lets you go on, run pier task update ${ref} --status in_progress before you go on; if it asks you something, reply and leave it waiting.`
+    `If what they wrote lets you go on, run pier task update ${ref} --status in_progress before you go on${open.length > 1 ? `, which ends everything it asks (${openAsksText(open)})` : ""}; ` +
+    `if it asks you something, reply and leave it waiting.`
   );
 }
 

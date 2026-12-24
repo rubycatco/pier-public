@@ -65,10 +65,11 @@ function run(file: string, args: readonly string[], options: { cwd: string; env?
   });
 }
 
-const git = (cwd: string, ...args: string[]): Promise<Finished> => run("git", args, { cwd });
+const git = (cwd: string, ...args: string[]): Promise<Finished> =>
+  run("git", args, { cwd, env: { ...process.env, LC_ALL: "C" } });
 /** git talking to a remote: it gives up instead of asking for a password nobody is there to type, or waiting for good. */
 const gitRemote = (cwd: string, timeout: number, ...args: string[]): Promise<Finished> =>
-  run("git", args, { cwd, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  run("git", args, { cwd, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" } });
 const exists = (path: string): Promise<boolean> =>
   stat(path).then(
     () => true,

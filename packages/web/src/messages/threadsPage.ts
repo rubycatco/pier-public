@@ -17,7 +17,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { threadOf } from "../routes.ts";
-import { joinReports, reportStillHolds, type ReadReports } from "./taskReports.ts";
+import { joinReports, reportsNow, type ReadReports } from "./taskReports.ts";
 import { oneLineTopic } from "./threadTopic.ts";
 import { needsMeSeqOf, unreadThreadEntries } from "./threadInbox.ts";
 
@@ -159,8 +159,8 @@ export interface ThreadsPageNow {
   readonly runs: readonly RunDto[] | undefined;
   /** The private channels' targets (`#ops`), from the channel list: the thread inbox does not say. */
   readonly privateChannels: ReadonlySet<string>;
-  /** The Tasks the page knows of, by `T-n`, to tell a report that no longer holds (`reportStillHolds`). */
-  readonly tasks: ReadonlyMap<string, Pick<TaskDto, "status" | "waiting_on">>;
+  /** The Tasks the page knows of, by `T-n`, to tell a report that no longer holds (`reportsNow`). */
+  readonly tasks: Parameters<typeof reportsNow>[1];
   /** The reports read where they are listed during this visit, by thread id (`useReadReports`). */
   readonly read?: ReadonlyMap<string, ReadReports> | undefined;
 }
@@ -176,18 +176,17 @@ function placeOf(item: ThreadsPageItem, privateChannels: ReadonlySet<string>): T
 /**
  * `items` as they stand now: where each is and who is at work in it. Its reports are those read here during the visit
  * (`now.read`), which the thread inbox no longer gives, then the unread ones, as Activity shows them (`reportsToShow`),
- * so a row does not lose a report while it is read. Of those read, and of all in a row read during the visit, only the
- * ones that still hold (`reportStillHolds`): a Task at work again, or a question answered or approval given elsewhere,
+ * so a row does not lose a report while it is read. Those read, and all in a row read during the visit, are told as
+ * their Tasks stand now (`reportsNow`): a Task at work again, or a question answered or approval given elsewhere,
  * posts nothing in the thread, so the row would otherwise go on saying it is done or asking.
  */
 export function liveThreadsPage(items: readonly ThreadsPageItem[], now: ThreadsPageNow): readonly ThreadsPageRow[] {
   const working = workingByConversation(now.runs);
-  const holds = (report: TaskReportDto) => reportStillHolds(report, now.tasks);
   return items.map((item) => {
-    const readHere = now.read?.get(item.id)?.reports.filter(holds) ?? [];
+    const readHere = reportsNow(now.read?.get(item.id)?.reports ?? [], now.tasks);
     // A reply unread with them: the row shows it as any unread thread, and the reports wait for the thread to be opened.
     const replyFirst = !item.readHere && item.unread > 0 && item.reports === undefined;
-    const unread = item.reports === undefined ? [] : item.readHere ? item.reports.filter(holds) : item.reports;
+    const unread = item.reports === undefined ? [] : item.readHere ? reportsNow(item.reports, now.tasks) : item.reports;
     const reports = replyFirst ? [] : joinReports(readHere, unread);
     return {
       ...item,

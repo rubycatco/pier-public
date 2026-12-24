@@ -1,7 +1,10 @@
 import { expect } from "vitest";
 
 import type { DocResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
-import { describeWeb, webTest as it } from "./web/harness.ts";
+import { describeWeb, webTests } from "./web/harness.ts";
+
+// It lists the Tasks of every channel, by the names it gives them.
+const it = webTests({ ownPier: true });
 
 const fence = (body: string): string => `\`\`\`pier-view\n${body}\n\`\`\``;
 

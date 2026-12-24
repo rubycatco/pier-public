@@ -34,6 +34,8 @@ import {
   refuseDirectThread,
   root,
   visibleTo,
+  type Target,
+  type VisibleConversation,
 } from "../conversations/access.ts";
 import { follow, isFollowedByChoice, lastReadSeq, notFollowing } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
@@ -95,6 +97,19 @@ function threadOfReply(text: string, senderHandle: string): { readonly thread: s
   return { thread, seq: Number(match[3]) };
 }
 
+/** The target of a message `senderHandle` sends; refused when it names a reply, which has no thread of its own. */
+export function targetToSendTo(targetText: string, senderHandle: string): Target {
+  const reply = threadOfReply(targetText, senderHandle);
+  // A direct conversation has no threads to send to (T-669): a cited reply under one points to the conversation.
+  if (reply?.thread.startsWith("@") === true) throw directThreadRefusal(targetText, reply.thread.replace(/:\d+$/, ""));
+  if (reply !== undefined) {
+    throw new InvalidRequestError(
+      `${targetText} is reply ${reply.seq} in the thread ${reply.thread}, and a reply has no thread of its own: send to '${reply.thread}'.`,
+    );
+  }
+  return parseTarget(targetText);
+}
+
 /**
  * Sends a chat message to the conversation the target names.
  *
@@ -128,15 +143,7 @@ export async function sendMessage(
   // already ended writes nothing.
   const run = sender.run === undefined ? undefined : await holdRunLive(tx, sender.run.id);
 
-  const reply = threadOfReply(targetText, sender.handle);
-  // A direct conversation has no threads to send to (T-669): a cited reply under one points to the conversation.
-  if (reply?.thread.startsWith("@") === true) throw directThreadRefusal(targetText, reply.thread.replace(/:\d+$/, ""));
-  if (reply !== undefined) {
-    throw new InvalidRequestError(
-      `${targetText} is reply ${reply.seq} in the thread ${reply.thread}, and a reply has no thread of its own: send to '${reply.thread}'.`,
-    );
-  }
-  const target = parseTarget(targetText);
+  const target = targetToSendTo(targetText, sender.handle);
   if (target.type === "dm") await ensureDirectConversation(tx, sender.id, target.handle);
   // A thread exists from its first reply.
   if (target.type === "thread") await ensureThread(tx, sender.id, target);
@@ -206,18 +213,15 @@ export async function sendMessage(
   const wakeDepth = wakeDepthOf(sender, run);
   // Before the mentions are worked out: in a private channel only those in it can be mentioned.
   const joined = joinsInto === undefined ? [] : await joinMentioned(tx, sender, joinsInto, handles);
-  const named = await actorIdsNamed(tx, conversation.rootId, handles);
   // After the joins: those a mention just put in the channel are in it, and counted once.
-  const everyone = await everyoneMentioned(tx, sender, conversation, written);
-  const mentions = everyone === undefined ? named : [...new Set([...named, ...everyone])].toSorted();
-  const mentionAll: MentionAllMetadata | undefined = everyone === undefined ? undefined : { count: everyone.length, named };
+  const { named, everyone, mentions, metadata } = await mentionsIn(tx, sender, conversation, written);
   const stored = await appendMessage(tx, {
     conversationId: conversation.id,
     senderId: sender.id,
     kind: "chat",
     content: body.content,
     mentions,
-    ...(mentionAll === undefined ? {} : { metadata: { [MENTION_ALL_KEY]: mentionAll } }),
+    metadata,
     idempotencyKey: body.idempotency_key ?? null,
     countsUnread: true,
     breaksFreshness: true,
@@ -293,6 +297,29 @@ export async function refuseIfUnseen(
 /** Actors the text mentions (mentions.ts) who can see the conversation. Mentioning anyone else notifies nobody. */
 export async function mentionedActorIds(tx: DbTx, rootConversationId: string, content: string): Promise<string[]> {
   return actorIdsNamed(tx, rootConversationId, mentionedHandles(content));
+}
+
+/** Each of them once, in one order. */
+const allOf = (...ids: readonly (readonly string[])[]): string[] => [...new Set(ids.flat())].toSorted();
+
+/**
+ * Whom a message mentions in the conversation: `named` by handle, and `everyone` its `@all` reaches, when that means
+ * anything there (mentionAll.ts), as its metadata says. `joining` are those it would put in the channel and has not,
+ * for a draft (previewSend.ts): they count as in it.
+ */
+export async function mentionsIn(
+  tx: DbTx,
+  sender: Pick<Actor, "id" | "kind">,
+  conversation: Pick<VisibleConversation, "kind" | "rootId">,
+  written: readonly string[],
+  joining: readonly string[] = [],
+): Promise<{ readonly named: string[]; readonly everyone: string[] | undefined; readonly mentions: string[]; readonly metadata: Record<string, unknown> }> {
+  const named = allOf(await actorIdsNamed(tx, conversation.rootId, namedHandles(written)), joining);
+  const members = await everyoneMentioned(tx, sender, conversation, written);
+  if (members === undefined) return { named, everyone: undefined, mentions: named, metadata: {} };
+  const everyone = allOf(members, joining);
+  const mentionAll: MentionAllMetadata = { count: everyone.length, named };
+  return { named, everyone, mentions: allOf(named, everyone), metadata: { [MENTION_ALL_KEY]: mentionAll } };
 }
 
 /** Actors with these handles who can see the conversation. */

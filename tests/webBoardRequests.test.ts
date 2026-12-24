@@ -202,7 +202,7 @@ describeWeb("Desktop Board requests (T-1096)", () => {
         const waits = await Promise.all(listed.map(async (ref) => ({ ref, at: Date.parse((await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.waiting_since ?? "") })));
         const longest = waits.reduce((a, b) => (b.at < a.at ? b : a));
         const oldest = page.locator("[data-board-oldest]");
-        expect(await oldest.innerText()).toMatch(new RegExp(`^Oldest .+ · ${longest.ref}$`));
+        expect(await oldest.innerText()).toMatch(new RegExp(`^Oldest .+ ${longest.ref}$`));
         expect(await oldest.getAttribute("href")).toBe(`#/t/${longest.ref}`);
       } finally {
         await context.close();

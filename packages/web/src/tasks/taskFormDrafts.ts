@@ -1,8 +1,8 @@
 /**
- * Session-scoped stores for Task action forms (approval, decline, answer and
- * closing notes, isolated per Task reference and persisted per `actor.id`
- * until sign-out) and for the board's active filters and scroll positions
- * across card switches and full-page round-trips.
+ * Session-scoped stores for Task action forms (approval, decline and answer
+ * notes, isolated per request, and closing notes per Task reference, persisted
+ * per `actor.id` until sign-out) and for the board's active filters and scroll
+ * positions across card switches and full-page round-trips.
  */
 
 import type { TaskStatus } from "@pier/shared/protocol";
@@ -25,7 +25,7 @@ export type TaskReplyChoice = "answer" | "approve" | "decline" | "discuss";
 export interface TaskFormDraft {
   readonly decision?: { readonly choice: TaskReplyChoice; readonly request: string | null } | undefined;
   readonly noteRequest?: string | null | undefined;
-  /** Only free-text answers, including those collapsed with Escape, may be offered on a later question. */
+  /** Only free-text answers, including those collapsed with Escape, may go to the question that replaces theirs. */
   readonly answerNote?: boolean | undefined;
   readonly note: string;
   readonly closing?: TaskStatus | undefined;
@@ -100,10 +100,36 @@ function parsePersistedTaskDrafts(raw: string | null): Map<string, TaskFormDraft
       const draft: TaskFormDraft = { decision, noteRequest, note, answerNote, closing, conclusion, ...(picks === undefined ? {} : { picks }) };
       if (!isEmptyDraft(draft)) loaded.set(key, draft);
     }
+    splitByRequest(loaded);
   } catch {
     // Ignore malformed payload.
   }
   return loaded;
+}
+
+/**
+ * A Task that asks several things has a reply for each (T-1155), under `T-42:<request>`. Before, it had one, kept under
+ * `T-42` with the name of the request it was for: that goes to its request, and what closes the Task stays.
+ */
+function splitByRequest(drafts: Map<string, TaskFormDraft>): void {
+  for (const [ref, draft] of drafts) {
+    if (ref.includes(":")) continue;
+    const { decision, note, answerNote, picks, noteRequest = decision?.request } = draft;
+    for (const request of new Set([decision?.request, noteRequest, picks?.request])) {
+      if (request === undefined || drafts.has(keyOf(ref, request))) continue;
+      const noted = noteRequest === request;
+      const reply: TaskFormDraft = {
+        ...EMPTY_TASK_FORM_DRAFT,
+        ...(decision?.request === request ? { decision } : {}),
+        ...(noted ? { note, noteRequest: request, answerNote } : {}),
+        ...(picks?.request === request ? { picks } : {}),
+      };
+      if (!isEmptyDraft(reply)) drafts.set(keyOf(ref, request), reply);
+    }
+    const own: TaskFormDraft = { ...EMPTY_TASK_FORM_DRAFT, closing: draft.closing, conclusion: draft.conclusion };
+    if (isEmptyDraft(own)) drafts.delete(ref);
+    else drafts.set(ref, own);
+  }
 }
 
 function serializeTaskDrafts(held: ReadonlyMap<string, TaskFormDraft>): string | undefined {
@@ -120,24 +146,32 @@ function serializeTaskDrafts(held: ReadonlyMap<string, TaskFormDraft>): string |
 export interface TaskFormDraftStore {
   /** New Task drafts can include private excerpts. Never copy them to browser storage. */
   readonly creating: Map<string, CreationDraft>;
-  get(taskRef: string): TaskFormDraft;
-  /** Opens or collapses (`choice = undefined`) the reply box for `request`, keeping any unsent note written for `request`. */
+  /** The reply to `request`, one of the things the Task asks; without one, what closes the Task. */
+  get(taskRef: string, request?: string | null): TaskFormDraft;
+  /** Opens or collapses (`choice = undefined`) the reply box for `request`, keeping any unsent note written for it. */
   chooseDecision(taskRef: string, choice: TaskReplyChoice | undefined, request: string | null): void;
   writeNote(taskRef: string, note: string, request: string | null): void;
+  /**
+   * Gives an open, empty answer to `request` the words begun for one it took the place of, the latest first. Only for
+   * the same question put anew, never one that was answered: `replaced` says so for certain (`replacedRequests`).
+   */
+  takeOver(taskRef: string, request: string | null, replaced: readonly string[]): void;
   /** Keeps what is chosen on a card of several questions for `request`; none forgets it. */
   writePicks(taskRef: string, drafts: readonly QuestionDraft[] | undefined, request: string | null, at?: number): void;
-  /** Forgets the reply box, its note and what was chosen on a card of questions: once answered, or given up. */
-  clearDecision(taskRef: string, request?: string | null): void;
+  /** Forgets the reply box for `request`, its note and what was chosen on its card of questions: once answered, or given up. */
+  clearDecision(taskRef: string, request: string | null): void;
   /** Opens or collapses (`status = undefined`) a closing move, keeping any unsent conclusion. */
   chooseClosing(taskRef: string, status: TaskStatus | undefined): void;
   writeConclusion(taskRef: string, conclusion: string): void;
   clearClosing(taskRef: string): void;
+  /** Told of every draft of the Task: what closes it, and the reply to each thing it asks. */
   subscribe(taskRef: string, listener: () => void): () => void;
   reloadFromStorage(): void;
   dispose(options?: DisposeDraftStoreOptions): void;
 }
 
-const keyOf = (taskRef: string): string => taskRef.toUpperCase();
+const keyOf = (taskRef: string, request?: string | null): string =>
+  (request === undefined ? taskRef : `${taskRef}:${request ?? ""}`).toUpperCase();
 
 export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskFormDraftStore {
   const actorId = options.actorId !== undefined && options.actorId !== "" ? options.actorId : undefined;
@@ -160,7 +194,7 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
   let disposed = false;
 
   const notify = (key: string): void => {
-    const set = listeners.get(key);
+    const set = listeners.get(key.split(":", 1)[0]!);
     if (set !== undefined) for (const listener of set) listener();
   };
 
@@ -214,50 +248,45 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
 
   return {
     creating,
-    get: (taskRef) => held.get(keyOf(taskRef)) ?? EMPTY_TASK_FORM_DRAFT,
+    get: (taskRef, request) => held.get(keyOf(taskRef, request)) ?? EMPTY_TASK_FORM_DRAFT,
     chooseDecision(taskRef, choice, request) {
       if (disposed) return;
-      const key = keyOf(taskRef);
+      const key = keyOf(taskRef, request);
       const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
-      const recover = choice === "answer" && current.answerNote === true;
-      const keepNote = current.note !== "" && (current.noteRequest === request || recover);
       put(key, {
         ...current,
         decision: choice === undefined ? undefined : { choice, request },
-        note: keepNote ? current.note : "",
-        noteRequest: keepNote || choice !== undefined ? request : undefined,
-        answerNote: keepNote && current.answerNote,
-        picks: current.picks?.request === request ? current.picks : undefined,
+        noteRequest: current.note !== "" || choice !== undefined ? request : undefined,
+        answerNote: current.note !== "" && current.answerNote,
       });
     },
     writeNote(taskRef, note, request) {
       if (disposed) return;
-      const key = keyOf(taskRef);
+      const key = keyOf(taskRef, request);
       const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
-      const answerNote = current.decision?.choice === "answer" && current.decision.request === request;
+      const answerNote = current.decision?.choice === "answer";
       put(key, { ...current, note, answerNote, noteRequest: note === "" && current.decision === undefined ? undefined : request });
+    },
+    takeOver(taskRef, request, replaced) {
+      if (disposed) return;
+      const key = keyOf(taskRef, request);
+      const current = held.get(key);
+      if (current?.decision?.choice !== "answer" || current.note !== "") return;
+      const from = replaced.map((each) => keyOf(taskRef, each)).find((each) => held.get(each)?.answerNote === true && held.get(each)?.note !== "");
+      if (from === undefined) return;
+      const { note } = held.get(from)!;
+      put(key, { ...current, note, answerNote: true, noteRequest: request });
+      put(from, EMPTY_TASK_FORM_DRAFT);
     },
     writePicks(taskRef, drafts, request, at) {
       if (disposed) return;
-      const key = keyOf(taskRef);
+      const key = keyOf(taskRef, request);
       const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
       put(key, { ...current, picks: drafts === undefined ? undefined : { request, drafts, ...(at === undefined ? {} : { at }) } });
     },
     clearDecision(taskRef, request) {
       if (disposed) return;
-      const key = keyOf(taskRef);
-      const current = held.get(key);
-      if (current === undefined) return;
-      // A late success must not discard the reply to a newer question on the same Task.
-      const clearNote = request === undefined || current.noteRequest === request;
-      put(key, {
-        ...current,
-        decision: request === undefined || current.decision?.request === request ? undefined : current.decision,
-        noteRequest: clearNote ? undefined : current.noteRequest,
-        note: clearNote ? "" : current.note,
-        answerNote: clearNote ? undefined : current.answerNote,
-        picks: request === undefined || current.picks?.request === request ? undefined : current.picks,
-      });
+      put(keyOf(taskRef, request), EMPTY_TASK_FORM_DRAFT);
     },
     chooseClosing(taskRef, status) {
       if (disposed) return;

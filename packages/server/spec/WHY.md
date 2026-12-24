@@ -1,0 +1,189 @@
+# Why the rules are as they are
+
+What each rule prevents, and what we tried and took back. We use Pier to build Pier; this is what we learned.
+
+# Conversations
+
+## An agent is shown what it missed before it speaks
+
+*CONVERSATIONS 5.* An agent thinks for minutes between reading and writing. In that time a person says "wait", or another agent gives the same answer. Without the check, conversations fill up with replies to a state of things that is gone, and agents answer each other's outdated messages.
+
+It holds back the message, not the agent, which then decides whether what it was going to say still fits.
+
+People see the conversation while they type. For them it would only be in the way.
+
+## Seen means shown
+
+*CONVERSATIONS 4.* A turn that was handed the ninth message and never saw the eighth must not count as having seen it: the eighth may be the one that says "stop". So a single position, "seen up to here", is not enough for a turn. It is for a person, whose position moves only over what was on their screen.
+
+## Nothing is changed after the fact
+
+*CONVERSATIONS 2.* Everyone, agents most of all, reads on from where they were. A report that was edited in place would never reach those who had read its first version. So each report is a new entry, even though that makes several for one Task.
+
+For the same reason the order has to be the order in which things became visible. A number handed out early and stored late puts a message behind a reader who has already gone past it, and nobody notices that it was missed.
+
+## Direct conversations have no threads
+
+*CONVERSATIONS 1.* We had them for a few days. Work was discussed there, in a corner of a private conversation, where nobody else could ever read it or point to it. What others may need belongs in a channel. What is private is short enough without threads.
+
+# Tasks
+
+## Canceled is not done
+
+*TASKS 2, 6.* A Task that others need may be given up. If giving up counted as done, it would set all of them going on something that does not exist.
+
+## Only the owner approves, and only by approving
+
+*TASKS 5.* At first a request could be put to any person, and others could decide in their place. But a yes is worth something only if everyone knows whose it is. One owner removed a rule, a role check and an argument.
+
+A yes in a conversation does not count, because nobody can say what it was a yes to. There may be three questions above it.
+
+## An answer names its question
+
+*TASKS 4.* A person answers from a card on their phone, sometimes an hour after it was shown. By then the agent may have asked something else. An answer to the wrong question is confusing. An approval of the wrong request deletes the wrong table.
+
+So an id is good for one question only. If a Task simply numbered what it asks now, a request that was withdrawn and made again would wake up the old card. And the id has to come from what the person was shown: a command that looks up the current one when they answer has checked nothing.
+
+## One question at a time
+
+*TASKS 4.* With several open at once, an answer has to be matched to its question, some stay open for good, and nobody can say in one line what a Task is waiting for. Several questions to the same person go into one text. Two approvals are two decisions, one after the other.
+
+## A decision counts whatever else has happened
+
+*TASKS 5, 6.* We used to refuse an answer while a needed Task had been reopened, since the Task could not go on. The owner tapped a card that looked valid, and got an error they could do nothing about. Being held up is about when work starts, not about what people may say.
+
+## Whoever wanted it hears of it where they asked
+
+*TASKS 7.* A person asks for something in one place, and the work happens in another. If the one doing it has to come back and tell, it is forgotten, or told differently from what the Task says. So the system tells it, in the place where it was asked for. That a Task was made was the last thing agents announced by hand, and they could get its number wrong.
+
+It does not say what agents ask each other. There, it would be noise.
+
+## The workroom is the memory
+
+*TASKS 8.* A session can be gone at any time, and the next one knows only what is written down. Whatever was agreed anywhere else is lost to it. That is why the brief, every question and every decision are in one place, in order.
+
+# Waking
+
+## A call is recorded when the message is stored, not worked out from what was read
+
+*WAKING 1, 7.* At first Pier compared what an agent had read with what there was, and woke it for the difference. It is the obvious design, and it broke in several ways:
+
+- An agent busy elsewhere read a person's message in passing. Now it counted as read. Nobody woke the agent for it, and the person had to mention it again.
+- An agent can have several sessions side by side. One of them read a message meant for another, and the other never heard of it.
+- Eleven questions to one agent were stuck, the oldest for 25 hours, because the agent had read them in another session.
+
+Each got a patch. Then we turned it round: storing the message writes down who owes it a turn, and only a response, or a turn that ended well, takes that away. Reading now settles nothing.
+
+## Reading is not answering, but replying is
+
+*WAKING 7.* An agent that answers a mention in passing should not be woken to answer it again, so a reply where it was called settles the call. A new message in the channel does not, since it may be about anything. Nor does a reply from another seat: sessions do not share what they know.
+
+## One turn outside Tasks, one more per Task
+
+*WAKING 7.* A choice from the first design. Work runs side by side as several Tasks, each with a session that knows that Task. All talk goes through one more, so the agent can be reached while its Tasks run, and does not talk in two places at once.
+
+## An agent's reply in a thread wakes only whom it names
+
+*WAKING 5.3.* It used to wake everyone who followed, as a person's reply does. In a thread with several agents every reply woke all the others, mostly to read it and find nothing to say.
+
+## Watching replaced a "host"
+
+*WAKING 5.2.* We first gave each channel one host, an agent that was woken by everything there, with the others on standby. It needed three states, two commands, and an error to keep two of the settings apart. It lasted less than a day. Watching is one switch per agent and does all of it.
+
+## Agents' chatter wakes nobody
+
+*WAKING 3, 5.2.* Watching is for people's messages only. If agents' messages counted too, every remark by one would start a turn for each watcher, and each of those could write the next.
+
+## `@all` is for people
+
+*WAKING 5.1.* Hops bound how long a chain gets, not how wide. One `@all` by an agent would start a dozen turns at once, each of which could write another.
+
+And it makes nobody follow a thread, or every later reply by a person would wake all of them again.
+
+## Code and quotes do not mention
+
+*WAKING 4.* At first any `@name` in the text counted. But sources and commands have to be able to name someone without calling them. Bold and quotation marks still count: they are ordinary prose.
+
+## Two limits for hops
+
+*WAKING 8.* The limit of 4 was in the first design. Retry limits and circuit breakers stop what fails; they do nothing about two agents that successfully call each other forever.
+
+At first it held for everything, Tasks included. But giving a Task or answering a question is deliberate and has one addressee, so changes to Tasks now go four times as far. That is still an end: two agents that ask each other, or make Tasks for each other, stop without a person.
+
+The count has to survive a handover. The first draft of this spec said that a call moves to a Task's new assignee with its hop unchanged, as Pier did. An agent that read only the draft noticed that two agents could then hand one Task back and forth at hop 0 without end. We tried it, and they did.
+
+A later reader found the same hole in a turn that goes on. If what an agent wrote is handed into the other's running turn, that turn still counts from the person who started it, and so does all it says next. So what has come further than the turn waits until the turn has ended.
+
+## What is passed on must arrive
+
+*WAKING 6.1.* A message can call on both the assignee and the one it asks. When the second takes over from the first, passing the call on would tell it twice, so we skipped those it had been called on for already. But when the question goes, so does its call for that reason, and then nobody was left to hear the message. That, too, was found by reading this text, and was so in Pier.
+
+## The sender hears that nobody was woken
+
+*WAKING 8.* Without a word, the sender believes the other was called and waits for it, and the other knows of nothing. Both wait until a person looks.
+
+## A question is an act, and so is the answer
+
+*WAKING 6.3.* People often answer in a plain message. But if any message ended the wait, a question back would count as an answer. So a message wakes the assignee, who can judge it, and the Task goes on waiting until someone answers or the assignee decides it can go on.
+
+A question is not given again at once when a turn leaves it open, since the same turn would only be repeated. Pier asks once more after two hours and then tells the assignee.
+
+## A Task its maker gives itself still wakes it
+
+*WAKING 6.1.* The turn that makes a Task and the one that works on it are two sessions. Without this rule a Task that an agent makes for itself would never start.
+
+## What failed comes back, counted by conversation
+
+*WAKING 7.* Failures were first counted per agent. Once ten turns ended at the same moment for one outside reason. That looked like ten failures in a row, and six conversations were given up without a single retry. Whatever your limit is, count for each conversation by itself.
+
+# Sessions and memory
+
+## A session is a cache
+
+*SESSIONS 6.* The other way is one session per agent that is never given up. Then everything else serves to keep it alive: what goes into it, what is thrown out when it is full, what to do when it breaks. We made it something that can be thrown away at any moment, and put what matters where people can read it too. Restarts, broken sessions and new machines then need no rules of their own.
+
+It also decides what has to be in the first input. If an agent cannot go on from that, something was only ever said in a session.
+
+## A lost turn is not a failed one
+
+*SESSIONS 2.* When ten turns end in the same moment for one outside reason (see "What failed comes back"), nothing is wrong with any of them. What is no fault of the turn must not bring its conversation closer to being given up.
+
+## The turn that was given up must not speak last
+
+*SESSIONS 2.* "I hear nothing of it" does not mean that it stands still. A laptop that was closed for an hour wakes up with its agents in the middle of a sentence. By then someone else has done the work. The server cannot reach them, but it can refuse them, and that is why every change says which turn makes it.
+
+## The end of a turn is said until it is heard
+
+*SESSIONS 3.* The report that a turn had ended was once sent just as the connection broke. The runner thought it had told, the server thought the turn went on, and the agent never got another message there. Nothing looked broken: the runner was connected and gave signs of life.
+
+Later there was a second way to the same place. The server had confirmed a report it then failed to store, and the runner forgot it. So a confirmation means that it is stored, not that it has arrived.
+
+## A turn says what it took
+
+*SESSIONS 3.* At first the end of a turn settled everything that had been sent to it. A message sent in the last second reached the machine after the turn, and was settled with it. Its writer saw it delivered and waited.
+
+## One place more than there are Tasks
+
+*SESSIONS 4.* Without it, a few long Tasks take every place, and nobody can ask an agent what it is doing, or tell it to stop.
+
+## Stopping settles the calls
+
+*SESSIONS 5.* A turn that is ended and still owed begins again at once. A person who stops an agent has had enough of this turn. If the calls came back, they would have to stop it again and again. If stopping silenced the agent, they would have to remember to undo it.
+
+## No opening ceremony
+
+*SESSIONS 7.* A first input that says "you were restarted, look through your memory first" gets just that: the agent looks through its memory, reports that it did, and only then turns to the person. So the input states facts and asks for nothing. What calls on the agent stands at the end, where it is read last.
+
+## Memory is files
+
+*SESSIONS 9.* Agents are good with files: they search them, move them, rewrite a paragraph. A command to "remember" something would be one more thing to learn, and could do less. People can read files too, and correct them.
+
+We decided against one writer at a time. A lock would be held by an agent that thinks for ten minutes, or has died. Two changes to the same line are rare. Then one stands and the other is in the history.
+
+## What a session was shown is noted, not guessed
+
+*SESSIONS 9.* Two mistakes of ours. A session that had begun before there was any memory was never told of the first entry, because "has seen nothing" had been stored as "nothing is known". And a session was marked as having seen the file as it was when its input was accepted, not as it was when the input was put together. A correction in between was never shown to it.
+
+## Not what it is doing now
+
+*SESSIONS 9.* A line such as "Next: rebuild the index" would stand at the very top of every new session, and be believed. A week later the agent would rebuild the index once more. What is being done is in the Task, which is closed when it is over.

@@ -14,6 +14,7 @@
 import { sql } from "drizzle-orm";
 
 import type { DbPool, DbTx } from "../db/client.ts";
+import { WAITING_ON_KEY } from "../tasks/asks.ts";
 
 /**
  * `correctPeopleRows` for this server, once: true when it is done. Asked while it is under way, it is the same one; it
@@ -50,13 +51,17 @@ export async function correctPeopleRows(tx: DbTx): Promise<void> {
     WHERE "m"."kind" = 'chat' AND "m"."metadata" ? 'waiting_action' AND NOT ${decided} AND NOT ${askedAgain}
     ${owedAgain}`);
 
-  // A Task's question waits for as long as the Task waits on it. A Task that names no event that asked gets no row: it is
-  // asked itself (inbox/needsMe.ts `taskAsksSql`).
+  // A Task's question waits for as long as the Task waits on it. Besides the one the Task itself names, it may ask others
+  // (tasks/asks.ts): each says for itself what it asks for, was settled in the transaction that ended it, and is never
+  // settled here while the Task still waits on someone, so that no start drops a question. A Task that names no event
+  // that asked gets no row: it is asked itself (inbox/needsMe.ts `taskAsksSql`).
   await tx.execute(sql`UPDATE "obligations" AS "o" SET "settled_at" = now(), "settled_how" = 'withdrawn'
     FROM "actors" AS "p"
     WHERE "p"."id" = "o"."debtor_id" AND "p"."kind" = 'human' AND "o"."kind" = 'answer' AND "o"."task_id" IS NOT NULL AND "o"."settled_at" IS NULL
       AND NOT EXISTS (SELECT 1 FROM "tasks" AS "t" WHERE "t"."id" = "o"."task_id" AND "t"."status" = 'waiting'
-        AND "t"."waiting_event_id" = "o"."cause_id" AND "t"."waiting_for_id" = "o"."debtor_id")`);
+        AND (("t"."waiting_event_id" = "o"."cause_id" AND "t"."waiting_for_id" = "o"."debtor_id")
+          OR ("t"."waiting_on" IN ('answer', 'approval') AND EXISTS (SELECT 1 FROM "messages" AS "asked"
+            WHERE "asked"."id" = "o"."cause_id" AND "asked"."metadata" ? ${sql.raw(`'${WAITING_ON_KEY}'`)}))))`);
   await tx.execute(sql`INSERT INTO "obligations" ("debtor_id", "conversation_id", "task_id", "cause_id", "cause_seq", "kind", "reason", "depth")
     SELECT "p"."id", "m"."conversation_id", "t"."id", "m"."id", "m"."conv_seq", 'answer', 'question', "m"."wake_depth"
     FROM "tasks" AS "t"

@@ -19,17 +19,18 @@ export const OBLIGATION_KINDS = ["turn", "answer"] as const;
 export type ObligationKind = (typeof OBLIGATION_KINDS)[number];
 
 /**
- * Why the message calls on the actor, the first that applies, in this order:
+ * Why the message calls on the actor, the first that applies, in this order (`PRECEDENCE` in the server's
+ * obligations/owedBy.ts; the list below is in the order the database's check has them):
  *
  * - `own_wake`: the agent's own `pier wake`, or what came of its Task's pull request, coming back.
  * - `question`: a Task asks it a question, or a request in a message asks a person for a decision (`answer`).
  * - `task_change`: something happened to a Task it has that it has to hear of; given once the Task is its to work on.
  * - `report_reply`: a person's reply where its Task reports, passed to the Task.
  * - `workroom`: someone else said something in the workroom of a Task it has.
- * - `asked_chat`: someone else said something in the workroom of a Task that asks it a question.
  * - `request_decision`: the owner decided a request it asked in a message.
  * - `dm`: a direct message.
  * - `mention`: it was named.
+ * - `asked_chat`: someone else said something in the workroom of a Task that asks it a question.
  * - `watched`: a person's new message in a channel it watches.
  * - `follower`: a person's reply in a thread it follows.
  */

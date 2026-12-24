@@ -74,14 +74,14 @@ describe("a done Task's merged pull requests", () => {
     expect(mergedPrsChip([pr(118, { deployed: false })])).toEqual({
       text: "#118 · Not live yet",
       title: "Merged: rubycatco/pier#118 (not live yet)",
-      tone: "sea",
+      tone: "active",
     });
 
     // Partial deployment: one listed, one not yet.
     expect(mergedPrsChip([pr(114, { deployed: true }), pr(119, { deployed: false })])).toEqual({
       text: "#114 +1 · 1 not live yet",
       title: "Merged: rubycatco/pier#114 (live), rubycatco/pier#119 (not live yet)",
-      tone: "sea",
+      tone: "active",
     });
 
     // Mixed live + external-repo unknown PR: never stamps "Live" onto the whole group.

@@ -1,4 +1,4 @@
-import type { InboxRequest } from "@pier/shared/protocol";
+import { SOMEDAY, type InboxRequest } from "@pier/shared/protocol";
 import { describe, expect, it } from "vitest";
 
 import { firstScreen } from "./firstScreen.ts";
@@ -24,8 +24,10 @@ describe("firstScreen (T-1186)", () => {
 
   it("goes elsewhere when every decision is put off with Later, or a listed Task no longer waits", () => {
     expect(firstScreen({ requests: [], inboxSettled: true, waitingOnMe: [{ status: "in_progress", waiting_later_until: null }], waitingSettled: true })).toBe("elsewhere");
-    expect(
-      firstScreen({ requests: [request(LATER)], inboxSettled: true, waitingOnMe: [{ status: "waiting", waiting_later_until: LATER }], waitingSettled: true }),
-    ).toBe("elsewhere");
+    for (const until of [LATER, SOMEDAY]) {
+      expect(
+        firstScreen({ requests: [request(until)], inboxSettled: true, waitingOnMe: [{ status: "waiting", waiting_later_until: until }], waitingSettled: true }),
+      ).toBe("elsewhere");
+    }
   });
 });

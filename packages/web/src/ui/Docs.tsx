@@ -66,8 +66,10 @@ import { usePageIntent } from "./pageIntents.ts";
 import { DocIndexRow } from "./DocsRow.tsx";
 import { DocStatusTabs, type DocStatusTab } from "./DocsStatusTabs.tsx";
 import { DocsUnreadPill } from "./DocsUnreadPill.tsx";
-import { ChannelViewHeading, ChannelViewPhoneLine } from "./ChannelViewHeading.tsx";
-import { reportFailure, Select, type SelectOption } from "./kit.tsx";
+import { CHANNEL_STRIP, ChannelViewHeading, ChannelViewPhoneLine } from "./ChannelViewHeading.tsx";
+import { CalmSky } from "./PageSky.tsx";
+import { reportFailure } from "./kit.tsx";
+import { Select, type SelectOption } from "./kitSelect.tsx";
 import {
   messageOf,
   useChannels,
@@ -480,10 +482,11 @@ export function Docs({
 
   return (
     <>
-      <header className={HEADER}>
+      <div className={home === undefined ? "contents" : "channel-top shrink-0"}>
+      <header className={home === undefined ? HEADER : CHANNEL_STRIP}>
         <BackLink />
-        {home === undefined ? <h1 className={PAGE_TITLE}>Docs</h1> : <ChannelViewHeading channel={home} current="docs" allHref={hashForDocs({ folder, status })} />}
-        {summary !== "" && <span className="text-xs text-ink-500 tabular-nums dark:text-ink-400">{summary}</span>}
+        {home === undefined ? <h1 className={PAGE_TITLE}>Docs</h1> : <ChannelViewHeading channel={home} current="docs" info={homeChannel} allHref={hashForDocs({ folder, status })} />}
+        {summary !== "" && <span className={`text-xs text-ink-500 tabular-nums dark:text-ink-400 ${home === undefined ? "" : "sm:hidden"}`}>{summary}</span>}
         <div className="ml-auto flex items-center gap-1.5">
           {hasUnreadDocs && (
             <button
@@ -493,8 +496,8 @@ export function Docs({
               title="Mark all read"
               onClick={() => void markAllDocsRead()}
             >
-              <Icon name="check" className="size-4 sm:hidden" />
-              <span className="max-sm:sr-only">{markingAllRead ? "Marking…" : "Mark all read"}</span>
+              <Icon name="check" className="strip-icon size-4 sm:hidden" />
+              <span className="strip-words max-sm:sr-only">{markingAllRead ? "Marking…" : "Mark all read"}</span>
             </button>
           )}
           {!isEmptyWorkspace && (
@@ -504,21 +507,17 @@ export function Docs({
               type="button"
               aria-expanded={showCreateCard}
               className={showCreateCard ? PRESSED_BUTTON : PRIMARY_BUTTON}
-              onClick={() => {
-                if (showCreateCard) {
-                  closeCreateCard();
-                } else {
-                  openCreateCard();
-                }
-              }}
+              onClick={() => showCreateCard ? closeCreateCard() : openCreateCard()}
             >
               <Icon name="plus" className="size-3.5" />
               <span>New Doc</span>
             </button>
           )}
         </div>
+        {home === undefined && <CalmSky />}
       </header>
-      {home !== undefined && <ChannelViewPhoneLine channel={home} current="docs" allHref={hashForDocs({ folder, status })} />}
+      {home !== undefined && <><ChannelViewPhoneLine channel={home} current="docs" allHref={hashForDocs({ folder, status })} /><CalmSky /></>}
+      </div>
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex w-full gap-6 px-3 py-3 sm:px-5 sm:py-4">

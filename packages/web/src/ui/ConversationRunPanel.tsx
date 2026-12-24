@@ -29,7 +29,7 @@ import {
 import { useDisplayTimeZone } from "./session.ts";
 import { CostText, NOTE } from "./UsageSummary.tsx";
 
-export const START_TONE: Readonly<Record<string, string>> = { fresh: TONE.amber, fresh_cold: TONE.amber, resumed: TONE.sea };
+export const START_TONE: Readonly<Record<string, string>> = { fresh: TONE.amber, fresh_cold: TONE.amber, resumed: TONE.active };
 
 export function Rows({ rows, max = 8 }: { readonly rows: readonly ContextRow[]; readonly max?: number }) {
   const shown = rows.slice(0, max);

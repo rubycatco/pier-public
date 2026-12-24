@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   formatMinute,
+  SOMEDAY,
   type CredentialLimitDto,
   type DocContentResponse,
   type DocDto,
@@ -18,7 +19,7 @@ import {
 
 import { formatDocs, LISTED_STATUS_LINE_MAX } from "./docList.ts";
 import { formatAllRefs, formatDoc, formatDocOutline, formatDocSection, formatRefsFooter, formatSectionNotFound } from "./format.ts";
-import { audienceOf, formatActors, formatAudience, formatChannels, formatCreatedChannel, formatMembership, formatGuide, formatInbox, formatRenamed, formatMembers, formatMessages, formatRuns, formatSearch, formatTask, formatTaskWorkspace, formatWakeCanceled, formatWakeSet, formatWakes, formatWatch, withJoined, withNotWoken } from "./format.ts";
+import { audienceOf, formatActors, formatAudience, formatChannels, formatCreatedChannel, formatMembership, formatGuide, formatInbox, formatRenamed, formatMembers, formatMessages, formatRuns, formatSearch, formatTask, formatTaskWorkspace, formatWakeCanceled, formatWakeSet, formatWakes, formatWatch, table, withJoined, withNotWoken } from "./format.ts";
 
 const answer = (changes: Partial<TaskWorkspaceResponse> = {}): TaskWorkspaceResponse => ({
   task_ref: "T-42",
@@ -593,6 +594,12 @@ describe("live Run activity in pier runs and pier task show", () => {
     );
   });
 
+  it("shows Someday instead of a date when there is no reminder", () => {
+    const text = formatTask({ ...baseTask, status: "waiting", waiting_on: "approval", waiting_for: "sam", waiting_later_until: SOMEDAY }, clock);
+    expect(text).toContain("@sam chose Someday with no reminder");
+    expect(text).not.toContain("9999");
+  });
+
   it("uses the same summary and quiet-duration format in pier task show", () => {
 
     expect(formatTask(baseTask, clock)).toContain("  now         Editing packages/server/src/runs/orchestrator.ts (no activity for 2 min)\n");
@@ -1004,6 +1011,36 @@ describe("returns of wakes in what pier read prints (T-629)", () => {
     expect(items.slice(1)).toEqual([
       "[1] @keel (event)  2026-12-13 06:00 UTC\n  │ is back, as it comes every 1 h (wake 522): look for a new release",
       "[2] @keel (event)  2026-12-13 06:30 UTC\n  │ is back, as it comes every 1 h (wake 528): look for a new release",
+    ]);
+  });
+});
+
+describe("table display width for CJK text", () => {
+  it("aligns columns by terminal width when cells contain wide characters", () => {
+    const lines = table([
+      ["@alice", "human", "Alice"],
+      ["@小猫", "agent", "Fix 登录 bug"],
+      ["@bob", "human", "Bob"],
+    ]).split("\n");
+    expect(lines).toEqual([
+      "@alice  human  Alice",
+      "@小猫   agent  Fix 登录 bug",
+      "@bob    human  Bob",
+    ]);
+  });
+
+  it("aligns actor columns after Chinese display names", () => {
+    const output = formatActors({
+      actors: [
+        { id: "1", handle: "alice", kind: "human", display_name: "Alice", description: null, runtime: null, role: "owner" },
+        { id: "2", handle: "mao", kind: "agent", display_name: "小猫", description: null, runtime: "claude", role: "member" },
+        { id: "3", handle: "bob", kind: "agent", display_name: "Bob", description: null, runtime: "codex", role: "admin" },
+      ],
+    });
+    expect(output.split("\n")).toEqual([
+      "@alice  person  Alice          owner",
+      "@mao    agent   小猫   claude",
+      "@bob    agent   Bob    codex   admin",
     ]);
   });
 });

@@ -86,6 +86,8 @@ export interface LazySlotProps {
   readonly quiet?: boolean | undefined;
   /** Shown while loading and after a failure, which is tried again as a `quiet` one is: such as a block's source until what draws it arrives. */
   readonly fallback?: ReactNode;
+  /** Stands over the words while loading and after a failure: the empty header of the page to come. */
+  readonly top?: ReactNode;
   readonly children: ReactNode;
 }
 
@@ -185,12 +187,13 @@ class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBounda
   }
 
   override render(): ReactNode {
-    const { pane, compact = false, quiet = false, label = "this view", loadingLabel = "Loading…", fallback, children } = this.props;
+    const { pane, compact = false, quiet = false, label = "this view", loadingLabel = "Loading…", fallback, top, children } = this.props;
     const { failed, attempt } = this.state;
 
     const wrapInPane = (content: ReactNode): ReactNode =>
       pane === undefined ? (
-        content
+        // Some pages lie in a row, to have a pane beside them.
+        top === undefined ? content : <div className="flex min-h-0 min-w-0 flex-1 flex-col">{top}{content}</div>
       ) : (
         <SidePane
           ariaLabel={pane.ariaLabel}

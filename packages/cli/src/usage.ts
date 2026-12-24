@@ -6,6 +6,7 @@
 
 
 import {
+  textWidth,
   WORKSPACE_USAGE_PERIODS,
   type UsageCost,
   type UsageSummaryDto,
@@ -88,11 +89,17 @@ function nameOf(series: WorkspaceUsageSeriesDto): string {
  */
 function columns(rows: readonly (readonly string[])[], left = 1): string[] {
   const table = rows.filter((row) => row.length > 1);
-  const widths = (table[0] ?? []).map((_, index) => Math.max(...table.map((row) => (row[index] ?? "").length)));
+  const widths = (table[0] ?? []).map((_, index) => Math.max(...table.map((row) => textWidth(row[index] ?? ""))));
   return rows.map((row) =>
     row.length === 1
       ? (row[0] ?? "")
-      : row.map((cell, index) => (index < left ? cell.padEnd(widths[index] ?? 0) : cell.padStart(widths[index] ?? 0))).join("  ").trimEnd(),
+      : row
+          .map((cell, index) => {
+            const pad = " ".repeat(Math.max(0, (widths[index] ?? 0) - textWidth(cell)));
+            return index < left ? `${cell}${pad}` : `${pad}${cell}`;
+          })
+          .join("  ")
+          .trimEnd(),
   );
 }
 

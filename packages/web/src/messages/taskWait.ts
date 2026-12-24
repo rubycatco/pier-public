@@ -8,6 +8,7 @@ import {
   type TaskWaitingQuestion,
   type WaitingQuestionPick,
   readDiscussed,
+  STILL_WAITING,
 } from "@pier/shared/protocol";
 
 export interface QuestionAnswer extends WaitingQuestionPick {
@@ -22,6 +23,14 @@ export interface TaskWait {
   /** On a request: the handle (without `@`) of whom it asks, when the event names them. */
   readonly whom?: string | undefined;
   readonly transition: { readonly from: string; readonly to: string } | undefined;
+  /** On a request: asked beside what the Task asks already, which stays asked. Otherwise it takes its place. */
+  readonly also?: true | undefined;
+  /** On a request: what the Task asks no more as it asks this, by number. */
+  readonly ends?: readonly number[] | undefined;
+  /** On a reply: which request it is for, by its number, said when the Task asked several things (`answered [12]: …`). */
+  readonly replyTo?: number | undefined;
+  /** On a reply: the Task still waits for something else it asked. */
+  readonly stillWaiting?: true | undefined;
   /** The request, plain answer or decision text. */
   readonly text: string;
   readonly questions?: readonly TaskWaitingQuestion[] | undefined;
@@ -30,9 +39,13 @@ export interface TaskWait {
 
 const CARD = "\n\nQuestions:\n";
 const RETURNED = { from: "waiting", to: "in progress" };
-const END = `; ${RETURNED.from} → ${RETURNED.to}`;
+/** How a reply ends: the Task goes on, or still waits for something else it asked (T-1155). */
+const ENDS = [
+  [`; ${RETURNED.from} → ${RETURNED.to}`, { transition: RETURNED }],
+  [`; ${STILL_WAITING}`, { transition: undefined, stillWaiting: true }],
+] as const;
 /** A Task can be handed on with the request (`updateTask` writes that first), which its row says too. */
-const REQUEST = /^(?:gave it to (@[a-z0-9][a-z0-9_-]{0,31}); )?(?:(in progress → waiting); )?waits for (something outside Pier|an answer|a person's answer|a person's approval)(?: from (@[a-z0-9][a-z0-9_-]{0,31}))?(?=$|: |\n\nQuestions:\n)/;
+const REQUEST = /^(?:gave it to (@[a-z0-9][a-z0-9_-]{0,31}); )?(?:(in progress → waiting); )?(?:no longer asks (\[\d+\](?:, \[\d+\])*); )?(also )?waits for (something outside Pier|an answer|a person's answer|a person's approval)(?: from (@[a-z0-9][a-z0-9_-]{0,31}))?(?=$|: |\n\nQuestions:\n)/;
 const OPTION = /^   - ("(?:[^"\\]|\\.)*")(?:: (.+))?$/;
 
 /** The quoted strings in both directions are JSON. Punctuation inside one never separates choices. */
@@ -99,6 +112,9 @@ function readPick(value: string): WaitingQuestionPick | undefined {
   return other === undefined ? undefined : { chosen, other };
 }
 
+/** The numbers in `[12], [14]`. */
+export const numbersIn = (list: string): number[] => Array.from(list.matchAll(/\[(\d+)\]/g), (each) => Number(each[1]));
+
 /** An ordinary typed answer can contain arrows or numbers too. Require the whole answerOfQuestions format. */
 function readAnswers(text: string): QuestionAnswer[] | undefined {
   if (!text.startsWith("1. ")) return undefined;
@@ -115,20 +131,25 @@ function readAnswers(text: string): QuestionAnswer[] | undefined {
 
 /** Only the server's fixed start and end delimit a reply. A note can itself contain status changes. */
 export function parseTaskWait(content: string, previous?: TaskWait): TaskWait | undefined {
-  if (content.endsWith(END)) {
-    const lead = content.slice(0, -END.length);
-    if (lead.startsWith("answered: ")) {
-      const text = lead.slice("answered: ".length);
-      // Read from the event alone, so it shows as a discussion however far it is from the request, or on another page.
-      const discussed = readDiscussed(text);
-      if (discussed) return { kind: "discussed", action: "wants to discuss it first, not approved", transition: RETURNED, text: discussed.words };
-      const answers = readAnswers(text);
-      return { kind: "answered", action: "answered", transition: RETURNED, text: answers ? "" : text, answers };
-    }
-    const decision = /^(approved|declined)(?=$|: | \(|\n\n)/.exec(lead);
-    if (decision) {
-      const kind = decision[1] === "approved" ? "approved" : "declined";
-      let text = lead.slice(kind.length).replace(/^: /, "").trim();
+  const ending = ENDS.find(([words]) => content.endsWith(words));
+  if (ending) {
+    const lead = content.slice(0, -ending[0].length);
+    const reply = /^(answered(?= \[|: )|approved|declined)(?: \[(\d+)\])?(?=$|: | \(|\n\n)/.exec(lead);
+    const verb = reply?.[1];
+    if (reply && verb) {
+      const after = { ...ending[1], ...(reply[2] ? { replyTo: Number(reply[2]) } : {}) };
+      const said = lead.slice(reply[0].length);
+      if (verb === "answered") {
+        if (!said.startsWith(": ")) return undefined;
+        const text = said.slice(2);
+        // Read from the event alone, so it shows as a discussion however far it is from the request, or on another page.
+        const discussed = readDiscussed(text);
+        if (discussed) return { kind: "discussed", action: "wants to discuss it first, not approved", ...after, text: discussed.words };
+        const answers = readAnswers(text);
+        return { kind: "answered", action: "answered", ...after, text: answers ? "" : text, answers };
+      }
+      const kind = verb === "approved" ? "approved" : "declined";
+      let text = said.replace(/^: /, "").trim();
       // Only remove a repeated request when it is directly above the decision. Keep notes and action outcomes.
       if (previous?.kind === "approval" && text.startsWith(previous.text)) {
         const rest = text.slice(previous.text.length);
@@ -138,19 +159,19 @@ export function parseTaskWait(content: string, previous?: TaskWait): TaskWait | 
           text = /^\((?:note|reason): (.+)\)$/.exec(text)?.[1] ?? text;
         }
       }
-      return { kind, action: kind, transition: RETURNED, text };
+      return { kind, action: kind, ...after, text };
     }
   }
 
   const request = REQUEST.exec(content);
   if (!request) return undefined;
-  const [, givenTo, entered, what, whom] = request;
-  const handedOn = givenTo ? `gave it to ${givenTo} and ` : "";
+  const [, givenTo, entered, ended, also, what, whom] = request;
+  const handedOn = `${givenTo ? `gave it to ${givenTo} and ` : ""}${also ?? ""}`;
   const transition = entered ? { from: "in progress", to: "waiting" } : undefined;
   const text = content.slice(request[0].length).replace(/^: /, "");
   if (what === "something outside Pier") return { kind: "external", action: `${handedOn}waited on something outside Pier`, transition, text };
   const asked = `${handedOn}${whom ? `asked ${whom}` : "asked"}`;
-  const named = whom ? { whom: whom.slice(1) } : {};
+  const named = { ...(whom ? { whom: whom.slice(1) } : {}), ...(also ? { also: true as const } : {}), ...(ended ? { ends: numbersIn(ended) } : {}) };
   if (what === "a person's approval") return { kind: "approval", action: `${asked} for approval`, ...named, transition, text };
   const marker = text.lastIndexOf(CARD);
   const questions = marker < 0 ? undefined : readQuestions(text.slice(marker + CARD.length));

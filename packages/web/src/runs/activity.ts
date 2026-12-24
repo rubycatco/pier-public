@@ -14,12 +14,14 @@ import {
   type QueuedWakeDto,
   type RunDto,
   type RunLastSaid,
+  type RunsResponse,
   type TaskActiveRunDto,
   type TaskDto,
   type TaskQueuedWakeDto,
   type WakeWaitReason,
 } from "@pier/shared/protocol";
 
+import { agentsAsked } from "../tasks/asks.ts";
 import { elapsed } from "../tasks/liveLabels.ts";
 
 export const QUIET_MINUTES = 1;
@@ -57,20 +59,21 @@ export function describeRunActivity(
 }
 
 /**
- * Picks the Run currently at work in a Task's workroom: that of the agent the Task asks while it waits on its answer
+ * Picks the Run currently at work in a Task's workroom: that of an agent the Task asks while it waits on its answer
  * (T-1525: with the asker at work there too, the answerer was named beside what the asker did), or else the assignee's.
  */
 export function activeRunForTask(
-  task: Pick<TaskDto, "workroom_conversation_id" | "assignee"> & Partial<Pick<TaskDto, "status" | "waiting_for" | "waiting_for_kind">>,
+  task: Pick<TaskDto, "workroom_conversation_id" | "assignee"> & Partial<Pick<TaskDto, "status" | "waiting_for" | "waiting_for_kind" | "asks">>,
   runs: readonly RunDto[],
 ): RunDto | undefined {
   const inWorkroom = runs.filter(
     (run) => run.status !== "idle" && run.conversation !== null && run.conversation.id === task.workroom_conversation_id,
   );
   if (inWorkroom.length === 0) return undefined;
-  const asked = task.status === "waiting" && task.waiting_for_kind === "agent" ? task.waiting_for : null;
-  const of = (agent: string | null | undefined) => (agent == null ? undefined : inWorkroom.find((run) => run.agent_handle === agent));
-  return of(asked) ?? of(task.assignee) ?? inWorkroom[0];
+  const { status, asks, waiting_for = null, waiting_for_kind } = task;
+  // Only of a Task that asks agents alone: what it asks a person comes first in its own `waiting_*`.
+  const asked = status === "waiting" && waiting_for_kind === "agent" ? agentsAsked({ status, asks, waiting_for, waiting_for_kind }) : [];
+  return inWorkroom.find((run) => asked.includes(run.agent_handle)) ?? inWorkroom.find((run) => run.agent_handle === task.assignee) ?? inWorkroom[0];
 }
 
 export interface ShownTaskActivity extends ShownRunActivity {
@@ -137,6 +140,21 @@ export function doingNow({ said, summary }: Pick<ShownTaskActivity, "said" | "su
   return `${age} ${quote}`;
 }
 
+const WEB_ADDRESS = "https?://[!-'*-~]*[\\w/]";
+/** One in brackets of its own, also where the text was cut short inside it. */
+const BRACKETED_ADDRESS = new RegExp(`\\s*[（(]\\s*${WEB_ADDRESS}\\s*(?:[）)]|…?$)`, "gu");
+const PULL_REQUEST_ADDRESS = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)(?:[/#?][!-'*-~]*[\w/])?/gu;
+const ADDRESS_HOST = new RegExp("https?://([\\w.-]*\\w)(?:[:/?#][!-'*-~]*[\\w/])?", "gu");
+
+/**
+ * The same words where a line has room for only the first few of them (T-1774): no time, no quotation marks, and a web
+ * address left out where it stands in brackets, or else told by its pull request or host.
+ */
+export function doingBriefly(run: Pick<ShownTaskActivity, "said" | "summary">, nowMs: number): string | null {
+  if (run.said === null) return doingNow(run, nowMs);
+  return withoutTldrLabel(run.said.text).replace(BRACKETED_ADDRESS, "").replace(PULL_REQUEST_ADDRESS, "PR #$1").replace(ADDRESS_HOST, "$1").trim() || null;
+}
+
 export function shortAge(at: string, now: number) {
   const age = elapsed(at, now);
   return age === undefined || age === "<1m" ? "just now" : `${age} ago`;
@@ -176,6 +194,26 @@ export function busyTargetForWake(wake: Pick<QueuedWakeDto, "reason" | "held_by"
   const runId = wake.held_by[0];
   if (runId === undefined) return null;
   return runs.find((candidate) => candidate.id === runId)?.conversation?.target ?? null;
+}
+
+/** What waits for a Run, with where the Runs it waits for are at work, as far as the viewer may see. */
+export interface ShownQueuedWake extends QueuedWakeDto {
+  readonly heldBy: readonly HeldBy[];
+  readonly busyTarget: string | null;
+}
+
+/**
+ * Why `agent` has no Run yet for what waits for it in one conversation, from the live `/api/runs` list. Undefined
+ * when the list does not say, or gives a reason only a newer server knows.
+ */
+export function queuedWakeIn(
+  conversationId: string,
+  agent: string,
+  live: Pick<RunsResponse, "runs" | "queued"> | undefined,
+): ShownQueuedWake | undefined {
+  const wake = live?.queued?.find((each) => each.agent_handle === agent && each.conversation?.id === conversationId);
+  if (live === undefined || wake === undefined || !Object.hasOwn(WAKE_WAIT_LABEL, wake.reason)) return undefined;
+  return { ...wake, heldBy: heldByForWake(wake, live.runs), busyTarget: busyTargetForWake(wake, live.runs) };
 }
 
 export interface ShownTaskQueuedWake extends TaskQueuedWakeDto {

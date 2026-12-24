@@ -349,7 +349,13 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       const status = (await active.locator(".overview-status").boundingBox())!;
       const who = (await active.locator(".overview-who").boundingBox())!;
       const ref = (await active.locator(".overview-ref").boundingBox())!;
-      expect(status.y + status.height / 2).toBeCloseTo(who.y + who.height / 2, 0);
+      // The words stand on one line, whatever the height of the portrait beside the name (T-1774).
+      const foot = (cell: string) => active.locator(cell).evaluate((element) => {
+        const range = element.ownerDocument.createRange();
+        range.selectNode(element.ownerDocument.createTreeWalker(element, 4).lastChild() ?? element);
+        return range.getBoundingClientRect().bottom;
+      });
+      expect(await foot(".overview-status")).toBeCloseTo(await foot(".overview-who [data-who]"), 0);
       expect(status.x).toBeGreaterThanOrEqual(who.x + who.width);
       expect(status.x + status.width).toBeLessThanOrEqual(ref.x);
       await page.setViewportSize({ width: 1280, height: 800 });

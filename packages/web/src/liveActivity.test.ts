@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { InboxEntry, InboxRequest, InboxResponse, RunDto, TaskDto, WakeDto } from "@pier/shared/protocol";
+import { SOMEDAY, type InboxEntry, type InboxRequest, type InboxResponse, type RunDto, type TaskDto, type WakeDto } from "@pier/shared/protocol";
 
 import { DEFAULT_ACTIVITY_FILTER, filterActivityRows, groupActivityRows, isMentionRequest } from "./activityFeed.ts";
 import { buildActivityRows, canConfirmNoRequests, countRequests } from "./liveActivity.ts";
@@ -69,7 +69,8 @@ describe("the live Activity overview", () => {
     const another = { message: { ...asked, id: "ask-3", conv_seq: 8 }, target: "#general:3" };
     const more = buildActivityRows({ ...inputs, pages: [], work: { ...work, open: [], wakes: [], inbox: [mention], requests: [...requests, another] } });
     expect(more.filter(row => row.group === "requests").map(row => row.laterTarget?.seq)).toEqual([8, 8, 8]);
-    expect(more.find(row => row.target === "@max")?.laterTarget?.seq).toBe(2);
+    expect(more.filter(row => row.group === "requests").map(row => row.laterTarget?.approvalIds?.length)).toEqual([undefined, 2, 2]);
+    expect(more.find(row => row.target === "@max")?.laterTarget).toMatchObject({ seq: 2, approvalIds: ["ask-2"] });
     // Put off, it is under Later, out of the count, until when the reader chose.
     expect(rows.filter((row) => row.group === "later").map((row) => [row.target, row.later])).toEqual([["@max", "2026-12-13T00:00:00Z"]]);
     expect(countRequests(rows, "all")).toBe(2);
@@ -423,6 +424,17 @@ describe("what the reader puts off waits under Later, out of what waits on them 
       [task.ref, "requests", { conversationId: "room", waitingEventId: "ask", seq: undefined }],
       ["@scout", "requests", { conversationId: "dm", waitingEventId: undefined, seq: 4 }],
     ]);
+  });
+
+  it("offers a timed delay only on a mention in a Task waiting on someone else", () => {
+    const rows = rowsOf([task], [{ ...history, needs_me: true, needs_me_message: dm.needs_me_message }]);
+    expect(rows[0]?.laterTarget).toEqual({ conversationId: "room", seq: 4 });
+  });
+
+  it("puts Someday last even when its question was the first to arrive", () => {
+    const rows = rowsOf([{ ...asked, waiting_later_until: SOMEDAY }], [{ ...dm, later_until: until }]);
+    expect(groupActivityRows(rows, new Date(now))[0]?.rows.map(row => row.target)).toEqual(["@scout", task.ref]);
+    expect(countRequests(rows, "all")).toBe(0);
   });
 
   it("moves a put-off question and a put-off message under Later, the soonest back first, and counts neither", () => {

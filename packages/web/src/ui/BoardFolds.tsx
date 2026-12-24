@@ -5,6 +5,7 @@ import { ProcessHint } from "./BoardBackground.tsx";
 import { formatTime, PANEL } from "./bits.tsx";
 import { LaterBackSlot, LaterFoldSlot } from "./LazyLater.tsx";
 import { hashForTarget, isPlainLeftClick } from "../routes.ts";
+import { RefStub } from "./RefStub.tsx";
 
 /** A Task under Back later: what it is, whose it is, and when it comes back, with every planned return on hover. */
 function BackLaterRow({ card, now, background, displayTimeZone, onSelectCard }: {
@@ -30,7 +31,7 @@ function BackLaterRow({ card, now, background, displayTimeZone, onSelectCard }: 
         }}
         className="flex min-w-[10rem] flex-1 items-baseline gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
-        <span className="shrink-0 font-mono text-[11px] text-ink-500 dark:text-ink-400">{task.ref}</span>
+        <RefStub text={task.ref} />
         <span className="min-w-0 truncate text-[13px] text-ink-700 dark:text-ink-200">{task.title}</span>
       </a>
       {/* When there is no room beside the title, it moves to its own line rather than being cut off. */}
@@ -50,7 +51,7 @@ export function LaterFold({ cards, now, onSelectCard }: { readonly cards: readon
   return (
     <LaterFoldSlot count={cards.length} className="mt-2 shrink-0">
       <ul aria-label="Later" className={`${PANEL} mt-1 max-h-60 divide-y divide-hairline overflow-y-auto`}>
-        {cards.map(({ task, later }) => (
+        {cards.map(({ task, later, asksMe }) => (
           <li key={task.id} data-later-target={task.ref} className="flex items-center gap-2 px-2.5 py-1.5">
             <a
               href={hashForTarget(task.ref)}
@@ -62,10 +63,10 @@ export function LaterFold({ cards, now, onSelectCard }: { readonly cards: readon
               }}
               className="flex min-w-0 flex-1 items-baseline gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-focus"
             >
-              <span className="shrink-0 font-mono text-[11px] text-ink-500 dark:text-ink-400">{task.ref}</span>
+              <RefStub text={task.ref} />
               <span className="min-w-0 truncate text-[13px] text-ink-700 dark:text-ink-200">{task.title}</span>
             </a>
-            {later !== undefined && <LaterBackSlot conversationId={task.workroom_conversation_id} name={task.ref} until={later} now={now} />}
+            {later !== undefined && <LaterBackSlot conversationId={task.workroom_conversation_id} name={task.ref} all={asksMe.length > 1 ? "requests" : undefined} until={later} now={now} />}
           </li>
         ))}
       </ul>

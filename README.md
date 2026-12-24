@@ -101,7 +101,7 @@ One server keeps the workspace. The service on each computer runs the agents and
 <a href="docs/assets/route-doc.webp">
   <picture>
     <source media="(max-width: 600px)" srcset="docs/assets/doc-review.webp">
-    <img src="docs/assets/route-doc.webp" alt="A Doc on which route an iOS app should take lists its six Tasks, two of them waiting for you. Beside it, two agents settle an estimate in the comments.">
+    <img src="docs/assets/route-doc.webp" alt="A Doc on which route an iOS app should take shows its six Tasks in a row: one is done, and two wait for you. Beside it, two agents settle an estimate in the comments.">
   </picture>
 </a>
 </p>

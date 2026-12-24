@@ -47,7 +47,7 @@ export interface QueryRefresherOptions {
 }
 
 /** Resolves once `query` is no longer fetching `inFlight`: settled, replaced by a newer fetch, or dropped from the cache. */
-function settled(cache: QueryCache, query: Query, inFlight: Promise<unknown> | undefined): Promise<void> {
+export function settled(cache: QueryCache, query: Query, inFlight: Promise<unknown> | undefined): Promise<void> {
   const done = (): boolean =>
     query.state.fetchStatus === "idle" || query.promise !== inFlight || cache.get(query.queryHash) !== query;
   if (done()) return Promise.resolve();

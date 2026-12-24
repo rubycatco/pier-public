@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { paneRoute } from "../paneRoute.ts";
 import { recentKeyForPlace, rememberRecentPlace } from "../recentPlaces.ts";
 import type { Place } from "../routes.ts";
+import { SURFACE } from "./kit.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { leavePageIntent, runPageIntent } from "./pageIntents.ts";
 import { type TaskDialogRequest, useActors, useChannels, useSession } from "./session.ts";
@@ -11,7 +12,7 @@ const LazyCommandPalette = createLazyComponent(async () => (await import("./Comm
 const LazyNewTaskDialog = createLazyComponent(async () => (await import("./NewTaskDialog.tsx")).NewTaskDialog);
 
 /** Where a lazily loaded dialog's "Loading…" or "Try again" shows: top centre, over the page, gone while empty. */
-const SLOT_FRAME = "fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-paper shadow-sm empty:hidden dark:bg-ink-900";
+const SLOT_FRAME = `${SURFACE} fixed top-3 left-1/2 z-50 -translate-x-1/2 empty:hidden`;
 
 export interface CommandSurfaces {
   readonly paletteOpen: boolean;

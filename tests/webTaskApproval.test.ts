@@ -187,6 +187,8 @@ describeWeb("Task approval (T-1375)", () => {
       await card.getByRole("button", { name: "Decline…" }).click();
       expect((await api<TaskResponse>("GET", path)).task.decisions).toEqual([]);
       await card.getByRole("textbox", { name: "Reason for declining" }).fill("Wrong version.");
+      // What takes the place of another request sends nothing for 500 ms, and this is written faster than that.
+      await page.waitForTimeout(600);
       await card.getByRole("button", { name: "Decline", exact: true }).click();
       await card.waitFor({ state: "detached" });
       expect((await api<TaskResponse>("GET", path)).task.decisions).toMatchObject([

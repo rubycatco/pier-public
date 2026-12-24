@@ -34,6 +34,7 @@ import { actors, conversations, messageReceipts, messages, tasks } from "../db/s
 import { agentsWokenBy } from "../runs/notWoken.ts";
 import { isPassedReply, isPassedToTask, PASSED_REPLY_KEY, PASSED_TO_TASK_KEY } from "../runs/wake.ts";
 import { settlePassed } from "../obligations/settle.ts";
+import { openAsksOf } from "../tasks/asks.ts";
 import { appendMessage, type Message } from "./appendMessage.ts";
 import { BY_SERVER } from "./byServer.ts";
 import { MENTION_ALL_KEY } from "./mentionAll.ts";
@@ -72,8 +73,8 @@ export interface ReportAbove {
     readonly workroomId: string;
     readonly assigneeId: string | null;
     readonly status: string;
-    readonly waitingEventId: string | null;
-    readonly waitingForId: string | null;
+    /** Whom the question the report told of still asks (tasks/asks.ts); null when it is asked no more. */
+    readonly askedId: string | null;
   };
 }
 
@@ -96,17 +97,17 @@ export async function reportAbove(tx: DbTx, conversation: Pick<VisibleConversati
       workroomId: tasks.workroomConversationId,
       assigneeId: tasks.assigneeId,
       status: tasks.status,
-      waitingEventId: tasks.waitingEventId,
-      waitingForId: tasks.waitingForId,
     })
     .from(tasks)
     .where(eq(tasks.taskNumber, Number(number)));
   if (task === undefined) return undefined;
+  const askedBy = typeof metadata.waiting_event_id === "string" ? metadata.waiting_event_id : undefined;
+  const ask = askedBy === undefined ? undefined : (await openAsksOf(tx, [task.id])).get(task.id)?.find((each) => each.eventId === askedBy);
   return {
     convSeq: report.convSeq,
     told: typeof metadata.task_status === "string" ? metadata.task_status : undefined,
-    askedBy: typeof metadata.waiting_event_id === "string" ? metadata.waiting_event_id : undefined,
-    task,
+    askedBy,
+    task: { ...task, askedId: ask?.askedId ?? null },
   };
 }
 
@@ -143,9 +144,27 @@ async function anotherAgentSpoke(tx: DbTx, threadId: string, afterSeq: number, a
 const asksThem = (report: ReportAbove, personId: string): boolean =>
   report.told === "waiting" &&
   report.askedBy !== undefined &&
-  report.task.status === "waiting" &&
-  report.task.waitingEventId === report.askedBy &&
-  report.task.waitingForId === personId;
+  report.task.askedId === personId;
+
+/**
+ * The Task a person's reply in the thread is for, by the rules above; undefined when it goes to none. `report` is the
+ * latest there; `wakesAnAgent` whether the reply wakes one as it is, asked only when that decides. The one rule for
+ * passing it on and for telling its writer beforehand (previewSend.ts).
+ */
+export async function taskToPassTo(
+  tx: DbTx,
+  senderId: string,
+  conversation: Pick<VisibleConversation, "id">,
+  reply: Pick<Message, "mentions" | "metadata">,
+  report: ReportAbove | undefined,
+  wakesAnAgent: () => Promise<boolean>,
+): Promise<(ReportAbove["task"] & { readonly assigneeId: string }) | undefined> {
+  if (report === undefined || reply.mentions.length > 0 || MENTION_ALL_KEY in ((reply.metadata ?? {}) as object)) return undefined;
+  const { assigneeId } = report.task;
+  if (assigneeId === null || !(await mayHear(tx, assigneeId, conversation.id))) return undefined;
+  const question = asksThem(report, senderId) && !(await anotherAgentSpoke(tx, conversation.id, report.convSeq, assigneeId));
+  return question || !(await wakesAnAgent()) ? { ...report.task, assigneeId } : undefined;
+}
 
 /** The words of the event that carries the reply into the workroom. */
 function passedText(sender: string, where: string, thread: string, question: boolean, content: string): string {
@@ -173,14 +192,8 @@ export async function passToTask(
 ): Promise<{ readonly event: Message; readonly taskId: string } | undefined> {
   const report = await reportAbove(tx, conversation);
   if (report?.task.id !== before?.task.id) throw new ReportMovedError();
-  if (report === undefined) return undefined;
-  const metadata = (reply.metadata ?? {}) as Readonly<Record<string, unknown>>;
-  if (reply.mentions.length > 0 || MENTION_ALL_KEY in metadata) return undefined;
-  const { task } = report;
-  if (task.assigneeId === null || !(await mayHear(tx, task.assigneeId, conversation.id))) return undefined;
-
-  const question = asksThem(report, sender.id) && !(await anotherAgentSpoke(tx, conversation.id, report.convSeq, task.assigneeId));
-  if (!question && (await agentsWokenBy(tx, reply.id)).length > 0) return undefined;
+  const task = await taskToPassTo(tx, sender.id, conversation, reply, report, async () => (await agentsWokenBy(tx, reply.id)).length > 0);
+  if (report === undefined || task === undefined) return undefined;
 
   // Recorded on the reply before anything reads who it wakes: from here on it wakes no follower of the thread.
   await tx

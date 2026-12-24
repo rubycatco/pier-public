@@ -67,6 +67,6 @@ export interface InboxRequest {
   readonly message: MessageDto;
   /** Where it was asked, such as `#general:12` or `@ada`. */
   readonly target: string;
-  /** While the caller has put off its conversation (`later.ts`): until when. */
+  /** The reminder time or SOMEDAY while the caller has put off this conversation (later.ts). */
   readonly later_until?: string | undefined;
 }

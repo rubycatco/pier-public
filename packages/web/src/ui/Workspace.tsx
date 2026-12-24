@@ -23,6 +23,7 @@ import {
 } from "../docs/docEditDrafts.ts";
 import { createDraftStore, draftStorageKey, type DraftStore } from "../messages/drafts.ts";
 import { PierRefsContext } from "../messages/Markdown.tsx";
+import type { RefMarks } from "../tasks/refMarks.ts";
 import { channelNamesFromList } from "../messages/pierRefs.ts";
 import type { Timeline } from "../messages/timeline.ts";
 import { refreshEverything, timelineKey } from "../messages/timelineStore.ts";
@@ -42,6 +43,7 @@ import { serverClock } from "../serverClock.ts";
 import { renamedHash, renamedTarget } from "../channels/renamed.ts";
 import { useFollowRenamedAgents } from "./followRenamedAgents.ts";
 import { DECISIONS_HASH, hashForTarget, isImplicitRootHash, landAt, navigateHash, streamOf } from "../routes.ts";
+import { asksOfMe } from "../tasks/board.ts";
 import { boardNavigation } from "../tasks/boardNavigation.ts";
 import { firstScreen } from "../firstScreen.ts";
 import { loadSessionKey, SESSION_KEY } from "../session.ts";
@@ -65,17 +67,18 @@ import {
   type TaskFormDraftStore,
 } from "../tasks/taskFormDrafts.ts";
 import { WorkspacePanes } from "./WorkspacePanes.tsx";
-import { Activity } from "./Activity.tsx";
 import { useCommandSurfaces } from "./CommandHost.tsx";
 import { ALERT, NOTICE_BAR, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { ImagePreviewProvider } from "./ImagePreview.tsx";
 import { KeyboardShortcutsProvider, ShortcutsDialog } from "./KeyboardShortcuts.tsx";
 import { KitProvider, reportFailure } from "./kit.tsx";
-import { LazyPlaceView, LazyThreadsPage } from "./LazyRoutes.tsx";
+import { LazyActivityPage, LazyPlaceView, LazyThreadsPage, preloadActivity } from "./LazyRoutes.tsx";
 import { MobileBottomNav } from "./MobileBottomNav.tsx";
+import { PageSkyAhead } from "./PageSky.tsx";
 import { useDeviceNotifications } from "./PushSettings.tsx";
-import { LazySignInNotices } from "./LazyPanels.tsx";
+import { LazyRefMarks, LazySignInNotices } from "./LazyPanels.tsx";
+import { RefMarksContext } from "./RefStub.tsx";
 import { DecisionContextHost } from "./decisionContextOpen.tsx";
 import { useSessionDeadline } from "./useSessionDeadline.ts";
 import { ReleaseDialog, StaleReleaseBanner } from "./ReleaseInfo.tsx";
@@ -96,6 +99,7 @@ import {
   type Session,
 } from "./session.ts";
 import { updateBadge } from "../pwa/pushBinding.ts";
+import { useSameValue } from "./sameValue.ts";
 import { Sidebar } from "./Sidebar.tsx";
 
 export interface WorkspaceProps {
@@ -504,7 +508,8 @@ function Shell({
   const channelsQuery = useChannels();
   const channelsList = channelsQuery.data?.channels;
   const firstChannel = channelsList?.at(0)?.target;
-  const knownChannels = useMemo(() => channelNamesFromList(channelsList), [channelsList]);
+  // The list changes with every message sent somewhere. A new set of the same names would parse every text on the page again.
+  const knownChannels = useSameValue(useMemo(() => channelNamesFromList(channelsList), [channelsList]));
   const pierRefsContext = useMemo(
     () => ({ knownChannels, myHandle: me.handle }),
     [knownChannels, me.handle],
@@ -514,7 +519,8 @@ function Shell({
   const runsQuery = useRuns();
   const runsList = runsQuery.data?.runs;
   const waitingOnMeQuery = useTasksWaitingOnMe();
-  const waitingOnMeTasks = waitingOnMeQuery.data?.tasks;
+  // Each thing a Task asks the reader waits, counts and rings on its own.
+  const waitingOnMeTasks = useMemo(() => waitingOnMeQuery.data?.tasks.flatMap((task) => asksOfMe(task, me.handle)), [waitingOnMeQuery.data, me.handle]);
   const boardLink = boardNavigation(boardView, waitingOnMeTasks, inbox);
   const pageVisible = usePageVisible();
   const attention = inboxAttention(inbox);
@@ -529,6 +535,8 @@ function Shell({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [shortcutsFromMenu, setShortcutsFromMenu] = useState(false);
   const commands = useCommandSurfaces(place, () => (setShortcutsFromMenu(false), setShortcutsOpen(true)));
+
+  useEffect(preloadActivity, []);
 
   const queries = useQueryClient();
   // A channel was renamed: what is kept under its old name moves to the new one, and so does the page, unless both
@@ -651,9 +659,29 @@ function Shell({
     waitingOnMeTasks,
   ]);
 
+  const [refMarks, setRefMarks] = useState<RefMarks>();
+  const notices = (
+    <>
+      {offline || liveness === "offline" ? (
+        <p role="status" className={`${NOTICE_BAR} px-4 py-2 text-center text-[13px] font-medium`}>
+          The connection to the server is lost. Your draft stays saved here; sending resumes once the connection is back.
+        </p>
+      ) : (
+        <StaleReleaseBanner
+          onOpenChangelog={() => {
+            setChangelogFromMenu(false);
+            setChangelogOpen(true);
+          }}
+        />
+      )}
+      <LazySignInNotices notifications={deviceNotifications} />
+    </>
+  );
   return (
     <NewTaskContext value={commands.openTaskDialog}>
     <PierRefsContext value={pierRefsContext}>
+    <RefMarksContext value={refMarks}>
+      <LazyRefMarks onReady={setRefMarks} />
       <KeyboardShortcutsProvider
         shortcutsOpen={shortcutsOpen}
         onSetShortcutsOpen={(next) => {
@@ -664,7 +692,9 @@ function Shell({
         onSetPaletteOpen={commands.setPaletteOpen}
         onNewTask={commands.startNewTask}
       >
-      <div className="flex h-full flex-col md:flex-row">
+      <div className="flex h-full flex-col">
+        {/* Over the whole window, so that the horizon stays level in the sidebar and the page (T-1781). */}
+        {desktopSidebar && <div className="shrink-0 pt-[var(--safe-top)] empty:hidden [&:not(:empty)+div]:[--safe-top:0px]">{notices}</div>}
         <div className="flex min-h-0 min-w-0 flex-1">
           <Sidebar
             boardLink={boardLink}
@@ -693,25 +723,16 @@ function Shell({
               nowhere && !resolvingMobileLanding ? "hidden md:flex" : "flex"
             }`}
           >
-            {offline || liveness === "offline" ? (
-              <p role="status" className={`${NOTICE_BAR} px-4 py-2 text-center text-[13px] font-medium`}>
-                The connection to the server is lost. Your draft stays saved here; sending resumes once the connection is back.
-              </p>
-            ) : (
-              <StaleReleaseBanner
-                onOpenChangelog={() => {
-                  setChangelogFromMenu(false);
-                  setChangelogOpen(true);
-                }}
-              />
-            )}
-            <LazySignInNotices notifications={deviceNotifications} />
+            {!desktopSidebar && notices}
             <DecisionContextHost />
             <WorkspacePanes hash={rawHash}>
               {place === undefined ? (
-                <p className="m-auto text-sm text-ink-400">{resolvingMobileLanding ? "Loading…" : "Pick a conversation."}</p>
+                <>
+                  <PageSkyAhead />
+                  <p className="m-auto text-sm text-ink-400">{resolvingMobileLanding ? "Loading…" : "Pick a conversation."}</p>
+                </>
               ) : place.kind === "activity" ? (
-                place.threads === true ? <LazyThreadsPage all={place.allThreads === true} /> : <Activity taskRef={place.taskRef} />
+                place.threads === true ? <LazyThreadsPage all={place.allThreads === true} /> : <LazyActivityPage taskRef={place.taskRef} />
               ) : place.kind === "conversation" ? (
                 <Conversation
                   key={streamOf(place.target)}
@@ -754,6 +775,7 @@ function Shell({
         {commands.view}
       </div>
     </KeyboardShortcutsProvider>
+    </RefMarksContext>
     </PierRefsContext>
     </NewTaskContext>
   );

@@ -5,7 +5,8 @@ import {
   type AgentListFilter,
 } from "../manage/manageView.ts";
 import { hashForManageSection, isPlainLeftClick, navigateHash, type ManageSection, type Place } from "../routes.ts";
-import { BackLink, HEADER, PAGE_TITLE, tabClass } from "./bits.tsx";
+import { BackLink, PAGE_TITLE, tabClass } from "./bits.tsx";
+import { PageHeader } from "./PageSky.tsx";
 import {
   useActors,
   useManagedAgents,
@@ -128,21 +129,21 @@ function Manage({
 
   return (
     <div ref={keepScroll} className={`@container min-h-0 min-w-0 flex-col ${sidePaneMainClass(open)}`}>
-      <header className={`${HEADER} gap-y-0! py-0!`}>
+      <PageHeader className="gap-y-0! py-0!">
         <div className="flex min-h-11 items-center gap-2">
           <BackLink />
           <h1 className={PAGE_TITLE}>Manage</h1>
         </div>
         <nav
           aria-label="Manage sections"
-          className="order-last flex w-full flex-wrap items-center justify-between gap-x-1 text-[13px] @min-[34rem]:order-none @max-[360px]:text-xs @md:justify-start @md:gap-6 @md:text-sm @min-[34rem]:ml-6 @min-[34rem]:w-auto @min-[34rem]:self-stretch"
+          className="order-last flex w-full flex-wrap items-center justify-between gap-x-1 text-[13px] sm:order-none @max-[360px]:text-xs @md:justify-start @md:gap-6 @md:text-sm sm:ml-6 sm:w-auto sm:self-stretch"
         >
           {SECTIONS.map(([key, label]) => (
             <a
               key={key}
               href={hashForManageSection(key)}
               aria-current={current === key ? "location" : undefined}
-              className={`${tabClass(current === key)} @min-[34rem]:self-stretch`}
+              className={`${tabClass(current === key)} sm:self-stretch`}
               onClick={(event) => {
                 if (!isPlainLeftClick(event)) return;
                 event.preventDefault();
@@ -153,7 +154,7 @@ function Manage({
             </a>
           ))}
         </nav>
-      </header>
+      </PageHeader>
       {notice}
       <div
         ref={scroller}

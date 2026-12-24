@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 
-import type { DocCommentResponse, DocResponse } from "../packages/shared/src/protocol/index.ts";
+import type { DocCommentResponse, DocContentResponse, DocResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const hash = "a19c20e6".repeat(5);
@@ -11,6 +11,8 @@ const releaseLog = [
     `## Release ${index + 1}\n\nEntry ${index + 1}.\n\n${"本次发布已通过核验。".repeat(40)}`,
   ),
 ].join("\n\n");
+
+const titled = (heading: string) => `# ${heading}\n\nThe first paragraph.\n`;
 
 describeWeb("Reading a long Doc", () => {
   it("keeps the same passage in view through comments, live updates and folder changes", async ({ web }) => {
@@ -119,7 +121,7 @@ describeWeb("Reading a long Doc", () => {
       await signIn(page);
       await page.goto(`${server.url}/#/d/${doc.ref}`, { waitUntil: "networkidle" });
       const comments = page.locator("#doc-comments");
-      expect(await comments.isVisible()).toBe(true);
+      await comments.waitFor();
       await page.reload({ waitUntil: "networkidle" });
       expect(await comments.isVisible()).toBe(false);
       await api("POST", path, { body: "A note for later.", draft: true });
@@ -160,6 +162,83 @@ describeWeb("Reading a long Doc", () => {
       expect(await comments.isVisible()).toBe(false);
       expect(await top()).toBeGreaterThan(bar.y + bar.height);
       expect(await top()).toBeLessThan(800);
+    } finally {
+      await context.close();
+    }
+  }, 90_000);
+
+  it("tells a Doc's name from the heading its text opens with, and renames it (T-1759)", async ({ web }) => {
+    const { api, browser, server, signIn } = web;
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Old plan", content: titled("Old plan") });
+    const context = await browser.newContext({ viewport: { width: 1320, height: 860 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(15_000);
+      const renames: unknown[] = [];
+      page.on("request", (request) => {
+        if (request.method() === "PATCH" && request.url().endsWith(`/api/docs/${doc.ref}`)) renames.push(request.postDataJSON());
+      });
+      await signIn(page);
+      await page.goto(`${server.url}/#/docs`);
+      const listed = page.locator(`main a[href$="/d/${doc.ref}"] [data-doc-row-title]`);
+      await listed.getByText("Old plan", { exact: true }).click();
+      const line = page.locator("[data-doc-name]");
+      const top = page.locator("[data-doc-toolbar] h1");
+      await page.locator(".doc-prose h1").waitFor();
+      expect(await line.count()).toBe(0);
+
+      // Another first line leaves the name as it was, and the page says so.
+      await api("PUT", `/api/docs/${doc.ref}/content`, { base_version: 1, content: titled("New plan") });
+      await line.getByText("Old plan", { exact: true }).waitFor();
+      expect(await top.textContent()).toBe("Old plan");
+      expect(await page.locator("[data-doc-masthead-title]").count()).toBe(0);
+
+      // An empty name cannot be sent, and the same one sends nothing.
+      const dialog = page.getByRole("dialog", { name: `Rename ${doc.ref}` });
+      const name = dialog.getByLabel("Doc name");
+      const focusOnMenu = page.locator(`[aria-label="More actions for ${doc.ref}"]:focus`);
+      await page.getByRole("button", { name: `More actions for ${doc.ref}` }).click();
+      await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
+      await dialog.locator("input:focus").waitFor();
+      await name.fill("  ");
+      expect(await dialog.getByRole("button", { name: "Rename", exact: true }).isDisabled()).toBe(true);
+      await name.press("Enter");
+      expect(await dialog.isVisible()).toBe(true);
+      await name.fill(" Old plan ");
+      await name.press("Enter");
+      await dialog.waitFor({ state: "hidden" });
+      await focusOnMenu.waitFor();
+
+      // Escape goes back to the button beside the name.
+      const beside = line.getByRole("button", { name: "Rename", exact: true });
+      await beside.click();
+      await name.fill("Never saved");
+      await name.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+      await line.locator("button:focus").waitFor();
+      expect(renames).toEqual([]);
+
+      // On a slow line the dialog closes before the page reads the new name. The button that opened it goes after that,
+      // and the focus must not go with it. Named as its heading, the Doc shows its title once.
+      await beside.click();
+      await dialog.getByRole("button", { name: "Use it as the name" }).click();
+      expect(await name.inputValue()).toBe("New plan");
+      await page.route(`**/api/docs/${doc.ref}`, async (route) => {
+        if (route.request().method() === "GET") await new Promise((next) => setTimeout(next, 400));
+        await route.continue();
+      });
+      await name.press("Enter");
+      await dialog.waitFor({ state: "hidden" });
+      await line.waitFor({ state: "detached" });
+      expect(await top.textContent()).toBe("New plan");
+      await focusOnMenu.waitFor();
+      expect(renames).toEqual([{ title: "New plan" }]);
+      const after = await api<DocContentResponse>("GET", `/api/docs/${doc.ref}`);
+      expect([after.doc.title, after.doc.version, after.content]).toEqual(["New plan", 2, titled("New plan")]);
+
+      // The list read before the rename has the new name, with no reload.
+      await page.goto(`${server.url}/#/docs`);
+      await listed.getByText("New plan", { exact: true }).waitFor();
     } finally {
       await context.close();
     }

@@ -9,6 +9,7 @@ import { createRoot } from "react-dom/client";
 
 import { installAppearance } from "../appearance.ts";
 import "../index.css";
+import "../pixel/portraits.css";
 import "../pixel/theme.css";
 import { KitProvider } from "../ui/kit.tsx";
 import { KitFrames } from "./KitFrames.tsx";

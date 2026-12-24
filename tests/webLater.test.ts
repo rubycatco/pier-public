@@ -44,7 +44,16 @@ describeWeb("Later on what waits on you (T-687)", () => {
         // Each goes under Later, out of the count.
         for (const name of [approval.ref, question.ref, `@${agent.handle}`]) {
           await waiting.locator(`[data-later-menu="${name}"]`).click();
-          await page.getByRole("menuitem", { name: "1 hour" }).click();
+          if (name.startsWith("@")) {
+            expect(await page.getByRole("menuitem", { name: /Someday/ }).count()).toBe(0);
+            await page.getByRole("menuitem", { name: "Custom…" }).click();
+            const amount = page.getByRole("textbox", { name: "Amount" });
+            await expect.poll(() => page.evaluate('document.activeElement?.getAttribute("aria-label")')).toBe("Amount");
+            await amount.fill("1");
+            await amount.press("Enter");
+          } else {
+            await page.getByRole("menuitem", { name: "1 hour" }).click();
+          }
           await expect.poll(() => waiting.locator(`[data-request-target="${name}"]`).count(), { timeout: 10_000 }).toBe(0);
         }
         const fold = waiting.locator("[data-later-fold]");
@@ -82,7 +91,7 @@ describeWeb("Later on what waits on you (T-687)", () => {
     }
 
     // Put off, then answered: it is gone, and its time rings nothing.
-    const context = await browser.newContext({ serviceWorkers: "block" });
+    const context = await browser.newContext({ serviceWorkers: "block", isMobile: true, hasTouch: true, viewport: { width: 375, height: 812 } });
     try {
       const page = await context.newPage();
       await signIn(page);
@@ -94,6 +103,40 @@ describeWeb("Later on what waits on you (T-687)", () => {
       await api("POST", `/api/tasks/${question.ref}/answer`, { answer: "CSV" });
       await expect.poll(() => waiting.locator("[data-later-fold]").count(), { timeout: 10_000 }).toBe(0);
       expect(await waiting.locator(`[data-request-target="${question.ref}"]`).count()).toBe(0);
+
+      // Cancel a custom delay, then change the question while the phone's number field is open.
+      const open = waiting.locator(`[data-later-menu="${approval.ref}"]`);
+      const custom = page.getByRole("menuitem", { name: "Custom…" });
+      const dialog = page.getByRole("dialog", { name: "Remind me in" });
+      await open.tap();
+      await custom.tap();
+      await dialog.getByRole("button", { name: "Cancel" }).tap();
+      await open.tap();
+      await custom.tap();
+      const amount = dialog.getByRole("textbox", { name: "Amount" });
+      const submit = dialog.getByRole("button", { name: "Remind me" });
+      expect(await amount.getAttribute("inputmode")).toBe("numeric");
+      await amount.fill("53");
+      await dialog.getByRole("button", { name: "Weeks" }).tap();
+      expect(await submit.isDisabled()).toBe(true);
+      await amount.fill("2");
+      await api("PATCH", `/api/tasks/${approval.ref}`, {
+        status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: "Which release channel?",
+      }, agent.token);
+      await page.locator(`[data-request-target="${approval.ref}"]`).filter({ hasText: "Which release channel?" }).waitFor({ state: "attached" });
+      const response = page.waitForResponse(r => r.url().includes("/api/inbox/later/") && r.request().method() === "PUT");
+      await submit.tap();
+      const stale = await response;
+      expect(stale.request().postDataJSON()).toMatchObject({ for: "2w", waiting_event_id: approval.waiting_event_id });
+      expect(stale.status()).toBe(400);
+      await open.tap();
+      await page.getByRole("menuitem", { name: /Someday/ }).tap();
+      const fold = waiting.locator("[data-later-fold]");
+      await fold.locator("summary").tap();
+      await fold.getByText("Someday", { exact: true }).waitFor();
+      expect(await fold.locator("time").count()).toBe(0);
+      await fold.getByRole("button", { name: `Bring back ${approval.ref} now` }).tap();
+      await open.waitFor();
     } finally {
       await context.close();
     }

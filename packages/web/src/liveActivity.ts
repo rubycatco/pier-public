@@ -12,11 +12,14 @@ import {
   type ActivityRowView,
 } from "./activityFeed.ts";
 import { describeRequest } from "./activityRequests.ts";
+import { approvalTargets, taskLaterTarget, type LaterTarget } from "./later.ts";
 import { requestHeadline } from "./messages/ownerRequests.ts";
 import { withMessage } from "./routeHash.ts";
 import { hashForTarget } from "./routes.ts";
 import { WAKE_WAIT_LABEL } from "./runs/activity.ts";
 import { formatHourMinute } from "./time.ts";
+import { asksOf } from "./tasks/asks.ts";
+import { everyoneAsked } from "./tasks/ball.ts";
 import { arrangeBoard, type BoardSources, type TaskCard } from "./tasks/board.ts";
 import { commandLabel, prLabel, returnLabel, waitAge } from "./tasks/liveLabels.ts";
 
@@ -39,7 +42,7 @@ interface ActivitySources {
 
 const queuedChip = (wake: Pick<QueuedWakeDto, "reason" | "agent_handle">): ActivityChip => ({
   label: `@${wake.agent_handle} · ${WAKE_WAIT_LABEL[wake.reason]}`,
-  tone: "sea",
+  tone: "active",
 });
 
 function taskChips(card: TaskCard, row: ActivityRowView, now: number, zone: string): ActivityChip[] {
@@ -47,17 +50,18 @@ function taskChips(card: TaskCard, row: ActivityRowView, now: number, zone: stri
   // A Task's status shows as a chip now that no group names it; in progress goes without saying.
   const chips = task.status === "in_progress" ? [] : [...row.chips];
   const age = waitAge(task, now);
+  if (chips[0] && card.asksMe.length === 0 && asksOf(task).length > 1) chips[0] = { ...chips[0], label: `Waiting on ${everyoneAsked(card)}` };
   if (age && chips[0]) chips[0] = { ...chips[0], label: `${chips[0].label} · ${age}` };
-  if (heldUpBy.length) chips.push({ label: `Needs ${heldUpBy.join(", ")} first`, tone: "sea" });
+  if (heldUpBy.length) chips.push({ label: `Needs ${heldUpBy.join(", ")} first`, tone: "active" });
   if (queued) chips.push(queuedChip(queued));
-  if (awaitedCommands.length) chips.push({ label: `Waiting for ${commandLabel(awaitedCommands)}`, tone: "sea" });
+  if (awaitedCommands.length) chips.push({ label: `Waiting for ${commandLabel(awaitedCommands)}`, tone: "active" });
   const wake = scheduledWakes[0];
   if (wake) {
     const who = wake.agent_handle !== task.assignee ? `@${wake.agent_handle} · ` : "";
-    chips.push({ label: who + returnLabel(wake, now, zone), tone: "sea", title: wake.reason });
+    chips.push({ label: who + returnLabel(wake, now, zone), tone: "active", title: wake.reason });
   }
   const prs = prLabel(task.watched_prs, now);
-  if (prs) chips.push({ ...prs, tone: "sea" });
+  if (prs) chips.push({ ...prs, tone: "active" });
   if (card.ball.state === "nobody") chips.push({ label: "Nobody on it", tone: "amber" });
   if (!card.working && task.assignee && task.assignee !== queued?.agent_handle) {
     chips.push({ label: `@${task.assignee}`, tone: "neutral" });
@@ -100,20 +104,24 @@ export function buildActivityRows({ pages, work, unreadDocs, openTaskRef, select
         unread: card.inbox?.unread ?? 0, unread_capped: card.inbox?.unread_capped ?? false, mentioned: card.inbox?.mentioned ?? false,
         needs_me: card.inbox?.needs_me, needs_me_message: card.inbox?.needs_me_message,
       };
-      const request = group === "requests" ? describeRequest(task, work.me, now) : undefined;
+      const [asked, ...more] = group === "requests" ? card.asksMe.map((ask) => describeRequest(ask, work.me, now)) : [];
       // A question outranks a mention in the same Task: the row is the question's, and opens the Task (T-585).
-      const row = describe(request === undefined ? entry : { ...entry, needs_me_message: undefined });
+      const row = describe(asked === undefined ? entry : { ...entry, needs_me_message: undefined });
       // A Task not waiting on the reader still waits on them while a mention of them in it is unread.
       const waiting = group === "requests" || row.group === "requests" || row.group === "later";
-      const laterTarget = { conversationId: id, waitingEventId: task.waiting_event_id, seq: entry.needs_me_message?.seq };
-      const shown = { ...row, request, chips: taskChips(card, row, now, zone) };
+      const laterTarget = taskLaterTarget(card.asksMe, id, entry.needs_me_message?.seq);
+      const shown = { ...row, request: asked, chips: taskChips(card, row, now, zone) };
       // Put off by the reader, as the Task says (T-687); a mention alone is put off as its row says.
       const until = card.later ?? (group === "requests" ? undefined : row.later);
-      rows.set(id, !waiting
-        ? { ...shown, group: undefined }
-        : until !== undefined
-          ? putOff({ ...shown, needsMyAction: true }, until, laterTarget)
-          : { ...shown, group: "requests", needsMyAction: true, highlighted: true, later: undefined, laterTarget });
+      const waits = (each: typeof shown): ActivityRowView => until !== undefined
+        ? putOff({ ...each, needsMyAction: true }, until, laterTarget)
+        : { ...each, group: "requests", needsMyAction: true, highlighted: true, later: undefined, laterTarget };
+      rows.set(id, waiting ? waits(shown) : { ...shown, group: undefined });
+      // Each thing a Task asks the reader has a row; what is unread there is said once, on the first.
+      for (const request of more) {
+        const own = `${id}:${request.task.waiting_event_id}`;
+        rows.set(own, waits({ ...shown, id: own, request, unread: undefined }));
+      }
     }
   }
 
@@ -130,8 +138,9 @@ export function buildActivityRows({ pages, work, unreadDocs, openTaskRef, select
   }
   // A request in a message waits on the reader, read or not, until decided: a row of its own beside whatever else is
   // new where it was asked, as the badge counts it (T-1186), opening at the request.
+  const approvals = approvalTargets(work.requests ?? []);
   for (const request of work.requests ?? []) {
-    const row = messageRequestRow(request, zone);
+    const row = messageRequestRow(request, zone, approvals.get(request.message.conversation_id)!);
     rows.set(row.id, row);
   }
   // Later covers a conversation. Include the newest request or mention listed here for it, while
@@ -151,13 +160,12 @@ export function buildActivityRows({ pages, work, unreadDocs, openTaskRef, select
   });
 }
 
-function messageRequestRow({ message, target, later_until }: InboxRequest, zone: string): ActivityRowView {
+function messageRequestRow({ message, target, later_until }: InboxRequest, zone: string, laterTarget: LaterTarget): ActivityRowView {
   const direct = !target.startsWith("#");
   const needing = {
     sender: `@${message.sender_handle}`, senderHandle: message.sender_handle, text: requestHeadline(message),
     seq: message.conv_seq, at: message.created_at, direct, approval: true,
   } as const;
-  const laterTarget = { conversationId: message.conversation_id, seq: message.conv_seq };
   const row: ActivityRowView = {
     id: `request:${message.id}`,
     kind: direct ? "chat" : "thread",

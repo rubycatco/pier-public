@@ -31,16 +31,18 @@ export interface Dependencies {
 const MAX_NODES = 12;
 const MAX_LANES = 3;
 
-/** Put prerequisites first, breaking ties by Task number. Never invent an order for a cycle. */
-function ordered(cards: readonly TaskCard[]): TaskCard[] | undefined {
-  if (cards.length > MAX_NODES) return undefined;
-  const remaining = new Set(cards.map(({ task }) => task.ref));
-  const result: TaskCard[] = [];
+/**
+ * Put what others need first, and keep the given order where nothing says otherwise. Undefined for a cycle: an order is
+ * never invented. `needs` may name items that are not in the list. A Doc's route (`outcomeRoute.ts`) uses it too.
+ */
+export function prerequisitesFirst<T>(items: readonly T[], refOf: (item: T) => string, needs: (item: T) => readonly string[]): T[] | undefined {
+  const remaining = new Set(items.map(refOf));
+  const result: T[] = [];
   while (remaining.size > 0) {
-    const next = cards.find(({ task, heldUpBy: refs }) => remaining.has(task.ref) && !refs.some((ref) => remaining.has(ref)));
-    if (!next) return undefined;
+    const next = items.find((item) => remaining.has(refOf(item)) && !needs(item).some((ref) => remaining.has(ref)));
+    if (next === undefined) return undefined;
     result.push(next);
-    remaining.delete(next.task.ref);
+    remaining.delete(refOf(next));
   }
   return result;
 }
@@ -50,7 +52,7 @@ export function boardDependencies(cards: readonly TaskCard[], visible: readonly 
   const open = cards
     .filter(({ task }) => task.status !== "done" && task.status !== "canceled")
     .toSorted((a, b) => Number(a.task.ref.slice(2)) - Number(b.task.ref.slice(2)));
-  const sequence = ordered(open);
+  const sequence = open.length > MAX_NODES ? undefined : prerequisitesFirst(open, ({ task }) => task.ref, (card) => card.heldUpBy);
   const rows = sequence ?? open;
   const index = new Map(rows.map(({ task }, i) => [task.ref, i]));
   const known = new Map(visible.map((task) => [task.ref, task]));

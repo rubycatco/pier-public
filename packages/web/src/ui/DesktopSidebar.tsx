@@ -49,7 +49,7 @@ export function DesktopSidebar({ navRef, children }: {
       ref={navRef}
       aria-label="Conversations"
       style={{ width }}
-      className="on-sky desktop-sky relative flex shrink-0 bg-sidebar pt-[var(--safe-top)] pb-[var(--safe-bottom)] after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-ink-900/10 dark:after:bg-white/10"
+      className="on-sky desktop-sky relative isolate flex shrink-0 bg-sidebar pt-[var(--safe-top)] pb-[var(--safe-bottom)] after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-ink-900/10 dark:after:bg-white/10"
     >
       {children}
       <div

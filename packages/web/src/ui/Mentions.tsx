@@ -30,6 +30,7 @@ import {
 } from "../messages/mention.ts";
 import { computeMentionListMaxHeightPx } from "../pwa/viewport.ts";
 import { AgentTag, Avatar, ChannelIcon, CHIP, TONE } from "./bits.tsx";
+import { MENU_ITEM, SURFACE } from "./kit.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { useActorsIn, useChannels, useKeyboardViewport, useRunners, useSession } from "./session.ts";
 
@@ -198,6 +199,8 @@ export function useMentions(
       id: optionId(index),
       role: "option",
       "aria-selected": index === chosen,
+      "data-highlighted": index === chosen ? "" : undefined,
+      className: MENU_ITEM,
       // Keep the focus, and with it the caret, in the field.
       onMouseDown: (event: MouseEvent<HTMLLIElement>) => event.preventDefault(),
       onClick: () => pick(value),
@@ -282,7 +285,7 @@ export function useMentions(
         aria-label={isChannel ? "Channel" : "Mention"}
         data-completion-kind={open ? completion.kind : undefined}
         hidden={!open}
-        className="@container absolute inset-x-0 bottom-full z-20 mb-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-ink-200 bg-paper p-1 shadow-lg dark:border-ink-700 dark:bg-ink-900"
+        className={`${SURFACE} @container absolute inset-x-0 bottom-full z-20 mb-2 max-h-64 w-full overflow-y-auto p-1`}
       >
         {open &&
           isChannel &&
@@ -312,7 +315,7 @@ export function useMentions(
                     section.key === "outside"
                       ? `px-2.5 pb-1 text-[11px] font-semibold text-amber-800 select-none dark:text-amber-300 ${
                           section.divided
-                            ? "mt-1 border-t border-dashed border-ink-200 pt-2 dark:border-ink-700"
+                            ? "mt-1 border-t border-dashed border-hairline pt-2"
                             : "pt-1"
                         }`
                       : "px-2.5 pt-1 pb-0.5 text-[11px] font-medium text-ink-500 select-none dark:text-ink-400"

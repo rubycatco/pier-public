@@ -221,4 +221,4 @@ export function SortableRows({
 
 /** Classes for a row that can be dragged: lifted while it moves, and not selectable as text. */
 export const SORTABLE_ROW =
-  "select-none data-dragging:z-10 data-dragging:rounded-lg data-dragging:bg-white data-dragging:shadow-md data-dragging:ring-1 data-dragging:ring-ink-200 dark:data-dragging:bg-ink-800 dark:data-dragging:ring-ink-700";
+  "select-none data-dragging:z-10 data-dragging:bg-paper data-dragging:shadow-sheet-sm data-dragging:ring-2 data-dragging:ring-line";

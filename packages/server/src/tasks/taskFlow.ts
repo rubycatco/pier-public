@@ -9,7 +9,7 @@
  * answer or decision is read from its fixed ending. An event about the Task that cannot be read so is said as it is.
  */
 
-import { TASK_STATUSES, type TaskFlowChange, type TaskStatus, type TaskWaitingOn } from "@pier/shared/protocol";
+import { STILL_WAITING, TASK_STATUSES, type TaskFlowChange, type TaskStatus, type TaskWaitingOn } from "@pier/shared/protocol";
 
 import { PR_RESULT_KEY, prTransition } from "./prWatch.ts";
 
@@ -21,8 +21,11 @@ const TASK_REFS = "T-\\d+(?:, T-\\d+)*";
 const CALLED_OFF_WAKE = `@${HANDLE}'s wake \\d+`;
 const SPOKEN_STATUS = new Map<string, TaskStatus>(TASK_STATUSES.map((status) => [status.replace("_", " "), status]));
 const STATUS = [...SPOKEN_STATUS.keys()].join("|");
-/** What `answerTask` and `decideTask` end with: they only ever put a waiting Task back in progress. */
+/** What `answerTask` and `decideTask` end with: they put a waiting Task back in progress, or leave it waiting for the rest it asks. */
 const BACK_IN_PROGRESS = "; waiting → in progress";
+const GOES_ON_WAITING = `; ${STILL_WAITING}`;
+/** Of several things asked, the one an answer is for (severalAsks.ts `askNamed`), by its `conv_seq`. */
+const ASK_NAMED = "(?: \\[(\\d+)\\])?";
 
 const cut = (text: string): string => (text.length <= FLOW_TEXT_LIMIT ? text : `${text.slice(0, FLOW_TEXT_LIMIT - 1)}…`);
 
@@ -30,7 +33,10 @@ const cut = (text: string): string => (text.length <= FLOW_TEXT_LIMIT ? text : `
 type Effect =
   | { readonly kind: "assignee"; readonly to: string | null }
   | { readonly kind: "status"; readonly from: TaskStatus; readonly to: TaskStatus }
-  | { readonly kind: "waits"; readonly on: TaskWaitingOn; readonly whom: string | null }
+  /** `also`: beside what it asks already, which stays asked. Otherwise in its place. */
+  | { readonly kind: "waits"; readonly on: TaskWaitingOn; readonly whom: string | null; readonly also: boolean }
+  /** Of several things it asks, these are asked no more, by their `conv_seq`: answered, decided, replaced or withdrawn. */
+  | { readonly kind: "asks_ended"; readonly asks: readonly number[] }
   /** Pull requests recorded as merged as it became done, as `owner/name#number`, in full. Changes nothing of its state. */
   | { readonly kind: "merged"; readonly prs: readonly string[] }
   | { readonly kind: "unknown" };
@@ -79,6 +85,10 @@ const PARTS: readonly Part[] = [
       return { changes: [{ kind: "took", who }], effects: [{ kind: "assignee", to: who }] };
     },
   },
+  {
+    pattern: /^no longer asks (\[\d+\](?:, \[\d+\])*)/,
+    read: (m) => ({ changes: [], effects: [{ kind: "asks_ended", asks: Array.from((m[1] ?? "").matchAll(/\d+/g), (each) => Number(each[0])) }] }),
+  },
   // Why they were not checked is the daemon's words: nothing after them is read, and nothing after them matters.
   { pattern: /^its pull requests were not checked: /, read: () => ({ changes: [], effects: [], stop: true }) },
   {
@@ -91,13 +101,13 @@ const PARTS: readonly Part[] = [
   },
   { pattern: /^its merged pull requests were not all recorded: /, read: () => ({ changes: [], effects: [], stop: true }) },
   {
-    pattern: new RegExp(`^waits for (?:(something outside Pier)|an answer from @(${HANDLE})|a person's (answer|approval)(?: from @(${HANDLE}))?)(: )?`),
+    pattern: new RegExp(`^(also )?waits for (?:(something outside Pier)|an answer from @(${HANDLE})|a person's (answer|approval)(?: from @(${HANDLE}))?)(: |\\n\\nQuestions:\\n)?`),
     read: (m, rest) => {
-      const on: TaskWaitingOn = m[1] !== undefined ? "external" : m[2] !== undefined ? "answer" : m[3] === "approval" ? "approval" : "answer";
-      const whom = m[2] ?? m[4] ?? null;
-      // After ": " comes what is waited for, in the asker's words, up to the end: nothing after it is read.
-      const note = m[5] === undefined ? null : cut(rest);
-      return { changes: [{ kind: "asked", waiting_on: on, whom, note }], effects: [{ kind: "waits", on, whom }], stop: note !== null };
+      const on: TaskWaitingOn = m[2] !== undefined ? "external" : m[3] !== undefined ? "answer" : m[4] === "approval" ? "approval" : "answer";
+      const whom = m[3] ?? m[5] ?? null;
+      // After ": ", or with no words of its own after "Questions:", comes what is waited for, up to the end: nothing after it is read.
+      const note = m[6] === undefined ? null : cut(rest);
+      return { changes: [{ kind: "asked", waiting_on: on, whom, note }], effects: [{ kind: "waits", on, whom, also: m[1] !== undefined }], stop: note !== null };
     },
   },
   { pattern: /^result: /, read: (_m, rest) => ({ changes: [{ kind: "result", text: cut(rest) }], effects: [], stop: true }) },
@@ -108,13 +118,20 @@ const PARTS: readonly Part[] = [
 ];
 
 /** An answer or a decision: free text at the front, and the one change they make at the end. */
-const LEADS: readonly { readonly pattern: RegExp; read(lead: string, by: string | null): TaskFlowChange }[] = [
-  { pattern: /^answered: /, read: (lead) => ({ kind: "answered", text: cut(lead.slice("answered: ".length)) }) },
+const LEADS: readonly { readonly pattern: RegExp; read(lead: string, words: string): TaskFlowChange }[] = [
+  { pattern: new RegExp(`^answered${ASK_NAMED}: `), read: (_lead, words) => ({ kind: "answered", text: cut(words) }) },
   {
-    pattern: /^(approved|declined)(?=$|[:\s(;])/,
+    pattern: new RegExp(`^(?:approved|declined)${ASK_NAMED}(?=$|[:\\s(;])`),
     read: (lead) => ({ kind: "decided", decision: lead.startsWith("approved") ? "approved" : "declined", note: null }),
   },
 ];
+
+/** Of what a Task asked, oldest first, what it still asks after the event. What the event asks itself is not among it. */
+export function stillAskedAfter<T extends { readonly seq: number }>(asks: readonly T[], { effects }: ReadEvent): T[] {
+  if (effects.some((effect) => effect.kind === "status" || effect.kind === "unknown" || (effect.kind === "waits" && !effect.also))) return [];
+  const ended = new Set(effects.flatMap((effect) => (effect.kind === "asks_ended" ? effect.asks : [])));
+  return asks.filter((ask) => !ended.has(ask.seq));
+}
 
 /**
  * Reads one workroom event. `about` is false for an event of another kind (a wake, a worktree, a Run's failure, a
@@ -133,12 +150,18 @@ export function readEvent(content: string, metadata: Record<string, unknown>): R
   if (unblocked !== null) return { about: true, changes: [{ kind: "unblocked", task: unblocked[1] ?? "" }], effects: [] };
 
   for (const lead of LEADS) {
-    if (!lead.pattern.test(content)) continue;
+    const match = lead.pattern.exec(content);
+    if (match === null) continue;
+    const asked = match[1];
+    if (asked !== undefined && content.endsWith(GOES_ON_WAITING)) {
+      const said = content.slice(0, -GOES_ON_WAITING.length);
+      return { about: true, changes: [lead.read(said, said.slice(match[0].length))], effects: [{ kind: "asks_ended", asks: [Number(asked)] }] };
+    }
     if (!content.endsWith(BACK_IN_PROGRESS)) return unclear(content);
     const said = content.slice(0, -BACK_IN_PROGRESS.length);
     return {
       about: true,
-      changes: [lead.read(said, null), { kind: "status", from: "waiting", to: "in_progress" }],
+      changes: [lead.read(said, said.slice(match[0].length)), { kind: "status", from: "waiting", to: "in_progress" }],
       effects: [{ kind: "status", from: "waiting", to: "in_progress" }],
     };
   }

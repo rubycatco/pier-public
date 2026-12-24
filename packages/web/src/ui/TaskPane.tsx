@@ -4,8 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../api/client.ts";
 import { addSent, loadEarlier, loadEarlierToUnread, openTimeline, timelineKey } from "../messages/timelineStore.ts";
 import { hashForTarget, navigateHash } from "../routes.ts";
-import { statusLabel } from "../tasks/board.ts";
+import { asksAnAgent, statusLabel } from "../tasks/board.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
+import { mayReply } from "./askActions.ts";
 import { ALERT, CHIP, PRIMARY_BUTTON, TONE, Working } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { MessageList } from "./MessageList.tsx";
@@ -17,7 +18,7 @@ import { PanePageLink, SidePane } from "./SidePane.tsx";
 import { TaskSidebarContext } from "./TaskLink.tsx";
 import { TASK_STATUS_TONE, TaskOverview, useTaskActions } from "./TaskPanel.tsx";
 import { TaskRequestScope } from "./TaskUpdates.tsx";
-import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
+import { TaskRequests } from "./TaskWaitingBox.tsx";
 import { Wakes } from "./Wakes.tsx";
 import { WhoText } from "./Who.tsx";
 
@@ -55,16 +56,10 @@ export function TaskPane({
   const actions = useTaskActions(upperRef);
   const {
     task,
-    busy,
-    mayDecide,
-    answerable,
-    deciding,
-    note,
+    asks,
+    answering,
     asking,
     liveActivity,
-    setDeciding,
-    setNote,
-    change,
   } = actions;
   const [askOpen, setAskOpen] = useState(false);
   const overviewTitleRef = useRef<HTMLParagraphElement>(null);
@@ -120,11 +115,8 @@ export function TaskPane({
     void queries.invalidateQueries({ queryKey: ["inbox"] });
   };
 
-  const showWaitingBanner =
-    task !== undefined &&
-    task.status === "waiting" &&
-    !asking &&
-    (task.waiting_note !== null || mayDecide || answerable);
+  // What it asks agents is in the overview, which scrolls with the messages.
+  const pinned = asks.filter((ask) => !asksAnAgent(ask) && (ask.waiting_note !== null || mayReply(ask, me.handle)));
   const hasTimeline = timeline.data !== undefined;
 
   // Reveal a single-line truncated title in the sticky header once the full title in TaskOverview scrolls out of view.
@@ -142,7 +134,7 @@ export function TaskPane({
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [task?.id, hasTimeline, mayDecide, answerable]);
+  }, [task?.id, hasTimeline, answering]);
 
   // A phone's header keeps back, the Task, its status, More and close; the rest is in More (T-853).
   const phone = useCompactViewport();
@@ -161,8 +153,8 @@ export function TaskPane({
       subtitle={
         task !== undefined ? (
           <>
-            {!(mayDecide || answerable) && (
-              <span className={`${CHIP} min-w-0 ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}>
+            {!answering && (
+              <span className={`${CHIP} min-w-0 ${asking ? TONE.active : TASK_STATUS_TONE[task.status]}`}>
                 <WhoText text={statusLabel(task)} className="min-w-0 truncate" />
               </span>
             )}
@@ -194,7 +186,7 @@ export function TaskPane({
     >
       {refsMore.dialog}
       {usageMore.dialog}
-      {task !== undefined && !mayDecide && !answerable && titleScrolledOut && (
+      {task !== undefined && !answering && titleScrolledOut && (
         <p
           title={task.title}
           className="shrink-0 truncate border-b border-hairline bg-ink-50/50 px-4 py-1.5 text-xs font-medium text-ink-700 dark:bg-ink-900/50 dark:text-ink-300"
@@ -202,27 +194,14 @@ export function TaskPane({
           {task.title}
         </p>
       )}
-      {showWaitingBanner && task !== undefined && (
-        <TaskWaitingBox
-          task={task}
-          mayDecide={mayDecide}
-          answerable={answerable}
-          deciding={deciding}
-          note={note}
-          busy={busy}
-          setDeciding={setDeciding}
-          setNote={setNote}
-          onSubmitDecision={(choice) => void change(choice)}
-          variant="banner"
-        />
-      )}
+      {pinned.length > 0 && <TaskRequests asks={pinned} variant="banner" />}
       <TaskSidebarContext value={onOpenTask}>
         {timeline.data !== undefined ? (
           <>
             <MessageList
               timeline={timeline.data}
               title={upperRef}
-              keepsRoom={showWaitingBanner}
+              keepsRoom={pinned.length > 0}
               myId={me.id}
               actors={actors}
               onLoadEarlier={onLoadEarlier}

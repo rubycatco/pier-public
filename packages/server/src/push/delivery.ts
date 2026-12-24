@@ -39,6 +39,7 @@ import { getInbox } from "../inbox/getInbox.ts";
 import { returnDueLater } from "../inbox/later.ts";
 import { newestNeedingMessage, putOffSql, requestAsksSql, taskAsksSql } from "../inbox/needsMe.ts";
 import { isRequest } from "../messages/requestStanding.ts";
+import { askedNoteSql, askedOnSql, asksSql } from "../tasks/asks.ts";
 import { prunePushOutcomes, recordPushOutcome } from "./outcomes.ts";
 import { activeSubscription, instanceKeys, supportedEndpoint } from "./subscriptions.ts";
 
@@ -75,13 +76,13 @@ function currentJob(job: Job, recipientId: string) {
 async function taskQuestion(db: DbPool, job: Job, recipient: Recipient) {
   const [current] = await db.select({
     subscription: pushSubscriptions, number: tasks.taskNumber, title: tasks.title,
-    note: tasks.waitingNote, action: tasks.waitingOn, source: actors.handle,
+    note: askedNoteSql(tasks, messages.metadata), action: askedOnSql(tasks, messages.metadata), source: actors.handle,
   }).from(pushDeliveries).innerJoin(pushSubscriptions, eq(pushSubscriptions.id, pushDeliveries.subscriptionId))
     .innerJoin(webSessions, eq(webSessions.id, pushSubscriptions.sessionId))
     .innerJoin(messages, eq(messages.id, pushDeliveries.eventId)).innerJoin(actors, eq(actors.id, messages.senderId))
     .innerJoin(tasks, eq(tasks.workroomConversationId, messages.conversationId))
     .innerJoin(conversations, eq(conversations.id, tasks.workroomConversationId)).innerJoin(root, isRootOfConversation)
-    .where(and(currentJob(job, recipient.id), eq(tasks.waitingEventId, job.eventId), taskAsksSql(recipient.id), visibleTo(recipient.id),
+    .where(and(currentJob(job, recipient.id), asksSql(tasks, { whom: recipient.id, event: job.eventId }), taskAsksSql(recipient.id), visibleTo(recipient.id),
       sql`NOT ${putOffSql(recipient.id, tasks.workroomConversationId)}`));
   if (!current) return undefined;
   const ref = `T-${current.number}`;

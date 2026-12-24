@@ -4,8 +4,10 @@ import type { DeviceNotificationsState } from "./PushSettings.tsx";
 import { pushTargetPath } from "../pushTarget.ts";
 import type { Place } from "../routes.ts";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
+import { PageSkyAhead } from "./PageSky.tsx";
 
-// Lazy-loaded top-level routes (everything outside the primary Conversation and mobile Activity entry paths).
+// Lazy-loaded top-level routes (everything but a conversation).
+const LazyActivity = createLazyComponent(async () => (await import("./Activity.tsx")).Activity);
 const LazyBoard = createLazyComponent(async () => (await import("./Board.tsx")).Board);
 const LazyDocPage = createLazyComponent(async () => (await import("./DocPage.tsx")).DocPage);
 const LazyDocs = createLazyComponent<NonNullable<ComponentProps<(typeof import("./Docs.tsx"))["Docs"]>>>(
@@ -22,10 +24,21 @@ const LazySaved = createLazyComponent(async () => (await import("./Saved.tsx")).
 const LazySearch = createLazyComponent(async () => (await import("./Search.tsx")).Search);
 const LazyThreads = createLazyComponent(async () => (await import("./Threads.tsx")).Threads);
 
+/** Fetches Activity ahead: it is a tap away from everywhere, and should open without a loading line. */
+export const preloadActivity = (): void => LazyActivity.preload();
+
+export function LazyActivityPage({ taskRef }: { readonly taskRef: string | undefined }) {
+  return (
+    <LazySlot resetKey="activity" label="Activity" top={<PageSkyAhead />}>
+      <LazyActivity taskRef={taskRef} />
+    </LazySlot>
+  );
+}
+
 /** The Threads page (T-1213), loaded when first opened; `all` for its All (T-1241). */
 export function LazyThreadsPage({ all }: { readonly all: boolean }) {
   return (
-    <LazySlot resetKey="threads" label="Threads">
+    <LazySlot resetKey="threads" label="Threads" top={<PageSkyAhead />}>
       <LazyThreads all={all} />
     </LazySlot>
   );
@@ -46,8 +59,10 @@ export function LazyPlaceView({
       : place.kind === "push"
         ? `push:${place.actorId}/${pushTargetPath(place.target)}`
         : place.kind === "computers" ? "manage" : place.kind;
+  // The sky over the window stays while a page is on its way.
+  const top = <PageSkyAhead views={place.kind === "board" || (place.kind === "docs" && place.home !== undefined)} />;
   return (
-    <LazySlot resetKey={resetKey} label="this page">
+    <LazySlot resetKey={resetKey} label="this page" top={top}>
       {place.kind === "push" ? (
         <LazyNotificationTarget key={`${place.actorId}/${pushTargetPath(place.target)}`} actorId={place.actorId} target={place.target} />
       ) : place.kind === "board" ? (
@@ -67,7 +82,7 @@ export function LazyPlaceView({
       ) : place.kind === "usage" ? (
         <LazyManageUsage filters={place.filters} />
       ) : (
-        <LazyDocPage key={place.ref} docRef={place.ref} comment={place.comment} section={place.section} heading={place.heading} />
+        <LazyDocPage key={place.ref} docRef={place.ref} comment={place.comment} section={place.section} heading={place.heading} only={place.only} />
       )}
     </LazySlot>
   );

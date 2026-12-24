@@ -89,9 +89,10 @@ ${MANAGE_HELP}
   bg list                        In a Run: your background processes on this machine
   bg stop <name>                 In a Run: stop one of them, and everything it started
   wake --in <time> <reason...>   In a Run: be woken in this conversation after that long, once, and given the reason back.
-                                 A time such as 90s, 10m or 2h. For a command of your own, use bg --wake instead
+                                 A time such as 90s, 10m, 2h or 1d. For a command of your own, use bg --wake instead
   wake --at <time> <reason...>   In a Run: the same, at a time with its offset from UTC, such as 2027-01-12T06:30Z or
-                                 2027-01-12T14:30+08:00. More than a day ahead (up to 90 d) only in an open Task
+                                 2027-01-12T14:30+08:00. By default, --in and --at reach at most a day ahead (90 d in
+                                 an open Task); if the server sets PIER_WAKE_MAX_DELAY_HOURS, that limit applies to both
   wake --every <rule> <reason...>
                                  In a Run: be woken here again and again, until it is called off. In UTC: 6h (1h to
                                  7d), day@00:20 (every day), mon,fri@08:30 (those days)

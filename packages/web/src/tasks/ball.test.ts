@@ -42,7 +42,7 @@ const task = (number: number, status: TaskStatus, overrides: Partial<TaskDto> = 
 
 /** A card as `cardFor` makes it, its ball read from its fields as a person with everything loaded reads it. */
 const card = (t: TaskDto, overrides: Partial<Omit<TaskCard, "ball">> = {}, seen: Partial<{ seesAll: boolean; agents: boolean }> = {}): TaskCard => {
-  const made = { task: t, inbox: undefined, working: false, handedOffAtWork: false, activeRun: undefined, queued: undefined, scheduledWakes: [], awaitedCommands: [], heldUpBy: [], waitsOnMe: false, ...overrides };
+  const made = { task: t, inbox: undefined, working: false, handedOffAtWork: false, activeRun: undefined, queued: undefined, scheduledWakes: [], awaitedCommands: [], heldUpBy: [], waitsOnMe: false, asksMe: [], ...overrides };
   const place: BallPlace = ballPlace({
     status: t.status,
     waiting_on: t.waiting_on,

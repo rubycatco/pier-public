@@ -33,7 +33,6 @@ import {
   PinIcon,
   PRESSED_BUTTON,
   QUIET_BUTTON,
-  REF,
   STATUS_ROW,
   TONE,
   UnreadBadge,
@@ -57,8 +56,9 @@ import { CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
 import { ShortLineCells } from "./ShortTaskLines.tsx";
 import { SidePane } from "./SidePane.tsx";
 import { useLiveSources } from "./useLiveWork.ts";
+import { RefStub } from "./RefStub.tsx";
 
-const DOC_STATUS_TONE = { working: TONE.sea, settled: TONE.emerald, archived: TONE.neutral } as const;
+const DOC_STATUS_TONE = { working: TONE.active, settled: TONE.emerald, archived: TONE.neutral } as const;
 const INITIAL_VISIBLE_CHANNEL_THREADS = 6;
 
 export interface ChannelDetailsPaneProps {
@@ -224,7 +224,7 @@ export function ChannelDetailsPane({
             <h3 className="shrink-0 text-sm font-semibold">Guide</h3>
             {guide !== null && (
               <a data-pane-link href={hashForDoc(guide.doc)} title={guide.title} className="flex min-w-0 items-center gap-2">
-                <span className={REF}>{guide.doc}</span>
+                <RefStub text={guide.doc} />
                 <span className={`truncate text-sm ${LINK}`}>{guide.title}</span>
                 <span className="shrink-0 text-xs text-ink-500 tabular-nums">v{guide.version}</span>
               </a>
@@ -405,7 +405,7 @@ export function ChannelDetailsPane({
                             href={hashForDoc(doc.ref)}
                             className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-ink-100 dark:hover:bg-ink-800/60"
                           >
-                            <span className={REF}>{doc.ref}</span>
+                            <RefStub text={doc.ref} />
                             <span className="min-w-0 flex-1 truncate text-sm font-medium">{doc.title}</span>
                             {doc.ref === guide?.doc && (
                               <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>guide</span>

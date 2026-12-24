@@ -13,6 +13,7 @@ import { turnOffTwoFactorByHandle } from "./auth/twoFactor.ts";
 import { addToChannel, createAgent, createChannel, createRunner, moveAgent, serverCommand } from "./admin.ts";
 import { AlreadyBootstrappedError, bootstrapOwner, bootstrapWorkspace } from "./bootstrap.ts";
 import { connectDatabase, type DbTx } from "./db/client.ts";
+import { SERVER_DATABASE_LIMIT_MS } from "./db/limits.ts";
 import type { WakeLimits } from "./wakes/wakes.ts";
 import { migrateDatabase, NewerDatabaseError } from "./db/migrations.ts";
 import { refuseSharedSettings, refuseSharedStorage, SharedStorageError } from "./db/sharedStorage.ts";
@@ -149,7 +150,7 @@ async function runServer(): Promise<void> {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);
   }
-  const database = connectDatabase(databaseUrl());
+  const database = connectDatabase(databaseUrl(), { limitMs: SERVER_DATABASE_LIMIT_MS });
   await refuseSharedStorage(database.db);
   refuseSharedSettings(process.env);
   const server = await startServer({

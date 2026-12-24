@@ -15,7 +15,8 @@ import {
   type ThreadsPageItem,
 } from "../messages/threadsPage.ts";
 import { ALL_THREADS_HASH, isPlainLeftClick, THREADS_HASH, threadsViewHash } from "../routes.ts";
-import { BackLink, EMPTY_LIST, HEADER, GROUP_ROWS, OUTLINE_BUTTON, PAGE_TITLE, PRIMARY_BUTTON, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
+import { BackLink, EMPTY_LIST, GROUP_ROWS, OUTLINE_BUTTON, PAGE_TITLE, PRIMARY_BUTTON, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
+import { PageHeader } from "./PageSky.tsx";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
 import { messageOf, useActors, useChannels, useRuns, useSession, useThreadHistory, useThreadInbox } from "./session.ts";
 import { useReadReports } from "./TaskReports.tsx";
@@ -196,15 +197,15 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
   }, [targets, selected, open, step]);
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <header className={HEADER}>
+    <div className="@container/page flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <PageHeader>
         <BackLink />
         <h1 className={PAGE_TITLE}>Threads</h1>
         <ThreadsViews all={all} />
         {/* No width of its own on the line: it shortens rather than push who is at work onto a second line on a phone. */}
         {summary && <span className="min-w-0 flex-1 basis-0 truncate text-xs text-ink-500 tabular-nums dark:text-ink-400">{summary}</span>}
         {watchLog && watchLog.atWorkCount > 0 && <WorkingAgents log={watchLog} />}
-      </header>
+      </PageHeader>
       <div ref={listRef} onClickCapture={openOutside} className="min-h-0 flex-1 overflow-y-auto px-2 py-2 sm:px-3">
         {source.isError && (
           <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm">

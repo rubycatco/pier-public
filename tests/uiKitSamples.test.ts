@@ -1,7 +1,7 @@
 /**
  * The UI Kit's samples (packages/web/kit.html and src/kit/; T-1250, D-239) cover the Kit and stay out of the product:
- * - each preset and component ui/bits.tsx, ui/kit.tsx and ui/Segmented.tsx export has a sample under its own name, so a
- *   control added to the Kit comes with one, and no sample names an export that is gone;
+ * - each preset and component ui/bits.tsx, ui/kit.tsx, ui/kitSelect.tsx, ui/Segmented.tsx and ui/ChannelViewSwitch.tsx export has a
+ *   sample under its own name, so a control added to the Kit comes with one, and no sample names an export that is gone;
  * - nothing of the app imports src/kit/;
  * - the samples' classes are ones the app uses. index.css keeps src/kit out of what Tailwind reads, so a class of
  *   their own would not exist on the samples page either.
@@ -16,11 +16,20 @@ const web = join(import.meta.dirname, "../packages/web/src");
 const read = (path: string) => readFileSync(join(web, path), "utf8");
 const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const KIT_FILES = ["ui/bits.tsx", "ui/kit.tsx", "ui/Segmented.tsx"] as const;
+const KIT_FILES = ["ui/bits.tsx", "ui/kit.tsx", "ui/kitSelect.tsx", "ui/PageSky.tsx", "ui/Segmented.tsx", "ui/ChannelViewSwitch.tsx"] as const;
 /** Exports that are not controls of their own, with where they show instead. */
 const NOT_SAMPLED: Readonly<Record<string, string>> = {
+  BACKDROP: "the page behind a dialog; ModalDialog has the sample",
+  DIALOG_TITLE: "the name of a dialog; ModalDialog has the sample",
   channelSigil: "the icon name ChannelIcon draws, which has the sample",
   KitProvider: "the providers around a page; the samples page sits in it",
+  ChannelCells: "the views and the guide in a channel's header; CHANNEL_STRIP has the sample",
+  ChannelViewSwitch: "the views in a channel's header; CHANNEL_STRIP has the sample",
+  ChannelViewPhoneRow: "the line of views under a narrow header; CHANNEL_STRIP has the sample",
+  HEADER: "the bar without its sky; PageHeader has the sample",
+  CalmSky: "the sky in a header; PageHeader and CHANNEL_STRIP have the sample",
+  PageSky: "the Board's times of day; it needs a whole window",
+  PageSkyAhead: "the empty header of a page that loads; it needs a whole window",
   toasts: "the toast manager behind reportFailure, which has the sample",
 };
 

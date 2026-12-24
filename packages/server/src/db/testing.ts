@@ -54,7 +54,7 @@ export async function emptyDatabase(db: DbPool): Promise<void> {
 export interface RealPgDatabase {
   readonly url: string;
   /** Opens another pool on the same database; each pool is its own set of connections. */
-  connect(options?: { maxConnections?: number }): Database;
+  connect(options?: Parameters<typeof connectDatabase>[1]): Database;
   /** Closes every pool opened through `connect` and drops the database. */
   drop(): Promise<void>;
 }

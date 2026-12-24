@@ -28,7 +28,7 @@ On macOS, in the sandbox Claude Code and Codex start in, writing files in the ma
 
 A Task made with `--label repo=<name>` has its sessions start in its worktree of that repository, so the runtime loads the repository's own `CLAUDE.md`, `AGENTS.md`, skills and hooks.
 
-- Only a name the machine's owner listed in `~/.pier/task-repos.json` counts, such as `{ "voyager": "/Users/me/space/voyager" }`, and only for Claude and Codex. Otherwise the session starts in the agent's own directory and `<pier-workspace>` says why.
+- Only a name the machine's owner listed in `~/.pier/task-repos.json` counts, such as `{ "webapp": "/Users/me/space/webapp" }`, and only for Claude and Codex. Otherwise the session starts in the agent's own directory and `<pier-workspace>` says why.
 - A session keeps the directory it began in: changing the label later only affects a new session.
 - Your memory stays in `$PIER_AGENT_DIR`, which the session may also write. Paths in MEMORY.md such as `notes/x.md` are there, never in the repository.
 

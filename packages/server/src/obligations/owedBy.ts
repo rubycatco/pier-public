@@ -43,7 +43,7 @@ export interface CallingMessage {
 export interface CallingPlace {
   readonly kind: string;
   /** The Task whose workroom it is. */
-  readonly task: { readonly id: string; readonly assigneeId: string | null; readonly status: string; readonly waitingForId: string | null } | null;
+  readonly task: { readonly id: string; readonly assigneeId: string | null; readonly status: string; /** Whom it asks something now (tasks/asks.ts). */ readonly asked: readonly string[] } | null;
 }
 
 /** An actor the message may call on, with what was so of it there. */
@@ -73,7 +73,7 @@ export interface Owed {
 const has = (metadata: Readonly<Record<string, unknown>>, key: string): boolean => Object.hasOwn(metadata, key);
 
 /**
- * The reasons the message calls on one candidate, in no order. `owedBy` keeps the first of `OBLIGATION_REASONS`.
+ * The reasons the message calls on one candidate, in no order. `owedBy` keeps the first of `PRECEDENCE`.
  *
  * - An agent's reply in a thread calls on the agents it names, not on those that follow the thread (T-952): many
  *   following one thread would each be woken by every reply of every other.
@@ -87,7 +87,7 @@ function reasonsFor(message: CallingMessage, place: CallingPlace, candidate: Can
   const { metadata } = message;
   const task = place.task;
   const hasTheTask = task !== null && task.assigneeId === candidate.id;
-  const isAsked = task !== null && task.status === "waiting" && task.waitingForId === candidate.id;
+  const isAsked = task !== null && task.asked.includes(candidate.id);
   const bySomeoneElse = message.senderId !== candidate.id;
   const byAPerson = message.senderKind === "human";
   const wakesAssignee = metadata[WAKES_ASSIGNEE_KEY] === true;
@@ -149,16 +149,20 @@ function personReasonsFor(message: CallingMessage, place: CallingPlace, candidat
   return candidate.mentioned ? ["mention"] : [];
 }
 
+/**
+ * Which of several reasons a row keeps: the first. What ends one reason must not take away another that stands, so
+ * `asked_chat`, which ends with the question, comes after `mention`: whoever is named is to hear of it, asked or not (T-1779).
+ */
 const PRECEDENCE: readonly ObligationReason[] = [
   "own_wake",
   "question",
   "task_change",
   "report_reply",
   "workroom",
-  "asked_chat",
   "request_decision",
   "dm",
   "mention",
+  "asked_chat",
   "watched",
   "follower",
 ];

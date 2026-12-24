@@ -83,7 +83,7 @@ describe("readDay", () => {
 
 const minute = (n: number): Date => new Date(Date.UTC(2026, 11, 11, 12, n));
 const said = (n: number, by: string | null, content: string): AskEvent => ({
-  by, at: minute(n), content, metadata: by === null ? { by_server: true } : {},
+  seq: n + 1, by, at: minute(n), content, metadata: by === null ? { by_server: true } : {},
 });
 const brief = (ask: { to: string; waitedMs: number }): string => `${ask.to} ${ask.waitedMs / 60_000}m`;
 
@@ -118,5 +118,18 @@ describe("asksOf", () => {
       said(5, null, "in progress → waiting; waits for an answer from @ada"),
       said(6, "eve", "answered: yes; waiting → in progress"),
     ], minute(30)).map(brief)).toEqual(["cyd 3m", "eve 1m"]);
+  });
+
+  it("times each of several things asked at once up to its own answer (T-1155)", () => {
+    // `said(n, …)` is message n + 1.
+    expect(asksOf([
+      said(0, "bob", "in progress → waiting; waits for a person's approval from @alice: merge?"),
+      said(2, "bob", "also waits for an answer from @cyd: which schema?"),
+      said(3, "bob", "also waits for an answer from @eve"),
+      said(5, "cyd", "answered [3]: the first; still waiting"),
+      said(6, "bob", "no longer asks [4]; also waits for an answer from @eve: rather this?"),
+      said(9, "alice", "approved [1]: merge?; still waiting"),
+      said(11, "eve", "answered: fine; waiting → in progress"),
+    ], minute(30)).map(brief)).toEqual(["alice 9m", "cyd 3m", "eve 3m", "eve 5m"]);
   });
 });

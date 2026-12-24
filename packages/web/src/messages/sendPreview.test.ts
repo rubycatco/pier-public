@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import type { SendPreviewResponse } from "@pier/shared/protocol";
 
-import { previewKey, recipientsLine } from "./sendPreview.ts";
+import { mentionedHandles } from "./mention.ts";
+import { previewKey as keyOf, recipientsLine } from "./sendPreview.ts";
 
 const to = (...handles: string[]): SendPreviewResponse["recipients"] =>
   handles.map((handle, index) => ({ actor_id: `id-${index}`, handle, kind: "agent" }));
+
+const previewKey = (target: string, text: string) => keyOf(target, text, mentionedHandles(text));
 
 describe("previewKey", () => {
   it("is nothing for a draft without words", () => {

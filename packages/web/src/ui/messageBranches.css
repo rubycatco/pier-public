@@ -79,6 +79,29 @@
   border-right: 1px dashed light-dark(var(--color-ink-300), var(--color-ink-500));
 }
 
+/* A reference in a line of text is the same stub. An inline box adds nothing to the height of its line. */
+.ref-stub {
+  --tear: light-dark(var(--color-ink-300), var(--color-ink-600));
+  padding: 1px 4px 1px 2px;
+  border: 1px solid var(--tear);
+  font: 500 12px/1 var(--font-mono);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  /* The one asked about, in a list of mentions, has that list's highlight. */
+  &:not([data-ref-hit]) { background: var(--color-paper); }
+  [data-ref-mark] {
+    position: relative;
+    margin: 0 4px 0 -2px;
+    padding: 1px 4px;
+    border-right: 1px dashed var(--tear);
+    color: light-dark(var(--color-ink-500), var(--color-ink-400));
+    /* Out of the line: WebKit breaks a line after a picture in it, even where the text around it may not break. */
+    &:not([data-ref-mark="#"], [data-ref-mark="word"]) { padding: 1px 2px 1px 16px; }
+    > * { position: absolute; top: calc(50% - 7px); left: 2px; pointer-events: none; }
+  }
+}
+.ref-still { --tear: light-dark(var(--color-ink-200), var(--color-ink-700)); }
+
 /* A thin line from edge to edge, with a release's words in the middle. */
 .release-line::before, .release-line::after {
   content: "";

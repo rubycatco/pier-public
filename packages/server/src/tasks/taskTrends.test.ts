@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import type { Database } from "../db/client.ts";
 import { messages, tasks } from "../db/schema.ts";
-import { createConversation, createPgliteDatabase, sayPrResult, seedWorkspace, setTaskMergedPrs, startRun, type Workspace } from "../db/testing.ts";
+import { createActor, createConversation, createPgliteDatabase, sayPrResult, seedWorkspace, setTaskMergedPrs, startRun, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient, type WebSessionCaller } from "../http/testing.ts";
 
@@ -121,4 +121,114 @@ it("leaves what became of pull requests in the database, and reads a Task's merg
   expect(read.join()).toContain("Merge it");
   expect(read.join()).not.toContain("o/r#77 was merged.");
   expect(read.join().split("https://github.com/o/r/pull/77")).toHaveLength(2);
+});
+
+it("omits invisible DM workrooms, preserves conv_seq order for same-timestamp events across days, and keeps chat requests (T-1741)", async () => {
+  const { owner, agent } = workspace;
+  const before = (await api.taskTrends(page, query)).body.days;
+  const beforeOct31 = before.at(-2)!;
+  const beforeNov01 = before.at(-1)!;
+
+  // Invisible workroom: Home is a DM between two agents that the owner does not belong to.
+  const other = await database.db.transaction((tx) => createActor(tx, "agent"));
+  const agentDm = await database.db.transaction((tx) =>
+    createConversation(tx, { kind: "dm", dmKey: [agent.id, other.id].toSorted().join(":") }, [agent.id, other.id]),
+  );
+  const hidden = (await api.createTask(agent, { title: "Hidden DM work", home: agentDm.id, assignee: agent.handle })).body.task;
+  await api.updateTask(agent, hidden.ref, { status: "in_progress" });
+  await api.updateTask(agent, hidden.ref, { status: "waiting", waiting_on: "external", waiting_note: "Hidden ask" });
+  await api.updateTask(agent, hidden.ref, { status: "in_progress" });
+  await api.updateTask(agent, hidden.ref, { status: "done" });
+  await database.db.transaction(async (tx) => {
+    const rows = await tx.select({ id: messages.id }).from(messages)
+      .where(eq(messages.conversationId, hidden.workroom_conversation_id)).orderBy(asc(messages.convSeq));
+    const noon = Date.parse("2026-11-01T19:00:00Z");
+    for (const [i, row] of rows.entries()) {
+      const content = i === 2 ? `in progress → waiting; waits for an answer from @${owner.handle}: Hidden?`
+        : i === 4 ? "in progress → done; merged: o/r#90 (9090909)" : undefined;
+      await tx.update(messages).set({ createdAt: new Date(noon + i * 1_000), content }).where(eq(messages.id, row.id));
+    }
+    await tx.update(tasks).set({
+      mergedPrs: [{ repo: "o/r", number: 90, url: "https://github.com/o/r/pull/90", merge_commit: "9".repeat(40) }],
+    }).where(eq(tasks.id, hidden.id));
+  });
+
+  // Cross-day Task: asks 3 minutes before local midnight (Oct 31), answered and done on Nov 1.
+  const crossDay = (await api.createTask(agent, { title: "Cross day", assignee: agent.handle })).body.task;
+  await api.updateTask(agent, crossDay.ref, { status: "in_progress" });
+  await api.updateTask(agent, crossDay.ref, { status: "waiting", waiting_on: "external", waiting_note: "Cross day ask" });
+  await api.updateTask(agent, crossDay.ref, { status: "in_progress" });
+  await api.updateTask(agent, crossDay.ref, { status: "done" });
+  await database.db.transaction(async (tx) => {
+    const rows = await tx.select({ id: messages.id }).from(messages)
+      .where(eq(messages.conversationId, crossDay.workroom_conversation_id)).orderBy(asc(messages.convSeq));
+    const midnight = Date.parse("2026-11-01T07:00:00Z");
+    const times = [midnight - 300_000, midnight - 240_000, midnight - 180_000, midnight + 300_000, midnight + 600_000];
+    for (const [i, row] of rows.entries()) {
+      const content = i === 2 ? `in progress → waiting; waits for an answer from @${owner.handle}: Ready?`
+        : i === 4 ? "in progress → done; merged: o/r#88 (8888888)" : undefined;
+      await tx.update(messages).set({ createdAt: new Date(times[i]!), content }).where(eq(messages.id, row.id));
+    }
+    await tx.update(tasks).set({
+      mergedPrs: [{ repo: "o/r", number: 88, url: "https://github.com/o/r/pull/88", merge_commit: "8".repeat(40) }],
+    }).where(eq(tasks.id, crossDay.id));
+  });
+
+  // Same-timestamp Task: all five events share the exact same created_at and rely on conv_seq ordering.
+  const sameInstant = (await api.createTask(agent, { title: "Same instant", assignee: agent.handle })).body.task;
+  await api.updateTask(agent, sameInstant.ref, { status: "in_progress" });
+  await api.updateTask(agent, sameInstant.ref, { status: "waiting", waiting_on: "external", waiting_note: "Instant ask" });
+  await api.updateTask(agent, sameInstant.ref, { status: "in_progress" });
+  await api.updateTask(agent, sameInstant.ref, { status: "done" });
+  await database.db.transaction(async (tx) => {
+    const rows = await tx.select({ id: messages.id }).from(messages)
+      .where(eq(messages.conversationId, sameInstant.workroom_conversation_id)).orderBy(asc(messages.convSeq));
+    const instant = new Date("2026-11-01T18:00:00.000Z");
+    for (const [i, row] of rows.entries()) {
+      const content = i === 2 ? `in progress → waiting; waits for an answer from @${owner.handle}: Now?`
+        : i === 4 ? "in progress → done; merged: o/r#89 (8989898)" : undefined;
+      await tx.update(messages).set({ createdAt: instant, content }).where(eq(messages.id, row.id));
+    }
+    await tx.update(tasks).set({
+      mergedPrs: [{ repo: "o/r", number: 89, url: "https://github.com/o/r/pull/89", merge_commit: "b".repeat(40) }],
+    }).where(eq(tasks.id, sameInstant.id));
+  });
+
+  // Chat request branch (`askedInMessages`) stays intact alongside materialized Task events.
+  await database.db.transaction(async (tx) => {
+    const [ask] = await tx.insert(messages).values({
+      conversationId: workspace.channelId,
+      convSeq: 500,
+      senderId: agent.id,
+      kind: "chat",
+      content: "Approve this?",
+      metadata: { waiting_action: true, request_for: owner.id },
+      createdAt: new Date("2026-11-01T20:00:00.000Z"),
+    }).returning({ id: messages.id });
+    await tx.insert(messages).values({
+      conversationId: workspace.channelId,
+      convSeq: 501,
+      senderId: owner.id,
+      kind: "event",
+      content: "approved",
+      metadata: { request_decision: { request_id: ask!.id } },
+      createdAt: new Date("2026-11-01T20:01:00.000Z"),
+    });
+  });
+
+  const after = (await api.taskTrends(page, query)).body.days;
+  expect(after.at(-2)).toEqual({
+    date: "2026-10-31",
+    done: beforeOct31.done,
+    merged: beforeOct31.merged,
+    asks: beforeOct31.asks + 1,
+    waited_ms: beforeOct31.waited_ms + 180_000,
+  });
+  expect(after.at(-1)).toEqual({
+    date: "2026-11-01",
+    done: beforeNov01.done + 2,
+    merged: beforeNov01.merged + 2,
+    asks: beforeNov01.asks + 2,
+    waited_ms: beforeNov01.waited_ms + 60_000,
+  });
 });

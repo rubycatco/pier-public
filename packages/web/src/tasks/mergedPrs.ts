@@ -5,7 +5,7 @@
 
 import type { TaskDto, TaskMergedPrDto, TaskStatus, TasksResponse } from "@pier/shared/protocol";
 
-export type MergedPrChipTone = "neutral" | "sea";
+export type MergedPrChipTone = "neutral" | "active";
 
 export interface MergedPrsChip {
   readonly text: string;
@@ -67,10 +67,10 @@ export function mergedPrsChip(
 
   const { allOnServer, allUnlisted, unlistedCount } = mergedPrRelease(all);
   if (allUnlisted) {
-    return { text: `${base} · Not live yet`, title, tone: "sea" };
+    return { text: `${base} · Not live yet`, title, tone: "active" };
   }
   if (unlistedCount > 0) {
-    return { text: `${base} · ${unlistedCount} not live yet`, title, tone: "sea" };
+    return { text: `${base} · ${unlistedCount} not live yet`, title, tone: "active" };
   }
   // Mixed live + external-repo unknown PRs do not stamp "Live" onto the whole group.
   if (allOnServer) {

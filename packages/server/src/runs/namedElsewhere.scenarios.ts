@@ -126,7 +126,7 @@ export function describeNamedElsewhere(where: string, open: () => Promise<{ read
       // The first delivery fails before the model gets it: nothing it was given counts, and the turn done again lists it.
       const failed = await deliver({ firstOfRun: true });
       expect(namedIds(failed)).toEqual([holdOn.id]);
-      const retry = { from: failed?.from ?? 0, through: failed?.pending.delivered ?? 0, reason: "the runtime exited" };
+      const retry = { from: failed?.from ?? 0, through: failed?.pending.delivered ?? 0, reason: "the runtime exited", wakeDepth: failed?.wakeDepth ?? 0 };
       const retried = await composeDelivery(database.db, agent, task.workroom_conversation_id, { wakeDepthLimit: DEFAULT_WAKE_DEPTH_LIMIT, firstOfRun: true, retry });
       expect(namedIds(retried)).toEqual([holdOn.id]);
       expect(retried?.text).toContain(`"${task.ref} 先别合"`);

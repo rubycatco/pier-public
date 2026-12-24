@@ -29,6 +29,7 @@ import {
 import { isApplePlatform } from "../keyboard.ts";
 import { useShowShortcuts } from "./KeyboardShortcuts.tsx";
 import { DesktopSidebar } from "./DesktopSidebar.tsx";
+import { SkyStrip } from "./SkyStrip.tsx";
 import type { Liveness } from "../sync/eventSocket.ts";
 import {
   Avatar,
@@ -342,7 +343,7 @@ export function AccountMenuItems({
           <span className="truncate">Keyboard shortcuts</span>
           <kbd
             aria-hidden="true"
-            className="shrink-0 rounded border border-ink-300/80 px-1 font-mono text-[10px] leading-4 text-ink-500 dark:border-ink-700 dark:text-ink-400"
+            className="shrink-0 border border-hairline px-1 font-mono text-[10px] leading-4 text-ink-500 dark:text-ink-400"
           >
             ?
           </kbd>
@@ -366,7 +367,7 @@ export function AccountMenuItems({
               {versionLabel}
             </span>
             {undeployedSummary !== null && (
-              <span title={undeployedSummary.sentence} className={`${CHIP} shrink-0 tabular-nums ${TONE.sea}`}>
+              <span title={undeployedSummary.sentence} className={`${CHIP} shrink-0 tabular-nums ${TONE.active}`}>
                 {undeployedSummary.badge}
               </span>
             )}
@@ -458,7 +459,8 @@ export function Sidebar({
   const boardOpen = place?.kind === "board" && channelView === undefined;
   const docsOpen = (place?.kind === "docs" && channelView === undefined) || (place?.kind === "doc" && !openPinnedDoc);
   const docsAction = sidebarActionIndicator(inboxResponse?.docs);
-  const atWork = useRuns().data?.runs.filter((run) => run.status !== "idle") ?? [];
+  const runs = useRuns().data?.runs;
+  const atWork = useMemo(() => runs?.filter((run) => run.status !== "idle") ?? [], [runs]);
   const footerPlaces = useMemo(
     () => sidebarFooterPlaces({ place, atWorkCount: atWork.length }),
     [place, atWork.length],
@@ -596,53 +598,55 @@ export function Sidebar({
 
   return (
     <DesktopSidebar navRef={navRef}>
-      <div className="sidebar-rail flex w-[57px] shrink-0 flex-col items-center overflow-y-auto py-2">
-        <div className="flex h-10 shrink-0 items-center"><Wordmark compact /></div>
-        <ul className="my-2 w-full space-y-1 px-1">
-          <NavItem
-            href={THREADS_HASH} open={threadsOpen} sigil="thread" label="Threads"
-            unread={threadsMark === undefined ? undefined : { count: threadsMark.threads, capped: false, mentioned: threadsMark.mentioned }}
-          />
-          <NavItem open={boardOpen} sigil="board" label="Board" {...boardLink} />
-          <NavItem href={DOCS_HASH} open={docsOpen} sigil="docs" label="Docs" action={docsAction} />
-          <NavItem href={SAVED_HASH} open={place?.kind === "saved"} sigil="saved" label="Saved" />
-          <NavItem href={SEARCH_HASH} open={place?.kind === "search"} sigil="search" label="Search" />
-        </ul>
-        <SidebarWharf places={footerPlaces} />
-        <Menu.Root
-          onOpenChange={(open) => {
-            if (open) handingFocusToDialogRef.current = false;
-          }}
-        >
-          <Menu.Trigger
-            ref={accountTriggerRef}
-            className={`${ICON_BUTTON} relative my-2`}
-            aria-label={`@${me.handle}, ${LIVENESS[liveness].label}`}
-            title={`@${me.handle} · ${LIVENESS[liveness].label}`}
+      <div className="sidebar-rail flex w-[57px] shrink-0 flex-col">
+        <div className="flex h-13 shrink-0 items-center justify-center pt-1"><Wordmark compact /></div>
+        <div className="flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto pb-2">
+          <ul className="mt-1 mb-2 w-full space-y-1 px-1">
+            <NavItem
+              href={THREADS_HASH} open={threadsOpen} sigil="thread" label="Threads"
+              unread={threadsMark === undefined ? undefined : { count: threadsMark.threads, capped: false, mentioned: threadsMark.mentioned }}
+            />
+            <NavItem open={boardOpen} sigil="board" label="Board" {...boardLink} />
+            <NavItem href={DOCS_HASH} open={docsOpen} sigil="docs" label="Docs" action={docsAction} />
+            <NavItem href={SAVED_HASH} open={place?.kind === "saved"} sigil="saved" label="Saved" />
+            <NavItem href={SEARCH_HASH} open={place?.kind === "search"} sigil="search" label="Search" />
+          </ul>
+          <SidebarWharf places={footerPlaces} />
+          <Menu.Root
+            onOpenChange={(open) => {
+              if (open) handingFocusToDialogRef.current = false;
+            }}
           >
-            <Avatar handle={me.handle} agent={me.kind === "agent"} size="small" seed={me.avatar_seed} />
-            <span aria-hidden="true" className={`absolute right-0 bottom-0 size-2 rounded-full ring-1 ring-white ${LIVENESS[liveness].dot}`} />
-          </Menu.Trigger>
-          <Menu.Portal>
-            <Menu.Positioner side="top" align="start" sideOffset={6} className="z-50 outline-none">
-              <Menu.Popup
-                finalFocus={() => !handingFocusToDialogRef.current}
-                className={`${SURFACE} ${POP} max-h-[calc(var(--available-height)-var(--safe-top))] w-[var(--anchor-width)] min-w-52 max-w-[calc(100vw-0.75rem-var(--safe-left)-var(--safe-right))] overflow-y-auto overscroll-contain p-1`}
-              >
-                <AccountMenuItems
-                  onWillOpenDialog={() => {
-                    handingFocusToDialogRef.current = true;
-                  }}
-                  onOpenReleaseFromMenu={onOpenReleaseFromMenu}
-                  onOpenShortcuts={onOpenShortcuts}
-                />
-              </Menu.Popup>
-            </Menu.Positioner>
-          </Menu.Portal>
-        </Menu.Root>
+            <Menu.Trigger
+              ref={accountTriggerRef}
+              className={`${ICON_BUTTON} relative my-2`}
+              aria-label={`@${me.handle}, ${LIVENESS[liveness].label}`}
+              title={`@${me.handle} · ${LIVENESS[liveness].label}`}
+            >
+              <Avatar handle={me.handle} agent={me.kind === "agent"} size="small" seed={me.avatar_seed} />
+              <span aria-hidden="true" className={`absolute right-0 bottom-0 size-2 rounded-full ring-1 ring-white ${LIVENESS[liveness].dot}`} />
+            </Menu.Trigger>
+            <Menu.Portal>
+              <Menu.Positioner side="top" align="start" sideOffset={6} className="z-50 outline-none">
+                <Menu.Popup
+                  finalFocus={() => !handingFocusToDialogRef.current}
+                  className={`${SURFACE} ${POP} max-h-[calc(var(--available-height)-var(--safe-top))] w-[var(--anchor-width)] min-w-52 max-w-[calc(100vw-0.75rem-var(--safe-left)-var(--safe-right))] overflow-y-auto overscroll-contain p-1`}
+                >
+                  <AccountMenuItems
+                    onWillOpenDialog={() => {
+                      handingFocusToDialogRef.current = true;
+                    }}
+                    onOpenReleaseFromMenu={onOpenReleaseFromMenu}
+                    onOpenShortcuts={onOpenShortcuts}
+                  />
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
+        </div>
       </div>
       <div className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
-        <div className="shrink-0 px-2.5 pt-3 pb-2.5 @max-[11.25rem]:px-1.5">
+        <div className="shrink-0 px-2.5 pt-3 pb-2.5 pointer-coarse:py-1 @max-[11.25rem]:px-1.5">
           <button type="button" onClick={onJump} aria-haspopup="dialog" className={`${navRowClass("jump")} w-full`}>
             <Icon name="search" monochrome className="mx-px size-3.5" />
             Jump to…
@@ -766,6 +770,7 @@ export function Sidebar({
           <div aria-hidden="true" className="sidebar-harbor hidden" />
         </div>
       </div>
+      <SkyStrip />
     </DesktopSidebar>
   );
 }

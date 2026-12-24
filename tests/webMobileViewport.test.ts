@@ -583,14 +583,14 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await page.locator('input[aria-label="Title of the new Task"]').count()).toBe(0);
       const boardHeaderBox = await page.locator("main header").first().boundingBox();
       const firstBoardColumnBox = await page.locator('section[aria-labelledby^="board-column-"]').first().boundingBox();
-      // Today's summary fits on one line between the header and the work (T-1691).
+      // What waits on the reader follows the header, and Today's figures take one line below it (T-1691, T-1774).
       const metricsBox = await page.locator("[data-board-metrics]").boundingBox();
       expect(boardHeaderBox).not.toBeNull();
       expect(firstBoardColumnBox).not.toBeNull();
       expect(metricsBox!.height).toBeLessThanOrEqual(36);
-      expect(metricsBox!.y).toBeGreaterThanOrEqual(boardHeaderBox!.y + boardHeaderBox!.height);
-      expect(firstBoardColumnBox!.y - metricsBox!.y - metricsBox!.height).toBeGreaterThanOrEqual(0);
-      expect(firstBoardColumnBox!.y - metricsBox!.y - metricsBox!.height).toBeLessThanOrEqual(16);
+      expect(firstBoardColumnBox!.y).toBeGreaterThanOrEqual(boardHeaderBox!.y + boardHeaderBox!.height);
+      expect(metricsBox!.y - firstBoardColumnBox!.y - firstBoardColumnBox!.height).toBeGreaterThanOrEqual(0);
+      expect(metricsBox!.y - firstBoardColumnBox!.y - firstBoardColumnBox!.height).toBeLessThanOrEqual(20);
       await page.getByRole("button", { name: "Filters", exact: true }).click();
       const boardAssigneeFilter = page.locator('[aria-label="Filter Tasks by assignee"]');
       const boardAssigneeBox = await boardAssigneeFilter.boundingBox();
@@ -875,7 +875,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         window.dispatchEvent(new Event("online"));
       })()`);
 
-      const banner = page.locator('main [role="status"]', { hasText: "Server updated to Pier v0.2.0" });
+      const banner = page.getByRole("status").filter({ hasText: "Server updated to Pier v0.2.0" });
       await banner.waitFor();
       expect(await banner.isVisible()).toBe(true);
 

@@ -37,6 +37,7 @@ import type { DbTx } from "../db/client.ts";
 import { actors, runs, tasks, wakes } from "../db/schema.ts";
 import { AgentNotFoundError, InvalidRequestError, TaskConflictError } from "../errors.ts";
 import { endRun, type EndedRun } from "../runs/runLifecycle.ts";
+import { asksSql } from "../tasks/asks.ts";
 import { visibleTaskIds } from "../tasks/taskView.ts";
 import { actorNamed } from "./handles.ts";
 
@@ -87,7 +88,7 @@ export async function archiveAgent(tx: DbTx, caller: Actor, handle: string, now 
     .where(
       or(
         and(eq(tasks.assigneeId, named.id), inArray(tasks.status, OPEN_TASK_STATUSES)),
-        and(eq(tasks.status, "waiting"), eq(tasks.waitingForId, named.id), ne(tasks.assigneeId, named.id)),
+        and(asksSql(tasks, { whom: named.id }), ne(tasks.assigneeId, named.id)),
       ),
     )
     .orderBy(asc(tasks.taskNumber));

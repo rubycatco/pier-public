@@ -16,25 +16,25 @@ afterEach(async () => {
 
 describe("the repositories a Task's session may start in", () => {
   it("are only those the machine's owner listed, by name", async () => {
-    await writeFile(join(home, TASK_REPOS_FILE), JSON.stringify({ voyager: "/Users/me/space/voyager" }));
+    await writeFile(join(home, TASK_REPOS_FILE), JSON.stringify({ webapp: "/Users/me/space/webapp" }));
 
-    expect(await approvedRepo(home, "voyager")).toEqual({ path: "/Users/me/space/voyager" });
+    expect(await approvedRepo(home, "webapp")).toEqual({ path: "/Users/me/space/webapp" });
     expect(await approvedRepo(home, "pier")).toEqual({ refused: `this machine lists no repository named "pier" in ${join(home, TASK_REPOS_FILE)}` });
     // Not a name the file lists, whatever objects in JavaScript have.
     expect(await approvedRepo(home, "constructor")).toHaveProperty("refused");
   });
 
   it("are none without the file, or with one that cannot be read as a list of absolute paths", async () => {
-    expect(await approvedRepo(home, "voyager")).toHaveProperty("refused");
+    expect(await approvedRepo(home, "webapp")).toHaveProperty("refused");
 
     await writeFile(join(home, TASK_REPOS_FILE), "{ not json");
-    expect(await approvedRepo(home, "voyager")).toEqual({ refused: `${join(home, TASK_REPOS_FILE)} is not valid JSON` });
+    expect(await approvedRepo(home, "webapp")).toEqual({ refused: `${join(home, TASK_REPOS_FILE)} is not valid JSON` });
 
-    await writeFile(join(home, TASK_REPOS_FILE), JSON.stringify({ voyager: "space/voyager", pier: 1 }));
-    expect(await approvedRepo(home, "voyager")).toEqual({ refused: `${join(home, TASK_REPOS_FILE)} gives "voyager" no absolute path` });
+    await writeFile(join(home, TASK_REPOS_FILE), JSON.stringify({ webapp: "space/webapp", pier: 1 }));
+    expect(await approvedRepo(home, "webapp")).toEqual({ refused: `${join(home, TASK_REPOS_FILE)} gives "webapp" no absolute path` });
     expect(await approvedRepo(home, "pier")).toHaveProperty("refused");
 
-    await writeFile(join(home, TASK_REPOS_FILE), JSON.stringify(["/Users/me/space/voyager"]));
+    await writeFile(join(home, TASK_REPOS_FILE), JSON.stringify(["/Users/me/space/webapp"]));
     expect(await approvedRepo(home, "0")).toHaveProperty("refused");
   });
 });

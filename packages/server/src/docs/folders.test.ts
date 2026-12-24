@@ -7,7 +7,7 @@ import type { DocDto, MessageDto, SearchResponse } from "@pier/shared/protocol";
 import { normalizeDocFolder } from "@pier/shared/protocol";
 
 import type { Database, DbTx } from "../db/client.ts";
-import { readStates } from "../db/schema.ts";
+import { messages, readStates } from "../db/schema.ts";
 import { createConversation, createPgliteDatabase, messagesOf, seedWorkspace, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
@@ -131,6 +131,61 @@ describe("a Doc's folder", () => {
     expect(await listed(agent, `?folder=${fresh()}`)).toEqual([]);
     const searched = await api.call<SearchResponse>(agent.token, "GET", `/api/search?q=tax&folder=${top}`);
     expect([searched.status, searched.body.docs, searched.body.results]).toEqual([200, [], []]);
+  });
+});
+
+describe("renaming a Doc", () => {
+  it("changes the title alone, in lists and search too, and records it once as read by all", async () => {
+    const { owner, agent } = await seed();
+    const [folder, before, after] = [fresh(), fresh(), fresh()];
+    const doc = await make(owner, { title: `Plan ${before}`, folder, content: "# The plan\n\nShip it.\n" });
+    // A comment the agent has not read holds back an edit, and not a new title.
+    expect((await api.comment(owner, doc.ref, { body: "When?" })).status).toBe(201);
+    const earlier = await messagesOf(database.db, doc.conversation_id);
+    [announced.length, docChanges] = [0, 0];
+
+    const renamed = await api.updateDoc(agent, doc.ref, { title: `  Plan ${after} ` });
+
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    expect(renamed.body.doc).toMatchObject({ ref: doc.ref, title: `Plan ${after}`, folder, status: "working", version: 1, updated_at: doc.updated_at });
+    const recorded = await database.db.select().from(messages).where(eq(messages.conversationId, doc.conversation_id)).orderBy(messages.convSeq);
+    expect(recorded.slice(earlier.length)).toMatchObject([
+      { kind: "event", content: `Renamed ${doc.ref} from "Plan ${before}" to "Plan ${after}"`, countsUnread: false, breaksFreshness: false, mentions: [] },
+    ]);
+    expect([announced.length, docChanges]).toEqual([1, 1]);
+    expect((await api.docs(owner, `?folder=${folder}`)).body.docs.map((listedDoc) => listedDoc.title)).toEqual([`Plan ${after}`]);
+    const found = async (word: string) =>
+      (await api.call<SearchResponse>(owner.token, "GET", `/api/search?q=${word}&folder=${folder}`)).body.docs.map((result) => result.doc.ref);
+    expect([await found(after), await found(before)]).toEqual([[doc.ref], []]);
+
+    // The title it has already is no change.
+    expect((await api.updateDoc(owner, doc.ref, { title: `Plan ${after}` })).status).toBe(200);
+    expect(await messagesOf(database.db, doc.conversation_id)).toHaveLength(earlier.length + 1);
+  });
+
+  it.each(["settled", "archived"] as const)("leaves a %s Doc as it is, with no reopen asked for", async (status) => {
+    const { owner, agent } = await seed();
+    const doc = await make(owner);
+    const { settled_version } = (await api.updateDoc(owner, doc.ref, status === "settled" ? { status } : { archived: true })).body.doc;
+    expect((await api.updateDoc(agent, doc.ref, { title: "Launch plan" })).body.doc).toMatchObject({ title: "Launch plan", status, version: 1, settled_version });
+  });
+
+  it("leaves the title alone when the heading in the text changes", async () => {
+    const { owner } = await seed();
+    const doc = await make(owner, { content: "# Release plan\n" });
+    const edited = await api.editDoc(owner, doc.ref, { edits: [{ old_text: "# Release plan", new_text: "# Launch plan" }] });
+    expect(edited.body.doc).toMatchObject({ title: "Release plan", version: 2 });
+  });
+
+  it("refuses an empty or overlong title, one given with another change, and a Doc the caller cannot see", async () => {
+    const { owner, agent } = await seed();
+    const dm = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id]));
+    const doc = await make(owner, { home: `#${dm.name}` });
+    for (const body of [{ title: "  " }, { title: "x".repeat(301) }, { title: "New", status: "settled" }, { title: "New", folder: "ops" }]) {
+      expect((await api.updateDoc(owner, doc.ref, body)).error?.code, JSON.stringify(body)).toBe("INVALID_REQUEST");
+    }
+    expect((await api.updateDoc(agent, doc.ref, { title: "New" })).status).toBe(404);
+    expect((await api.docs(owner)).body.docs.find(({ ref }) => ref === doc.ref)?.title).toBe("Release plan");
   });
 });
 

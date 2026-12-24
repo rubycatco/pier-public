@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, Fragment, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { MessageDto, TaskWaitingQuestion } from "@pier/shared/protocol";
 
@@ -12,11 +12,13 @@ import type { QuestionAnswer, TaskWait } from "../messages/taskWait.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { formatFullDateTime } from "../time.ts";
 import { ALERT_TEXT, Icon, MESSAGE_ROW, TEXT_BUTTON } from "./bits.tsx";
+import { DocChangeLines } from "./DocChangeLines.tsx";
 import { TaskStatusText } from "./TaskStatusText.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 import { CollapsibleMessageBody, MessageTime, RowTime } from "./MessageBody.tsx";
-import { TaskLink } from "./TaskLink.tsx";
 import { Who, WhoText } from "./Who.tsx";
+import { RefStub } from "./RefStub.tsx";
+import { hashForTarget } from "../routes.ts";
 
 /** A reader opening a report at the bottom wants to read from its start, even if it is taller than the screen. */
 export function useActivityFold(onResize: () => void, { initiallyExpanded = false, reveal, scrollOnOpen }: {
@@ -46,7 +48,6 @@ export function useActivityFold(onResize: () => void, { initiallyExpanded = fals
   return { expanded, toggle, anchor };
 }
 
-const REF_TEXT = "font-mono text-xs font-medium text-ink-700 tabular-nums dark:text-ink-200";
 const DONE_TEXT = "text-emerald-800 dark:text-emerald-300";
 const QUIET_TEXT = "text-ink-600 dark:text-ink-300";
 
@@ -95,7 +96,7 @@ export function TaskUpdate({
       <div className={MESSAGE_ROW.words}>
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs leading-5 break-words">
           {ref !== undefined && (
-            <TaskLink taskRef={ref} data-pier-ref={ref} className={`${REF_TEXT} hover:underline`}>{ref}</TaskLink>
+            <RefStub text={ref} href={hashForTarget(ref)} />
           )}
           {label !== undefined && <Outcome label={label} done={done} release={done ? releaseLabel(liveTask) : undefined} />}
           {now && liveTask !== undefined && <span className={QUIET_TEXT}>Now: <WhoText text={statusLabel(liveTask)} /></span>}
@@ -205,7 +206,7 @@ export function ActivitySummary({
           <>
             {shown.map(({ ref, label, status, release }) => (
               <span key={ref} className="flex flex-wrap items-baseline gap-x-2 py-0.5">
-                <span className={REF_TEXT}>{ref}</span>
+                <RefStub text={ref} />
                 <Outcome label={label} done={status === "done"} release={release} />
               </span>
             ))}
@@ -333,11 +334,11 @@ const isReplyKind = (kind: TaskWait["kind"]): kind is ReplyKind => kind === "ans
 
 /** The surface of a reply shown alone (its request is not on the page), matching the waiting card above the conversation. */
 const HANDOFF_SURFACE = {
-  request: "bg-ink-50 ring-ink-200 dark:bg-ink-800/40 dark:ring-ink-700/60",
-  answered: "bg-paper ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
-  discussed: "bg-paper ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
+  request: "bg-ink-50 ring-hairline dark:bg-ink-800/40",
+  answered: "bg-paper ring-hairline",
+  discussed: "bg-paper ring-hairline",
   approved: "bg-emerald-50/50 ring-emerald-700/20 dark:bg-emerald-950/25 dark:ring-emerald-400/25",
-  declined: "bg-paper ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
+  declined: "bg-paper ring-hairline",
 } as const;
 
 /** Inside a request's card, the band that says how it ended: the reply's own fill, or the request's while nothing answered it. */
@@ -413,6 +414,10 @@ export const later = (from: string, to: string): string => {
   return span === "under a minute" ? "within a minute" : `${span} later`;
 };
 
+/** What a reply left the Task doing. With several things asked, it can still wait for the rest. */
+const taskAfter = ({ transition, stillWaiting }: TaskWait): string | undefined =>
+  transition ? `${transition.from} → ${transition.to}` : stillWaiting ? "still waiting" : undefined;
+
 /**
  * The foot of a request's card: when it was asked and how it ended. Answered: by whom, when, how long after, what
  * it set the Task to, and any words with it. Not answered: whom it still waits for and since when, or what ended it.
@@ -453,7 +458,7 @@ function ExchangeOutcome({ askedAt, whom, handoff, rowRef, onResize }: {
         <p className={meta}>
           {asked}
           <span className="whitespace-nowrap">· {later(askedAt, reply.at)}</span>
-          {said?.transition && <span className="whitespace-nowrap">· {said.transition.from} → {said.transition.to}</span>}
+          {said && taskAfter(said) && <span className="whitespace-nowrap">· {taskAfter(said)}</span>}
         </p>
         {words !== "" && (
           <div className="mt-1 font-reading text-sm text-ink-900 dark:text-ink-100">
@@ -493,9 +498,8 @@ function ExchangeOutcome({ askedAt, whom, handoff, rowRef, onResize }: {
 }
 
 /** A reply whose request is on the page, at the reply's own time: one line that points back up to the exchange. */
-function AnsweredAbove({ kind, request, message }: { readonly kind: ReplyKind; readonly request: HandoffEnd; readonly message: MessageDto }) {
+function AnsweredAbove({ wait, kind, request, message }: { readonly wait: TaskWait; readonly kind: ReplyKind; readonly request: HandoffEnd; readonly message: MessageDto }) {
   const asked = request.kind === "approval" ? "request" : "question";
-  const transition = "waiting → in progress";
   return (
     <>
       <span aria-hidden="true" className={`${MESSAGE_ROW.mark} pt-0.5`}>
@@ -507,7 +511,7 @@ function AnsweredAbove({ kind, request, message }: { readonly kind: ReplyKind; r
           <span className={kind === "answered" ? "" : REPLY_TONE[kind]}>{kind === "discussed" ? "wants to discuss" : REPLY_VERB[kind]}</span>{" "}
           <Who handle={request.handle} className="font-semibold text-ink-800 dark:text-ink-200" />'s {asked}
           {kind === "discussed" && " first, not approved"} <Icon name="send" className="inline size-3" />{" "}
-          <span className="text-xs text-ink-500 dark:text-ink-300">· {transition}</span>
+          <span className="text-xs text-ink-500 dark:text-ink-300">· {taskAfter(wait)}</span>
         </HandoffJump>
         <RowTime at={message.created_at} />
       </div>
@@ -515,15 +519,20 @@ function AnsweredAbove({ kind, request, message }: { readonly kind: ReplyKind; r
   );
 }
 
-type PinnedRequest = { id: string; text: string } | undefined;
-export const SetPinnedRequest = createContext<((shown: PinnedRequest) => void) | undefined>(undefined);
-const PinnedRequestContext = createContext<PinnedRequest>(undefined);
+type PinnedRequest = { readonly id: string; readonly text: string };
+/** Says what a request card shows whole (undefined: no more), by the event that asked it. */
+export const SetPinnedRequest = createContext<((id: string, text: string | undefined) => void) | undefined>(undefined);
+const PinnedRequestContext = createContext<readonly PinnedRequest[]>([]);
 
-/** Each workroom pairs its own mounted request card and timeline, even beside another open Task. */
+/** Each workroom pairs its own mounted request cards and timeline, even beside another open Task. */
 export function TaskRequestScope({ children }: { readonly children: ReactNode }) {
-  const [shown, setShown] = useState<PinnedRequest>();
+  const [shown, setShown] = useState<readonly PinnedRequest[]>([]);
+  const set = useCallback((id: string, text: string | undefined) => setShown((was) => {
+    const others = was.filter((each) => each.id !== id);
+    return text === undefined ? others : [...others, { id, text }];
+  }), []);
   return (
-    <SetPinnedRequest value={setShown}>
+    <SetPinnedRequest value={set}>
       <PinnedRequestContext value={shown}>{children}</PinnedRequestContext>
     </SetPinnedRequest>
   );
@@ -539,11 +548,11 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
   readonly rowRef: RefObject<HTMLLIElement | null>;
   readonly onResize: () => void;
 }) {
-  const repeated = repeatsPinnedRequest(useContext(PinnedRequestContext), message.id, wait, handoff);
+  const repeated = repeatsPinnedRequest(useContext(PinnedRequestContext).find(({ id }) => id === message.id), message.id, wait, handoff);
   const folded = repeated && !expanded;
   const { kind, questions, transition } = wait;
   const request = handoff?.request;
-  if (isReplyKind(kind) && request !== undefined) return <AnsweredAbove kind={kind} request={request} message={message} />;
+  if (isReplyKind(kind) && request !== undefined) return <AnsweredAbove wait={wait} kind={kind} request={request} message={message} />;
   const isRequest = kind === "answer" || kind === "approval";
   const reply = isRequest ? handoff?.reply : undefined;
   // A request shows the answers given to it, under each question; a reply alone shows its own.
@@ -599,6 +608,7 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
                 · <span className={transition.to === "waiting" ? "@max-md:sr-only" : "@max-[18rem]:sr-only"}>{transition.from} → </span>{transition.to}
               </span>
             )}
+            {wait.stillWaiting && <span data-row-transition className="text-xs text-ink-500 dark:text-ink-300">· still waiting</span>}
           </div>
           <RowTime at={message.created_at} />
         </div>
@@ -608,6 +618,7 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
             {outcome}
           </div>
         ) : hasBody && body}
+        <DocChangeLines changes={message.doc_changes} label="Docs changed for this message" />
       </div>
     </>
   );

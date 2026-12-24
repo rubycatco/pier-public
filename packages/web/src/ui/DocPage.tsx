@@ -29,6 +29,7 @@ import {
   formatDocPrintColophon,
   hasPendingDocComments,
   hasUnsavedDocDraft,
+  headingUnlikeName,
   holdsComment,
   isCommentSubmitChord,
   shouldShowMastheadTitle,
@@ -49,11 +50,12 @@ import {
   type OpenAnchoredComment,
 } from "../docs/toc.ts";
 import { clearPassage, pendingPassage, quotedBlock, subscribePassage } from "../docs/passageLink.ts";
+import { headingPath } from "../docs/docSection.ts";
 import { landDocSection, sectionLandingNote } from "../docs/sectionLanding.ts";
 import { selectedQuote } from "../docs/docSelection.ts";
 import { useCommentPassageMarks } from "./useCommentPassageMarks.ts";
 import { docSelectionOffer } from "../docs/docCommentPopup.ts";
-import { backLabelFor, currentPushedFrom } from "../backTo.ts";
+import { backLabelFor, currentPushedFrom, goBackFromPage, stateAbove } from "../backTo.ts";
 import { originList } from "../docs/visits.ts";
 import { Markdown, preloadRichBlocks, type DocReadingOptions } from "../messages/Markdown.tsx";
 import { detailHash, paneRoute } from "../paneRoute.ts";
@@ -65,10 +67,8 @@ import {
   BackLink,
   CHIP,
   CHIP_BUTTON,
-  CONTENT_TITLE,
   FIELD,
   formatTime,
-  HEADER,
   Icon,
   ICON_BUTTON,
   ICON_LABEL_BUTTON,
@@ -81,13 +81,13 @@ import {
   PRESSED_BUTTON,
   PRIMARY_BUTTON,
   QUIET_BUTTON,
-  REF,
   TONE,
   UnreadBadge,
 } from "./bits.tsx";
+import { PageHeader, PageSkyAhead } from "./PageSky.tsx";
 import { docBlocks, firstVisibleBlock, type EditPoint, type Span } from "../docs/docBlocks.ts";
 import { Editing, prepareDocEditor } from "./DocEditing.tsx";
-import { docComponents } from "./DocMarkdown.tsx";
+import { docComponents, DocMarksContext, type DocMarks } from "./DocMarkdown.tsx";
 import { revealFold } from "./DocFolds.tsx";
 import { DocChanges } from "./DocChanges.tsx";
 import { DocCommentChange } from "./DocCommentChange.tsx";
@@ -96,10 +96,13 @@ import { DocSelectionComments } from "./DocSelectionComments.tsx";
 import { useDocNewTask } from "./DocNewTask.tsx";
 import { commentFailure, useDocCommentDraft, useDocReplies, type DocCommentDraftState, type DocReplies } from "./useDocCommentDraft.ts";
 import { MoveDocDialog } from "./DocFolder.tsx";
-import { DocMastheadMeta, type DocMastheadMetaProps } from "./DocMastheadMeta.tsx";
+import { DocMasthead } from "./DocMasthead.tsx";
+import { DocOnlyBar, useDocOnly } from "./DocOnly.tsx";
+import { RenameDocDialog } from "./DocRename.tsx";
+import { DocUnderPlaces, useDocUnder } from "./DocUnder.tsx";
 import { DocSideToc, DocTopToc } from "./DocToc.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { MoreMenu, reportFailure, toasts, type MenuAction } from "./kit.tsx";
+import { BOTTOM_SHEET, MoreMenu, reportFailure, toasts, type MenuAction } from "./kit.tsx";
 import { OutcomeProgress } from "./OutcomeProgress.tsx";
 import { ReferencedIn } from "./References.tsx";
 import { useMentions } from "./Mentions.tsx";
@@ -115,7 +118,9 @@ import {
   usePageVisible,
   useSession,
 } from "./session.ts";
+import { useSameValue } from "./sameValue.ts";
 import { Who } from "./Who.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 // A Doc's Task views and html blocks draw with it, not a moment after.
 preloadRichBlocks();
@@ -149,18 +154,26 @@ interface ActiveEditingSession {
   readonly restoredDraft: DocEditDraft | undefined;
 }
 
+function readDoc(content: string) {
+  const root = parseDoc(content);
+  return { outline: extractDocOutline(content, root), sourceBlocks: docBlocks(content, root) };
+}
+
 /** A Doc: its text or the editor, its Table of Contents, and its comments beside it. Mount it with the reference as its key. */
 export function DocPage({
   docRef,
   comment: requestedComment,
   section,
   heading: sectionHeading,
+  only = false,
 }: {
   readonly docRef: string;
   readonly comment?: number | undefined;
   readonly section?: string | undefined;
   /** The heading the link named with `section` (`D-46 §7「4. 提议」`): it wins over the number (T-556). */
   readonly heading?: string | undefined;
+  /** Show that section alone (`DocOnly.tsx`). */
+  readonly only?: boolean | undefined;
 }) {
   const { api, docDrafts, docCommentDrafts, me } = useSession();
   const { isDocPinned, togglePin, effectiveDocs } = useDocPins();
@@ -185,17 +198,21 @@ export function DocPage({
   const inside = useContext(InsidePane);
   const covered = usePaneCovered();
   const pageVisible = usePageVisible() && !covered;
-  const changeSection = useCallback((href: string) => {
+  const changeSection = useCallback((href: string, mode: "push" | "replace" = "replace") => {
     const hash = inside ? detailHash(paneRoute(location.hash).base, href) : href;
     const state = history.state;
+    // Only a section shown alone is a place of its own to come back from.
+    if (mode === "push") return navigateHash(hash, "push", { ...stateAbove(state, hash), docOnly: docRef });
     navigateHash(hash, "replace", state?.pierPane === location.hash ? { ...state, pierPane: hash } : state);
-  }, [inside]);
+  }, [inside, docRef]);
   const fromActivity = history.state?.activityComments === docRef;
   const listedFrom = inside ? undefined : currentPushedFrom();
   const backTo = fromActivity ? (history.state.fromActivity === INBOX_HASH ? INBOX_HASH : ACTIVITY_HASH) : listedFrom ?? originList(api, docRef);
   const savedCollapsed = useSyncExternalStore(subscribeDocCommentsCollapsed, getDocCommentsCollapsed);
   const phone = !useDesktopSidebarLayout();
   const [moving, setMoving] = useState(false);
+  /** What opened the rename dialog. */
+  const [renaming, setRenaming] = useState<HTMLElement | null>(null);
   const sideBySide = useDocSideCommentsLayout() && !inside;
   // Take the default once per visit. Resolving the last thread or receiving a new one must not reflow the page.
   const [wideOpen, setWideOpen] = useState<boolean>();
@@ -344,7 +361,7 @@ export function DocPage({
     setCommentsCollapsed(true);
   }, [setCommentsCollapsed]);
 
-  useEscapeLayer(!covered && !sideBySide && commentsVisible && !topTocOpen && !moving && editing === undefined, collapseCommentsFromPane, "pane");
+  useEscapeLayer(!covered && !sideBySide && commentsVisible && !topTocOpen && !moving && renaming === null && editing === undefined, collapseCommentsFromPane, "pane");
   useEscapeLayer(!covered && doc.data !== undefined && topTocOpen && editing === undefined, closeTopToc, "overlay");
 
   useEffect(
@@ -384,14 +401,15 @@ export function DocPage({
 
   const content = preview ?? editing?.initial ?? doc.data?.content ?? "";
   const all = comments.data?.comments ?? NO_COMMENTS;
-  const { outline, sourceBlocks } = useMemo(() => {
-    const root = parseDoc(content);
-    return { outline: extractDocOutline(content, root), sourceBlocks: docBlocks(content, root) };
-  }, [content]);
+  const savedText = doc.data?.content ?? "";
+  const savedDoc = useMemo(() => readDoc(savedText), [savedText]);
+  const { outline, sourceBlocks } = useMemo(() => (content === savedText ? savedDoc : readDoc(content)), [content, savedText, savedDoc]);
   const landing = useMemo(() => landDocSection(outline.headings, content, section, sectionHeading), [outline.headings, content, section, sectionHeading]);
   const [landingNoteHidden, setLandingNoteHidden] = useState<string | undefined>(undefined);
   const landingNote = doc.data === undefined ? undefined : sectionLandingNote(landing);
-  const openAnchoredComments = useMemo<readonly OpenAnchoredComment[]>(
+  const onlyHeading = only && landing !== undefined && landing.kind !== "lost" ? landing.heading : undefined;
+  // The comments are read anew when their pane opens or closes, and most often mark the same passages as before.
+  const openAnchoredComments = useSameValue(useMemo<readonly OpenAnchoredComment[]>(
     () =>
       all.flatMap((comment) =>
         comment.reply_to === null &&
@@ -403,11 +421,13 @@ export function DocPage({
           : [],
       ),
     [all, content],
-  );
+  ));
   const readingScope = useMemo(
     () => createDocReadingScope(outline, openAnchoredComments, sourceBlocks),
     [outline, openAnchoredComments, sourceBlocks],
   );
+
+  const under = useDocUnder(content, readingScope, articleRef);
 
   const inText = reading && changesFrom === undefined;
   useCommentPassageMarks(articleRef, openAnchoredComments, readingScope, content, activeComment, inText);
@@ -451,7 +471,8 @@ export function DocPage({
     highlightTimerRef.current = setTimeout(() => setHighlight(undefined), 2_200);
   }, []);
 
-  const scrollTargetIntoReadingView = useCallback((element: HTMLElement, mode: "start" | "center") => {
+  /** Scrolls to `element`: at the top, in the middle, or so many pixels below the top of the page's frame. */
+  const scrollTargetIntoReadingView = useCallback((element: HTMLElement, mode: "start" | "center" | number) => {
     const wrap = scrollWrapRef.current;
     const article = articleRef.current;
     if (wrap === null || article === null) return;
@@ -468,11 +489,34 @@ export function DocPage({
         ? topTocEl.getBoundingClientRect().height
         : 0;
     const delta =
-      mode === "center"
+      typeof mode === "number" ? elementRect.top - wrap.getBoundingClientRect().top - mode
+      : mode === "center"
         ? elementRect.top - scrollerRect.top - Math.max(24, (scrollerRect.height - elementRect.height) / 2)
         : elementRect.top - (scrollerRect.top + topTocOffset) - 16;
     scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
   }, []);
+
+  const { show: showOnly, leave: showWhole, reveal: revealWhole } = useDocOnly({
+    docRef,
+    whole: hashForDoc(docRef, section, sectionHeading),
+    heading: onlyHeading,
+    headings: outline.headings,
+    content,
+    scope: readingScope,
+    shown: doc.data !== undefined && changesFrom === undefined,
+    prose: proseRef,
+    topOf(heading) {
+      const element = proseRef.current?.querySelector(`#${CSS.escape(heading.domId)}`);
+      return element ? element.getBoundingClientRect().top - (scrollWrapRef.current?.getBoundingClientRect().top ?? 0) : undefined;
+    },
+    go: changeSection,
+    onBack(slug, top) {
+      appliedRouteSectionRef.current = `${doc.data?.doc.ref}:${section ?? ""}:${sectionHeading ?? ""}`;
+      const element = proseRef.current?.querySelector<HTMLElement>(`#${CSS.escape(`doc-sec-${slug}`)}`);
+      if (element) scrollTargetIntoReadingView(element, top ?? "start");
+    },
+  });
+  useEscapeLayer(!covered && onlyHeading !== undefined && editing === undefined, showWhole, "pane");
 
   const jumpToHeadingSlug = useCallback(
     (slug: string, options: { readonly updateUrl?: boolean; readonly highlight?: boolean } = {}) => {
@@ -480,13 +524,15 @@ export function DocPage({
       if (target === undefined) return;
       const element = articleRef.current?.querySelector<HTMLElement>(`#${CSS.escape(target.domId)}`) ?? null;
       if (element === null) return;
+      // Within a section shown alone the address stays: it says what shows.
+      const within = onlyHeading !== undefined && !element.hasAttribute("data-doc-outside");
       pinnedSlugRef.current = target.slug;
       programmaticScrollUntilRef.current = Date.now() + 300;
       setActiveSlug(target.slug);
       setTopTocOpen(false);
       if (phone && commentsVisible) setCommentsCollapsed(true);
       scrollTargetIntoReadingView(element, "start");
-      if (options.updateUrl === true) {
+      if (options.updateUrl === true && !within) {
         const ref = (doc.data?.doc.ref ?? docRef).toUpperCase();
         appliedRouteSectionRef.current = `${ref}:${target.slug}:`;
         changeSection(hashForDoc(ref, target.slug));
@@ -495,16 +541,29 @@ export function DocPage({
         flashHighlight({ headingSlug: target.slug });
       }
     },
-    [changeSection, doc.data?.doc.ref, docRef, flashHighlight, outline.headings, scrollTargetIntoReadingView, phone, commentsVisible, setCommentsCollapsed],
+    [changeSection, doc.data?.doc.ref, docRef, flashHighlight, outline.headings, scrollTargetIntoReadingView, phone, commentsVisible, setCommentsCollapsed, onlyHeading],
   );
+  /** A choice in the contents: with one section shown, another one takes its place. */
+  const selectInToc = (slug: string): void => {
+    const heading = outline.headings.find((each) => each.slug === slug);
+    if (onlyHeading === undefined || heading === undefined || headingPath(outline.headings, heading).includes(onlyHeading)) {
+      return inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true }));
+    }
+    setTopTocOpen(false);
+    showOnly(heading);
+  };
 
   const incoming = useSyncExternalStore(subscribePassage, pendingPassage);
   // Scroll to `?section=` on initial Doc load, reload, or incoming thread navigation without re-yanking on background refetches.
   useLayoutEffect(() => {
     if (doc.data === undefined || !reading) return;
-    const key = `${doc.data.doc.ref}:${section ?? ""}:${sectionHeading ?? ""}`;
+    const place = `${doc.data.doc.ref}:${section ?? ""}:${sectionHeading ?? ""}`;
+    // Shown alone, the section starts at the top, also where it was the one on screen. The whole Doc back is no arrival.
+    const alone = `${place}:only`;
+    const key = only ? alone : place;
     const passage = incoming?.href === hashForDoc(docRef, section, sectionHeading) ? incoming : undefined;
-    if (!passage && appliedRouteSectionRef.current === key) return;
+    const applied = appliedRouteSectionRef.current;
+    if (!passage && (applied === key || applied === alone)) return;
     if (section === undefined && !passage) {
       appliedRouteSectionRef.current = key;
       return;
@@ -547,7 +606,7 @@ export function DocPage({
       return () => cancelAnimationFrame(raf);
     }
     return undefined;
-  }, [doc.data, reading, scrollTargetIntoReadingView, section, sectionHeading, landing, changesFrom, showChanges, incoming, docRef, content, sourceBlocks, readingScope, flashHighlight]);
+  }, [doc.data, reading, scrollTargetIntoReadingView, section, sectionHeading, landing, only, changesFrom, showChanges, incoming, docRef, content, sourceBlocks, readingScope, flashHighlight]);
 
   // Let section links work before comments arrive. A fresh response can open a review after the jump.
   useLayoutEffect(() => {
@@ -613,10 +672,12 @@ export function DocPage({
   const onCopySectionLink = useCallback(
     (heading: DocHeading) => {
       const ref = (doc.data?.doc.ref ?? docRef).toUpperCase();
-      const hash = hashForDoc(ref, heading.slug);
+      const hash = hashForDoc(ref, heading.slug, undefined, heading === onlyHeading);
       const fullUrl = `${window.location.origin}${window.location.pathname}${hash}`;
-      appliedRouteSectionRef.current = `${ref}:${heading.slug}:`;
-      changeSection(hash);
+      if (onlyHeading === undefined) {
+        appliedRouteSectionRef.current = `${ref}:${heading.slug}:`;
+        changeSection(hash);
+      }
       const markCopied = (): void => {
         setCopiedSlug(heading.slug);
         clearTimeout(copyTimerRef.current);
@@ -632,14 +693,17 @@ export function DocPage({
         reportFailure(`Could not copy link to ${heading.text}`, "Clipboard access is not available in this browser.");
       }
     },
-    [changeSection, doc.data?.doc.ref, docRef],
+    [changeSection, doc.data?.doc.ref, docRef, onlyHeading],
   );
 
+  // Read when a badge is pressed: a new handler would parse the whole text again each time the pane opens or closes.
+  const collapsedNow = useRef(commentsCollapsed);
+  collapsedNow.current = commentsCollapsed;
   const onSelectCommentBadge = useCallback(
     (commentNumber: number) => {
       flashHighlight({ commentNumber });
       setActiveComment(commentNumber);
-      if (commentsCollapsed) {
+      if (collapsedNow.current) {
         pendingCommentScrollRef.current = commentNumber;
         setTopTocOpen(false);
         setCommentsCollapsed(false);
@@ -649,7 +713,7 @@ export function DocPage({
       if (card === null) return;
       card.scrollIntoView({ block: "nearest" });
     },
-    [commentsCollapsed, flashHighlight, setCommentsCollapsed],
+    [flashHighlight, setCommentsCollapsed],
   );
 
   const onJumpToQuote = useCallback(
@@ -695,23 +759,16 @@ export function DocPage({
       scope: readingScope,
       components: docComponents,
       omittedLeadingH1Slug: outline.omittedLeadingH1Slug,
-      copiedSlug,
-      highlightedBlockId: highlight?.blockId,
-      highlightedRow: highlight?.row,
-      highlightedHeadingSlug: highlight?.headingSlug,
       onCopySectionLink,
+      onlySlug: onlyHeading?.slug,
+      onShowOnly: showOnly,
       onSelectComment: onSelectCommentBadge,
     }),
-    [
-      copiedSlug,
-      highlight?.blockId,
-      highlight?.row,
-      highlight?.headingSlug,
-      onCopySectionLink,
-      onSelectCommentBadge,
-      outline.omittedLeadingH1Slug,
-      readingScope,
-    ],
+    [onCopySectionLink, onlyHeading?.slug, showOnly, onSelectCommentBadge, outline.omittedLeadingH1Slug, readingScope],
+  );
+  const docMarks = useMemo<DocMarks>(
+    () => ({ copiedSlug, blockId: highlight?.blockId, row: highlight?.row, headingSlug: highlight?.headingSlug }),
+    [copiedSlug, highlight?.blockId, highlight?.row, highlight?.headingSlug],
   );
 
   const refresh = useCallback((): Promise<void> => queries.invalidateQueries({ queryKey: ["docs"] }), [queries]);
@@ -726,19 +783,24 @@ export function DocPage({
 
   if (doc.data === undefined) {
     return (
-      <div className={PAGE_NOTICE}>
-        {doc.error === null ? (
-          <p>Loading…</p>
-        ) : (
-          <p role="alert" className={ALERT}>
-            {doc.error instanceof ApiError && doc.error.code === "DOC_NOT_FOUND" ? `There is no Doc ${docRef}, or you cannot see it.` : messageOf(doc.error)}
-          </p>
-        )}
-      </div>
+      <>
+        {!inside && <PageSkyAhead />}
+        <div className={PAGE_NOTICE}>
+          {doc.error === null ? (
+            <p>Loading…</p>
+          ) : (
+            <p role="alert" className={ALERT}>
+              {doc.error instanceof ApiError && doc.error.code === "DOC_NOT_FOUND" ? `There is no Doc ${docRef}, or you cannot see it.` : messageOf(doc.error)}
+            </p>
+          )}
+        </div>
+      </>
     );
   }
 
   const { doc: info, blocks } = doc.data;
+  // Of the saved text, so that no line comes or goes above a heading while someone types in it.
+  const otherHeading = headingUnlikeName(info.title, savedText, savedDoc.outline);
   void draftRevision;
   const storedDraft = editing ? undefined : docDrafts.get(info.ref);
   const unsavedDraft = hasUnsavedDocDraft(storedDraft, info.version, content) ? storedDraft : undefined;
@@ -749,6 +811,7 @@ export function DocPage({
       move.current?.(point);
       return;
     }
+    revealWhole();
     showChanges(undefined);
     setTopTocOpen(false);
     if (phone) setCommentsCollapsed(true);
@@ -808,6 +871,7 @@ export function DocPage({
     ...(discussion.visible ? [] : [{ label: "Start discussion", onSelect: () => openDiscussion(info.ref) }]),
     ...(reading
       ? [
+          { label: "Rename", handsOffFocus: true, onSelect: () => setRenaming(moreButtonRef.current) },
           { label: "Move", handsOffFocus: true, onSelect: () => setMoving(true) },
           ...(info.status === "settled"
             ? [{ label: "Reopen", onSelect: () => setStatus("working") }]
@@ -853,7 +917,7 @@ export function DocPage({
 
   return (
     <>
-      <header data-doc-toolbar className={HEADER}>
+      <PageHeader data-doc-toolbar="">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {(!inside || fromActivity) && <BackLink
             href={backTo ?? DOCS_HASH}
@@ -862,10 +926,10 @@ export function DocPage({
             onClick={(event) => {
               if (backTo === undefined || !isPlainLeftClick(event)) return;
               event.preventDefault();
-              history.back();
+              goBackFromPage();
             }}
           />}
-          {!inside && <span className={REF}>{info.ref}</span>}
+          {!inside && <RefStub text={info.ref} />}
           <h1 className="min-w-0 truncate text-[15px] leading-snug font-semibold" title={info.title}>
             {info.title}
           </h1>
@@ -905,7 +969,7 @@ export function DocPage({
           )}
           {!phone && moreMenu}
         </div>
-      </header>
+      </PageHeader>
       {moving && (
         <MoveDocDialog
           info={info}
@@ -913,6 +977,19 @@ export function DocPage({
           opener={moreButtonRef}
           onClose={() => setMoving(false)}
           onMove={(folder) => api.updateDoc(info.ref, { folder }).then(refresh)}
+        />
+      )}
+      {renaming !== null && (
+        <RenameDocDialog
+          info={info}
+          heading={otherHeading}
+          finalFocus={() => (renaming.isConnected ? renaming : moreButtonRef.current)}
+          onClose={() => setRenaming(null)}
+          onRename={(title) => api.updateDoc(info.ref, { title }).then(() => {
+            // Named as its heading, the Doc loses the line whose button may have opened this.
+            setRenaming(moreButtonRef.current);
+            return refresh();
+          })}
         />
       )}
       {awaitingText && !editing && (
@@ -934,6 +1011,9 @@ export function DocPage({
           </button>
         </p>
       )}
+      {onlyHeading !== undefined && changesFrom === undefined && (
+        <DocOnlyBar title={info.title} headings={outline.headings} heading={onlyHeading} titleSlug={outline.omittedLeadingH1Slug} onShow={showOnly} onLeave={showWhole} />
+      )}
       <div
         ref={readerRef}
         data-doc-scroll-wrap
@@ -954,7 +1034,7 @@ export function DocPage({
                 if (phone && commentsVisible) setCommentsCollapsed(true);
                 setTopTocOpen((now) => !now);
               }}
-              onSelect={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true }))}
+              onSelect={selectInToc}
             />
           )}
           <div className="doc-reader-body mx-auto flex w-full min-w-0 max-w-[76.5rem] flex-col md:min-h-0 md:flex-1">
@@ -962,7 +1042,7 @@ export function DocPage({
               <DocSideToc
                 toc={outline.toc}
                 activeSlug={activeSlug}
-                onSelect={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true }))}
+                onSelect={selectInToc}
               />
             )}
             <article
@@ -973,7 +1053,7 @@ export function DocPage({
               onMouseUp={syncProseSelection}
               onKeyUp={syncProseSelection}
             >
-              <DocMasthead
+              {onlyHeading === undefined && <DocMasthead
                 info={info}
                 blocks={blocks}
                 actorsByHandle={actorsByHandle}
@@ -984,13 +1064,15 @@ export function DocPage({
                   showChanges(view === "changes" ? info.version - 1 : undefined);
                 }}
                 showTitle={shouldShowMastheadTitle(content, outline)}
+                showName={otherHeading !== undefined}
+                onRename={reading ? setRenaming : undefined}
                 unsavedDraft={awaitingText ? undefined : unsavedDraft}
                 onResumeDraft={() => enterEditing()}
                 onDiscardDraft={() => {
                   if (unsavedDraft !== undefined) docDrafts.clear(info.ref, unsavedDraft);
                 }}
-              />
-              {!inside && <OutcomeProgress docRef={info.ref} />}
+              />}
+              {!inside && onlyHeading === undefined && <OutcomeProgress docRef={info.ref} />}
               {changesFrom !== undefined ? (
                 <DocChanges
                   current={doc.data}
@@ -1003,14 +1085,19 @@ export function DocPage({
               ) : content === "" && !editing ? (
                 <p className="text-sm text-ink-500">The Doc is empty. Edit it to write the first version.</p>
               ) : (
-                <div ref={proseRef} className="doc-prose">
-                  <Markdown text={content} breaks={false} docReading={docReading} />
+                <div ref={proseRef} className="doc-prose print:[&_[data-doc-outside]]:hidden" {...under.taps}>
+                  <DocUnderPlaces under={under}>
+                    <DocMarksContext value={docMarks}>
+                      <Markdown text={content} breaks={false} docReading={docReading} />
+                    </DocMarksContext>
+                  </DocUnderPlaces>
+                  {under.open.map(under.panel)}
                 </div>
               )}
               <footer data-doc-colophon className="doc-print-colophon">
                 {formatDocPrintColophon(info)}
               </footer>
-              <ReferencedIn refText={info.ref} className="mx-auto mt-12 max-w-[43rem] border-t border-hairline pt-3 print:hidden" />
+              {onlyHeading === undefined && <ReferencedIn refText={info.ref} className="mx-auto mt-12 max-w-[43rem] border-t border-hairline pt-3 print:hidden" />}
             </article>
           </div>
           <DocSelectionComments
@@ -1084,61 +1171,6 @@ export function DocPage({
         />
       </div>
     </>
-  );
-}
-
-function DocMasthead({
-  info,
-  blocks,
-  actorsByHandle,
-  view,
-  onView,
-  showTitle,
-  unsavedDraft,
-  onResumeDraft,
-  onDiscardDraft,
-}: DocMastheadMetaProps & {
-  readonly showTitle: boolean;
-  readonly unsavedDraft: DocEditDraft | undefined;
-  onResumeDraft(): void;
-  onDiscardDraft(): void;
-}) {
-  return (
-    <div
-      data-doc-masthead
-      className="mx-auto mb-4 max-w-[43rem] font-sans md:mb-5"
-    >
-      {unsavedDraft !== undefined && (
-        <div
-          data-doc-draft-banner
-          className={`${NOTICE} mb-4 flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs`}
-        >
-          <span className="min-w-0 flex-1">
-            {unsavedDraft.baseVersion < info.version
-              ? `You have an unsaved edit draft from v${unsavedDraft.baseVersion} (Doc is now at v${info.version}).`
-              : "You have an unsaved edit draft on this Doc."}
-          </span>
-          <span className="flex shrink-0 items-center gap-1.5">
-            <button type="button" className={`${OUTLINE_BUTTON} px-2.5 py-1 text-xs`} onClick={onResumeDraft}>
-              Resume draft
-            </button>
-            <button type="button" className={`${QUIET_BUTTON} px-2 py-1 text-xs`} onClick={onDiscardDraft}>
-              Discard draft
-            </button>
-          </span>
-        </div>
-      )}
-
-      <DocMastheadMeta info={info} blocks={blocks} actorsByHandle={actorsByHandle} view={view} onView={onView} />
-      {showTitle && (
-        <p
-          data-doc-masthead-title
-          className={`${CONTENT_TITLE} mt-3 text-balance break-words text-ink-950 dark:text-ink-50`}
-        >
-          {info.title}
-        </p>
-      )}
-    </div>
   );
 }
 
@@ -1246,7 +1278,7 @@ function Comments({
       id={DOC_COMMENTS_ID}
       aria-label="Comments"
       hidden={!visible}
-      className={`${visible ? "flex" : "hidden"} min-h-0 shrink-0 flex-col border-t border-hairline bg-paper max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:h-[67%] max-md:rounded-t-xl max-md:shadow-[0_-4px_18px_#24102214] md:max-[72rem]:h-[42%] md:overflow-y-auto md:bg-ink-100/60 min-[72rem]:w-80 min-[72rem]:border-t-0 min-[72rem]:border-l dark:bg-ink-900 dark:md:bg-ink-950/40`}
+      className={`${visible ? "flex" : "hidden"} ${BOTTOM_SHEET} min-h-0 shrink-0 flex-col max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:h-[67%] md:border-t md:border-hairline md:max-[72rem]:h-[42%] md:overflow-y-auto md:bg-ink-100/60 min-[72rem]:w-80 min-[72rem]:border-t-0 min-[72rem]:border-l dark:md:bg-ink-950/40`}
     >
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-2">
         <h2 className="text-sm font-semibold">

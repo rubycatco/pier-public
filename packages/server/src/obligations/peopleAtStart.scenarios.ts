@@ -127,7 +127,9 @@ export function describePeopleAtStart(
       await api.updateTask(agent, task.ref, { status: "in_progress" });
       const before = await wants("Which one?");
       const now = await wants("Which of the two?");
+      // Left open by a server from before a question's event said what it asks for (tasks/asks.ts).
       await leaveOpen(before);
+      await database.db.update(messages).set({ metadata: sql`${messages.metadata} - 'waiting_on' - 'waiting_note'` }).where(eq(messages.id, before));
       await database.db.update(obligations).set({ settledAt: sql`now()`, settledHow: "answered" }).where(rowOf(now));
       await check();
       expect(await waiting()).toEqual({ requests: [request.id], tasks: 1, badge: 2 });

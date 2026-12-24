@@ -10,11 +10,11 @@ export function waitLabel(task: InboxTaskSummary, me: boolean): string {
 }
 
 /**
- * The top line of a Task that asks an agent (D-166 ①, §6): to whom it is handed and whether that agent is at work on it
+ * The top line of a Task that asks an agent (D-166 ①, §6): to whom it is handed and whether that agent, or one of them, is at work on it
  * now. With the wait's age beside it, the card says who has it and for how long in either column.
  */
-export function handoffLabel(agent: string | null, atWork: boolean): string {
-  return `Handed to @${agent ?? "an agent"} · ${atWork ? "working on it" : "not working on it now"}`;
+export function handoffLabel(agents: readonly string[], atWork: boolean): string {
+  return `Handed to ${agents.map((agent) => `@${agent}`).join(", ") || "@an agent"} · ${atWork ? "working on it" : "not working on it now"}`;
 }
 
 export function waitAge(task: Pick<TaskDto, "waiting_since">, now: number): string | undefined {

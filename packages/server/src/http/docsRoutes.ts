@@ -74,7 +74,14 @@ export function serveDocs(
   app.get("/api/docs", async (c) => {
     const query = valid(parseWith(listDocsQuerySchema, c.req.query()));
     const homeId = query.home === undefined ? undefined : await findListedHome(db, c.var.actor.id, query.home, "Docs");
-    const response: DocsResponse = { docs: await listDocs(db, c.var.actor, DOCS_LISTED_CAP, { homeId, folder: query.folder ?? undefined, status: query.status }) };
+    const response: DocsResponse = {
+      docs: await listDocs(db, c.var.actor, DOCS_LISTED_CAP, {
+        homeId,
+        folder: query.folder ?? undefined,
+        status: query.status,
+        pinned: query.pinned === "true",
+      }),
+    };
     return c.json(response);
   });
 

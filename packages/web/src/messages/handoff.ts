@@ -5,7 +5,9 @@
  * it. The reply keeps a one-line row at its own time pointing back up, or none when it directly follows. Only what is
  * loaded is paired; a reply whose request is outside the page shows alone, in full.
  */
-import { parseTaskWait, type TaskWait } from "./taskWait.ts";
+import type { MessageDto } from "@pier/shared/protocol";
+
+import { numbersIn, parseTaskWait, type TaskWait } from "./taskWait.ts";
 
 /** The other end of a request or reply, as the row shows it. */
 export interface HandoffEnd {
@@ -36,7 +38,7 @@ export interface Handoff {
   readonly adjacent?: true | undefined;
   /** On a request nothing answered: what ended it. */
   readonly ended?: HandoffEnding | undefined;
-  /** On the latest request, when nothing loaded after it answered or ended it: the Task still waits on it. */
+  /** On a request nothing loaded after it answered or ended: the Task still waits on it, maybe among others (T-1155). */
   readonly open?: true | undefined;
   /**
    * The reply directly follows its request and has no row of its own: the request shows it. Not when the reply
@@ -60,6 +62,8 @@ interface Row {
  * as requests, but each one replaces the request before it.
  */
 const SETS_WAIT = /(?:^|; )waits for (?:something outside Pier|an answer|a person's (?:answer|approval))(?=$|: | from @|\n|;)/;
+/** Of several things asked, those the Task asks no more, wherever that falls among the event's changes. */
+const NO_LONGER_ASKS = /(?:^|; )no longer asks (\[\d+\](?:, \[\d+\])*)/;
 /** A change of status out of waiting (`waiting → done`, `waiting → in progress`) that is not an answer or decision. */
 const LEAVES_WAIT = /(?:^|; )waiting → (?:todo|backlog|in progress|done|canceled)(?=$|;)/;
 
@@ -81,46 +85,94 @@ export function handoffExcerpt(text: string): string {
 }
 
 /**
- * A reply answers the latest request before it that nothing has answered yet. A request a later one replaced (asked
- * again, or of someone else) stays unpaired, as the server answers only the live one, and says what replaced it.
+ * A reply names the request it answers when the Task asked several things (`answered [12]: …`), and otherwise answers
+ * the one that was open. A request a later one replaced (asked again, or of someone else) stays unpaired, as the server
+ * answers only what is still asked, and says what replaced it. One asked beside others replaces only those it names.
  */
 export function pairHandoffs(rows: readonly Row[]): Map<number, Handoff> {
   const pairs = new Map<number, Handoff>();
-  let open: Row | undefined;
-  const end = (row: Row, why: HandoffEnding["why"]): void => {
-    if (open !== undefined) pairs.set(open.seq, { ended: { seq: row.seq, at: row.at, why } });
-    open = undefined;
+  const open = new Map<number, Row>();
+  const end = (asked: Row, row: Row, why: HandoffEnding["why"]): void => {
+    pairs.set(asked.seq, { ended: { seq: row.seq, at: row.at, why } });
+    open.delete(asked.seq);
+  };
+  const endAll = (row: Row, why: HandoffEnding["why"]): void => {
+    for (const asked of open.values()) end(asked, row, why);
+  };
+  /** Asked anew of the same one, a request takes the place of theirs. Any other the Task gives up has nothing in its place. */
+  const endNamed = (seqs: readonly number[], row: Row): void => {
+    for (const asked of seqs.flatMap((seq) => open.get(seq) ?? [])) {
+      end(asked, row, row.wait !== undefined && asked.wait?.whom === row.wait.whom ? "replaced" : "moved_on");
+    }
   };
   for (const row of rows) {
-    const kind = row.wait?.kind;
-    if (kind === undefined) {
+    const { wait } = row;
+    if (wait === undefined) {
+      if (row.content === undefined) continue;
       // A request this page cannot show still replaces the one before it: a reply after it is not to that one.
-      if (row.content !== undefined && SETS_WAIT.test(row.content)) end(row, "replaced");
-      else if (row.content !== undefined && LEAVES_WAIT.test(row.content)) end(row, "moved_on");
+      if (SETS_WAIT.test(row.content)) endAll(row, "replaced");
+      else if (LEAVES_WAIT.test(row.content)) endAll(row, "moved_on");
+      else endNamed(numbersIn(NO_LONGER_ASKS.exec(row.content)?.[1] ?? ""), row);
       continue;
     }
+    const { kind } = wait;
     if (REQUESTS.has(kind)) {
-      end(row, "replaced");
-      open = row;
+      if (wait.also) endNamed(wait.ends ?? [], row);
+      else endAll(row, "replaced");
+      open.set(row.seq, row);
     } else if (REPLIES.has(kind)) {
-      if (open !== undefined) {
-        const asked = open.wait!;
-        const request = { seq: open.seq, handle: open.handle, at: open.at, kind: asked.kind, excerpt: handoffExcerpt(asked.text) };
+      const answered = wait.replyTo === undefined ? (open.size === 1 ? [...open.values()][0] : undefined) : open.get(wait.replyTo);
+      if (answered !== undefined) {
+        const asked = answered.wait!;
+        const request = { seq: answered.seq, handle: answered.handle, at: answered.at, kind: asked.kind, excerpt: handoffExcerpt(asked.text) };
         // Read again knowing the request, so an approval that repeats it shows only what it adds.
-        const said = (row.content === undefined ? undefined : parseTaskWait(row.content, asked)) ?? row.wait;
+        const said = (row.content === undefined ? undefined : parseTaskWait(row.content, asked)) ?? wait;
         const reply = { seq: row.seq, handle: row.handle, at: row.at, kind, excerpt: "", wait: said };
-        const adjacent = row.seq === open.seq + 1 ? { adjacent: true as const } : {};
-        pairs.set(open.seq, { reply, ...adjacent });
+        const adjacent = row.seq === answered.seq + 1 ? { adjacent: true as const } : {};
+        pairs.set(answered.seq, { reply, ...adjacent });
         pairs.set(row.seq, { request, ...adjacent });
+        open.delete(answered.seq);
       }
-      open = undefined;
+      // The Task goes on, so whatever else is loaded of what it asked had ended before.
+      if (!wait.stillWaiting) open.clear();
     } else {
       // Waiting on something outside Pier replaces the request too.
-      end(row, "replaced");
+      endAll(row, "replaced");
     }
   }
-  if (open !== undefined) pairs.set(open.seq, { open: true });
+  for (const seq of open.keys()) pairs.set(seq, { open: true });
   return pairs;
+}
+
+/** The workroom's events as `pairHandoffs` reads them: what a person or an agent did, not what the server reports. */
+export const handoffRows = (messages: readonly MessageDto[]): Row[] =>
+  messages
+    .filter((message) => message.kind === "event" && message.by_server !== true)
+    .map((message) => ({ seq: message.conv_seq, handle: message.sender_handle, at: message.created_at, wait: parseTaskWait(message.content), content: message.content }));
+
+/**
+ * The requests that `eventId` took the place of, the latest first, by the ids of their events: the same thing put anew
+ * before anyone answered. One that was answered or given up is not among them, nor any before it; nor is one put to
+ * someone else or for something else, nor any before that. Nothing is when the messages loaded do not reach back to it.
+ */
+export function replacedRequests(messages: readonly MessageDto[], eventId: string | null): string[] {
+  const rows = handoffRows(messages);
+  const pairs = pairHandoffs(rows);
+  const waits = new Map(rows.map(({ seq: of, wait }) => [of, wait]));
+  const replaced: string[] = [];
+  let seq = messages.find((message) => message.id === eventId)?.conv_seq;
+  while (seq !== undefined) {
+    const by = seq;
+    const before = messages.findLast((message) => {
+      const ended = message.conv_seq < by ? pairs.get(message.conv_seq)?.ended : undefined;
+      return ended?.why === "replaced" && ended.seq === by;
+    });
+    const [was, now] = [before && waits.get(before.conv_seq), waits.get(by)];
+    if (before === undefined || was?.whom === undefined || was.whom !== now?.whom || was.kind !== now.kind) break;
+    replaced.push(before.id);
+    seq = before.conv_seq;
+  }
+  return replaced;
 }
 
 /**

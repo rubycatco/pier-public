@@ -86,7 +86,7 @@ export function DocTopToc({
         {comments}
       </div>
       {open && (
-        <ol className="max-h-[min(55vh,20rem)] space-y-0.5 overflow-y-auto border-t border-hairline bg-paper px-2 py-2 shadow-sm dark:bg-ink-950">
+        <ol className="max-h-[min(55vh,20rem)] space-y-0.5 overflow-y-auto border-t border-b-2 border-t-hairline border-b-line bg-paper px-2 py-2">
           {toc.map((item) => {
             const active = activeItem?.slug === item.slug;
             return (

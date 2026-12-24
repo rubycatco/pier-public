@@ -84,6 +84,10 @@ describe("own replies", () => {
     await api.decideRequest("message-3", "decline", {});
     await api.setLater("conversation-4", { for: "1h", waiting_event_id: "event-4" });
     expect([replies.get("message-3"), replies.get("event-4"), replies.get(null)]).toEqual(["sent", "sent", undefined]);
+    await api.setLater("thread", { for: "someday", seq: 6 }, ["first", "second"]);
+    expect([replies.get("first"), replies.get("second")]).toEqual(["sent", "sent"]);
+    replies.forgetSent("first");
+    expect(replies.get("first")).toBeUndefined();
     replies.forgetSent("event-4");
     expect(replies.get("event-4")).toBeUndefined();
   });

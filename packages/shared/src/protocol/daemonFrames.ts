@@ -27,9 +27,9 @@ export const DAEMON_CONNECT_PATH = "/daemon/connect";
 export const HEARTBEAT_INTERVAL_MS = 15_000;
 
 /**
- * How long a Run lasts with no word from its daemon: the server then ends it, and a Run's process that no daemon is
- * connected to stops itself. One constant for both, as a change to only one would leave a process running past the end
- * of its Run, or stop it before.
+ * How long a Run lasts at least with no word from its daemon: the server ends it then or a few minutes later (`runLease.ts`),
+ * and a Run's process that no daemon is connected to stops itself. One constant for both, as a change to only one
+ * would leave a process running past the end of its Run.
  */
 export const RUN_LEASE_MS = 10 * 60_000;
 
@@ -168,6 +168,8 @@ export interface RunnerWelcomeFrame {
    * from here on the daemon is given no new work. Absent from a server older than pauses.
    */
   readonly pause?: RunnerPauseDto | undefined;
+  /** How often this server needs a `run:event` of a Run between turns. Absent from older ones: at every heartbeat. */
+  readonly idle_report_ms?: number | undefined;
 }
 
 /**
@@ -207,7 +209,7 @@ export interface RunStartFrame {
   /** The Task the Run works on, such as `T-42`. Absent for a Run that is not a Task's. */
   readonly task_ref?: string | undefined;
   /**
-   * The Task's `repo` label, such as `voyager`: the repository a new session of the Task starts in, when the
+   * The Task's `repo` label, such as `webapp`: the repository a new session of the Task starts in, when the
    * daemon knows a repository by that name (`TASK_REPOS_FILE`). Absent when the Task has no such label.
    */
   readonly repo?: string | undefined;
@@ -495,8 +497,11 @@ export interface RunTurnStartFrame {
 }
 
 /**
- * The Run's runtime took an inline delivery into a turn: the messages it showed in full, as listed in its
- * `seen`, have reached the agent. Only says so for the receipts people see; nothing else waits on it.
+ * The Run's runtime took an inline delivery into a turn: the messages it showed in full, as listed in its `seen`
+ * (none when it only pointed to one too long to show), have reached the agent. For the receipts people see, and for a
+ * stop: of what was handed into a turn after it began, a turn that is stopped is done only with what was reported here
+ * (T-1799). Lost with a connection, the receipt is made up for when the turn ends, and after a stop the agent is given
+ * the messages once more.
  */
 export interface RunReceivedFrame {
   readonly type: "run:received";

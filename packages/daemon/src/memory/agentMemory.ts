@@ -178,6 +178,7 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
   ] as const;
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    LC_ALL: "C",
     GIT_DIR: gitDirectory,
     GIT_WORK_TREE: directory,
     GIT_CONFIG_GLOBAL: "/dev/null",

@@ -111,23 +111,31 @@ describeWeb("Background processes on the Board (T-1069)", () => {
         const summary = fold.locator("summary");
         const row = page.locator('[data-desk-section="nobody"] li').filter({ has: page.locator(`[data-task-card="${dev.ref}"]`) });
         const hint = row.locator("[data-board-process-hint]");
-        await hint.waitFor();
+        await row.waitFor();
+        await summary.waitFor();
         const title = (await row.locator("[data-task-card]").boundingBox())!;
-        const processLine = (await hint.boundingBox())!;
-        expect(processLine.x).toBeCloseTo(title.x, 0);
-        expect(processLine.y).toBeGreaterThanOrEqual(title.y + title.height);
-        // The stretched Task link must leave the process link clickable.
-        await hint.getByRole("link", { name: /Background process dev/ }).click({ trial: true });
+        if (mobile) {
+          // A phone tells what runs in the background once, under all the work (T-1774).
+          expect(await hint.count()).toBe(0);
+          expect((await summary.boundingBox())!.y).toBeGreaterThan(title.y + title.height);
+        } else {
+          await hint.waitFor();
+          const processLine = (await hint.boundingBox())!;
+          expect(processLine.x).toBeCloseTo(title.x, 0);
+          expect(processLine.y).toBeGreaterThanOrEqual(title.y + title.height);
+          // The stretched Task link must leave the process link clickable.
+          await hint.getByRole("link", { name: /Background process dev/ }).click({ trial: true });
+        }
         expect(await row.getAttribute("data-ball")).toBe("nobody");
-        // Keep failures visible below the requests, even when the related Task is folded away.
-        expect(await page.locator('[data-desk-section="requests"] .board-folds > [data-board-background]').count()).toBe(1);
+        // Keep failures visible, even when the related Task is folded away: below the requests where there is room.
+        expect(await page.locator('[data-desk-section="requests"] .board-folds > [data-board-background]').count()).toBe(mobile ? 0 : 1);
         expect(await page.locator(`[data-task-card="${closed.ref}"]`).count()).toBe(0);
         expect(await summary.textContent()).toMatch(/Background processes.*1 failed.*3 running/);
         const requests = page.locator('[data-desk-section="requests"]');
         const heading = requests.getByRole("heading", { name: /Decisions/ });
         expect((await heading.boundingBox())!.height).toBeLessThanOrEqual(1);
         const empty = (await requests.locator("[data-all-clear]").boundingBox())!;
-        const sentence = (await requests.getByText("Nothing waits on you.").boundingBox())!;
+        const sentence = (await requests.getByText(mobile ? "with nobody on it" : "Nothing waits on you.").boundingBox())!;
         const toggle = (await summary.boundingBox())!;
         if (mobile) {
           expect(toggle.y).toBeGreaterThanOrEqual(empty.y + empty.height);
@@ -150,7 +158,7 @@ describeWeb("Background processes on the Board (T-1069)", () => {
         expect(await list.getByRole("link", { name: ship.title }).count()).toBe(1);
         const preview = list.getByRole("listitem").filter({ has: page.getByRole("link", { name: dev.title }) });
         expect(await preview.innerText()).toMatch(/Running · /);
-        expect(await preview.getByRole("link").getAttribute("href")).toBe(await hint.getByRole("link").getAttribute("href"));
+        if (!mobile) expect(await preview.getByRole("link").getAttribute("href")).toBe(await hint.getByRole("link").getAttribute("href"));
         // Two lines at most where there is room: in the overview's left column (T-1336, under 56rem) the source goes under
         // the name. The overview's lines say who has a Task under its title, so the list's owner column no longer lines
         // up with theirs.
@@ -182,7 +190,10 @@ describeWeb("Background processes on the Board (T-1069)", () => {
         await page.goto(`${board}?by=work&home=${workspace.channelName}`);
         await expect.poll(() => summary.textContent()).toMatch(/Background processes.*1 failed.*2 running/);
         expect(logs).toBe(0);
-        await page.locator("[data-board-process-hint]").getByRole("link", { name: /deploy/ }).click();
+        if (mobile) {
+          await summary.click();
+          await list.getByRole("link", { name: thread, exact: true }).click();
+        } else await page.locator("[data-board-process-hint]").getByRole("link", { name: /deploy/ }).click();
         await page.locator('section[aria-label^="Thread under"] [data-background-strip]').waitFor();
 
         await page.goto(board);
@@ -201,7 +212,7 @@ describeWeb("Background processes on the Board (T-1069)", () => {
         await list.getByRole("link", { name: closed.title }).click();
         await page.locator(`section[aria-label="Task ${closed.ref}"]`).waitFor();
 
-        // With work under way, the processes still follow the requests, above Working (T-1069:14).
+        // With work under way, the processes still follow the requests, above Working (T-1069:14); on a phone they stay last.
         runs = [{
           id: "00000000-0000-4000-8000-000000000301", agent_handle: workspace.agent.handle, runner_id: workspace.runnerId,
           runner_name: "harbour", runtime: "claude", for_task: true, status: "running",
@@ -212,8 +223,9 @@ describeWeb("Background processes on the Board (T-1069)", () => {
         await page.reload({ waitUntil: "networkidle" });
         const working = page.locator('[data-desk-section="running"]');
         await working.locator(`[data-task-card="${dev.ref}"]`).waitFor();
-        expect(await page.locator('[data-desk-section="requests"] .board-folds > [data-board-background]').count()).toBe(1);
-        expect((await summary.boundingBox())!.y).toBeLessThan((await working.boundingBox())!.y);
+        expect(await page.locator('[data-desk-section="requests"] .board-folds > [data-board-background]').count()).toBe(mobile ? 0 : 1);
+        const [processes, work] = [(await summary.boundingBox())!.y, (await working.boundingBox())!.y];
+        expect(mobile ? processes > work : processes < work).toBe(true);
         runs = [];
       } finally {
         await context.close();

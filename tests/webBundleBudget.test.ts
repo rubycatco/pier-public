@@ -12,6 +12,7 @@ import { describe, expect, inject, it } from "vitest";
 
 import {
   evaluateBundleBudget,
+  parseEntryScriptsFromHtml,
   parsePrecacheManifestFromSw,
   shouldPrecompressPath,
   type BundleBudgetLimits,
@@ -22,17 +23,17 @@ import { firstLoadAt, measureFirstLoad, webChangedSince } from "./web/firstLoad.
 
 /**
  * Ceilings of the channel page's first load and the fonts the service worker precaches, about 3% over what main measured
- * on 2026-12-22 (T-1603). What one change adds is judged below, against the branch it goes onto; these catch many small
+ * on 2026-12-23, once the portraits, the sign-in form, Activity and the Kit's lists loaded on their own (T-1744). What one change adds is judged below, against the branch it goes onto; these catch many small
  * additions together. Reaching one is the time to look for what can load later. Raise it, by about 3% again, with the
  * reason in the commit message.
  */
 const WEB_BUNDLE_BUDGET: BundleBudgetLimits = {
-  maxEntryScriptBytes: 200_000,
-  maxEntryScriptBrotliBytes: 48_000,
-  maxInitialJsTotalBytes: 1_444_000,
-  maxInitialJsBrotliBytes: 390_500,
-  maxInitialCssTotalBytes: 493_000,
-  maxInitialCssBrotliBytes: 56_500,
+  maxEntryScriptBytes: 139_000,
+  maxEntryScriptBrotliBytes: 36_900,
+  maxInitialJsTotalBytes: 1_360_000,
+  maxInitialJsBrotliBytes: 374_000,
+  maxInitialCssTotalBytes: 244_000,
+  maxInitialCssBrotliBytes: 31_600,
   // Only the two Latin weights of Ioskeley Mono are precached. Pier Sans loads when the workspace opens.
   expectedPrecachedFontCount: 2,
   maxPrecachedFontBytes: 200_000,
@@ -51,6 +52,10 @@ const REQUIRED_PRELOADED_PREFIXES = [
 ] as const;
 
 const FORBIDDEN_INITIAL_CHUNK_PREFIXES = [
+  "/assets/Activity-",
+  "/assets/Login-",
+  "/assets/kitSelect-",
+  "/assets/vendor-select-",
   "/assets/DocEditor-",
   "/assets/DocPage-",
   "/assets/Docs-",
@@ -58,6 +63,7 @@ const FORBIDDEN_INITIAL_CHUNK_PREFIXES = [
   "/assets/Manage-",
   "/assets/ManageUsage-",
   "/assets/Board-",
+  "/assets/pageSky-",
   "/assets/Runs-",
   "/assets/Search-",
   "/assets/AgentDetails-",
@@ -152,6 +158,15 @@ describe("web bundle size and SW font precache budget", () => {
         `Lazy chunk ${prefix}*.js must not be eagerly loaded by index.html`,
       ).toBe(false);
     }
+
+    // The portraits are in a stylesheet of their own, which the worker keeps for views without a connection.
+    const { stylesheets } = parseEntryScriptsFromHtml(await readFile(join(distDir, "index.html"), "utf8"));
+    const withPortraits: string[] = [];
+    for (const path of manifest.filter((asset) => asset.endsWith(".css"))) {
+      if ((await readFile(join(distDir, path.slice(1)), "utf8")).includes("[data-portrait=")) withPortraits.push(path);
+    }
+    expect(withPortraits).toEqual([expect.stringMatching(/^\/assets\/portraits-/)]);
+    expect(stylesheets).not.toContain(withPortraits[0]);
 
     // No other emitted chunk may reference the entry script, otherwise editing one lazy page or
     // Conversation cascades a new hash across unrelated lazy chunks.

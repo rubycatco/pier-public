@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { pullRequestLinks } from "@pier/shared/protocol";
 
-import { githubRepoOf, mergedPullRequests, namesTask, openPullRequests, readPullRequests, type Exec, type Finished } from "./taskPrs.ts";
+import { branchOf, execProgram, githubRepoOf, mergedPullRequests, namesTask, openPullRequests, ReadError, readPullRequests, type Exec, type Finished } from "./taskPrs.ts";
+import { makeRepository } from "./testing.ts";
 
 const ok = (stdout: string): Finished => ({ code: 0, stdout, stderr: "" });
 const commit = (body: string) => ({ messageHeadline: "Change something", messageBody: body });
@@ -319,5 +324,58 @@ describe("reading what names a pull request", () => {
     expect(namesTask("Pier-Task: T-11, T-12", "T-12")).toBe(true);
     expect(namesTask("Pier-Task: T-120", "T-12")).toBe(false);
     expect(namesTask("Follows Pier-Task: T-12 in prose", "T-12")).toBe(false);
+  });
+});
+
+const unexpectedExit2: Exec = async () => ({ code: 2, stdout: "", stderr: "error: unknown option `bad'" });
+
+describe("git locale isolation in execProgram and branchOf", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("pins LC_ALL=C for git while keeping gh on the daemon's locale, so missing origin is recognized under a non-English locale", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pier-task-prs-"));
+    try {
+      const repo = await makeRepository(join(root, "app"));
+      const fakeBin = join(root, "fake-bin");
+      const logFile = join(root, "git-locales.log");
+      await mkdir(fakeBin);
+      const originalPath = process.env.PATH ?? "";
+      await writeFile(
+        join(fakeBin, "git"),
+        [
+          "#!/bin/sh",
+          'printf "%s\\n" "$LC_ALL" >> "$PIER_TEST_GIT_LOG"',
+          'if [ "$LC_ALL" != "C" ]; then',
+          '  echo "错误：没有此远程仓库 \'origin\'" >&2',
+          "  exit 2",
+          "fi",
+          'PATH="$PIER_TEST_REAL_PATH" exec git "$@"',
+          "",
+        ].join("\n"),
+      );
+      await chmod(join(fakeBin, "git"), 0o755);
+      await writeFile(join(fakeBin, "gh"), '#!/bin/sh\nprintf \'{"lcAll":"%s"}\' "$LC_ALL"\n');
+      await chmod(join(fakeBin, "gh"), 0o755);
+
+      vi.stubEnv("LC_ALL", "zh_CN.UTF-8");
+      vi.stubEnv("LANG", "zh_CN.UTF-8");
+      vi.stubEnv("PIER_TEST_REAL_PATH", originalPath);
+      vi.stubEnv("PIER_TEST_GIT_LOG", logFile);
+      vi.stubEnv("PATH", `${fakeBin}:${originalPath}`);
+
+      expect(await branchOf(execProgram, repo, "pier/T-12")).toBeUndefined();
+      expect((await readFile(logFile, "utf8")).trim().split("\n")).toEqual(["C"]);
+      const ghResult = await execProgram("gh", ["--version"], { cwd: repo, timeout: 5_000 });
+      expect(ghResult.code).toBe(0);
+      expect(JSON.parse(ghResult.stdout)).toEqual({ lcAll: "zh_CN.UTF-8" });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("still throws ReadError when git remote exits 2 for another reason", async () => {
+    await expect(branchOf(unexpectedExit2, "/tmp/repo", "pier/T-12")).rejects.toThrow(ReadError);
   });
 });

@@ -1,4 +1,4 @@
-import { globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 
 import { parseSync } from "oxc-parser";
@@ -17,14 +17,14 @@ export interface Finding {
 }
 
 /**
- * How ui/bits.tsx and ui/kit.tsx name a shared control's class preset: `…_BUTTON` (also `…_BUTTON_SM`), `…_FIELD`, `…_SELECT`,
+ * How ui/bits.tsx, ui/kit.tsx and ui/kitSelect.tsx name a shared control's class preset: `…_BUTTON` (also `…_BUTTON_SM`), `…_FIELD`, `…_SELECT`,
  * `MENU_ITEM`, or a function `…Class`. A preset added under such a name is checked at once, and the target branch without it
  * still scans. A call site may add width and placement to a preset, not look.
  */
 const PRESET_NAME = /^(?:[A-Z][A-Z\d]*_)*(?:BUTTON(?:_SM)?|FIELD|SELECT|MENU_ITEM)$|^[a-z]\w*Class$/;
 /** Kit components whose control takes its whole look from the page's classes. Those that add them to a preset are found. */
 const BARE_CONTROLS: Readonly<Record<string, string>> = { Select: "className", SuggestInput: "className" };
-const SHARED_FILES = new Set(["ui/bits.tsx", "ui/kit.tsx"]);
+const SHARED_FILES = new Set(["ui/bits.tsx", "ui/kit.tsx", "ui/kitSelect.tsx"]);
 /** The theme may style controls. */
 const THEME_FILES = new Set(["pixel/theme.css"]);
 
@@ -473,7 +473,8 @@ export function stylesheet(path: string, source: string, context: Context): Find
 /** Scan the web page's sources under `root` (packages/web/src): scripts first, for the classes put on controls. */
 export function scan(root: string): Map<string, Finding[]> {
   const read = (path: string) => readFileSync(join(root, path), "utf8");
-  const shared = controlContext(read);
+  // A tree from before a shared file was added has no such file.
+  const shared = controlContext((path) => (existsSync(join(root, path)) ? read(path) : ""));
   const result = new Map<string, Finding[]>();
   const files = (pattern: string) => globSync(pattern, { cwd: root, exclude: ["**/*.test.*"] }).map((f) => f.split(sep).join("/")).toSorted();
   for (const path of files("**/*.{ts,tsx,js,jsx}")) result.set(path, component(path, read(path), shared));

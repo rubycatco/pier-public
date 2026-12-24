@@ -14,14 +14,15 @@ export function splitHashQuery(hash: string): { readonly path: string; readonly 
 
 /**
  * The fragment of a Doc's page (`ref` is like `D-12`), optionally scrolled to `section`. With `heading`, the
- * section is the one under that heading and `section` only the fallback (`sectionLanding.ts`, T-556).
+ * section is the one under that heading and `section` only the fallback (`sectionLanding.ts`, T-556). With `only`, the
+ * page shows that section alone (T-1724).
  */
-export function hashForDoc(ref: string, section?: string, heading?: string): string {
+export function hashForDoc(ref: string, section?: string, heading?: string, only = false): string {
   const base = `#/d/${ref.toUpperCase()}`;
   const clean = section?.trim();
   if (clean === undefined || clean === "") return base;
   const named = heading?.trim();
-  return `${base}?${new URLSearchParams({ section: clean, ...(named === undefined || named === "" ? {} : { heading: named }) }).toString()}`;
+  return `${base}?${new URLSearchParams({ section: clean, ...(named === undefined || named === "" ? {} : { heading: named }), ...(only ? { only: "1" } : {}) }).toString()}`;
 }
 
 

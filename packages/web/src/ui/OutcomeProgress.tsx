@@ -1,57 +1,201 @@
 /**
- * A Doc's progress (T-593): the Tasks labelled `outcome=<the Doc>`, as `tasks/outcome.ts` sums them up, above the
- * Doc's text. Shown only when there are some; whether the goal is reached is the Doc's own status line.
+ * A Doc's progress (T-593, T-1768): the Tasks labelled `outcome=<the Doc>`, above the Doc's text, as a route from what
+ * comes first to what comes last (`tasks/outcomeRoute.ts`). Closed, it says how many are done and what the work is at
+ * now; open, it lists every Task in the same order. Shown only when there are some. Whether the goal is reached is the
+ * Doc's own status line.
  */
 
-import { useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 
+import { decisionsLabel, outcomeSummary, type OutcomePr, type OutcomeRow } from "@pier/shared/protocol";
 import { hashForBoard } from "../routes.ts";
-import { decisionsLabel, outcomeLine, outcomeSummary, OUTCOME_ROWS_SHOWN, waitsLabel, type OutcomeRow } from "@pier/shared/protocol";
-import { CHIP, REF, TONE, INSET, GROUP_LABEL } from "./bits.tsx";
+import { statusLabel, waitsOnMeNow } from "../tasks/board.ts";
+import { doneLeads, isUnderWay, outcomeRoute, routeView, standing, type OutcomeRoute, type RouteChain, type RouteView } from "../tasks/outcomeRoute.ts";
 import { formatFullDateTime } from "../time.ts";
+import { CHIP_BUTTON, GROUP_LABEL, Icon, LINK, LINK_BUTTON, routeStubClass, TASK_ROUTE, YouDot } from "./bits.tsx";
+import type { IconName } from "./icons.ts";
 import { useDisplayTimeZone, useOutcomeTasks, useSession } from "./session.ts";
-import { TASK_STATUS_TONE } from "./TaskPanel.tsx";
 import { PlaceLink, TaskLink } from "./TaskLink.tsx";
-import { Who } from "./Who.tsx";
+import { Who, WhoText } from "./Who.tsx";
 
 const MUTED = "text-ink-500 dark:text-ink-400";
+const FRAME = `${TASK_ROUTE.frame} mx-auto mb-4 max-w-[43rem] font-sans md:mb-5`;
+/** The width of the text on a wide screen, until the real one is measured. */
+const WIDTH = 688;
+
+const MARK = {
+  backlog: "backlog", todo: "todo", in_progress: "working", waiting: "waiting", done: "settled", canceled: "close",
+} as const satisfies Record<OutcomeRow["task"]["status"], IconName>;
 
 const RELEASE_TEXT = { listed: " · live", unlisted: " · not live yet" } as const;
 
-function Row({ row, me, timeZone }: { readonly row: OutcomeRow; readonly me: string; readonly timeZone: string }) {
+interface Reader {
+  readonly me: string;
+  readonly timeZone: string;
+}
+
+/** All there is to say of a Task, on hover: its title, how it stands, what it needs first and who approved what. */
+function details({ task, waits, heldUpBy, decisions }: OutcomeRow, timeZone: string): string {
+  return [
+    task.title,
+    [statusLabel(task), task.assignee === null ? "" : `@${task.assignee}`, heldUpBy.length > 0 ? `needs ${heldUpBy.join(", ")}` : ""].filter(Boolean).join(" · "),
+    waits?.note ?? "",
+    decisionsLabel(decisions) ?? "",
+    ...decisions.map((each) => `${each.decision} by ${each.decided_by} at ${formatFullDateTime(each.decided_at, timeZone)}${each.request === null ? "" : `: ${each.request.split("\n")[0]}`}`),
+  ].filter(Boolean).join("\n");
+}
+
+/** The mark and the number, with the status in words for a screen reader. */
+function StubParts({ row, me }: { readonly row: OutcomeRow; readonly me: string }) {
   const { task } = row;
-  const decided = decisionsLabel(row.decisions);
-  const decisionsTitle = row.decisions
-    .map((each) => `${each.decision} by ${each.decided_by} at ${formatFullDateTime(each.decided_at, timeZone)}${each.request === null ? "" : `: ${each.request.split("\n")[0]}`}`)
-    .join("\n");
   return (
-    <li data-outcome-task={task.ref} className="flex min-w-0 flex-col gap-0.5 py-1.5">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <TaskLink taskRef={task.ref} className={`${REF} hover:border-ink-500`} />
-        <span className={`${CHIP} shrink-0 ${TASK_STATUS_TONE[task.status]}`}>{task.status.replace("_", " ")}</span>
-        <span className="min-w-0 truncate text-ink-800 dark:text-ink-100" title={task.title}>
-          {task.title}
-        </span>
-      </div>
-      <div className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs ${MUTED}`}>
+    <>
+      <span className={`inline-flex ${task.active_run ? "text-working" : ""}`}>
+        {waitsOnMeNow(task, me) ? <YouDot /> : <Icon name={MARK[task.status]} monochrome className="size-3.5" />}
+      </span>
+      <span className="font-mono text-[11px] font-semibold tabular-nums">{task.ref}</span>
+      <span className="sr-only">, {statusLabel(task)}</span>
+    </>
+  );
+}
+
+function Stop({ row, joined, me, timeZone }: Reader & { readonly row: OutcomeRow; readonly joined: boolean }) {
+  return (
+    <span data-route-stop={row.task.ref} className={TASK_ROUTE.stop}>
+      {joined && <span aria-hidden="true" data-route-line className={TASK_ROUTE.line} />}
+      <TaskLink taskRef={row.task.ref} title={details(row, timeZone)} className={routeStubClass(isUnderWay(row))}>
+        <StubParts row={row} me={me} />
+      </TaskLink>
+    </span>
+  );
+}
+
+function Fold({ joined = false, onOpen, children }: { readonly joined?: boolean; onOpen(): void; readonly children: ReactNode }) {
+  return (
+    <span data-route-fold className={TASK_ROUTE.stop}>
+      {joined && <span aria-hidden="true" data-route-line className={TASK_ROUTE.line} />}
+      <button type="button" className={`${CHIP_BUTTON} shrink-0 whitespace-nowrap`} onClick={onOpen}>{children}</button>
+    </span>
+  );
+}
+
+function Strip({ route, view, onOpen, ...reader }: Reader & { readonly route: OutcomeRoute; readonly view: RouteView; onOpen(): void }) {
+  const [onlyDone] = route.done;
+  const done = route.done.length === 1 ? <Stop row={onlyDone!} joined={false} {...reader} />
+    : route.done.length > 1 && <Fold onOpen={onOpen}><Icon name="check" monochrome className="mr-1 size-3" />{route.done.length} done</Fold>;
+  const later = (joined: boolean) => <Fold joined={joined} onOpen={onOpen}>+{view.hidden} {view.hiddenLabel}</Fold>;
+  return (
+    <div role="group" aria-label="Tasks, what comes first on the left" data-outcome-route className={`my-2 ${TASK_ROUTE.strip}`}>
+      {!view.doneLeads && done}
+      {view.chains.map((chain) => (
+        <div key={chain[0]![0]!.task.ref} data-route-chain className={TASK_ROUTE.chain}>
+          {view.doneLeads && done}
+          {chain.flatMap((stage, index) => stage.map((row, at) => <Stop key={row.task.ref} row={row} joined={at === 0 && (index > 0 || view.doneLeads)} {...reader} />))}
+          {view.hiddenJoined && later(true)}
+        </div>
+      ))}
+      {view.hidden > 0 && !view.hiddenJoined && later(false)}
+    </div>
+  );
+}
+
+/** What the work is at: how many Tasks are under way, and of the one most worth a look who has it and what it waits for. */
+function Now({ route, shown, me }: { readonly route: OutcomeRoute; readonly shown: ReadonlySet<string>; readonly me: string }) {
+  const row = route.now[0] ?? route.next;
+  if (row === undefined) return null;
+  const { task } = row;
+  const yours = waitsOnMeNow(task, me);
+  const why = standing(row, me, shown) ?? (task.status === "in_progress" ? "in progress" : null);
+  return (
+    <div data-outcome-now={task.ref} className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2 text-sm leading-5 @lg/outcome:grid-cols-[auto_minmax(0,1fr)_fit-content(50%)]">
+      <span className="text-xs font-semibold text-ink-900 dark:text-ink-50">{route.now.length === 0 ? "Next" : route.now.length === 1 ? "Now" : `Now (${route.now.length})`}</span>
+      <TaskLink taskRef={task.ref} title={task.title} className="truncate text-ink-900 no-underline hover:underline dark:text-ink-50">{task.title}</TaskLink>
+      <span className={`flex min-w-0 items-baseline gap-1 text-xs leading-5 @max-lg/outcome:col-start-2 ${MUTED}`}>
         {task.assignee !== null && <Who handle={task.assignee} />}
-        {row.waits !== undefined && (
-          <span className={row.group === "you" ? "font-semibold text-you" : undefined} title={row.waits.note ?? undefined}>
-            {waitsLabel(row.waits, me)}
+        {why !== null && (
+          <span title={row.waits?.note ?? undefined} className={`min-w-0 truncate ${yours ? "font-semibold text-you" : ""}`}>
+            {task.assignee !== null && <span className={`font-normal ${MUTED}`}>· </span>}
+            <WhoText text={why} />
           </span>
         )}
-        {row.heldUpBy.length > 0 && <span>held up by {row.heldUpBy.join(", ")}</span>}
-        {row.prs.map((pr) =>
-          pr.url === null ? (
-            <span key={pr.name} className={`${CHIP} ${TONE.neutral}`}>{pr.name}</span>
-          ) : (
-            <a key={pr.name} href={pr.url} target="_blank" rel="noreferrer" className={`${CHIP} ${pr.state === "merged" ? TONE.emerald : TONE.sea}`}>
-              {pr.name} {pr.state}
-              {pr.release === undefined ? "" : RELEASE_TEXT[pr.release]}
-            </a>
-          ),
-        )}
-        {decided !== null && <span title={decisionsTitle}>{decided}</span>}
+      </span>
+    </div>
+  );
+}
+
+const refsOf = (chains: readonly RouteChain[]): ReadonlySet<string> => new Set(chains.flat(2).map(({ task }) => task.ref));
+
+/** The block while its list is closed. What `Now` needs is named where the strip has no room to show it. */
+function Closed({ route, width, onOpen, ...reader }: Reader & { readonly route: OutcomeRoute; readonly width: number; onOpen(): void }) {
+  const view = useMemo(() => routeView(route, width), [route, width]);
+  return (
+    <>
+      <Strip route={route} view={view} onOpen={onOpen} {...reader} />
+      <Now route={route} shown={refsOf(view.chains)} me={reader.me} />
+    </>
+  );
+}
+
+function PullRequest({ pr }: { readonly pr: OutcomePr }) {
+  return (
+    <span className="whitespace-nowrap">
+      {pr.url === null ? pr.name : <a href={pr.url} target="_blank" rel="noreferrer" className={LINK}>{pr.name}</a>} {pr.state}
+      {pr.release === undefined ? "" : RELEASE_TEXT[pr.release]}
+    </span>
+  );
+}
+
+/** `space` is what comes above the row: nothing beside its neighbor, a line's length, or the gap between chains. */
+interface ListedRow {
+  readonly row: OutcomeRow;
+  readonly space: "none" | "line" | "gap";
+  /** A line leads down to the next row. */
+  readonly drop: boolean;
+}
+
+/** The whole route as rows, in the order of the strip, then what was canceled. */
+function listed(route: OutcomeRoute): ListedRow[] {
+  const groups: { rows: readonly OutcomeRow[]; space: ListedRow["space"] }[] = [];
+  if (route.done.length > 0) groups.push({ rows: route.done, space: "none" });
+  const led = route.done.length > 0 && doneLeads(route, route.chains);
+  let loose = false;
+  for (const chain of route.chains) {
+    const alone = chain.length === 1 && chain[0]!.length === 1;
+    const first = led ? "line" : groups.length === 0 || (alone && loose) ? "none" : "gap";
+    chain.forEach((rows, stage) => groups.push({ rows, space: stage === 0 ? first : "line" }));
+    loose = alone;
+  }
+  if (route.canceled.length > 0) groups.push({ rows: route.canceled, space: groups.length === 0 ? "none" : "gap" });
+  return groups.flatMap(({ rows, space }, group) =>
+    rows.map((row, at): ListedRow => ({ row, space: at === 0 ? space : "none", drop: at === rows.length - 1 && groups[group + 1]?.space === "line" })),
+  );
+}
+
+const SPACE = { none: "", line: "mt-2", gap: "mt-3" } as const;
+
+/** The whole row opens the Task, except its pull requests. */
+function Row({ listed: { row, space, drop }, openRefs, named, me, timeZone }: Reader & { readonly listed: ListedRow; readonly openRefs: ReadonlySet<string>; readonly named: boolean }) {
+  const { task, prs } = row;
+  const why = standing(row, me, openRefs);
+  const closed = task.status === "done" || task.status === "canceled";
+  return (
+    <li data-outcome-task={task.ref} className={`relative flex min-w-0 items-start gap-2 py-0.5 ${SPACE[space]} ${drop ? TASK_ROUTE.drop : ""}`}>
+      <span className={routeStubClass(isUnderWay(row))}><StubParts row={row} me={me} /></span>
+      <div className="flex min-w-0 flex-1 gap-x-4 @max-lg/outcome:flex-col">
+        <TaskLink
+          taskRef={task.ref}
+          title={details(row, timeZone)}
+          className={`min-w-0 flex-1 text-sm leading-5 no-underline after:absolute after:inset-0 hover:underline @lg/outcome:truncate @max-lg/outcome:line-clamp-2 ${closed ? MUTED : "text-ink-900 dark:text-ink-50"}`}
+        >
+          {task.title}
+        </TaskLink>
+        <div className={`flex min-w-0 gap-x-2 text-xs leading-5 empty:hidden @max-lg/outcome:flex-wrap @lg/outcome:max-w-1/2 ${MUTED}`}>
+          {named && task.assignee !== null && <Who handle={task.assignee} />}
+          {why !== null && <WhoText text={why} className={`min-w-0 @lg/outcome:truncate ${waitsOnMeNow(task, me) ? "font-semibold text-you" : ""}`} />}
+          {prs.length > 0 && (
+            <span className={`relative z-1 flex min-w-0 flex-wrap gap-x-2 @lg/outcome:justify-end ${prs.length > 2 ? "" : "@lg/outcome:shrink-0"}`}>{prs.map((pr) => <PullRequest key={pr.key} pr={pr} />)}</span>
+          )}
+        </div>
       </div>
     </li>
   );
@@ -60,43 +204,46 @@ function Row({ row, me, timeZone }: { readonly row: OutcomeRow; readonly me: str
 export function OutcomeProgress({ docRef }: { readonly docRef: string }) {
   const { me } = useSession();
   const { effective: timeZone } = useDisplayTimeZone();
-  const tasks = useOutcomeTasks(docRef);
-  const [all, setAll] = useState(false);
-  if (tasks.error !== null) {
-    return <p className={`mx-auto mb-4 max-w-[51rem] text-xs ${MUTED}`}>The progress of {docRef} could not be read.</p>;
-  }
-  const found = tasks.data?.tasks;
-  if (found === undefined || found.length === 0) return null;
-  const summary = outcomeSummary(found, me.handle, tasks.data?.truncated === true);
-  const shown = all ? summary.rows : summary.rows.slice(0, OUTCOME_ROWS_SHOWN);
+  const { data, error } = useOutcomeTasks(docRef);
+  // Kept by Doc, so that the next one opened in this place starts closed.
+  const [openDoc, setOpenDoc] = useState<string>();
+  const [width, setWidth] = useState(WIDTH);
+  const measured = useCallback((section: HTMLElement | null) => {
+    if (section === null) return;
+    const measure = (): void => { if (section.clientWidth > 0) setWidth(section.clientWidth); };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, []);
+  const route = useMemo(() => data && outcomeRoute(outcomeSummary(data.tasks, me.handle, data.truncated).rows, me.handle), [data, me.handle]);
+  if (error !== null) return <p className={`mx-auto mb-4 max-w-[43rem] text-xs ${MUTED}`}>The progress of {docRef} could not be read.</p>;
+  if (data === undefined || route === undefined || data.tasks.length === 0) return null;
+
+  const all = openDoc === docRef;
+  const toggle = (): void => setOpenDoc(all ? undefined : docRef);
+  const reader = { me: me.handle, timeZone };
+  const openRefs = refsOf(route.chains);
+  const [first] = data.tasks;
+  // Said once above the rows when it is the same for all of them.
+  const everyones = data.tasks.every(({ assignee }) => assignee === first!.assignee) ? first!.assignee : undefined;
+  const count = `${route.done.length} of ${data.tasks.length - route.canceled.length}${data.truncated ? " or more" : ""} done`;
   return (
-    <section
-      aria-label={`Progress of ${docRef}`}
-      data-outcome-progress={docRef}
-      className={`${INSET} mx-auto mb-4 max-w-[51rem] px-3 py-2 font-sans`}
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 className={GROUP_LABEL}>Progress</h2>
-        <PlaceLink href={hashForBoard(undefined, docRef)} className={`text-xs ${MUTED} underline underline-offset-2 hover:text-ink-800 dark:hover:text-ink-100`}>
-          Board
-        </PlaceLink>
+    <section ref={measured} aria-label={`Progress of ${docRef}`} data-outcome-progress={docRef} className={`@container/outcome ${FRAME}`}>
+      <div className="flex items-baseline gap-x-3 text-xs">
+        <h2 data-outcome-line className={`${GROUP_LABEL} mr-auto`}>
+          {count}
+          {route.canceled.length > 0 && <span className="font-normal">, {route.canceled.length} canceled</span>}
+          {all && everyones && <span className="font-normal"> · <Who handle={everyones} /></span>}
+        </h2>
+        <button type="button" aria-expanded={all} onClick={toggle} className={LINK_BUTTON}>{all ? "Hide Tasks" : "Show Tasks"}</button>
+        <PlaceLink href={hashForBoard(undefined, docRef)} className={LINK}>Board</PlaceLink>
       </div>
-      <p data-outcome-line className="mt-0.5 text-sm text-ink-800 dark:text-ink-100">
-        {outcomeLine(summary)}
-      </p>
-      <ul className="mt-1 divide-y divide-hairline">
-        {shown.map((row) => (
-          <Row key={row.task.ref} row={row} me={me.handle} timeZone={timeZone} />
-        ))}
-      </ul>
-      {summary.rows.length > OUTCOME_ROWS_SHOWN && (
-        <button type="button" onClick={() => setAll((now) => !now)} className={`mt-1 text-xs ${MUTED} underline underline-offset-2`}>
-          {all ? "Show fewer" : `Show all ${summary.rows.length}`}
-        </button>
-      )}
-      <p className={`mt-1 text-xs ${MUTED}`}>
-        Tasks labelled <code>outcome={docRef}</code>. Whether the goal is reached is for the Doc to say.
-      </p>
+      {all ? (
+        <ol className="mt-2">
+          {listed(route).map((each) => <Row key={each.row.task.ref} listed={each} openRefs={openRefs} named={everyones === undefined} {...reader} />)}
+        </ol>
+      ) : openRefs.size > 0 && <Closed route={route} width={width} onOpen={toggle} {...reader} />}
     </section>
   );
 }

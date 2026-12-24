@@ -14,6 +14,7 @@ import { apiClient, type ApiClient } from "../http/testing.ts";
 import { composeDelivery } from "../runs/composeDelivery.ts";
 import { acknowledgeDeliveries } from "../runs/runLifecycle.ts";
 import { findNeeds } from "../runs/wake.ts";
+import { createPanels } from "../panels/service.ts";
 import { createLiveReleases, type LiveReleases, type RuntimeRelease } from "../release.ts";
 import { recordPrResults, resultsOf, startPrWatch, watchOnce } from "./prWatch.ts";
 import type { TaskPrs } from "./taskPrs.ts";
@@ -117,6 +118,27 @@ describe("what becomes of a Task's pull request", () => {
     expect(resumed.watched_prs).toEqual(remaining);
     await record(task, [pr({ repo: "org/other", state: "merged" })]);
     expect(await watched()).toEqual([]);
+  });
+
+  it("lists none while nobody watches: its one worktree is kept, it is put back, or a person has it", async () => {
+    const { task } = await taskInWorktree();
+    await record(task, [pr()]);
+    // Work is put back to do before it goes to the backlog.
+    expect((await api.updateTask(workspace.owner, task.ref, { status: "todo" })).status).toBe(200);
+    const watched = async () => (await api.task(workspace.owner, task.ref)).body.task.watched_prs?.map((each) => each.pr);
+    const keep = (keptAt: Date | null) => database.db.update(taskWorkspaces).set({ keptAt }).where(eq(taskWorkspaces.taskId, task.id));
+    const change = (body: object) => async () => expect((await api.updateTask(workspace.owner, task.ref, body)).status).toBe(200);
+    for (const [stop, again] of [
+      [() => keep(new Date()), () => keep(null)],
+      [change({ status: "backlog" }), change({ status: "todo" })],
+      [change({ assignee: workspace.owner.handle }), change({ assignee: workspace.agent.handle })],
+    ] as const) {
+      expect(await watched()).toEqual(["rubycatco/pier#210"]);
+      await stop();
+      expect(await watched()).toEqual([]);
+      await again();
+    }
+    expect(await watched()).toEqual(["rubycatco/pier#210"]);
   });
 
   it("is said once each, wakes whoever has the Task, and is one hop further than the Task's last Run", async () => {
@@ -757,5 +779,108 @@ describe("the words", () => {
     expect(resultsOf(pr({ checks: named }), "T-1", watched).map((each) => each.content)).toEqual([
       "rubycatco/pier#210: checks fail at 6f5f4fc. Failed: check, e2e (node_24) (timed out), 1 check reported by other apps.",
     ]);
+  });
+});
+
+const numberedPr = (index: number, checks: PrStatusDto["checks"] = passed): PrStatusDto =>
+  pr({ number: 500 + index, url: `https://github.com/rubycatco/pier/pull/${500 + index}`, checks });
+
+describe("lock-free pre-check on steady-state rounds (T-1741)", () => {
+  it("opens zero write transactions and takes zero workroom locks when nothing changed, while running reviewOpenPrs and sayChecks", async () => {
+    const soloTasks: TaskDto[] = [];
+    for (let i = 0; i < 6; i += 1) soloTasks.push((await taskInWorktree()).task);
+    const sharedTask = await taskOnTwoMachines();
+    const allTasks = [...soloTasks, sharedTask];
+    const byRef = new Map(allTasks.map((task, i) => [task.ref, numberedPr(i)]));
+
+    const panelsService = createPanels({
+      db: database.db,
+      send: () => false,
+      isRunnerOnline: () => true,
+      acceptsWork: () => true,
+      wakeDepthLimit: 4,
+      sweepEveryMs: 60_000,
+    });
+    const openPrCallbacks: string[] = [];
+    const makeTaskPrs = (overrideShared?: PrStatusDto): TaskPrs => ({
+      ask: () => Promise.reject(new Error("not asked here")),
+      canAsk: () => true,
+      watch: async (_runnerId, request) => ({
+        type: "task:pr_watch",
+        request_id: "w",
+        tasks: request.tasks.map((each) => {
+          const matched = each.task_ref === sharedTask.ref && overrideShared !== undefined ? overrideShared : byRef.get(each.task_ref);
+          return { task_ref: each.task_ref, prs: matched === undefined ? [] : [matched] };
+        }),
+      }),
+      canWatch: () => true,
+      ready: () => {},
+      answered: () => {},
+      disconnected: () => {},
+    });
+
+    try {
+      // Round 1: initial recording writes `watching` and `checks:pass` for all Tasks.
+      await watchOnce({
+        db: database.db,
+        taskPrs: makeTaskPrs(),
+        wakeDepthLimit: 4,
+        now: asked,
+        onWritten: () => {},
+        onOpenPrs: async (taskId, prs) => {
+          await panelsService.reviewOpenPrs(taskId, prs);
+        },
+      });
+
+      // Round 2: steady state — nothing changed on any Task's PRs.
+      const client = (database.db as unknown as {
+        $client: { query: (...args: unknown[]) => Promise<unknown>; transaction: (run: (tx: object) => Promise<unknown>) => Promise<unknown> };
+      }).$client;
+      const origQuery = client.query.bind(client);
+      const origTransaction = client.transaction.bind(client);
+      const executedSql: string[] = [];
+      let txCount = 0;
+      client.query = (...args: unknown[]) => {
+        executedSql.push(String(args[0]));
+        return origQuery(...args);
+      };
+      client.transaction = (run) => {
+        txCount += 1;
+        return origTransaction(run);
+      };
+      try {
+        await watchOnce({
+          db: database.db,
+          taskPrs: makeTaskPrs(),
+          wakeDepthLimit: 4,
+          now: asked,
+          onWritten: () => {},
+          onOpenPrs: async (taskId, prs) => {
+            openPrCallbacks.push(taskId);
+            await panelsService.reviewOpenPrs(taskId, prs);
+          },
+        });
+      } finally {
+        client.query = origQuery;
+        client.transaction = origTransaction;
+      }
+
+      expect(txCount).toBe(0);
+      expect(executedSql.filter((sqlText) => sqlText.includes("pg_advisory_xact_lock"))).toEqual([]);
+      expect(executedSql.filter((sqlText) => /\bFOR SHARE\b/i.test(sqlText))).toEqual([]);
+      expect(new Set(openPrCallbacks)).toEqual(new Set(allTasks.map((task) => task.id)));
+
+      // Round 3: shared Task's checks fail — sayChecks still aggregates and records it.
+      await watchOnce({
+        db: database.db,
+        taskPrs: makeTaskPrs(numberedPr(soloTasks.length, failed)),
+        wakeDepthLimit: 4,
+        now: asked,
+        onWritten: () => {},
+      });
+      expect(await checksSaid(sharedTask)).toEqual(["pass", "fail A"]);
+    } finally {
+      panelsService.close();
+    }
   });
 });

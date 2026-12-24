@@ -1,6 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useContext, useMemo, useState } from "react";
 
 import type { MessageDto, ReceiptDto } from "@pier/shared/protocol";
 
@@ -16,11 +16,14 @@ import {
   thinkingInThread,
   type ReceiptAvatar,
 } from "../messages/receipts.ts";
-import { Icon, Avatar, formatTime, MESSAGE_ROW } from "./bits.tsx";
+import { busyPlaceName, receiptWaits, type ReceiptWait } from "../messages/receiptWaits.ts";
+import { Icon, Avatar, formatTime, LINK, MESSAGE_ROW } from "./bits.tsx";
+import { BusyPlace, BusyWaitNote } from "./BusyWaitNote.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { POP, SURFACE } from "./kit.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { useActors, useDisplayTimeZone, useRuns, useSession } from "./session.ts";
+import { ThreadSidebarContext } from "./TaskLink.tsx";
 
 // The live transcript loads only when a thinking avatar is opened.
 const LazyReceiptRunCard = createLazyComponent(async () => (await import("./ReceiptRunCard.tsx")).ReceiptRunCard);
@@ -43,6 +46,8 @@ export function useUnwokenMessage(candidate: MessageDto | undefined): string | u
  * A recipient at work in the message's thread is thinking too (T-948). Hovering or tapping a thinking avatar opens
  * that Run's live transcript. Only the owner, who may read traces and
  * transcripts, ever sees `thinking`; the trace is read only while a recipient has a Run at work in the conversation.
+ * While the message's one recipient waits for a Run, the reason stands here on one line, cut short where it does not
+ * fit, with a link to where the agent is busy (T-1756). Not in a Task, whose panel gives it above the messages.
  */
 export function ReceiptAvatars({
   message,
@@ -61,7 +66,8 @@ export function ReceiptAvatars({
 }) {
   const { api, me } = useSession();
   const owner = me.kind === "human" && me.role === "owner";
-  const runs = useRuns().data?.runs;
+  const live = useRuns().data;
+  const runs = live?.runs;
   const candidates = useMemo(
     () => (owner && runs !== undefined ? candidateRuns(receipts, runs, message.conversation_id) : []),
     [owner, runs, receipts, message.conversation_id],
@@ -72,21 +78,29 @@ export function ReceiptAvatars({
     queryFn: () => api.messageTrace(message.id),
     enabled: candidates.length > 0,
   });
+  const { effective: displayTimeZone } = useDisplayTimeZone();
+  const waits = useMemo(
+    () => receiptWaits(receipts, message.conversation_id, live, (iso) => formatTime(iso, undefined, displayTimeZone)),
+    [receipts, message.conversation_id, live, displayTimeZone],
+  );
   const avatars = useMemo(() => {
     const inThread = owner ? thinkingInThread(receipts, threadRunIds) : new Map<string, string>();
     const onMessage = runsThinkingOn(candidates.length > 0 ? trace.data : undefined, candidates);
-    return receiptAvatars(receipts, new Map([...inThread, ...onMessage]), thinkingOnly);
-  }, [owner, receipts, threadRunIds, candidates, trace.data, thinkingOnly]);
-  const { effective: displayTimeZone } = useDisplayTimeZone();
+    return receiptAvatars(receipts, new Map([...inThread, ...onMessage]), thinkingOnly, waits);
+  }, [owner, receipts, threadRunIds, candidates, trace.data, thinkingOnly, waits]);
   const title = useMemo(
-    () => formatInlineReceiptTitle(receipts, (iso) => formatTime(iso, undefined, displayTimeZone)),
-    [receipts, displayTimeZone],
+    () => formatInlineReceiptTitle(receipts, (iso) => formatTime(iso, undefined, displayTimeZone), waits),
+    [receipts, displayTimeZone, waits],
   );
+  const channel = useContext(ThreadSidebarContext)?.channel;
   const seeds = useActors().data?.actors;
   const seedOf = (actorId: string) => seeds?.find((actor) => actor.id === actorId)?.avatar_seed;
 
   if (avatars.length === 0) return null;
-  const delivery = onDetails && !thinkingOnly ? deliverySummary(receipts) : undefined;
+  const only = receipts.length === 1 && !thinkingOnly ? waits.get(receipts[0]!.handle) : undefined;
+  const wait = only?.inTask ? undefined : only;
+  const place = wait?.target ? busyPlaceName(wait.target, channel) : undefined;
+  const delivery = onDetails && !thinkingOnly ? deliverySummary(receipts, wait) : undefined;
   const visible = delivery ? avatars.filter(({ state }) => state === "thinking") : avatars;
   return (
     <span
@@ -94,14 +108,14 @@ export function ReceiptAvatars({
       role="group"
       aria-label={describeReceiptAvatars(avatars)}
       title={title}
-      className="inline-flex min-w-0 flex-wrap items-center gap-x-[7px] gap-y-1"
+      className={`${wait ? "flex min-w-24 flex-1 basis-0" : "inline-flex min-w-0 flex-wrap"} items-center gap-x-[7px] gap-y-1`}
     >
       {delivery && onDetails && (
-        <button type="button" data-receipt-summary aria-haspopup="dialog" className={MESSAGE_ROW.receipt}
+        <button type="button" data-receipt-summary aria-haspopup="dialog" className={`${MESSAGE_ROW.receipt} min-w-0`}
           onClick={(event) => onDetails(event.currentTarget)}>
-          <Icon name={delivery.complete ? "check" : "clock"} monochrome className={`size-3 ${delivery.complete ? "text-emerald-700 dark:text-emerald-300" : ""}`} />
-          <span className="text-[11px] tabular-nums">{delivery.label}</span>
-          <span className="sr-only">, view receipts</span>
+          <Icon name={delivery.complete ? "check" : "clock"} monochrome className={`size-3 shrink-0 ${delivery.complete ? "text-emerald-700 dark:text-emerald-300" : ""}`} />
+          <span className="truncate text-[11px] tabular-nums">{delivery.label}</span>
+          <span className="sr-only">{place && ` ${place}`}, view receipts</span>
         </button>
       )}
       {visible.map((avatar) =>
@@ -122,7 +136,34 @@ export function ReceiptAvatars({
           </span>
         ),
       )}
+      {wait && !delivery && <span className="truncate text-[11px] text-ink-600 dark:text-ink-300">{wait.label}</span>}
+      {/* On a narrow line the name of the place gives way before the words do. */}
+      {wait?.target && (
+        <BusyPlace target={wait.target} title={wait.text} className={`-ml-1 min-w-8 shrink-[9999] truncate text-[11px] ${LINK}`}>{place}</BusyPlace>
+      )}
     </span>
+  );
+}
+
+/** Under a recipient in the details: why the message has not reached it, if the live Runs say (T-1756). */
+export function ReceiptWaitLine({
+  receipt,
+  conversationId,
+  onFollow,
+}: {
+  readonly receipt: Pick<ReceiptDto, "handle" | "state">;
+  readonly conversationId: string;
+  /** Runs as the link to where the agent is busy is followed. */
+  onFollow(): void;
+}) {
+  const live = useRuns().data;
+  const { effective: displayTimeZone } = useDisplayTimeZone();
+  const wait: ReceiptWait | undefined = receiptWaits([receipt], conversationId, live, (iso) => formatTime(iso, undefined, displayTimeZone)).get(receipt.handle);
+  if (wait === undefined) return null;
+  return (
+    <p className="basis-full text-xs break-words text-ink-600 dark:text-ink-300">
+      {wait.busy ? <BusyWaitNote target={wait.target} onFollow={onFollow} /> : wait.text}
+    </p>
   );
 }
 

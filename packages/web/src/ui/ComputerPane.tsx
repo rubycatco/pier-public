@@ -630,7 +630,7 @@ function RuntimeSlotCard({ group }: { readonly group: ComputerRuntimeSlotGroup }
                 <ComputerAgent className="font-medium hover:underline" handle={entry.run.agent_handle}>
                   <Who handle={entry.run.agent_handle} />
                 </ComputerAgent>
-                <span className={`${CHIP} ${TONE.sea}`}>
+                <span className={`${CHIP} ${TONE.active}`}>
                   {entry.status === "running" ? "working" : "starting"}
                 </span>
                 <span className={`${CHIP} ${TONE.neutral}`}>{entry.forTask ? "Task" : "Conversation"}</span>

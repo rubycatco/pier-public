@@ -14,6 +14,7 @@ import {
   formatDocPrintDate,
   hasPendingDocComments,
   hasUnsavedDocDraft,
+  headingUnlikeName,
   holdsComment,
   isCommentSubmitChord,
   loadDocCommentsCollapsed,
@@ -264,5 +265,27 @@ describe("the Doc pages", () => {
         updated_at: "2026-12-09T16:55:00.000Z",
       }),
     ).toBe("D-12 · v4 · settled · 2026-12-09");
+  });
+});
+
+const unlike = (name: string, content: string) => headingUnlikeName(name, content, extractDocOutline(content));
+
+describe("headingUnlikeName", () => {
+  it("finds the heading a text opens with when it is not the Doc's name", () => {
+    expect(unlike("旧的名字", "\n\n# All servers on `HTTP`\n\nText.\n")).toBe("All servers on HTTP");
+    expect(unlike("Plan", "Plan B\n======\n\nText.\n")).toBe("Plan B");
+    expect(unlike("Plan", "# Plan b\nText right under it.\n\n# Plan\n")).toBe("Plan b");
+  });
+
+  it("finds none where they say the same or the text opens with something else", () => {
+    expect(unlike("Plan", "# Plan\n\nText.\n")).toBeUndefined();
+    expect(unlike("Use  `pier doc`", "# Use `pier doc`\n")).toBeUndefined();
+    expect(unlike("Use pier doc", "# Use `pier doc` #\r\n\r\nText.\r\n")).toBeUndefined();
+    expect(unlike("a *b* c", "# a \\*b\\* c\n")).toBeUndefined();
+    // The link's address comes later in the text.
+    expect(unlike("Plan", "# [Plan][plan]\n\n[plan]: /somewhere\n")).toBeUndefined();
+    for (const content of ["", "#\n\nText.\n", "#\nText.\n", "# #\nText.\n", "## Context\n", "Intro.\n\n# Later\n", "    # code\n", "```\n# code\n```\n"]) {
+      expect(unlike("Plan", content)).toBeUndefined();
+    }
   });
 });

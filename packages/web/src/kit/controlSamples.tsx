@@ -14,13 +14,13 @@ import {
   FIELD_LABEL,
   FILTER_SELECT,
   GROUP_LABEL,
-  HEADER,
   Icon,
   ICON_BUTTON,
   ICON_BUTTON_SM,
   ICON_LABEL_BUTTON,
   ICON_TOGGLE_BUTTON,
   INLINE_QUIET_BUTTON,
+  INSET_ROW_BUTTON,
   LINK,
   LINK_BUTTON,
   navRowClass,
@@ -42,10 +42,28 @@ import {
   TONE,
 } from "../ui/bits.tsx";
 import { ICONS, type IconName } from "../ui/icons.ts";
-import { ModalDialog, NativeSelect, PlaceLinks, Select, SuggestInput, Tip } from "../ui/kit.tsx";
+import { ModalDialog, NativeSelect, PlaceLinks, Tip } from "../ui/kit.tsx";
+import { Select, SuggestInput } from "../ui/kitSelect.tsx";
+import { PageHeader } from "../ui/PageSky.tsx";
 import { Segmented } from "../ui/Segmented.tsx";
 import { ANSWER_SECTION } from "./answerSamples.tsx";
 import type { KitSection } from "./KitSamples.tsx";
+
+function InsetRowSample() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="w-full max-w-md">
+      <button type="button" aria-expanded={open} className={INSET_ROW_BUTTON} onClick={() => setOpen(!open)}>
+        <Icon name="docs" className="size-3.5 shrink-0" />
+        <span className="shrink-0 font-mono">D-12</span>
+        <span className="min-w-0 flex-1 truncate">Release plan for the second half of the year</span>
+        <span className="shrink-0 tabular-nums">v1 → v3</span>
+        <Icon name={open ? "chevronDown" : "next"} className="size-3 shrink-0" />
+      </button>
+      {open && <p className="border border-t-0 border-hairline p-2 text-xs">What changed.</p>}
+    </div>
+  );
+}
 
 function IconToggleSample() {
   const [on, setOn] = useState(false);
@@ -349,7 +367,7 @@ function PlaceLinksSample() {
           icon: id,
           label,
           current: id === current,
-          count: id === "runs" ? { value: 3, label: "3 at work" } : undefined,
+          count: id === "runs" ? { value: 14, label: "14 at work" } : undefined,
         }))}
       />
     </div>
@@ -362,18 +380,18 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
     title: "Page header",
     samples: [
       {
-        name: "HEADER",
-        from: "ui/bits.tsx",
-        use: "Every screen's top bar: the same height everywhere, the title first, actions after it.",
-        code: `<header className={HEADER}>\n  <ReturningBackLink href="#/docs" label="Back to Docs" />\n  <h1 className={PAGE_TITLE}>Deploy notes</h1>\n</header>`,
+        name: "PageHeader",
+        from: "ui/PageSky.tsx",
+        use: "Every page's top bar, with the calm sky: the same height everywhere, the title first, actions after it.",
+        code: `<PageHeader>\n  <ReturningBackLink href="#/docs" label="Back to Docs" />\n  <h1 className={PAGE_TITLE}>Deploy notes</h1>\n</PageHeader>`,
         sample: (
-          <header className={`${HEADER} w-full`}>
-            <BackLink href="#HEADER" label="Back to Docs" always />
+          <PageHeader className="w-full">
+            <BackLink href="#PageHeader" label="Back to Docs" always />
             <h1 className={PAGE_TITLE}>Deploy notes</h1>
             <button type="button" className={`${OUTLINE_BUTTON} ml-auto`}>
               Share
             </button>
-          </header>
+          </PageHeader>
         ),
       },
       {
@@ -386,7 +404,7 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
       {
         name: "PAGE_REF",
         from: "ui/bits.tsx",
-        use: "A Task or Doc number standing alone in a header. Use REF for a small label beside a title.",
+        use: "A Task or Doc number standing alone in a header. Use RefStub for a small label beside a title.",
         code: `<h1 className={PAGE_REF}>T-42</h1>`,
         sample: <h1 className={PAGE_REF}>T-42</h1>,
       },
@@ -615,6 +633,13 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
         code: `<Tip label={label}>\n  <button type="button" aria-haspopup="dialog" aria-label={label} className={COUNT_BUTTON}>\n    <Icon name="backlink" className="size-3.5" />\n    <span>{total}</span>\n  </button>\n</Tip>`,
         sample: <CountButtonSample />,
       },
+      {
+        name: "INSET_ROW_BUTTON",
+        from: "ui/bits.tsx",
+        use: "A row inside a message or a card that opens its details under it, or a link to them. Let the name be cut and keep the rest whole.",
+        code: `<button type="button" aria-expanded={open} className={INSET_ROW_BUTTON} onClick={toggle}>\n  <Icon name="docs" className="size-3.5 shrink-0" />\n  <span className="min-w-0 flex-1 truncate">{title}</span>\n  <span className="shrink-0">{versions}</span>\n  <Icon name={open ? "chevronDown" : "next"} className="size-3 shrink-0" />\n</button>`,
+        sample: <InsetRowSample />,
+      },
     ],
   },
   {
@@ -760,8 +785,8 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
       {
         name: "PlaceLinks",
         from: "ui/kit.tsx",
-        use: "Icon links share a row or stack in a rail with `vertical`. Hover or focus a link for its name. The current place is underlined. Omit the count at zero.",
-        code: `<PlaceLinks\n  vertical\n  label="Workspace"\n  links={[{ href: RUNS_HASH, icon: "runs", label: "Runs", current: false, count: { value: 3, label: "3 at work" } }, …]}\n/>`,
+        use: "Icon links share a row or stack in a rail with `vertical`. Hover or focus a link for its name. The current place is underlined. A count of what is at work hangs off the top right corner of its icon. Omit it at zero.",
+        code: `<PlaceLinks\n  vertical\n  label="Workspace"\n  links={[{ href: RUNS_HASH, icon: "runs", label: "Runs", current: false, count: { value: 14, label: "14 at work" } }, …]}\n/>`,
         sample: <PlaceLinksSample />,
       },
     ],

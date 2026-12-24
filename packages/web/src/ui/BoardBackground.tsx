@@ -5,6 +5,7 @@ import type { BoardBackground, BoardProcess, RowBackground } from "../tasks/boar
 import { ALERT_TEXT, Icon, LINK, LIST_PANEL } from "./bits.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 import { Who } from "./Who.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 const FAILED = `font-semibold ${ALERT_TEXT}`;
 const MUTED = "text-ink-600 dark:text-ink-300";
@@ -44,7 +45,7 @@ const TASK_SOURCE = `${FOCUS} flex min-w-0 items-baseline gap-2 text-ink-800 hov
 function taskLabel({ ref, title }: BoardProcess["origin"]["tasks"][number]) {
   return (
     <>
-      <span className="shrink-0 font-mono text-[11px] underline decoration-signal-400 underline-offset-[3px] dark:decoration-signal-500">{ref}</span>{" "}
+      <RefStub text={ref} live />{" "}
       <span className="truncate">{title}</span>
     </>
   );
@@ -89,14 +90,14 @@ export function BackgroundFold({ background }: { readonly background: BoardBackg
   ] as const).filter((count) => count !== false);
   return (
     <details data-board-background className={`group/bg min-w-0 ${MUTED}`} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary title="What agents started with pier bg. Ended ones stay listed for a day." className="flex cursor-pointer list-none flex-wrap items-center gap-x-1.5 rounded-md px-1 py-1 text-sm font-medium max-sm:px-0.5 max-sm:py-1.5 max-sm:text-xs tabular-nums select-none hover:text-ink-900 dark:hover:text-white [&::-webkit-details-marker]:hidden">
+      <summary title="What agents started with pier bg. Ended ones stay listed for a day." className="flex cursor-pointer list-none flex-wrap items-center gap-x-1.5 rounded-md px-1 py-1 text-sm font-medium max-sm:px-2 max-sm:py-1.5 max-sm:text-xs tabular-nums select-none hover:text-ink-900 dark:hover:text-white [&::-webkit-details-marker]:hidden">
         <Icon name="chevronDown" className="size-3.5 -rotate-90 transition-transform group-open/bg:rotate-0 max-sm:order-last max-sm:ml-auto" />
         <Icon name="runs" className="size-3.5" />
         <span>Background<span className="max-sm:hidden"> processes</span></span>
         {counts.map(([label, count, tone]) => <span key={label} className={`text-xs ${tone}`}>·&nbsp; {count} {label}</span>)}
       </summary>
       {open && (
-        <ul aria-label="Background processes" className={`${LIST_PANEL} mt-1 max-h-[45dvh] overflow-y-auto`}>
+        <ul aria-label="Background processes" className={`${LIST_PANEL} mt-1 max-h-[45dvh] max-sm:mx-2 overflow-y-auto`}>
           {processes.map((process) => <ProcessLine key={process.id} process={process} />)}
         </ul>
       )}

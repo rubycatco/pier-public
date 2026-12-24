@@ -15,7 +15,8 @@ import {
   installScriptCommand,
 } from "../manage/cliInstall.ts";
 import { COMPUTERS_HASH, navigateHash } from "../routes.ts";
-import { ALERT_TEXT, ALERT, BackLink, CHIP, FIELD, HEADER, PAGE_TITLE, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, EMPTY_LIST, INSET } from "./bits.tsx";
+import { ALERT_TEXT, ALERT, BackLink, CHIP, FIELD, PAGE_TITLE, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, EMPTY_LIST, INSET } from "./bits.tsx";
+import { PageHeader } from "./PageSky.tsx";
 import { saveBlobAs } from "./ImagePreview.tsx";
 import { reportFailure } from "./kit.tsx";
 import { messageOf, useRunners, useSession } from "./session.ts";
@@ -64,7 +65,7 @@ export function Computers({
 
   return (
     <div ref={keepScroll} className={`@container min-h-0 min-w-0 flex-col ${sidePaneMainClass(open)}`}>
-      <header className={HEADER}>
+      <PageHeader>
         <BackLink />
         <h1 className={PAGE_TITLE} id="computers-heading">Computers</h1>
         {runnersList && <span className={`${CHIP} font-mono tabular-nums ${TONE.neutral}`}>{runnersList.length}</span>}
@@ -97,7 +98,7 @@ export function Computers({
             <span>Add<span className="@max-[350px]:hidden"> a computer</span></span>
           </button>
         </div>
-      </header>
+      </PageHeader>
       {notice}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <section className="computers mx-auto w-full max-w-[71rem] px-3 pb-4 @md:px-5 @md:pt-1.5" id="manage-computers" aria-labelledby="computers-heading">

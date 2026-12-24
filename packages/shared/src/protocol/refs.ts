@@ -121,8 +121,13 @@ export function refsInText(text: string, options?: { readonly inQuote?: boolean 
 export interface RefMdastNode {
   readonly type: string;
   readonly value?: string;
+  /** The name of a `[text][name]` or a `[name]: https://…`. */
+  readonly identifier?: string;
   readonly children?: readonly RefMdastNode[];
-  readonly position?: { readonly start: { readonly line: number; readonly offset?: number } };
+  readonly position?: {
+    readonly start: { readonly line: number; readonly offset?: number };
+    readonly end?: { readonly offset?: number };
+  };
 }
 
 /** Markdown whose text is never a reference: code, links and what stands for them, images, raw HTML. */
@@ -142,24 +147,61 @@ export interface FoundMarkdownRef {
   readonly ref: PierRef;
   readonly text: string;
   readonly line: number;
+  /** Where it is in the Markdown, or undefined when that is not certain, such as for one written with an escape. */
+  readonly offset?: number | undefined;
+  /** The paragraph, heading or table row it is in, and that row's table. */
+  readonly block?: RefMdastNode | undefined;
+  readonly table?: RefMdastNode | undefined;
 }
 
-/** The references in a Markdown syntax tree's prose, as the page links them. */
-export function refsInMarkdown(tree: RefMdastNode): FoundMarkdownRef[] {
+const REF_BLOCK_TYPES: ReadonlySet<string> = new Set(["paragraph", "heading", "tableRow"]);
+
+/**
+ * Where each of `refs`, found in a text node's value, is in `content`. Escapes, entities and the marks of a quote's
+ * lines make the source longer than the value. Then they are found again in the source, which has to give the same
+ * ones, each no further along than the extra characters allow.
+ */
+function placesInSource(node: RefMdastNode, refs: readonly FoundRef[], content: string, inQuote: boolean): (number | undefined)[] {
+  const start = node.position?.start.offset;
+  const end = node.position?.end?.offset;
+  const value = node.value ?? "";
+  if (refs.length === 0 || start === undefined || end === undefined) return [];
+  const source = content.slice(start, end);
+  if (source === value) return refs.map((each) => start + each.index);
+  const again = refsInText(source, { inQuote });
+  const extra = source.length - value.length;
+  const same = again.length === refs.length &&
+    again.every((each, at) => each.text === refs[at]!.text && each.index >= refs[at]!.index && each.index <= refs[at]!.index + extra);
+  return same ? again.map((each) => start + each.index) : [];
+}
+
+/** The references in the prose of `tree`, the Markdown syntax tree of `content`, as the page links them. */
+export function refsInMarkdown(tree: RefMdastNode, content: string): FoundMarkdownRef[] {
   const found: FoundMarkdownRef[] = [];
-  const visit = (node: RefMdastNode, inQuote: boolean): void => {
+  const visit = (node: RefMdastNode, inQuote: boolean, block?: RefMdastNode, table?: RefMdastNode): void => {
     if (REF_SKIP_NODE_TYPES.has(node.type)) return;
     if (node.type === "text" && typeof node.value === "string") {
       const line = node.position?.start.line ?? 1;
-      for (const each of refsInText(node.value, { inQuote })) {
+      const refs = refsInText(node.value, { inQuote });
+      const places = placesInSource(node, refs, content, inQuote);
+      for (const [at, each] of refs.entries()) {
         // A text node that spans lines starts on its first; count the line breaks before the reference.
         const before = node.value.slice(0, each.index);
-        found.push({ ref: each.ref, text: each.text, line: line + (before.match(/\n/g)?.length ?? 0) });
+        found.push({
+          ref: each.ref,
+          text: each.text,
+          line: line + (before.match(/\n/g)?.length ?? 0),
+          offset: places[at],
+          block,
+          table,
+        });
       }
       return;
     }
     const quoted = inQuote || node.type === "blockquote";
-    for (const child of node.children ?? []) visit(child, quoted);
+    const inBlock = REF_BLOCK_TYPES.has(node.type) ? node : block;
+    const inTable = node.type === "table" ? node : table;
+    for (const child of node.children ?? []) visit(child, quoted, inBlock, inTable);
   };
   visit(tree, false);
   return found;
@@ -204,6 +246,8 @@ export const MAX_REFS_PAGE = 100;
 export const DEFAULT_REFS_PAGE = 10;
 /** How long a source's excerpt is at most, in characters. */
 export const MAX_REF_EXCERPT_LENGTH = 200;
+/** How much of its paragraph, list item or table row a Doc's row shows at most, in characters (T-1724). */
+export const MAX_REF_PASSAGE_LENGTH = 800;
 /** `GET /api/refs?group=place`: one row per place that refers to it, the newest reference there with their count. */
 export const REFS_GROUP_PLACE = "place";
 
@@ -235,6 +279,11 @@ export interface RefSourceDto {
   readonly line?: number | undefined;
   /** The line the reference is on, shortened around it; a Task's title for a Task made from the message. */
   readonly excerpt: string;
+  /**
+   * For a Doc's line, the paragraph, list item or heading it is in, or its table row under the table's header, as
+   * Markdown and cut around the reference when long (T-1724). Absent where it could not be cut to a readable length.
+   */
+  readonly passage?: string | undefined;
   /** When the message was sent, the Doc last changed, or the Task was made. */
   readonly at: string;
   /** With `group=place`: how many references the place holds (messages, lines of the Doc, a Task made from it). */

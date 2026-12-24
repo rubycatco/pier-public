@@ -16,7 +16,7 @@
  * port of the same host is the same site.
  */
 
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, sql } from "drizzle-orm";
 
 import { SESSION_COOKIE } from "@pier/shared/protocol";
 
@@ -98,6 +98,15 @@ export async function actorOfSession(db: DbPool, cookie: string | undefined, key
   if (actor === undefined) return undefined;
   const { expiresAt, ...who } = actor;
   return { ...who, webSession: true, sessionExpiresAt: expiresAt };
+}
+
+/** Which of these stand, each the hash stored of a person's sign-in or of an actor's API token: not one ended, expired or replaced. */
+export async function signInsStanding(db: DbPool, hashes: readonly string[]): Promise<Set<string>> {
+  if (hashes.length === 0) return new Set();
+  const rows = await db.select({ hash: webSessions.tokenHash }).from(webSessions)
+    .where(and(inArray(webSessions.tokenHash, [...hashes]), gt(webSessions.expiresAt, new Date())))
+    .unionAll(db.select({ hash: sql<string>`${actors.authHash}` }).from(actors).where(inArray(actors.authHash, [...hashes])));
+  return new Set(rows.map(({ hash }) => hash));
 }
 
 /** The session cookie's value in a `Cookie` header, as a WebSocket upgrade request carries it. */

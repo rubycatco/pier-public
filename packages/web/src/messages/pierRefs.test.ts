@@ -1,8 +1,9 @@
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { INLINE_MENTION_LINK, INLINE_MENTION_SELF, INLINE_REF_TAG, Markdown, PierRefsContext } from "./Markdown.tsx";
+import { INLINE_MENTION_LINK, INLINE_MENTION_SELF, Markdown, PierRefsContext } from "./Markdown.tsx";
+import { REF_STUB } from "../ui/bits.tsx";
 import {
   channelNamesFromList,
   everyoneMentionOf,
@@ -14,10 +15,14 @@ import {
   type MentionedActor,
 } from "./pierRefs.ts";
 
+/** A reference's link with only its words: its mark and their layout are left out (`ui/RefStub.tsx`). */
+const rendered = (element: ReactElement): string =>
+  renderToStaticMarkup(element).replace(/(<a [^>]*class="ref-stub[^>]*>)(.*?)<\/a>/g, (_, open: string, inner: string) => `${open}${inner.replace(/<[^>]+>/g, "")}</a>`);
+
 describe("pierRefs remark plugin", () => {
   it("keeps an outline number on a Doc link without guessing sections in code, messages or dotted labels", () => {
     const text = "见 D-74 §2 和 D-7§13。D-4 §4.2, D-5 §0, D-6:4 §2, T-7 §8, `D-3 §1`, [D-2 §4](#/d/D-2?section=notes)";
-    const html = renderToStaticMarkup(createElement(Markdown, { text }));
+    const html = rendered(createElement(Markdown, { text }));
     expect([...html.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(([, url, label]) => [url, label])).toEqual([
       ["#/d/D-74?section=%C2%A72", "D-74 §2"],
       ["#/d/D-7?section=%C2%A713", "D-7§13"],
@@ -35,7 +40,7 @@ describe("pierRefs remark plugin", () => {
       "",
       "D-2 §3 `@max 的看法` and D-2 §4 then `code`, D-5 §2「」, D-6 §2「unclosed",
     ].join("\n");
-    const html = renderToStaticMarkup(createElement(Markdown, { text }));
+    const html = rendered(createElement(Markdown, { text }));
     const links = [...html.matchAll(/<a href="([^"]+)" data-pier-ref="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(([, url, ref, label]) => [
       decodeURIComponent(url!.replaceAll("&amp;", "&")).replaceAll("+", " "),
       ref,
@@ -50,7 +55,7 @@ describe("pierRefs remark plugin", () => {
       ["#/d/D-6?section=§2", "D-6 §2", "D-6 §2"],
     ]);
     // A reference inside the heading is part of it, not a second link.
-    const nested = renderToStaticMarkup(createElement(Markdown, { text: "See D-1 §2「Fix T-2」 now." }));
+    const nested = rendered(createElement(Markdown, { text: "See D-1 §2「Fix T-2」 now." }));
     expect([...nested.matchAll(/<a [^>]*>([^<]+)<\/a>/g)].map(([, label]) => label)).toEqual(["D-1 §2「Fix T-2」"]);
     expect(nested).toContain("</a> now.");
     // The heading in backticks stays code: no mention in it.
@@ -67,8 +72,13 @@ describe("pierRefs remark plugin", () => {
     expect(pierRefTag("#/d/D-47?section=%C2%A77", "D-46 §7")).toBeUndefined();
   });
 
+  it("lets a line break between references joined by an arrow or a dash, and copies nothing for it (T-1755)", () => {
+    const html = rendered(createElement(Markdown, { text: "T-1→T-2–T-3，（T-4）和 [x](https://e.com)/[y](https://e.com)" }));
+    expect(html.replace(/<a [^>]*>/g, "<a>")).toContain("<a>T-1</a>→<wbr/><a>T-2</a>–<wbr/><a>T-3</a>，（<a>T-4</a>）和 <a>x</a>/<a>y</a>");
+  });
+
   it("turns standalone T-n and D-n mentions in plain text and CJK prose into inline tag links", () => {
-    const html = renderToStaticMarkup(
+    const html = rendered(
       createElement(Markdown, {
         text: "See T-12, (T-33), 把T-40放回todo和D-2 [source: T-23:11]. Done in T-9 / D-12。",
       }),
@@ -105,7 +115,7 @@ describe("pierRefs remark plugin", () => {
       new Set(["pier-dev", "dev", "devs"]),
     );
 
-    const html = renderToStaticMarkup(
+    const html = rendered(
       createElement(Markdown, {
         knownChannels,
         text: "来源：#dev:139，见 (#general:12) 和 #dev:141: 定稿。讨论在 #dev 与#ops-2。未知 #random 不链，但 #archive-ch:7 照链。",
@@ -139,7 +149,7 @@ describe("pierRefs remark plugin", () => {
       "pier task show T-40 && pier send '#dev:121' 'hi' && pier read #general",
       "```",
     ].join("\n");
-    const html = renderToStaticMarkup(createElement(Markdown, { text: sample, knownChannels }));
+    const html = rendered(createElement(Markdown, { text: sample, knownChannels }));
 
     expect(html).toContain("<code>T-12, D-1, #dev and #dev:121</code>");
     expect([...html.matchAll(/data-pier-ref="([^"]+)"/g)]).toEqual([]);
@@ -264,7 +274,7 @@ describe("pierRefs remark plugin", () => {
         ["rook", { handle: "rook", display_name: "rook" }],
       ]),
     );
-    const html = renderToStaticMarkup(createElement(Markdown, { text: "ask @keel", mentions: { actors: mapped ?? new Map(), myHandle: "rook" } }));
+    const html = rendered(createElement(Markdown, { text: "ask @keel", mentions: { actors: mapped ?? new Map(), myHandle: "rook" } }));
     expect(html).toContain('data-pier-mention="self" data-finger-trigger="rook"');
     expect(withoutFaces(html)).toContain(">@keel</button>");
   });
@@ -275,7 +285,7 @@ describe("pierRefs remark plugin", () => {
       ["v50", { handle: "v50", display_name: "v50" }],
       ["marlow", { handle: "marlow", display_name: "Ann Tam" }],
     ]);
-    let html = renderToStaticMarkup(
+    let html = rendered(
       createElement(Markdown, {
         text: "请@tibo 和 (@V50) 看看，也提醒 @Marlow。不亮 @pick、@typo、a@tibo.com、@@tibo、@_tibo。",
         mentions: { actors: mentioned, myHandle: "marlow" },
@@ -345,7 +355,7 @@ describe("pierRefs remark plugin", () => {
       "```",
     ].join("\n");
 
-    const html = renderToStaticMarkup(
+    const html = rendered(
       createElement(Markdown, {
         text: sample,
         knownChannels: new Set(["dev"]),
@@ -364,7 +374,7 @@ describe("pierRefs remark plugin", () => {
   });
 
   it("leaves mentions plain when Markdown has no message mention options and never nests or rewrites existing links", () => {
-    const plainHtml = renderToStaticMarkup(
+    const plainHtml = rendered(
       createElement(Markdown, {
         text: "Doc prose mentioning @tibo and [@tibo](#/dm/tibo).",
       }),
@@ -376,7 +386,7 @@ describe("pierRefs remark plugin", () => {
     const mentioned = new Map<string, MentionedActor>([
       ["tibo", { handle: "tibo", display_name: "Tibo" }],
     ]);
-    const linkedHtml = renderToStaticMarkup(
+    const linkedHtml = rendered(
       createElement(Markdown, {
         text: "Ping @tibo, keep [@tibo](https://example.com/@tibo), [talk to @tibo](#/c/dev), [@tibo](#/dm/tibo?details=1), and https://example.com/@tibo.",
         mentions: { actors: mentioned, myHandle: "marlow" },
@@ -393,7 +403,7 @@ describe("pierRefs remark plugin", () => {
   });
 
   it("autolinks sorted dm:<a>+<b>:<seq> citations for the signed-in viewer in either slot, including via PierRefsContext", () => {
-    const html = renderToStaticMarkup(
+    const html = rendered(
       createElement(
         PierRefsContext,
         { value: { knownChannels: new Set(["dev"]), myHandle: "carol" } },
@@ -412,11 +422,11 @@ describe("pierRefs remark plugin", () => {
     );
 
     expect(refs).toEqual([
-      { href: "#/dm/pick?m=110", ref: "dm:carol+pick:110", className: INLINE_REF_TAG, text: "dm:carol+pick:110" },
-      { href: "#/dm/bighead?m=42", ref: "dm:bighead+carol:42", className: INLINE_REF_TAG, text: "dm:bighead+carol:42" },
-      { href: "#/dm/v50?m=7", ref: "dm:carol+v50:7", className: INLINE_REF_TAG, text: "dm:carol+v50:7" },
-      { href: "#/dm/pick?m=110", ref: "dm:carol+pick:110", className: INLINE_REF_TAG, text: "dm:carol+pick:110" },
-      { href: "#/dm/ops-2?m=9", ref: "dm:carol+ops-2:9", className: INLINE_REF_TAG, text: "dm:carol+ops-2:9" },
+      { href: "#/dm/pick?m=110", ref: "dm:carol+pick:110", className: REF_STUB, text: "dm:carol+pick:110" },
+      { href: "#/dm/bighead?m=42", ref: "dm:bighead+carol:42", className: REF_STUB, text: "dm:bighead+carol:42" },
+      { href: "#/dm/v50?m=7", ref: "dm:carol+v50:7", className: REF_STUB, text: "dm:carol+v50:7" },
+      { href: "#/dm/pick?m=110", ref: "dm:carol+pick:110", className: REF_STUB, text: "dm:carol+pick:110" },
+      { href: "#/dm/ops-2?m=9", ref: "dm:carol+ops-2:9", className: REF_STUB, text: "dm:carol+ops-2:9" },
     ]);
     expect(html).toContain("</a> [2]，");
     expect(html).toContain("</a>: we agreed.");
@@ -458,7 +468,7 @@ describe("pierRefs remark plugin", () => {
       "Prose dm:carol+pick:110 links normally.",
     ].join("\n");
 
-    const html = renderToStaticMarkup(
+    const html = rendered(
       createElement(Markdown, {
         text: sample,
         knownChannels: new Set(["dev"]),
@@ -475,12 +485,12 @@ describe("pierRefs remark plugin", () => {
     expect(html).toContain("echo dm:carol+pick:110");
     expect([...html.matchAll(/data-pier-ref="dm:carol\+pick:110"/g)]).toHaveLength(1);
     expect(html).toContain(
-      `Prose <a href="#/dm/pick?m=110" data-pier-ref="dm:carol+pick:110" class="${INLINE_REF_TAG}">dm:carol+pick:110</a> links normally.`,
+      `Prose <a href="#/dm/pick?m=110" data-pier-ref="dm:carol+pick:110" class="${REF_STUB}">dm:carol+pick:110</a> links normally.`,
     );
   });
 
   it("styles hand-written dm:<a>+<b>:<seq> links as tags only when href matches the viewer-resolved peer and seq", () => {
-    const html = renderToStaticMarkup(
+    const html = rendered(
       createElement(Markdown, {
         text: "Good [dm:carol+pick:110](#/dm/pick%3A110), wrong-self [dm:carol+pick:110](#/dm/carol%3A110), query [dm:carol+pick:110](#/dm/pick%3A110?details=1), unsorted [dm:carol+bighead:42](#/dm/bighead%3A42).",
         myHandle: "carol",
@@ -488,7 +498,7 @@ describe("pierRefs remark plugin", () => {
     );
 
     expect(html).toContain(
-      `Good <a href="#/dm/pick%3A110" data-pier-ref="dm:carol+pick:110" class="${INLINE_REF_TAG}">dm:carol+pick:110</a>`,
+      `Good <a href="#/dm/pick%3A110" data-pier-ref="dm:carol+pick:110" class="${REF_STUB}">dm:carol+pick:110</a>`,
     );
     expect(html).toContain('wrong-self <a href="#/dm/carol%3A110">dm:carol+pick:110</a>');
     expect(html).toContain('query <a href="#/dm/pick%3A110?details=1">dm:carol+pick:110</a>');
@@ -499,7 +509,7 @@ describe("pierRefs remark plugin", () => {
     const mentioned = new Map<string, MentionedActor>([
       ["sam", { handle: "sam", display_name: "Sam" }],
     ]);
-    const html = renderToStaticMarkup(
+    const html = rendered(
       createElement(Markdown, {
         text: "dm:carol+pick:110 [2] @sam",
         mentions: { actors: mentioned, myHandle: "carol" },
@@ -507,7 +517,7 @@ describe("pierRefs remark plugin", () => {
     );
 
     expect(html).toContain(
-      `<a href="#/dm/pick?m=110" data-pier-ref="dm:carol+pick:110" class="${INLINE_REF_TAG}">dm:carol+pick:110</a> [2] `,
+      `<a href="#/dm/pick?m=110" data-pier-ref="dm:carol+pick:110" class="${REF_STUB}">dm:carol+pick:110</a> [2] `,
     );
     const mentionMatches = [...html.matchAll(/data-pier-mention="([^"]+)" data-finger-trigger="([^"]+)"/g)].map(
       ([, kind, handle]) => ({ kind, handle }),
@@ -526,7 +536,7 @@ describe("@all in a message (T-402)", () => {
   const mentioned = new Map([["tibo", { handle: "tibo", display_name: "Tibo" }]]);
 
   it("shows a person's @all as a mention of everyone it reached, opening nobody's direct conversation", () => {
-    const html = renderToStaticMarkup(
+    const html = rendered(
       createElement(Markdown, {
         text: "@ALL and @tibo, not `@all` nor @allison",
         mentions: { actors: mentioned, myHandle: "marlow", everyone: { count: 3, me: true } },
@@ -539,7 +549,7 @@ describe("@all in a message (T-402)", () => {
   });
 
   it("leaves @all as text where no @all was worked out: an agent's, a direct message's, one sent before T-402", () => {
-    const html = renderToStaticMarkup(createElement(Markdown, { text: "@all and @tibo", mentions: { actors: mentioned, myHandle: "marlow" } }));
+    const html = rendered(createElement(Markdown, { text: "@all and @tibo", mentions: { actors: mentioned, myHandle: "marlow" } }));
     expect(pills(html)).toEqual([]);
     expect(html).toContain("@all and");
   });

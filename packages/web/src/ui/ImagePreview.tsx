@@ -22,10 +22,13 @@ import {
   stepPreviewIndex,
   type PreviewImage,
 } from "../messages/imagePreview.ts";
-import { Icon } from "./bits.tsx";
+import { Icon, ICON_BUTTON, ICON_LABEL_BUTTON, OUTLINE_BUTTON, PICTURE_CHOICE } from "./bits.tsx";
 import { useImageZoom } from "./useImageZoom.ts";
 import { reportFailure } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
+
+/** Room for a finger: the bar of a picture is close to the edge of the screen. */
+const CONTROL = `${ICON_BUTTON} pointer-coarse:size-8`;
 
 /** TanStack Query key for an attachment's authenticated `Blob`, or for the smaller copy shown in place (T-822). */
 export const attachmentQueryKey = (path: string, preview = false) =>
@@ -145,11 +148,6 @@ interface ActivePreview {
   readonly index: number;
 }
 
-const TOOL =
-  "inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-md text-ink-100 hover:bg-white/15 focus-visible:outline-solid disabled:opacity-40";
-const NAV =
-  "inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-white/15 bg-white/10 hover:bg-white/20 disabled:opacity-30";
-
 function PreviewThumbnail({ item, selected, choose }: {
   readonly item: PreviewImage;
   readonly selected: boolean;
@@ -168,10 +166,10 @@ function PreviewThumbnail({ item, selected, choose }: {
       ref={ref}
       type="button"
       aria-label={`Show ${item.filename}`}
-      aria-current={selected}
+      aria-current={selected || undefined}
       title={item.filename}
       onClick={choose}
-      className={`grid h-11 w-[54px] shrink-0 place-items-center overflow-hidden rounded-md bg-white/10 sm:w-[60px] ${selected ? "ring-2 ring-signal-300 ring-offset-2 ring-offset-ink-950" : "ring-1 ring-white/20 hover:ring-white/60"}`}
+      className={`${PICTURE_CHOICE} h-11 w-[54px] shrink-0 sm:w-[60px]`}
     >
       {url ? <img src={url} alt="" className="size-full object-cover object-top" /> : <Icon name="docs" />}
     </button>
@@ -233,7 +231,7 @@ function PreviewBody({ active, choose, close, closeRef }: {
   const nav = (direction: -1 | 1, position: string) => (
     <button
       type="button"
-      className={`${NAV} ${position}`}
+      className={`${OUTLINE_BUTTON} min-h-9 ${position}`}
       aria-label={direction === 1 ? "Next image" : "Previous image"}
       disabled={direction === 1 ? index === items.length - 1 : index === 0}
       onClick={() => step(direction)}
@@ -244,34 +242,34 @@ function PreviewBody({ active, choose, close, closeRef }: {
 
   return (
     <>
-      <header className="flex min-h-12 shrink-0 items-center gap-2 border-b border-white/10 pt-[calc(0.5rem+var(--safe-top))] pr-[calc(0.5rem+var(--safe-right))] pb-2 pl-[calc(0.75rem+var(--safe-left))] sm:gap-3 sm:px-4">
+      <header className="flex min-h-12 shrink-0 items-center gap-2 border-b border-hairline pt-[calc(0.5rem+var(--safe-top))] pr-[calc(0.5rem+var(--safe-right))] pb-2 pl-[calc(0.75rem+var(--safe-left))] sm:gap-3 sm:px-4">
         <Dialog.Title title={current.filename} className="min-w-0 truncate text-sm font-semibold">
           {current.filename}
         </Dialog.Title>
         {multiple && <span aria-live="polite" className="shrink-0 text-xs text-ink-300 tabular-nums">{index + 1} / {items.length}</span>}
         <div className="ml-auto flex shrink-0 items-center sm:gap-1">
-          <button type="button" className={TOOL} aria-label="Zoom out" disabled={zoom.fit} onClick={zoom.decrease}>
+          <button type="button" className={CONTROL} aria-label="Zoom out" disabled={zoom.fit} onClick={zoom.decrease}>
             <Icon name="minus" />
           </button>
-          <button type="button" className={`${TOOL} px-0.5 text-xs tabular-nums`} aria-label="Reset zoom" disabled={zoom.percent === undefined} onClick={zoom.reset}>
+          <button type="button" className={`${ICON_LABEL_BUTTON} pointer-coarse:h-8`} aria-label="Reset zoom" disabled={zoom.percent === undefined} onClick={zoom.reset}>
             {zoom.percent === undefined ? "…" : `${zoom.percent}%`}
           </button>
-          <button type="button" className={TOOL} aria-label="Zoom in" disabled={zoom.percent === undefined || zoom.max} onClick={zoom.increase}>
+          <button type="button" className={CONTROL} aria-label="Zoom in" disabled={zoom.percent === undefined || zoom.max} onClick={zoom.increase}>
             <Icon name="plus" />
           </button>
           <button
             type="button"
-            className={`${TOOL} border border-white/15 bg-white/10 px-2 text-xs font-medium max-sm:hidden`}
+            className={`${OUTLINE_BUTTON} max-sm:hidden`}
             disabled={zoom.percent === undefined || (zoom.fit && zoom.percent === 100)}
             onClick={zoom.actual}
           >
             {zoom.fit ? "Actual size" : "Fit to window"}
           </button>
-          <span className="mx-1 h-4 w-px bg-white/20" />
-          <button type="button" className={TOOL} aria-label={`Download ${current.filename}`} disabled={saving} onClick={() => void downloadCurrent()}>
+          <span className="mx-1 h-4 w-px bg-hairline" />
+          <button type="button" className={CONTROL} aria-label={`Download ${current.filename}`} disabled={saving} onClick={() => void downloadCurrent()}>
             <Icon name="download" className="size-[18px]" />
           </button>
-          <Dialog.Close ref={closeRef} aria-label="Close preview" className={TOOL}>
+          <Dialog.Close ref={closeRef} aria-label="Close preview" className={CONTROL}>
             <Icon name="close" className="size-[18px]" />
           </Dialog.Close>
         </div>
@@ -284,7 +282,7 @@ function PreviewBody({ active, choose, close, closeRef }: {
           className="flex min-w-0 flex-1 touch-none items-center justify-center overflow-hidden select-none"
         >
           {problem !== undefined ? (
-            <p role="alert" className="max-w-full rounded-lg bg-ink-900 px-4 py-3 text-center text-sm wrap-anywhere text-amber-300">{problem}</p>
+            <p role="alert" className="max-w-full px-4 py-3 text-center text-sm wrap-anywhere text-amber-300">{problem}</p>
           ) : !url ? (
             placeholder ? (
               <img
@@ -292,7 +290,7 @@ function PreviewBody({ active, choose, close, closeRef }: {
                 alt={current.alt}
                 aria-busy="true"
                 draggable={false}
-                className="block max-h-full max-w-full shrink-0 rounded-sm object-contain shadow-2xl"
+                className="block max-h-full max-w-full shrink-0 object-contain"
               />
             ) : (
               <p className="text-sm text-ink-300">Loading…</p>
@@ -306,7 +304,7 @@ function PreviewBody({ active, choose, close, closeRef }: {
               draggable={false}
               onError={() => setFailedUrl(url)}
               style={zoom.style}
-              className={`block max-h-full max-w-full shrink-0 rounded-sm object-contain shadow-2xl ${zoom.fit ? "cursor-zoom-in" : "cursor-grab active:cursor-grabbing"}`}
+              className={`block max-h-full max-w-full shrink-0 object-contain ${zoom.fit ? "cursor-zoom-in" : "cursor-grab active:cursor-grabbing"}`}
             />
           )}
         </div>
@@ -357,9 +355,11 @@ export function ImagePreviewProvider({ children }: { readonly children: ReactNod
           <Dialog.Backdrop className="fixed inset-0 z-50 bg-ink-950/90" />
           <Dialog.Popup
             aria-modal="true"
+            data-scheme="dark"
+            data-picture-viewer=""
             initialFocus={closeRef}
             finalFocus={() => (openerRef.current?.isConnected === true ? openerRef.current : true)}
-            className="fixed inset-x-0 top-[var(--app-offset-top,0px)] z-50 flex h-[var(--app-height,100dvh)] flex-col overscroll-contain bg-ink-950 pb-[var(--safe-bottom)] text-ink-50 outline-none"
+            className="fixed inset-x-0 top-[var(--app-offset-top,0px)] z-50 flex h-[var(--app-height,100dvh)] flex-col overscroll-contain bg-paper scheme-dark pb-[var(--safe-bottom)] text-ink-50 outline-none"
           >
             {active && (
               <PreviewBody

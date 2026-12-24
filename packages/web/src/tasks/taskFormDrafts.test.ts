@@ -49,7 +49,7 @@ describe("Task form drafts across sidebar card switches", () => {
     store.chooseClosing("T-15", "done");
     store.writeConclusion("t-15", "Shipped in PR #62.");
 
-    expect(activeDecisionFor(store.get("T-12"), "evt-1", true)).toEqual({
+    expect(activeDecisionFor(store.get("T-12", "evt-1"), "evt-1", true)).toEqual({
       choice: "approve",
       note: "Merge once CI is green.",
     });
@@ -63,12 +63,12 @@ describe("Task form drafts across sidebar card switches", () => {
     store.chooseDecision("T-7", "approve", "second");
     store.writeNote("T-7", "Wait for review.", "second");
     store.clearDecision("T-7", "first");
-    expect(activeDecisionFor(store.get("T-7"), "second", true)).toEqual({ choice: "approve", note: "Wait for review." });
+    expect(activeDecisionFor(store.get("T-7", "second"), "second", true)).toEqual({ choice: "approve", note: "Wait for review." });
     store.clearDecision("T-7", "second");
-    expect(store.get("T-7")).toBe(EMPTY_TASK_FORM_DRAFT);
+    expect(store.get("T-7", "second")).toBe(EMPTY_TASK_FORM_DRAFT);
   });
 
-  it("offers an earlier answer only on opening Answer, including after Escape and a reload", () => {
+  it("gives an answer opened to a question put anew the words begun for the one before, also after Escape and a reload", () => {
     const storage = createMemoryStorage();
     storage.setItem(SESSION_KEY, "sk-1");
     const options = { actorId: "actor-1", sessionKey: "sk-1", storage };
@@ -78,12 +78,65 @@ describe("Task form drafts across sidebar card switches", () => {
     first.chooseDecision("T-12", undefined, "old");
     first.writePicks("T-12", [{ chosen: ["Yes"], writing: false, other: "" }], "old");
     const store = createTaskFormDraftStore(options);
-    expect(activeDecisionFor(store.get("T-12"), "new", true)).toEqual({ choice: undefined, note: "" });
+    // Not before its Answer is opened, and never without knowing which question took the other's place.
+    store.takeOver("T-12", "new", ["old"]);
+    expect(store.get("T-12", "new")).toBe(EMPTY_TASK_FORM_DRAFT);
     store.chooseDecision("T-12", "answer", "new");
-    expect(activeDecisionFor(store.get("T-12"), "new", true)).toEqual({ choice: "answer", note: "Next Tuesday." });
-    expect(store.get("T-12").picks).toBeUndefined();
+    expect(store.get("T-12", "new").note).toBe("");
+    store.takeOver("T-12", "new", ["old"]);
+    expect(activeDecisionFor(store.get("T-12", "new"), "new", true)).toEqual({ choice: "answer", note: "Next Tuesday." });
+    expect(store.get("T-12", "new").picks).toBeUndefined();
     store.clearDecision("T-12", "old");
-    expect(store.get("T-12").note).toBe("Next Tuesday.");
+    expect(store.get("T-12", "new").note).toBe("Next Tuesday.");
+    // What is already written for the new one stays.
+    store.chooseDecision("T-12", "answer", "older");
+    store.writeNote("T-12", "Never.", "older");
+    store.takeOver("T-12", "new", ["older"]);
+    expect(store.get("T-12", "new").note).toBe("Next Tuesday.");
+  });
+
+  it("keeps the reply to each thing a Task asks apart, whichever is written, sent or given up first (T-1155)", () => {
+    const storage = createMemoryStorage();
+    storage.setItem(SESSION_KEY, "sk-1");
+    const options = { actorId: "actor-1", sessionKey: "sk-1", storage };
+    const store = createTaskFormDraftStore(options);
+    let told = 0;
+    store.subscribe("T-12", () => { told += 1; });
+    store.chooseDecision("T-12", "answer", "first");
+    store.writeNote("T-12", "Half an answer", "first");
+    store.writePicks("T-12", [{ chosen: ["Blue"], writing: false, other: "" }], "second");
+    store.chooseDecision("T-12", "decline", "third");
+    store.writeNote("T-12", "Too early.", "third");
+    store.writeConclusion("T-12", "Shipped.");
+    expect(told).toBe(6);
+    const reopened = createTaskFormDraftStore(options);
+    for (const each of [store, reopened]) {
+      expect(each.get("T-12", "first")).toMatchObject({ note: "Half an answer", conclusion: "" });
+      expect(each.get("T-12", "second")).toMatchObject({ note: "", picks: { request: "second" } });
+      expect(each.get("T-12", "third")).toMatchObject({ decision: { choice: "decline" }, note: "Too early." });
+      expect(each.get("T-12")).toMatchObject({ note: "", conclusion: "Shipped." });
+    }
+    store.clearDecision("T-12", "first");
+    expect(store.get("T-12", "first")).toBe(EMPTY_TASK_FORM_DRAFT);
+    expect(store.get("T-12", "second").picks?.drafts).toEqual([{ chosen: ["Blue"], writing: false, other: "" }]);
+    expect(store.get("T-12", "third").note).toBe("Too early.");
+  });
+
+  it("finds a reply kept before each request had its own, under the request it was for", () => {
+    const storage = createMemoryStorage();
+    storage.setItem(SESSION_KEY, "sk-1");
+    const picks = { request: "second", drafts: [{ chosen: ["Blue"], writing: false, other: "" }] };
+    storage.setItem(taskFormDraftStorageKey("actor-1"), JSON.stringify({
+      "T-12": { decision: { choice: "answer", request: "first" }, noteRequest: "first", note: "Half an answer", closing: "done", conclusion: "Shipped.", picks },
+      "T-13": { noteRequest: null, note: "Folded", conclusion: "" },
+    }));
+    const store = createTaskFormDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage });
+    expect(activeDecisionFor(store.get("T-12", "first"), "first", true)).toEqual({ choice: "answer", note: "Half an answer" });
+    expect(store.get("T-12", "first").picks).toBeUndefined();
+    expect(store.get("T-12", "second")).toMatchObject({ note: "", picks });
+    expect(store.get("T-12")).toMatchObject({ note: "", closing: "done", conclusion: "Shipped." });
+    expect(activeDecisionFor(store.get("T-13", null), null, true)).toEqual({ choice: undefined, note: "Folded" });
+    expect(store.get("T-13")).toBe(EMPTY_TASK_FORM_DRAFT);
   });
 
   it("does not carry text to or from an approval", () => {
@@ -93,10 +146,13 @@ describe("Task form drafts across sidebar card switches", () => {
       store.writeNote("T-12", "Only after review.", "first");
       store.chooseDecision("T-12", undefined, "first");
       store.chooseDecision("T-12", "answer", "second");
-      expect(store.get("T-12").note).toBe("");
+      store.takeOver("T-12", "second", ["first"]);
+      expect(store.get("T-12", "second").note).toBe("");
       store.writeNote("T-12", "Next Tuesday.", "second");
       store.chooseDecision("T-12", choice, "third");
-      expect(store.get("T-12").note).toBe("");
+      store.takeOver("T-12", "third", ["second", "first"]);
+      expect(store.get("T-12", "third").note).toBe("");
+      store.clearDecision("T-12", "second");
     }
   });
 
@@ -107,24 +163,24 @@ describe("Task form drafts across sidebar card switches", () => {
 
     // Collapsed via Esc / "Not yet": hides the form, preserves the typed text for the same request.
     store.chooseDecision("T-12", undefined, "evt-1");
-    expect(activeDecisionFor(store.get("T-12"), "evt-1", true)).toEqual({
+    expect(activeDecisionFor(store.get("T-12", "evt-1"), "evt-1", true)).toEqual({
       choice: undefined,
       note: "Use #/board?task=T-12.",
     });
     store.chooseDecision("T-12", "answer", "evt-1");
-    expect(activeDecisionFor(store.get("T-12"), "evt-1", true)).toEqual({
+    expect(activeDecisionFor(store.get("T-12", "evt-1"), "evt-1", true)).toEqual({
       choice: "answer",
       note: "Use #/board?task=T-12.",
     });
 
     // Server moved to a new waiting event: old draft does not apply to the new question.
-    expect(activeDecisionFor(store.get("T-12"), "evt-2", true)).toEqual({
+    expect(activeDecisionFor(store.get("T-12", "evt-2"), "evt-2", true)).toEqual({
       choice: undefined,
       note: "",
     });
 
-    store.clearDecision("T-12");
-    expect(store.get("T-12")).toBe(EMPTY_TASK_FORM_DRAFT);
+    store.clearDecision("T-12", "evt-1");
+    expect(store.get("T-12", "evt-1")).toBe(EMPTY_TASK_FORM_DRAFT);
 
     store.chooseClosing("T-12", "canceled");
     store.writeConclusion("T-12", "Superseded.");
@@ -143,7 +199,7 @@ describe("Task form drafts across sidebar card switches", () => {
     first.writeNote("T-53", "Looks good to merge.", "evt-9");
 
     const reopened = createTaskFormDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage });
-    expect(activeDecisionFor(reopened.get("T-53"), "evt-9", true)).toEqual({
+    expect(activeDecisionFor(reopened.get("T-53", "evt-9"), "evt-9", true)).toEqual({
       choice: "approve",
       note: "Looks good to merge.",
     });
@@ -160,12 +216,12 @@ describe("Task form drafts across sidebar card switches", () => {
     first.writePicks("T-54", drafts, "evt-3");
 
     const reopened = createTaskFormDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage });
-    expect(reopened.get("T-54").picks).toEqual({ request: "evt-3", drafts });
+    expect(reopened.get("T-54", "evt-3").picks).toEqual({ request: "evt-3", drafts });
     // Which question is open is kept with them, where they come one at a time (T-1735).
     first.writePicks("T-54", drafts, "evt-3", 1);
-    expect(createTaskFormDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage }).get("T-54").picks).toEqual({ request: "evt-3", drafts, at: 1 });
-    reopened.clearDecision("T-54");
-    expect(reopened.get("T-54").picks).toBeUndefined();
+    expect(createTaskFormDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage }).get("T-54", "evt-3").picks).toEqual({ request: "evt-3", drafts, at: 1 });
+    reopened.clearDecision("T-54", "evt-3");
+    expect(reopened.get("T-54", "evt-3").picks).toBeUndefined();
     expect(storage.getItem(taskFormDraftStorageKey("actor-1"))).toBeNull();
   });
 });

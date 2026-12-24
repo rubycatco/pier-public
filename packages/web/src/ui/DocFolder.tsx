@@ -24,7 +24,8 @@ import {
 } from "../docs/docsIndex.ts";
 import { hashForDocs, type DocsStatusTab } from "../routes.ts";
 import { ALERT, ALERT_TEXT, FIELD, Icon, PRIMARY_BUTTON, QUIET_BUTTON, GROUP_LABEL } from "./bits.tsx";
-import { ModalDialog, SuggestInput } from "./kit.tsx";
+import { ModalDialog } from "./kit.tsx";
+import { SuggestInput } from "./kitSelect.tsx";
 import { messageOf } from "./session.ts";
 
 const CRUMB_LINK =

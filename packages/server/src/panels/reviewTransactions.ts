@@ -46,6 +46,7 @@ import {
 } from "../errors.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { taskWakeDepthLimit } from "../runs/wake.ts";
+import { isPrResultEvent } from "../tasks/prWatch.ts";
 import { CURRENT_PRICE_VERSION } from "../usage/prices.ts";
 import { loadCarriedFindings } from "./findings.ts";
 import {
@@ -477,6 +478,7 @@ export async function createAutoPrReviewInTx(
       .where(
         and(
           eq(messages.conversationId, task.workroomId),
+          isPrResultEvent,
           sql`${messages.metadata} -> 'pr_result' ->> 'pr' = ${prKey}`,
           sql`${messages.metadata} -> 'pr_result' ->> 'head' <> ${input.headCommit}`,
           sql`(${messages.metadata} -> 'pr_result' ->> 'asked_at') > ${currentNow.toISOString()}`,

@@ -1,6 +1,7 @@
 import type { ExtractTablesWithRelations } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { PgDatabase, PgQueryResultHKT, PgTransaction } from "drizzle-orm/pg-core";
+import { limitClientQueries } from "./limits.ts";
 import { surviveLostConnections } from "./lostConnections.ts";
 import { TimedPool, timeClientQueries } from "./timedPool.ts";
 
@@ -27,8 +28,11 @@ export interface Database {
   close(): Promise<void>;
 }
 
-export function connectDatabase(databaseUrl: string, options: { maxConnections?: number } = {}): Database {
-  const pool = new TimedPool({ connectionString: databaseUrl, max: options.maxConnections });
+/** `limitMs`: how long anything asked of the database may take (limits.ts); without one, as long as it takes. */
+export function connectDatabase(databaseUrl: string, options: { readonly maxConnections?: number; readonly limitMs?: number } = {}): Database {
+  const { maxConnections, limitMs } = options;
+  const pool = new TimedPool({ connectionString: databaseUrl, max: maxConnections, connectionTimeoutMillis: limitMs });
+  if (limitMs !== undefined) pool.on("connect", (client) => limitClientQueries(client, limitMs));
   pool.on("connect", timeClientQueries);
   surviveLostConnections(pool, "A database connection");
   return {

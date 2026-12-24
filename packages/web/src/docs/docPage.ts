@@ -12,7 +12,7 @@ import {
 
 import { isImeComposing, type KeyEventLike } from "../keyboard.ts";
 import type { DocEditDraft } from "./docEditDrafts.ts";
-import type { DocOutline } from "./toc.ts";
+import { plainHeadingText, type DocOutline } from "./toc.ts";
 
 export interface Thread {
   readonly root: DocCommentDto;
@@ -356,6 +356,17 @@ export function shouldShowMastheadTitle(content: string, outline: DocOutline): b
     return false;
   }
   return true;
+}
+
+/**
+ * The `# H1` that opens `content`, as plain text, when it is not the Doc's name (T-1759). Formatting is no
+ * difference: a Doc named `pier doc` may open with that in backticks. An empty heading says nothing to compare.
+ */
+export function headingUnlikeName(name: string, content: string, outline: DocOutline): string | undefined {
+  const first = outline.headings[0];
+  if (first === undefined || shouldShowMastheadTitle(content, outline)) return undefined;
+  if (/^[#=\s]*$/.test(content.slice(first.startOffset, first.endOffset))) return undefined;
+  return first.text === name.replace(/\s+/g, " ").trim() || first.text === plainHeadingText(name) ? undefined : first.text;
 }
 
 /** True when a persisted `DocEditDraft` holds unsaved edits relative to the currently loaded Doc version. */

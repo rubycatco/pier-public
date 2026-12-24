@@ -108,7 +108,7 @@ describe("Workspace pane links", () => {
 
 describe("a channel's Board (T-913)", () => {
   it("keeps the channel when a Task opens beside it and when it closes", () => {
-    expect(paneHref("#/board?home=heymoney", "#/t/T-8")).toBe("#/board?home=heymoney&task=T-8");
-    expect(paneRoute("#/board?home=heymoney&task=T-8")).toMatchObject({ base: "#/board?home=heymoney", task: "T-8", open: true });
+    expect(paneHref("#/board?home=shop", "#/t/T-8")).toBe("#/board?home=shop&task=T-8");
+    expect(paneRoute("#/board?home=shop&task=T-8")).toMatchObject({ base: "#/board?home=shop", task: "T-8", open: true });
   });
 });

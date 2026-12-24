@@ -3,19 +3,15 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { TaskDto, TaskReportDto } from "@pier/shared/protocol";
 
 import { isClosed } from "../tasks/board.ts";
-import { MAX_SHORT_LINES, shortLine, shortLines, type LiveSources, type ShortLine, type ShortLineMark } from "../tasks/shortLine.ts";
-import { ALERT_TEXT, CHIP, CHIP_BUTTON, Icon, MESSAGE_ROW, STATUS_ROW, TONE, Working, YouDot } from "./bits.tsx";
-import type { IconName } from "./icons.ts";
+import { MAX_SHORT_LINES, shortLine, shortLines, type LiveSources, type ShortLine } from "../tasks/shortLine.ts";
+import { ALERT_TEXT, CHIP, CHIP_BUTTON, Icon, MESSAGE_ROW, STATUS_ROW, TONE } from "./bits.tsx";
+import { TaskMark } from "./RefStub.tsx";
 import { useDisplayTimeZone, useNow, useSession } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
 import { TaskStatusText } from "./TaskStatusText.tsx";
 import { useLiveSources } from "./useLiveWork.ts";
 import { Who } from "./Who.tsx";
 
-const MARK: Record<Exclude<ShortLineMark, "you" | null>, IconName> = {
-  working: "working", done: "settled", canceled: "close",
-  nobody: "warning", stuck: "clock", failed: "close", later: "clock", pr: "pr", waiting: "waiting",
-};
 /** The color of the mark, the words and the age. The number and the name stay as in any other row. */
 const LINE_TONE = {
   you: "font-semibold text-you",
@@ -25,39 +21,23 @@ const LINE_TONE = {
 } as const;
 const QUIET = "inline-flex min-w-0 max-w-full items-center gap-1 rounded py-px text-[11px] font-medium";
 
-/** A branch always starts with a mark, even for a Task that has no live activity. */
-function TaskMark({ line }: { readonly line: ShortLine }) {
-  const { mark, tone } = line;
-  const color = mark === "working" ? "text-working" : mark === "done" ? "text-emerald-700 dark:text-emerald-300" : LINE_TONE[tone];
-  return (
-    <span className={`inline-flex ${color}`} role={mark === "working" ? "status" : undefined} aria-label={mark === "working" ? "At work" : undefined}>
-      {mark === "you" ? <YouDot /> : <Icon name={mark === null ? "task" : MARK[mark]} monochrome className="size-3.5" />}
-    </span>
-  );
-}
-
 /** The mark and the number as one piece: what a Task's line starts with in a channel. */
 function TaskStub({ line }: { readonly line: ShortLine }) {
   return (
     <span className={MESSAGE_ROW.stub}>
-      <TaskMark line={line} />
+      <span className="inline-flex" role={line.mark === "working" ? "status" : undefined} aria-label={line.mark === "working" ? "At work" : undefined}><TaskMark {...line} /></span>
       <span className="font-mono text-[11px] font-semibold tabular-nums">{line.ref}</span>
     </span>
   );
 }
 
 /** How a Task stands, as the cells of a `STATUS_ROW` or a branch under a message. */
-export function ShortLineCells({ line, branched = false }: { readonly line: ShortLine; readonly branched?: boolean }) {
-  const { ref, mark, who, text, since, tone } = line;
+export function ShortLineCells({ line }: { readonly line: ShortLine }) {
+  const { who, text, since, tone } = line;
   // The spaces between the cells are for copying and for a name read out as one sentence; a grid draws none.
   return (
     <>
-      {branched ? <TaskStub line={line} /> : <span className="font-mono text-[11px] font-semibold tabular-nums">{ref}</span>}{" "}
-      {!branched && (
-        <span className={`inline-flex ${LINE_TONE[tone]}`}>
-          {mark === "working" ? <Working label="At work" /> : mark === "you" ? <YouDot /> : mark !== null && <Icon name={MARK[mark]} monochrome className="size-3.5" />}
-        </span>
-      )}
+      <TaskStub line={line} />{" "}
       <span className="min-w-0 max-w-20 truncate">{who !== null && <Who handle={who} className="font-semibold" />}</span>{who !== null && " "}
       <span data-task-status className={`min-w-0 truncate ${LINE_TONE[tone]}`}><TaskStatusText text={text} /></span>{since !== "" && " "}
       <span className={`whitespace-nowrap text-[11px] tabular-nums ${LINE_TONE[tone] || "text-ink-600 dark:text-ink-300"}`}>{since}</span>
@@ -96,17 +76,14 @@ function Line({ line, linked, branched }: { readonly line: ShortLine; readonly l
   const closed = tone === "closed";
   const words = closed ? (
     <>
-      {branched ? <TaskStub line={line} /> : <>
-        <span className="shrink-0 font-mono font-semibold tabular-nums">{ref}</span>
-        <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
-      </>}{" "}
-      <span className="truncate"><TaskStatusText text={line.text} showCheck={!branched} /></span>
+      <TaskStub line={line} />{" "}
+      <span className="truncate"><TaskStatusText text={line.text} showCheck={false} /></span>
     </>
-  ) : <ShortLineCells line={line} branched={branched} />;
+  ) : <ShortLineCells line={line} />;
   if (branched && linked && !closed) {
     return <TaskLink taskRef={ref} data-origin-task={ref} title={title} className={MESSAGE_ROW.progress}>{words}</TaskLink>;
   }
-  const row = closed ? (linked ? `${QUIET} text-ink-600 dark:text-ink-300` : `${CHIP} max-w-full min-w-0 gap-1 ${TONE.neutral}`) : STATUS_ROW;
+  const row = closed ? `${QUIET} text-ink-600 dark:text-ink-300` : STATUS_ROW;
   if (!linked) return <span data-thread-task={ref} title={title} className={row}>{words}</span>;
   return (
     <TaskLink taskRef={ref} data-origin-task={ref} title={title} className={`${row} no-underline ${closed ? "hover:underline" : "hover:bg-ink-100 dark:hover:bg-ink-800"}`}>

@@ -3,10 +3,13 @@
  * `pier runs stop` (docs/DESIGN.md §1.1, Step 4).
  *
  * The Run ends at once, as `stopped`; its daemon is then told to clean up its
- * processes. What the Run had been given counts as delivered, so the next pass
- * does not wake the agent again for the same messages: a stop would otherwise
- * be undone within seconds. Anything said after the stop wakes the agent as
- * usual.
+ * processes. What its turn began with, and what its runtime took into it since,
+ * counts as delivered, so the next pass does not wake the agent again for the
+ * same messages: a stop would otherwise be undone within seconds. What was
+ * handed into the turn and its daemon has not said the runtime took is still
+ * owed, and begins a turn of its own (T-1799): someone who writes "leave that,
+ * look at the backups" and then stops the turn means the agent to hear it.
+ * Anything said after the stop wakes the agent as usual.
  */
 
 import { and, eq, inArray } from "drizzle-orm";
@@ -33,6 +36,6 @@ export async function stopRunAsked(tx: DbTx, actor: Actor, runId: string, now = 
 
   const ended = await endRun(tx, runId.toLowerCase(), "stopped", now);
   if (ended === undefined) throw new RunNotFoundError(runId);
-  await acknowledgeDeliveries(tx, ended.agentId, ended.pending, { markRead: false, runId: ended.id });
+  await acknowledgeDeliveries(tx, ended.agentId, ended.pending, { markRead: false, runId: ended.id, leaveUntaken: true });
   return ended;
 }

@@ -10,7 +10,10 @@ import { expect } from "vitest";
 
 import type { MessageDto } from "../packages/shared/src/protocol/index.ts";
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
-import { describeWeb, webTest as it } from "./web/harness.ts";
+import { describeWeb, webTests } from "./web/harness.ts";
+
+// It counts the threads there are, and makes channels under fixed names.
+const it = webTests({ ownPier: true });
 
 const THREADS_HASH = "#/threads";
 /** The longest name a channel may have (32 characters). */
@@ -21,6 +24,8 @@ const OTHERS = 22;
 /** A lookup of the message a thread is under: one message of its channel, after the one before it. */
 const rootLookup = (url: string): boolean => /\/api\/conversations\/[^/]+\/messages\?/.test(url) && /[?&]limit=1(&|$)/.test(url) && /[?&]after=\d+/.test(url);
 const originLookup = (url: string): boolean => url.includes("/api/tasks?") && url.includes("origin_message_id=");
+/** How many messages each of these lookups names. */
+const originsNamed = (urls: readonly string[]) => urls.filter(originLookup).map((url) => new URL(url).searchParams.get("origin_message_id")!.split(",").length);
 const filler = (n: number) => Array.from({ length: n }, (_, index) => `Step ${index + 1} of the check is done.`);
 const rowFor = (target: string) => `a[data-thread-row="${target}"]`;
 const seqOf = (target: string) => Number(target.slice(target.lastIndexOf(":") + 1));
@@ -96,12 +101,20 @@ describeWeb("The Threads page (T-1213)", () => {
       const asked: string[] = [];
       page.on("request", (request) => asked.push(request.url()));
       await signIn(page);
-      await page.goto(`${server.url}/${hashForTarget(general)}`, { waitUntil: "networkidle" });
+      await page.evaluate(`location.hash = ${JSON.stringify(hashForTarget(general))}`);
+      // The channel asks for the Tasks of its own messages once they are drawn: before the count starts (T-1788).
+      await expect.poll(() => Math.max(0, ...originsNamed(asked))).toBeGreaterThan(OTHERS);
       asked.length = 0;
       await page.locator('nav[aria-label="Conversations"]').locator(`a[href="${THREADS_HASH}"]`).click();
       // The thread read on the phone is gone; the next opens beside the list, at its mention.
       const pane = (target: string) => page.locator(`section[aria-label^="Thread under message ${target.slice(target.lastIndexOf(":") + 1)} of ${target.slice(0, target.lastIndexOf(":"))}"]`);
       await pane(long).waitFor();
+      // The rows' Tasks are asked for after their messages, and the open thread's own two around then: on a busy machine
+      // late, and one still to come would count below as asked again. Then time for one too many to show.
+      await expect.poll(() => {
+        const named = originsNamed(asked);
+        return named.length >= 3 && Math.max(...named) >= asked.filter(rootLookup).length - 1;
+      }).toBe(true);
       await page.waitForTimeout(1_500);
 
       // Where each is: a private channel's lock, not its sign.
@@ -121,9 +134,9 @@ describeWeb("The Threads page (T-1213)", () => {
       // Eight rows or so are in view at 800px: not all 24 of them.
       expect(roots.length).toBeLessThanOrEqual(14);
       // The rows' Tasks in one request naming every one of those messages; the open thread asks for its own two.
-      const origins = asked.filter(originLookup).map((url) => new URL(url).searchParams.get("origin_message_id")!.split(","));
+      const origins = originsNamed(asked);
       expect(origins.length).toBeLessThanOrEqual(3);
-      expect(Math.max(...origins.map((ids) => ids.length))).toBeGreaterThanOrEqual(roots.length - 1);
+      expect(Math.max(...origins)).toBeGreaterThanOrEqual(roots.length - 1);
       // A Task made anywhere asks again once for the rows, not once per thread (and the open thread its own two).
       asked.length = 0;
       // Give it to a person. A change to an agent's waiting wakes can send a second task:updated of its own.

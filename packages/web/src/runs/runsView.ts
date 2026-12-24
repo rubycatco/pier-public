@@ -90,7 +90,7 @@ export interface RunsItemActivityView {
 export interface RunsLiveItemView {
   readonly run: RunDto;
   readonly statusLabel: "starting" | "working" | "idle";
-  readonly statusTone: "sea" | "neutral";
+  readonly statusTone: "active" | "neutral";
   readonly taskTitle: string | null;
   readonly activity: RunsItemActivityView | null;
   readonly canManage: boolean;
@@ -317,7 +317,7 @@ function toLiveItemView(
   taskTitleFor: (conversation: ConversationDto | null) => string | null,
 ): RunsLiveItemView {
   const statusLabel = run.status === "running" ? "working" : run.status;
-  const statusTone = run.status === "running" || run.status === "starting" ? "sea" : "neutral";
+  const statusTone = run.status === "running" || run.status === "starting" ? "active" : "neutral";
   const sideQuestion = (run as { readonly side_question?: RunDto["side_question"] | undefined }).side_question;
   const canManage = sideQuestion === undefined || sideQuestion.available || sideQuestion.allowed;
 

@@ -1066,6 +1066,18 @@ describe("what the server announces", () => {
     expect([asked, stale()]).toEqual([[], []]);
   });
 
+  it("a change to a Doc: the single Tasks at work too, whose list of Docs may have it now", async () => {
+    const { api } = serverWith({});
+    const queries = new QueryClient();
+    for (const room of ["busy", "idle", "other"]) queries.setQueryData(["tasks", "one", room], { task: { workroom_conversation_id: room } });
+    queries.setQueryData(["runs"], { runs: [taskRun("busy", "running"), taskRun("idle", "idle")] });
+
+    await applyChange(api, queries, { type: "doc:updated", doc_ref: "D-3" });
+
+    const stale = (room: string) => queries.getQueryState(["tasks", "one", room])?.isInvalidated;
+    expect(["busy", "idle", "other"].map(stale)).toEqual([true, false, false]);
+  });
+
   it("a new wake trace: message traces for receipts, a conversation's usage details, and nothing else", async () => {
     const { api, asked } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");

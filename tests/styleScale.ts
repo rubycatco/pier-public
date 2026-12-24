@@ -5,9 +5,10 @@ import { __unstable__loadDesignSystem } from "tailwindcss";
 /**
  * The web page's type and spacing scales, in CSS pixels (T-1149). They collect the values most of the page already
  * uses: font sizes in at least five files, line heights from Tailwind's leading names and an even-pixel grid, and
- * spacing on the same even grid with 1px for hairlines. To add a step, see packages/web/AGENTS.md (Look).
+ * spacing on the same even grid with 1px for hairlines. Size 0 is for text that is copied and read out but not drawn,
+ * such as `dm:` in a reference. To add a step, see packages/web/AGENTS.md (Look).
  */
-export const FONT_SIZES = ["10px", "11px", "12px", "13px", "14px", "15px", "16px", "17px", "18px", "20px", "22px", "24px", "40px", "56px", "96px"] as const;
+export const FONT_SIZES = ["0px", "10px", "11px", "12px", "13px", "14px", "15px", "16px", "17px", "18px", "20px", "22px", "24px", "40px", "56px", "96px"] as const;
 export const LINE_HEIGHTS = ["1", "1.25", "1.35", "1.375", "1.5", "1.625", "16px", "18px", "20px", "24px"] as const;
 export const SPACING = ["0px", "1px", "2px", "4px", "6px", "8px", "10px", "12px", "14px", "16px", "20px", "24px", "32px"] as const;
 

@@ -35,7 +35,7 @@ const candidate = (overrides: Partial<Candidate> = {}): Candidate => ({
 const channel: CallingPlace = { kind: "channel", task: null };
 const workroom = (task: Partial<NonNullable<CallingPlace["task"]>> = {}): CallingPlace => ({
   kind: "task",
-  task: { id: TASK, assigneeId: AGENT, status: "in_progress", waitingForId: null, ...task },
+  task: { id: TASK, assigneeId: AGENT, status: "in_progress", asked: [], ...task },
 });
 
 describe("whom a message calls on", () => {
@@ -83,13 +83,15 @@ describe("whom a message calls on", () => {
 
   it("owes the question a Task asks to whom it asks, an agent or a person, and calls on an agent asked for what is said there", () => {
     const question = message({ kind: "event", senderId: OTHER, senderKind: "agent", metadata: { wakes_assignee: true, [ASKS_KEY]: AGENT } });
-    const asking = workroom({ assigneeId: OTHER, status: "waiting", waitingForId: AGENT });
+    const asking = workroom({ assigneeId: OTHER, status: "waiting", asked: [AGENT] });
     expect(owedBy(question, asking, [candidate()])).toEqual([{ debtorId: AGENT, kind: "answer", reason: "question", taskId: TASK }]);
     const person = candidate({ id: PERSON, kind: "human" });
-    expect(owedBy({ ...question, metadata: { [ASKS_KEY]: PERSON } }, workroom({ status: "waiting", waitingForId: PERSON }), [person])).toEqual([
+    expect(owedBy({ ...question, metadata: { [ASKS_KEY]: PERSON } }, workroom({ status: "waiting", asked: [PERSON] }), [person])).toEqual([
       { debtorId: PERSON, kind: "answer", reason: "question", taskId: TASK },
     ]);
     expect(owedBy(message(), asking, [candidate()])).toEqual([{ debtorId: AGENT, kind: "turn", reason: "asked_chat", taskId: TASK }]);
+    // Naming it calls on it whether or not it is asked: that goes on when the question ends (settle.ts `settleQuestion`).
+    expect(owedBy(message({ mentions: [AGENT] }), asking, [candidate({ mentioned: true })])).toEqual([{ debtorId: AGENT, kind: "turn", reason: "mention", taskId: null }]);
   });
 
   it("calls on an agent for its own wake coming back, and on whoever has the Task for a reply passed to it", () => {
@@ -126,7 +128,7 @@ describe("whom a message calls on", () => {
     expect(owedBy({ ...review, metadata: { doc_review: "D-1", direct_for: [OWNER] } }, doc, [owner({ mentioned: true })])).toEqual(needs("mention"));
     // A Task's question to them stays on record as before, with the message.
     const asked = fromAgent({ kind: "event", mentions: [OWNER], metadata: { [ASKS_KEY]: OWNER } });
-    expect(owedBy(asked, workroom({ status: "waiting", waitingForId: OWNER }), [owner({ mentioned: true })])).toEqual([
+    expect(owedBy(asked, workroom({ status: "waiting", asked: [OWNER] }), [owner({ mentioned: true })])).toEqual([
       { debtorId: OWNER, kind: "answer", reason: "question", taskId: TASK },
     ]);
   });

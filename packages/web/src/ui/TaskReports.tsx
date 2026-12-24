@@ -9,6 +9,7 @@ import { waitsOnMeNow } from "../tasks/board.ts";
 import { YouDot } from "./bits.tsx";
 import { usePaneCovered } from "./PaneContext.ts";
 import { usePageVisible, useSession } from "./session.ts";
+import { RefStub } from "./RefStub.tsx";
 
 /** Of a line, how much must be in view: all of it, but for what rounding to device pixels takes off. */
 const IN_VIEW = 0.95;
@@ -32,7 +33,7 @@ export function TaskReportLines({
     <span ref={box} data-task-reports={reports.length} className="flex min-w-0 flex-col gap-0.5">
       {reports.map((report) => {
         const request = report.status === "waiting" && taskFor(report.task_ref);
-        const yours = !!request && waitsForMe(request, me.handle);
+        const yours = !!request && waitsForMe(request, me.handle, report.waiting_on);
         return (
           <span
             key={report.seq}
@@ -41,7 +42,7 @@ export function TaskReportLines({
             title={reportSentence(report, yours)}
             className="line-clamp-2 min-w-0 break-words @line/messages:line-clamp-1"
           >
-            <strong>{report.task_ref}</strong>{" "}
+            <RefStub text={report.task_ref} />{" "}
             <span className={yours ? "font-semibold text-you" : undefined}>
               {request && waitsOnMeNow(request, me.handle) && <span className="mr-1 inline-flex align-text-bottom"><YouDot /></span>}
               {reportLead(report, yours)}{report.text !== "" && `: ${report.text}`}

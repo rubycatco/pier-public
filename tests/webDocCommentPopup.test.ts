@@ -13,6 +13,8 @@ const text = [
 
 /** Selects all of the paragraph holding `words` and returns the selection's box. */
 async function selectParagraph(page: Page, words: string): Promise<{ top: number; bottom: number; left: number; right: number }> {
+  // The text is drawn after the Doc has come, which `networkidle` does not wait for.
+  await page.locator(".doc-prose p").filter({ hasText: words }).first().waitFor();
   return page.evaluate(`(() => {
     const p = [...document.querySelectorAll(".doc-prose p")].find((el) => el.textContent.includes(${JSON.stringify(words)}));
     const range = document.createRange();

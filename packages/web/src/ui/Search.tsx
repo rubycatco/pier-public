@@ -8,12 +8,14 @@ import { pageFocusHold } from "../keyboard.ts";
 import { withMessage } from "../routeHash.ts";
 import { hashForDoc, hashForSearch, hashForTarget, navigateHash, type SearchSort } from "../routes.ts";
 import { searchContent, searchDocLine, searchExcerpt, searchHighlights, searchWords, type FoundImage } from "../search.ts";
-import { ALERT, BackLink, CHIP, FIELD, formatTime, HEADER, Icon, ICON_BUTTON_SM, LINK, REF, TONE, PAGE_TITLE, SEGMENT_GROUP, segmentClass, EMPTY_LIST, SECTION_TITLE } from "./bits.tsx";
+import { ALERT, BackLink, CHIP, FIELD, formatTime, Icon, ICON_BUTTON_SM, LINK, TONE, PAGE_TITLE, SEGMENT_GROUP, segmentClass, EMPTY_LIST, SECTION_TITLE } from "./bits.tsx";
+import { PageHeader } from "./PageSky.tsx";
 import { useAttachmentObjectUrl, useNearby } from "./ImagePreview.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
 import { LIST, NOTE } from "./ManageShared.tsx";
 import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
 import { Who } from "./Who.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 /** How long typing rests before the search runs. */
 const TYPING_PAUSE_MS = 300;
@@ -60,7 +62,7 @@ function DocRow({ found, words }: { readonly found: SearchDocResult; readonly wo
     <li>
       <a href={hashForDoc(doc.ref)} data-search-doc={doc.ref} className={ROW_LINK}>
         <span className="flex min-w-0 items-center gap-2">
-          <span className={REF}>{doc.ref}</span>
+          <RefStub text={doc.ref} />
           <span className={`min-w-0 truncate text-sm ${LINK}`}>
             <Highlighted text={doc.title} words={words} />
           </span>
@@ -187,11 +189,11 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
 
   return (
     <>
-      <header className={HEADER}>
+      <PageHeader>
         <BackLink />
         <h1 className={PAGE_TITLE}>Search</h1>
         {found.isFetching && q !== "" && <span className="text-xs text-ink-400">Searching…</span>}
-      </header>
+      </PageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto" data-search-scroller="">
         <div className="mx-auto w-full max-w-4xl px-3 py-3.5 sm:px-5 sm:py-4">
           <form

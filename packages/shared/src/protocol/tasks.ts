@@ -100,7 +100,7 @@ export interface TaskWorkspaceDto {
 }
 
 /**
- * The label that names the repository a Task's new session starts in, such as `repo=voyager`. The daemon running
+ * The label that names the repository a Task's new session starts in, such as `repo=webapp`. The daemon running
  * the session knows a repository by that name only if its owner listed it on that machine (docs/manual/task-workspace.md).
  */
 export const TASK_REPO_LABEL = "repo";
@@ -252,6 +252,28 @@ export interface TaskQueuedWakeDto {
   readonly until: string | null;
 }
 
+/**
+ * One thing a Task asks (T-1155). Each is answered, approved or declined on its own, by its `waiting_event_id`, and stays
+ * as it is while another is. Its fields are named and mean as `TaskDto`'s own of the same name.
+ */
+export interface TaskAskDto {
+  /** Names it: null only for a Task that waits since before it was kept, which asks nothing else. */
+  readonly waiting_event_id: string | null;
+  /** That event's `conv_seq` in the workroom: `T-42:12` names this one of T-42's questions. */
+  readonly waiting_seq: number | null;
+  readonly waiting_on: "answer" | "approval";
+  readonly waiting_note: string | null;
+  readonly waiting_for: string | null;
+  readonly waiting_for_kind: ActorKind | null;
+  readonly waiting_since: string | null;
+  readonly waiting_by: string | null;
+  /** What a person put off is all that waits on them in the workroom, so each of their questions has the same time. */
+  readonly waiting_later_until: string | null;
+  readonly waiting_options: readonly TaskWaitingOption[];
+  readonly waiting_questions: readonly TaskWaitingQuestion[];
+  readonly waiting_action: TaskWaitingActionDto | null;
+}
+
 export interface TaskDto {
   readonly id: string;
   /** `T-42`. Also the target that addresses the Task's workroom: `pier read T-42`. */
@@ -273,8 +295,8 @@ export interface TaskDto {
   /** When that was asked. */
   readonly waiting_since: string | null;
   /**
-   * Until when the person it waits on put this question off (T-687, "Later"): they know of it and will look then, or
-   * sooner if asked anew. Null when not put off; absent from older servers.
+   * The person's reminder time or SOMEDAY for a question put off without a reminder.
+   * Null when not put off. Absent from older servers.
    */
   readonly waiting_later_until?: string | null | undefined;
   /**
@@ -298,6 +320,12 @@ export interface TaskDto {
    * from older servers.
    */
   readonly waiting_action?: TaskWaitingActionDto | null | undefined;
+  /**
+   * Everything the Task asks now, the oldest first: empty when it asks nobody anything, also while it waits for something
+   * outside Pier; absent from older servers. The `waiting_*` fields above name one of them: the newest that asks a
+   * person, else the newest.
+   */
+  readonly asks?: readonly TaskAskDto[] | undefined;
   /** Who approved or declined what the Task waited for, oldest first. */
   readonly decisions: readonly TaskDecisionDto[];
   /** Handle of who is responsible for the Task. */
@@ -469,6 +497,12 @@ export interface TaskResponse {
   /** Archived agents it would have woken, by handle (`SendMessageResponse.not_woken_archived`). */
   readonly not_woken_archived?: readonly string[] | undefined;
 }
+
+/**
+ * How the workroom event of an answer or a decision ends when the Task asks something else too (T-1155): it goes on
+ * waiting. `answered [12]: yes; still waiting`, where the last one, or the only one, ends `; waiting → in progress`.
+ */
+export const STILL_WAITING = "still waiting";
 
 /** One thing a workroom event says happened to the Task (T-250), as `readEvent` reads it. Free text is cut to 200 characters. */
 export type TaskFlowChange =

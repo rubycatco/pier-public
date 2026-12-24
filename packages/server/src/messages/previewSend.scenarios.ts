@@ -103,7 +103,7 @@ export function describePreviewSend(where: string, open: () => Promise<{ readonl
     /** What the preview of a reply passed to the Task says: its agent, in that Task. */
     const passedTo = (task: TaskDto) => ({ recipients: [{ actor_id: world.agentId, handle: world.agent.handle, kind: "agent" }], task_ref: task.ref });
 
-    describe("the seven replies T-1097 found calling on nobody (T-1097:24), each where it was said", () => {
+    describe("the replies that T-1097 found calling on nobody", () => {
       let topicSeq: number;
       let thread: string;
 
@@ -120,12 +120,12 @@ export function describePreviewSend(where: string, open: () => Promise<{ readonl
         return { task, run };
       }
 
-      it("#heymoney:99:2: under the report of a Task in progress", async () => {
+      it("goes to the Task: under the report of a Task in progress", async () => {
         const { task } = await taskFromTopic("Deploy #4691");
         expect(await previewThenSend(world.owner, thread, "Hold on")).toMatchObject(passedTo(task));
       });
 
-      it("#heymoney:99:5 and 99:6: under a question its Task no longer waits on", async () => {
+      it("goes to the Task: under a question its Task no longer waits on", async () => {
         const { task, run } = await taskFromTopic("Deploy #4691");
         await ask(task, run);
         expect((await api.updateTask(run.asRun, task.ref, { status: "in_progress" })).status).toBe(200);
@@ -133,7 +133,7 @@ export function describePreviewSend(where: string, open: () => Promise<{ readonl
         expect(await previewThenSend(world.owner, thread, "then plz investigate CI to see why it is so slow")).toMatchObject(passedTo(task));
       });
 
-      it("#heymoney:84:3: to the Task waiting on its answer", async () => {
+      it("goes to the Task waiting on its answer", async () => {
         const { task, run } = await taskFromTopic("Deploy #4652");
         await ask(task, run);
         expect(await previewThenSend(world.owner, thread, "then deploy it")).toMatchObject(passedTo(task));
@@ -146,14 +146,14 @@ export function describePreviewSend(where: string, open: () => Promise<{ readonl
         expect(await previewThenSend(world.owner, thread, "Hold on")).toMatchObject(passedTo(second.task));
       });
 
-      it("#heymoney:85:6: to the last of three Tasks just made from the topic", async () => {
+      it("goes to the last of three Tasks just made from the topic", async () => {
         await taskFromTopic("Plan the import");
         await taskFromTopic("Plan the export");
         const { task } = await taskFromTopic("Plan the sync");
         expect(await previewThenSend(world.owner, thread, "show me the plan before work on it")).toMatchObject(passedTo(task));
       });
 
-      it("#heymoney:85:8 and 78:5: under the report of a Task that is done", async () => {
+      it("goes to the Task: under the report of a Task that is done", async () => {
         const { task } = await taskFromTopic("Ship the plan");
         expect((await api.updateTask(world.owner, task.ref, { status: "done", result: "Shipped." })).status).toBe(200);
         expect(await previewThenSend(world.owner, thread, "let's have a doc to have the plan and arch")).toMatchObject(passedTo(task));
@@ -161,12 +161,12 @@ export function describePreviewSend(where: string, open: () => Promise<{ readonl
       });
     });
 
-    it("is for nobody in a channel nobody watches, until the draft names someone (#heymoney:51)", async () => {
-      expect(await previewThenSend(world.owner, channel, "since CI budget is over, let's move all to selfhost aws runner")).toEqual({
+    it("is for nobody in a channel nobody watches, until the draft names someone", async () => {
+      expect(await previewThenSend(world.owner, channel, "the tests are slow today, let's run them at night")).toEqual({
         recipients: [],
         conversation_id: world.channelId,
       });
-      const named = await previewThenSend(world.owner, channel, `@${world.agent.handle} since CI budget is over, move all to selfhost`);
+      const named = await previewThenSend(world.owner, channel, `@${world.agent.handle} the tests are slow today, run them at night`);
       expect(named.recipients.map((recipient) => recipient.handle)).toEqual([world.agent.handle]);
     });
 

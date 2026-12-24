@@ -13,7 +13,7 @@ pnpm check        # typecheck + lint + test + test:pg
 ```
 
 - `pnpm test` needs no services: database tests run on in-process PGlite.
-- `pnpm test:pg` runs the locking and concurrency tests (`*.realPg.test.ts`) on a real server. Each test file creates and drops its own database. It uses `DATABASE_URL`, or the compose server above when that is unset.
+- `pnpm test:pg` runs the locking and concurrency tests (`*.realPg.test.ts`) on a real server. Each test file creates and drops its own database. It uses `DATABASE_URL`, or the compose server above when that is unset. On a slower or busy machine, run `CI=1 pnpm test:pg` to use the 20 s test and 30 s hook timeouts instead of Vitest's local 5 s and 10 s defaults.
 - `pnpm --filter @pier/server db:generate` writes the next SQL migration after a schema change.
 
 ## A local server

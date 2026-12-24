@@ -29,25 +29,25 @@ import { isRootOfConversation, root, targetFor, visibleTo } from "../conversatio
 import { guideGivenFor } from "../conversations/guides.ts";
 import { standingBy } from "../conversations/attention.ts";
 import type { DbPool } from "../db/client.ts";
-import { actors, conversationMembers, conversations, messages, obligations, readStates, tasks, type PendingDelivery, type SessionStart } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, messages, readStates, tasks, type PendingDelivery, type SessionStart } from "../db/schema.ts";
 import { getInbox } from "../inbox/getInbox.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
-import { firstOwedIn, isOwedTo, owesInSql } from "../obligations/owed.ts";
+import { callsOn, firstOwedIn, hopFor, isNoSpentRecall, isOwedTo, owesInSql, questionsOwedIn, taskWorkable } from "../obligations/owed.ts";
 import { ownWakesStillToCome } from "../wakes/wakes.ts";
 import { composeDocBlock } from "./docBlock.ts";
 import { namedElsewhere } from "./namedElsewhere.ts";
-import { answeredInPassing, askedLine, composeTaskBlock } from "./taskBlock.ts";
+import { answeredInPassing, askedLines, composeTaskBlock } from "./taskBlock.ts";
 import {
   BACKGROUND_END_KEY,
   isOwnEveryWake,
   isOwnWake,
   isWorkroomOfTaskAsking,
   isWorkroomOfTaskOf,
-  needsAgent,
   isWatchedTopic,
   PASSED_REPLY_KEY,
   readStateOf,
   taskWakeDepthLimit,
+  wakesAssignee,
   type Retry,
 } from "./wake.ts";
 
@@ -94,7 +94,7 @@ export interface Delivery {
   readonly text: string;
   readonly seen: DeliveredMessages[];
   readonly pending: PendingDelivery;
-  /** The lowest `wake_depth` among the messages that caused this delivery. */
+  /** The lowest `wake_depth` among the messages that caused this delivery and, when a turn is done again, the hop it failed at. */
   readonly wakeDepth: number;
   /** A person wrote at least one of the messages that caused this delivery. */
   readonly fromHuman: boolean;
@@ -189,7 +189,7 @@ function selectRowsFor(db: DbPool, agentId: string, needs: SQL) {
       kind: messages.kind,
       content: messages.content,
       createdAt: messages.createdAt,
-      wakeDepth: messages.wakeDepth,
+      wakeDepth: hopFor(agentId),
       needs: sql<boolean>`${needs}`,
       mentioned: sql<boolean>`${agentId} = ANY(${messages.mentions})`,
       ownWake: sql<boolean>`${isOwnWake(agentId)}`,
@@ -200,8 +200,7 @@ function selectRowsFor(db: DbPool, agentId: string, needs: SQL) {
     })
     .from(messages)
     .innerJoin(actors, eq(actors.id, messages.senderId))
-    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
-    .leftJoin(readStates, readStateOf(agentId));
+    .innerJoin(conversations, eq(conversations.id, messages.conversationId));
 }
 
 /**
@@ -245,10 +244,8 @@ export async function composeDelivery(
       following: sql<boolean>`coalesce(${readStates.following}, false)`,
       ownTask: sql<boolean>`${isWorkroomOfTaskOf(agent.id)}`,
       asked: sql<boolean>`${isWorkroomOfTaskAsking(agent.id)}`,
-      // The question the Task whose workroom this is asks the agent, while it is owed an answer: a reminder of it comes later.
-      questionSeq: sql<string | number | null>`(SELECT min(${obligations.causeSeq}) FROM ${obligations}
-        WHERE ${obligations.debtorId} = ${agent.id} AND ${obligations.conversationId} = ${conversations.id}
-          AND ${obligations.kind} = 'answer' AND ${obligations.settledAt} IS NULL)`,
+      // The questions the Task whose workroom this is asks the agent, the oldest first, while each is owed an answer.
+      questionSeqs: questionsOwedIn(agent.id, conversations.id),
       watches: sql<boolean>`EXISTS (SELECT 1 FROM ${conversationMembers} WHERE ${conversationMembers.conversationId} = ${conversations.id}
         AND ${conversationMembers.actorId} = ${agent.id} AND ${conversationMembers.watchFromSeq} IS NOT NULL)`,
       // The first message here the agent owes a response to and may be handed now (obligations/owed.ts).
@@ -267,11 +264,11 @@ export async function composeDelivery(
   const given = Math.max(conversation.lastDeliveredSeq, options.alreadyPending ?? 0);
   // A turn done again starts where the failed one began: what the agent read during it, it read in a turn that never finished.
   const handled = Math.max(retry === undefined ? conversation.lastReadSeq : retry.from, given);
-  // The question the Task asks the agent, when no turn here was given it yet. Read in another session or not, it is
+  // The first question the Task asks the agent that no turn here was given yet. Read in another session or not, it is
   // what this delivery is for, and comes with what was said before it since a turn here last left off, read
   // elsewhere or not: this session has not seen any of it.
-  const questionSeq = conversation.questionSeq === null ? undefined : Number(conversation.questionSeq);
-  const question = questionSeq !== undefined && questionSeq > given ? questionSeq : undefined;
+  const questions = conversation.questionSeqs ?? [];
+  const question = questions.find((seq) => seq > given);
   // What the agent owes a response to starts the delivery, however far it read here elsewhere, and if a turn was handed
   // the place without being shown it (obligations/settle.ts): only a turn shown it is done with it. Not what the turn
   // in flight was handed already: that it is shown, or given again once the turn ends.
@@ -287,18 +284,22 @@ export async function composeDelivery(
     (conversation.kind === "thread" && conversation.following) ||
     conversation.ownTask ||
     conversation.asked;
-  const needs = needsAgent(agent.id, options.wakeDepthLimit);
   // What brings this delivery: what the agent owes a response to and may be handed now. What else is shown is there
   // to be understood by, and changes neither who it is from nor at which hop it comes.
   const causing = isOwedTo(agent.id, options.wakeDepthLimit);
 
   const selectRows = (): ReturnType<typeof selectRowsFor> => selectRowsFor(db, agent.id, causing);
+  // What called on the agent, done with since or not: a turn done again is shown what the failed one had answered.
+  const called = callsOn(agent.id, options.wakeDepthLimit, conversation.ownTask);
   const ownReport = ownTaskReport(agent.id, conversation);
-  // Its own words it knows, except what another session of its said or did here: what it did to a Task from
-  // elsewhere, of which that Task's session has to hear, and what a Task of its reported where the Task came from.
-  const inConversation = and(eq(messages.conversationId, conversation.id), or(ne(messages.senderId, agent.id), needs, causing, ownReport));
-  // What a delivery carries of the conversation: all of that, or only what names the agent and what its Tasks reported.
-  const carried = everything ? inConversation : and(inConversation, or(needs, causing, ownReport));
+  // What was said or done for whoever has the Task before it was the agent's to work on called on someone else, or on
+  // nobody: the brief it wrote for another agent that handed the Task to it, say, which this session has not seen.
+  const forWhoeverHasTheTask = conversation.ownTask ? and(wakesAssignee, taskWorkable(agent.id, conversations.id)) : undefined;
+  // Its own words it knows, except what another session of its said or did here: to a Task from elsewhere, of which that Task's
+  // session has to hear, and what a Task of its reported where it came from. No reminder or notice of a question that has ended.
+  const inConversation = and(eq(messages.conversationId, conversation.id), isNoSpentRecall(), or(ne(messages.senderId, agent.id), called, forWhoeverHasTheTask, ownReport));
+  // What a delivery carries of the conversation: all of that, or only what calls on the agent and what its Tasks reported.
+  const carried = everything ? inConversation : and(inConversation, or(called, ownReport));
 
   let rows: Row[] = await selectRows()
     .where(and(carried, gt(messages.convSeq, after)))
@@ -336,7 +337,7 @@ export async function composeDelivery(
 
   const guide = await guideGivenFor(db, agent.id, conversation.id);
   const result = {
-    wakeDepth: causes.length === 0 ? 0 : Math.min(...causes.map((row) => row.wakeDepth)),
+    wakeDepth: Math.min(...causes.map((row) => row.wakeDepth), ...(retry === undefined ? [] : [retry.wakeDepth])),
     fromHuman: causes.some((row) => row.senderKind === "human"),
     // A reply carried into the workroom is answered too, so that what became of it can be looked up from it (passToTask.ts).
     causes: causes.flatMap((row) => (row.passedReply === null ? [row.id] : [row.id, row.passedReply])),
@@ -355,8 +356,8 @@ export async function composeDelivery(
     read_seq: conversation.lastReadSeq,
     messages: shownRows.map((row) => ({ id: row.id, conv_seq: row.convSeq })),
   });
-  // A turn done again may have nothing new that woke the agent: the line on the failed turn says why it is here.
-  const why = causes.length === 0 ? "" : wokenBy(causes, conversation, result.wakeDepth, options.wakeDepthLimit);
+  // A turn done again may have nothing new that woke the agent: the line on the failed turn says why it is here, this one at which hop.
+  const why = wokenBy(causes, conversation, result.wakeDepth, options.wakeDepthLimit);
   // Whatever woke it, a wake it set here before may no longer be needed: when a person comes first, most of all.
   const ahead = await wakesAhead(db, agent.id, conversation);
   // A session may begin to watch the channel in the middle of its life: the line comes with every new topic it is
@@ -373,7 +374,7 @@ export async function composeDelivery(
   // (T-1184). Until a delivery shows the question, it comes again with it: listed only as not fitting, it is not given.
   const asked =
     task === undefined && question !== undefined && !conversation.ownTask && rows.some((row) => row.convSeq === question)
-      ? askedLine(conversation.target)
+      ? askedLines(conversation.target, questions, question)
       : "";
 
   // Joining a thread: the message it hangs from and its latest replies, not the whole history. Its own replies
@@ -525,7 +526,7 @@ function wokenBy(
   const rules = [...all].join(", ");
   const sent = wakeDepth + 1;
   const taskLimit = taskWakeDepthLimit(wakeDepthLimit);
-  const hops = `Woken by: ${rules}. Hops since a person's message: ${wakeDepth} of ${wakeDepthLimit}`;
+  const hops = `${rules === "" ? "" : `Woken by: ${rules}. `}Hops since a person's message: ${wakeDepth} of ${wakeDepthLimit}`;
   if (sent < wakeDepthLimit) return `${hops}.`;
   // A wake of its own goes by the limit for changes to Tasks (wakes/wakes.ts): refused where they wake nobody either.
   if (sent >= taskLimit) return `${hops}, and of ${taskLimit} for changes to Tasks. What you send or do now wakes no agent, and pier wake and pier bg --wake are refused.`;
@@ -573,8 +574,8 @@ async function watchNote(db: DbPool, channel: { readonly id: string; readonly ta
  * True for a `projection` the agent sent itself: what a Task reported where it came from, when the agent closed
  * the Task or began to wait for a person. A Task has a session of its own, so the session that is spoken to
  * here does not know of it (docs/SESSION_MEMORY_CACHE.md, constraint 3). It is shown with what wakes the agent
- * and wakes nobody itself. Undefined in the workroom of a Task the agent has: that Task's Run is given what
- * `needsAgent` says and nothing more.
+ * and wakes nobody itself. Undefined in the workroom of a Task the agent has: its own words there are given to that
+ * Task's Run only when they were said or done for whoever has the Task.
  */
 function ownTaskReport(agentId: string, conversation: { readonly ownTask: boolean }): SQL | undefined {
   return conversation.ownTask ? undefined : and(eq(messages.kind, "projection"), eq(messages.senderId, agentId));

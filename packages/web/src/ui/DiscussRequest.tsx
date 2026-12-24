@@ -5,7 +5,7 @@ import type { TaskDto } from "@pier/shared/protocol";
 
 import { Markdown } from "../messages/Markdown.tsx";
 import { addSent, loadEarlier, openTimeline, timelineKey } from "../messages/timelineStore.ts";
-import { hashForConversation, navigateHash } from "../routes.ts";
+import { hashForConversation, hashForTarget, navigateHash } from "../routes.ts";
 import { ASKING_PAGE, askingSeq, discussionAfter, discussionDraft, discussPlace, withDiscussion } from "../tasks/discussRequest.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
 import { Composer } from "./Composer.tsx";
@@ -14,6 +14,7 @@ import { MessageTime } from "./MessageBody.tsx";
 import { useKeyboardViewport, useSession } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
 import { Who } from "./Who.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 export interface DiscussElsewhere {
   readonly label: string;
@@ -120,7 +121,7 @@ function AskInTask({ task }: { readonly task: TaskDto }) {
           <p role={sent ? "status" : undefined} className="mb-1 text-xs text-ink-500 dark:text-ink-400">
             {sent ? (
               <>
-                Asked in <TaskLink taskRef={task.ref} className={LINK}>{task.ref}</TaskLink>; the request stays open.
+                Asked in <RefStub text={task.ref} href={hashForTarget(task.ref)} />; the request stays open.
               </>
             ) : (
               "Not ready to reply? Either way the request stays open."

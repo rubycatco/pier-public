@@ -319,8 +319,8 @@ export interface Api {
   saveMessage(messageId: string): Promise<SavedRef>;
   /** Removes a save by its own id, even once its message is gone or out of sight. */
   unsaveMessage(savedId: string): Promise<UnsaveResponse>;
-  /** Puts off what waits on the caller in a conversation, as they saw it (T-687, `later.ts`). */
-  setLater(conversationId: string, body: SetLaterBody): Promise<LaterResponse>;
+  /** Puts off the conversation as seen. Only the page uses the approval IDs, to advance past its own choice. */
+  setLater(conversationId: string, body: SetLaterBody, together?: readonly string[]): Promise<LaterResponse>;
   /** Brings what the caller put off back to "Waiting on you" now; nothing rings. */
   bringBack(conversationId: string): Promise<LaterResponse>;
   /** The receipts of the conversation's messages from `fromSeq` to `toSeq`. */
@@ -360,8 +360,8 @@ export interface Api {
    * those under it, a Home (by conversation id) and `active` or `archived`.
    */
   docs(query?: DocsQuery): Promise<DocsResponse>;
-  /** Moves a Doc to a folder (null: none), or archives (`true`) or unarchives (`false`) it. */
-  updateDoc(ref: string, body: { readonly folder: string | null } | { readonly archived: boolean }): Promise<DocResponse>;
+  /** Renames a Doc, moves it to a folder (null: none), or archives (`true`) or unarchives (`false`) it. */
+  updateDoc(ref: string, body: { readonly title: string } | { readonly folder: string | null } | { readonly archived: boolean }): Promise<DocResponse>;
   doc(ref: string): Promise<DocContentResponse>;
   docVersion(ref: string, version: number): Promise<DocContentResponse>;
   createDoc(body: CreateDocBody): Promise<DocResponse>;

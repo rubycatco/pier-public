@@ -11,6 +11,8 @@
  * 2. Every own chat message with recipients exposes its full per-recipient breakdown
  *    through the message's `"⋯"` menu (`"Receipts"`), reading directly from that
  *    message's own `receipts` without cross-message watermark inference.
+ * 3. While an agent has not received the message, the server's queue says why (`receiptWaits.ts`). With one recipient
+ *    the reason stands beside the message in place of `Pending`. With several it is in the details, on each one's row.
  */
 
 import {
@@ -22,6 +24,8 @@ import {
   type ReceiptState,
   type RunDto,
 } from "@pier/shared/protocol";
+
+import type { ReceiptWait } from "./receiptWaits.ts";
 
 export interface ReceiptDetailEntry {
   readonly actorId: string;
@@ -124,6 +128,7 @@ function statusLabelFor(receipt: Pick<ReceiptDto, "state">): string {
 export function buildReceiptDetails(
   receipts: readonly ReceiptDto[],
   formatAt?: (iso: string) => string,
+  waits?: ReadonlyMap<string, ReceiptWait>,
 ): ReceiptDetailEntry[] {
   const sorted = receipts.toSorted((one, other) => {
     const rank = STATE_DISPLAY_ORDER[one.state] - STATE_DISPLAY_ORDER[other.state];
@@ -133,10 +138,8 @@ export function buildReceiptDetails(
   return sorted.map((receipt): ReceiptDetailEntry => {
     const statusLabel = statusLabelFor(receipt);
     const timeLabel = receipt.at !== undefined && formatAt !== undefined ? formatAt(receipt.at) : undefined;
-    const description =
-      timeLabel !== undefined
-        ? `@${receipt.handle}: ${statusLabel} at ${timeLabel}`
-        : `@${receipt.handle}: ${statusLabel}`;
+    const why = waits?.get(receipt.handle)?.text;
+    const description = `@${receipt.handle}: ${statusLabel}${timeLabel === undefined ? "" : ` at ${timeLabel}`}${why === undefined ? "" : `, ${why}`}`;
     return {
       actorId: receipt.actor_id,
       handle: receipt.handle,
@@ -150,9 +153,9 @@ export function buildReceiptDetails(
 }
 
 /** Receipt counts include people who have already read the message. */
-export function deliverySummary(receipts: readonly Pick<ReceiptDto, "state">[]) {
+export function deliverySummary(receipts: readonly Pick<ReceiptDto, "state">[], wait?: ReceiptWait) {
   const received = receipts.filter(({ state }) => state !== "pending").length;
-  const label = receipts.length === 1 ? (received ? "Received" : "Pending") : `${received}/${receipts.length} received`;
+  const label = receipts.length === 1 ? (received ? "Received" : (wait?.label ?? "Pending")) : `${received}/${receipts.length} received`;
   return { label, complete: received === receipts.length };
 }
 
@@ -160,8 +163,9 @@ export function deliverySummary(receipts: readonly Pick<ReceiptDto, "state">[]) 
 export function formatInlineReceiptTitle(
   receipts: readonly ReceiptDto[],
   formatAt?: (iso: string) => string,
+  waits?: ReadonlyMap<string, ReceiptWait>,
 ): string {
-  return buildReceiptDetails(receipts, formatAt)
+  return buildReceiptDetails(receipts, formatAt, waits)
     .map((entry) => entry.description)
     .join(" · ");
 }
@@ -251,17 +255,19 @@ export function receiptAvatars(
   receipts: readonly ReceiptDto[],
   thinking: ReadonlyMap<string, string> = new Map(),
   thinkingOnly = false,
+  waits?: ReadonlyMap<string, ReceiptWait>,
 ): ReceiptAvatar[] {
   const avatars = receipts.map((receipt): ReceiptAvatar => {
     const runId = receipt.kind === "agent" && receipt.state !== "pending" ? thinking.get(receipt.handle) : undefined;
     const state: ReceiptAvatarState = runId === undefined ? receipt.state : "thinking";
+    const why = waits?.get(receipt.handle)?.text;
     return {
       actorId: receipt.actor_id,
       handle: receipt.handle,
       kind: receipt.kind,
       state,
       runId,
-      label: `@${receipt.handle} ${AVATAR_WORDS[state]}`,
+      label: `@${receipt.handle} ${AVATAR_WORDS[state]}${why === undefined ? "" : `: ${why}`}`,
     };
   });
   return thinkingOnly ? avatars.filter((avatar) => avatar.state === "thinking") : avatars;

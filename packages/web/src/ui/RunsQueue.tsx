@@ -5,10 +5,10 @@ import type { ConversationDto, QueuedWakeDto } from "@pier/shared/protocol";
 import { runtimeName } from "../agents/agentDetails.ts";
 import { hashForConversation } from "../routes.ts";
 import { slotWaitLead, type OfflineMachine, type RunsQueuedItemView, type WakeSlotHolder } from "../runs/runsView.ts";
-import { CHIP, formatTime, Icon, LINK, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
+import { CHIP, formatTime, Icon, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
-import { PlaceLink } from "./TaskLink.tsx";
 import { Who } from "./Who.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 export function TargetWhere({
   conversation,
@@ -23,9 +23,7 @@ export function TargetWhere({
   return (
     <span className="min-w-0 break-words">
       {"in "}
-      <PlaceLink className={LINK} href={hashForConversation(conversation)}>
-        {conversation.target}
-      </PlaceLink>
+      <RefStub text={conversation.target} live href={hashForConversation(conversation)} />
       {taskTitle !== null && (
         <span className="text-ink-600 dark:text-ink-300">
           {" · "}
@@ -56,9 +54,7 @@ function SlotWaitNote({
               {holder.conversation === null ? (
                 "a conversation you cannot see"
               ) : (
-                <PlaceLink className={LINK} href={hashForConversation(holder.conversation)}>
-                  {holder.conversation.target}
-                </PlaceLink>
+                <RefStub text={holder.conversation.target} live href={hashForConversation(holder.conversation)} />
               )}
             </span>
           ))}

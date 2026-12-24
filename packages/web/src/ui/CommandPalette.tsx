@@ -8,7 +8,7 @@ import { openShortcut } from "../tasks/boardNavigation.ts";
 import { DOCS_HASH, navigateHash, type Place } from "../routes.ts";
 import { ChannelIcon, Icon, GROUP_LABEL } from "./bits.tsx";
 import { Keycap, useCompositionTracker, useShowShortcuts } from "./KeyboardShortcuts.tsx";
-import { reportFailure, SURFACE, toasts } from "./kit.tsx";
+import { BACKDROP, MENU_ITEM, reportFailure, SURFACE, toasts } from "./kit.tsx";
 import { leavePageIntent, runPageIntent } from "./pageIntents.ts";
 import { messageOf, useActors, useChannels, useDocs, useSession, useTasks } from "./session.ts";
 
@@ -85,7 +85,7 @@ export function CommandPalette({ open, onClose, focusBefore, place, onNewTask, o
       }}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-50 bg-ink-950/30 transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0 dark:bg-ink-950/60" />
+        <Dialog.Backdrop className={BACKDROP} />
         <Dialog.Viewport className="fixed inset-x-0 top-[var(--app-offset-top,0px)] z-50 flex h-[var(--app-height,100dvh)] items-start justify-center pt-[max(0.75rem,var(--safe-top))] pr-[max(0.75rem,var(--safe-right))] pl-[max(0.75rem,var(--safe-left))] sm:pt-[12vh]">
           <Dialog.Popup
             aria-modal="true"
@@ -294,9 +294,8 @@ function PaletteBody({
                   }}
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => choose(item)}
-                  className={`flex cursor-default items-center gap-2.5 rounded-lg px-2 py-2 text-sm pointer-coarse:min-h-11 ${
-                    selected ? "bg-ink-100 text-ink-950 dark:bg-ink-700/70 dark:text-white" : "text-ink-700 dark:text-ink-200"
-                  }`}
+                  data-highlighted={selected ? "" : undefined}
+                  className={MENU_ITEM}
                 >
                   <ItemIcon item={item} />
                   <span className="min-w-0 truncate">{item.label}</span>

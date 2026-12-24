@@ -33,7 +33,7 @@ import { lockConversationsInOrder } from "../db/locks.ts";
 import { actors, conversations, messages, tasks, type ChannelRepo } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
-import { PR_RESULT_KEY } from "./prWatch.ts";
+import { isPrResultEvent, PR_RESULT_KEY } from "./prWatch.ts";
 import { inTurns } from "./releaseWatch.ts";
 import type { TaskPrs } from "./taskPrs.ts";
 
@@ -148,7 +148,7 @@ async function tasksOf(db: DbPool, channelId: string, repo: string, numbers: rea
     .where(and(
       eq(workroom.parentConversationId, channelId),
       gte(tasks.updatedAt, new Date(now.getTime() - TASK_DAYS * 24 * 60 * 60_000)),
-      eq(messages.kind, "event"),
+      isPrResultEvent,
       sql`${messages.metadata} -> ${PR_RESULT_KEY} ->> 'pr' IN (${sql.join(numbers.map((number) => sql`${`${repo}#${number}`}`), sql`, `)})`,
     ));
   for (const row of watched) keep(Number(row.pr.slice(row.pr.lastIndexOf("#") + 1)), row.taskNumber);

@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
 
 import type { DocContentResponse, DocDto, MessageDto } from "@pier/shared/protocol";
 import { MAX_DOC_LINES } from "@pier/shared/protocol";
@@ -33,6 +34,9 @@ beforeAll(async () => {
       },
     }),
   );
+});
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 afterAll(async () => {
   await database.close();
@@ -759,5 +763,246 @@ describe("each listed Doc's status line (T-557)", () => {
       [edited.ref, "状态：已定"],
       [pinned.ref, "状态：置顶的旧 Doc"],
     ]);
+  });
+
+  it("honors the 4,000-character prefix boundary for both status lines and second level-1 headings", async () => {
+    const { owner, agent } = await seed();
+    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    const inRoom = { home: `#${room.name}` };
+    const statusAtBoundary = `${" ".repeat(3_980)}\n状态：edge ok\n`;
+    const statusPastBoundary = `${" ".repeat(4_001)}\n状态：past edge\n`;
+    const secondH1Inside = `# One\n\n状态：blocked by h1\n\n${"a".repeat(3_900)}\n\n# Two\n`;
+    const secondH1Past = `# One\n\n状态：kept past 4000\n\n${"a".repeat(4_050)}\n\n# Two\n`;
+    const fencedH1Inside = `# One\n\n状态：fenced h1 ignored\n\n\`\`\`md\n# Two\n\`\`\`\n`;
+
+    const dAt = await make(owner, { ...inRoom, content: statusAtBoundary });
+    const dPast = await make(owner, { ...inRoom, content: statusPastBoundary });
+    const dH1In = await make(owner, { ...inRoom, content: secondH1Inside });
+    const dH1Out = await make(owner, { ...inRoom, content: secondH1Past });
+    const dFenced = await make(owner, { ...inRoom, content: fencedH1Inside });
+
+    const lines = new Map((await api.docs(owner, `?home=${room.id}`)).body.docs.map((doc) => [doc.ref, doc.status_line]));
+    expect(lines).toEqual(
+      new Map<string, string | null>([
+        [dFenced.ref, "状态：fenced h1 ignored"],
+        [dH1Out.ref, "状态：kept past 4000"],
+        [dH1In.ref, null],
+        [dPast.ref, null],
+        [dAt.ref, "状态：edge ok"],
+      ]),
+    );
+  });
+
+  it("caches parsed status lines (including null) by version while querying visibility, pins and comments fresh", async () => {
+    const { owner, agent } = await seed();
+    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    const withLine = await make(owner, { home: `#${room.name}`, content: "# A\n\n状态：v1\n" });
+    const withoutLine = await make(owner, { home: `#${room.name}`, content: "# B\n\nPlain opening.\n" });
+
+    const executeSpy = vi.spyOn(database.db, "execute");
+    // First call is a cold miss and fetches both Docs from doc_versions once.
+    const first = (await api.docs(owner, `?home=${room.id}`)).body.docs;
+    expect(first.map((d) => [d.ref, d.status_line])).toEqual([
+      [withoutLine.ref, null],
+      [withLine.ref, "状态：v1"],
+    ]);
+    expect(executeSpy).toHaveBeenCalledTimes(1);
+
+    // Second call hits cache for both the non-null line and the null line: 0 doc_versions reads.
+    executeSpy.mockClear();
+    const second = (await api.docs(owner, `?home=${room.id}`)).body.docs;
+    expect(second.map((d) => [d.ref, d.status_line])).toEqual([
+      [withoutLine.ref, null],
+      [withLine.ref, "状态：v1"],
+    ]);
+    expect(executeSpy).not.toHaveBeenCalled();
+
+    // Pinning, adding a comment, and revoking private Home access all reflect immediately without cache misses.
+    expect((await api.pin(owner, withLine.ref, true)).status).toBe(200);
+    expect((await api.comment(owner, withLine.ref, { body: "Check this." })).status).toBe(201);
+    executeSpy.mockClear();
+    const updated = (await api.docs(owner, `?home=${room.id}`)).body.docs.find((d) => d.ref === withLine.ref);
+    expect(updated?.pinned_at).not.toBeNull();
+    expect(updated?.open_comments).toBe(1);
+    expect(updated?.status_line).toBe("状态：v1");
+    expect(executeSpy).not.toHaveBeenCalled();
+
+    // Agent still sees it before revocation, and loses visibility immediately once removed from the private Home.
+    expect((await api.docs(agent, `?home=${room.id}`)).body.docs.some((d) => d.ref === withLine.ref)).toBe(true);
+    expect(executeSpy).not.toHaveBeenCalled();
+    expect(
+      (
+        await api.call(
+          owner.token,
+          "DELETE",
+          `/api/channels/${encodeURIComponent(room.name!)}/members/${encodeURIComponent(agent.handle)}`,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await api.docs(agent)).body.docs.some((d) => d.ref === withLine.ref)).toBe(false);
+
+    // Editing bumps the version and misses cache for that Doc alone.
+    expect((await api.editDoc(owner, withLine.ref, { edits: [{ old_text: "v1", new_text: "v2" }] })).status).toBe(200);
+    executeSpy.mockClear();
+    expect((await api.docs(owner, `?home=${room.id}`)).body.docs.find((d) => d.ref === withLine.ref)?.status_line).toBe("状态：v2");
+    expect(executeSpy).toHaveBeenCalledTimes(1);
+    executeSpy.mockClear();
+    expect((await api.docs(owner, `?home=${room.id}`)).body.docs.find((d) => d.ref === withLine.ref)?.status_line).toBe("状态：v2");
+    expect(executeSpy).not.toHaveBeenCalled();
+  });
+
+  it("gives each concurrent caller its own version's status line and never lets a slow v1 fetch downgrade a cached v2", async () => {
+    const { owner, agent } = await seed();
+    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    const doc = await make(owner, { home: `#${room.name}`, content: "# Race\n\n状态：v1\n" });
+
+    const origExecute = database.db.execute.bind(database.db);
+    const v1Started = Promise.withResolvers<void>();
+    const releaseV1 = Promise.withResolvers<void>();
+    let fetchCount = 0;
+
+    const spy = vi.spyOn(database.db, "execute").mockImplementation((query) => {
+      fetchCount += 1;
+      if (fetchCount === 1) {
+        // Hold the v1 doc_versions lookup until after v2 has been fetched and cached.
+        return (async () => {
+          const result = await origExecute(query);
+          v1Started.resolve();
+          await releaseV1.promise;
+          return result;
+        })() as ReturnType<typeof origExecute>;
+      }
+      return origExecute(query);
+    });
+
+    const v1Read = listDocs(database.db, owner.id, 10, { homeId: room.id });
+    await v1Started.promise;
+
+    // Edit to v2 while v1Read is waiting, then let v2Read finish first and populate the cache with v2.
+    expect((await api.editDoc(owner, doc.ref, { edits: [{ old_text: "v1", new_text: "v2" }] })).status).toBe(200);
+    const v2Docs = await listDocs(database.db, owner.id, 10, { homeId: room.id });
+    expect(v2Docs.find((d) => d.id === doc.id)?.status_line).toBe("状态：v2");
+    expect(fetchCount).toBe(2);
+
+    // Release the slow v1 lookup: v1Read still receives v1's status line, and the warm cache stays on v2.
+    releaseV1.resolve();
+    const v1Docs = await v1Read;
+    expect(v1Docs.find((d) => d.id === doc.id)?.version).toBe(1);
+    expect(v1Docs.find((d) => d.id === doc.id)?.status_line).toBe("状态：v1");
+
+    spy.mockClear();
+    const v2Again = await listDocs(database.db, owner.id, 10, { homeId: room.id });
+    expect(v2Again.find((d) => d.id === doc.id)?.status_line).toBe("状态：v2");
+    expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe("listing pinned Docs (GET /api/docs?pinned=true)", () => {
+  it("lists only the caller's visible unarchived pinned Docs without status_line, honoring other filters", async () => {
+    const { owner, agent } = await seed();
+    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    const other = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+
+    const pinnedKeep = await make(owner, { home: `#${room.name}`, folder: "pier/perf", content: "# Keep\n\n状态：keep\n" });
+    const pinnedOtherHome = await make(owner, { home: `#${other.name}`, content: "# Other\n\n状态：other\n" });
+    const pinnedArchived = await make(owner, { home: `#${room.name}`, content: "# Arch\n\n状态：arch\n" });
+    const unpinned = await make(owner, { home: `#${room.name}`, content: "# Unpinned\n\n状态：unpinned\n" });
+
+    for (const doc of [pinnedKeep, pinnedOtherHome, pinnedArchived]) {
+      expect((await api.pin(owner, doc.ref, true)).status).toBe(200);
+    }
+    expect((await api.pin(agent, unpinned.ref, true)).status).toBe(200);
+    expect((await api.updateDoc(owner, pinnedArchived.ref, { archived: true })).status).toBe(200);
+
+    const executeSpy = vi.spyOn(database.db, "execute");
+    const pinnedRes = await api.docs(owner, "?pinned=true");
+    expect(pinnedRes.status).toBe(200);
+    expect(pinnedRes.body.docs.map((d) => d.ref)).toEqual([pinnedOtherHome.ref, pinnedKeep.ref]);
+    // Omits status_line and touches zero doc_versions rows.
+    for (const doc of pinnedRes.body.docs) {
+      expect("status_line" in doc).toBe(false);
+      expect(doc.pinned_at).not.toBeNull();
+      expect(doc.home).not.toBeNull();
+    }
+    expect(executeSpy).not.toHaveBeenCalled();
+
+    // Filters combine cleanly; archived + pinned is always empty; pinned=false returns the full list with status_line.
+    expect((await api.docs(owner, `?pinned=true&home=${room.id}`)).body.docs.map((d) => d.ref)).toEqual([pinnedKeep.ref]);
+    expect((await api.docs(owner, "?pinned=true&folder=pier")).body.docs.map((d) => d.ref)).toEqual([pinnedKeep.ref]);
+    expect((await api.docs(owner, "?pinned=true&status=archived")).body.docs).toEqual([]);
+    const notPinnedFilter = (await api.docs(owner, `?pinned=false&home=${room.id}`)).body.docs;
+    expect(notPinnedFilter.map((d) => d.ref)).toContain(unpinned.ref);
+    expect(notPinnedFilter.find((d) => d.ref === pinnedKeep.ref)?.status_line).toBe("状态：keep");
+
+    // Another actor sees only their own pins, and loses access when removed from a private Home.
+    expect((await api.docs(agent, "?pinned=true")).body.docs.map((d) => d.ref)).toEqual([unpinned.ref]);
+    expect(
+      (
+        await api.call(
+          owner.token,
+          "DELETE",
+          `/api/channels/${encodeURIComponent(room.name!)}/members/${encodeURIComponent(agent.handle)}`,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await api.docs(agent, "?pinned=true")).body.docs).toEqual([]);
+  });
+
+  it("keeps all pinned Docs up to limit + maxOlder (e.g. 1,001 pinned past 1,000 older cap) and never lets older unreads crowd out pinned Docs", async () => {
+    const { owner, agent } = await seed();
+    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+
+    // 1) All 5 Docs pinned with limit=2, maxOlder=3: exceeds maxOlder (3) but fits limit + maxOlder (5).
+    const allPinned: DocDto[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const doc = await make(owner, { home: `#${room.name}`, title: `Pinned ${i}`, content: `Body ${i}` });
+      expect((await api.pin(owner, doc.ref, true)).status).toBe(200);
+      allPinned.push(doc);
+    }
+    const fullAllPinned = await listDocs(database.db, owner.id, 2, { homeId: room.id }, 3);
+    const onlyAllPinned = await listDocs(database.db, owner.id, 2, { homeId: room.id, pinned: true }, 3);
+    expect(onlyAllPinned.map((d) => d.ref)).toEqual(fullAllPinned.map((d) => d.ref));
+    expect(onlyAllPinned).toHaveLength(5);
+
+    // 2) Older pinned Doc competing with maxOlder (3) older unread Docs behind limit (2) newest Docs.
+    const competeRoom = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    const oldestPinned = await make(owner, { home: `#${competeRoom.name}`, title: "Oldest pinned", content: "v1" });
+    expect((await api.pin(owner, oldestPinned.ref, true)).status).toBe(200);
+    const olderUnreads: DocDto[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const unreadDoc = await make(owner, { home: `#${competeRoom.name}`, title: `Unread ${i}`, content: "v1" });
+      expect((await api.editDoc(agent, unreadDoc.ref, { edits: [{ old_text: "v1", new_text: "v2" }] })).status).toBe(200);
+      olderUnreads.push(unreadDoc);
+    }
+    for (let i = 0; i < 2; i += 1) {
+      await make(owner, { home: `#${competeRoom.name}`, title: `Newest ${i}`, content: "v1" });
+    }
+    // Full list's olderPinnedOrUnread slice (cap 3) fills with the 3 newer unread Docs and drops oldestPinned,
+    // while pinned=true still returns oldestPinned without scanning messages.
+    const fullCompete = await listDocs(database.db, owner.id, 2, { homeId: competeRoom.id }, 3);
+    expect(fullCompete.some((d) => d.ref === oldestPinned.ref)).toBe(false);
+    expect(olderUnreads.every((u) => fullCompete.some((d) => d.ref === u.ref))).toBe(true);
+    const pinnedCompete = await listDocs(database.db, owner.id, 2, { homeId: competeRoom.id, pinned: true }, 3);
+    expect(pinnedCompete.map((d) => d.ref)).toEqual([oldestPinned.ref]);
+
+    // 3) Real 1,001 pinned Docs via GET /api/docs?pinned=true (exceeding MAX_OLDER_PINNED_DOCS = 1,000, within 200 + 1,000).
+    const bigRoom = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    await database.db.execute(sql`
+      WITH made_convs AS (
+        INSERT INTO conversations (kind, parent_conversation_id)
+        SELECT 'doc', ${bigRoom.id}::uuid FROM generate_series(1, 1001)
+        RETURNING id
+      ),
+      made_docs AS (
+        INSERT INTO docs (conversation_id, title, created_by)
+        SELECT id, 'Bulk pinned', ${owner.id}::uuid FROM made_convs
+        RETURNING conversation_id
+      )
+      INSERT INTO read_states (actor_id, target_kind, target_id, pinned_at, following)
+      SELECT ${owner.id}::uuid, 'conv', conversation_id, now(), false FROM made_docs
+    `);
+    const bigPinned = await api.docs(owner, `?pinned=true&home=${bigRoom.id}`);
+    expect(bigPinned.status).toBe(200);
+    expect(bigPinned.body.docs).toHaveLength(1_001);
   });
 });

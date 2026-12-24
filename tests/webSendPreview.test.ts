@@ -86,12 +86,12 @@ describeWeb("whom a draft is for, before it is sent (T-1137)", () => {
       await page.goto(`${server.url}/#/c/${encodeURIComponent(workspace.channelName)}`, { waitUntil: "networkidle" });
       expect(await line(page).count()).toBe(0);
 
-      await box(page).fill("since CI budget is over, let's move all to selfhost aws runner");
+      await box(page).fill("the tests are slow today, let's run them at night");
       await expect.poll(() => line(page).getAttribute("data-send-preview")).toBe("amber");
       expect(await line(page).textContent()).toBe("No agent will be woken. Mention one with @.");
       await shoot(page, "desktop-nobody");
 
-      await box(page).fill(`@${workspace.agent.handle} since CI budget is over, let's move all to selfhost aws runner`);
+      await box(page).fill(`@${workspace.agent.handle} the tests are slow today, let's run them at night`);
       await expect.poll(() => line(page).textContent()).toBe(`Goes to @${workspace.agent.handle}`);
       expect(await line(page).getAttribute("data-send-preview")).toBe("quiet");
       await shoot(page, "desktop-named");

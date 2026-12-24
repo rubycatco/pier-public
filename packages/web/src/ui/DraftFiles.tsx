@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { formatFileSize } from "../fileSize.ts";
 import { oversize, type DraftFile } from "../messages/draftFiles.ts";
 import { isPreviewableImageMime } from "../messages/imagePreview.ts";
-import { ALERT_TEXT, Icon, INSET, METER_FILL, OUTLINE_BUTTON } from "./bits.tsx";
+import { ALERT_TEXT, Icon, INSET, METER_FILL, OUTLINE_BUTTON, PICTURE_REMOVE } from "./bits.tsx";
 import { useAttachmentObjectUrl, useBlobUrl } from "./ImagePreview.tsx";
 
 interface Actions {
@@ -92,7 +92,7 @@ function DraftCard({ item, disabled, canUpload, remove, retry }: { readonly item
         disabled={disabled}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => remove(item.id)}
-        className="absolute -top-1 -right-1 grid size-5 place-items-center rounded-full bg-ink-900 text-white ring-2 ring-white after:absolute after:-inset-1.5 hover:bg-ink-700 disabled:opacity-60 dark:bg-ink-100 dark:text-ink-950 dark:ring-ink-950"
+        className={`${PICTURE_REMOVE} absolute -top-1 -right-1`}
       >
         <Icon name="close" className="size-3.5" />
       </button>

@@ -247,7 +247,7 @@ it("adds to a slow read which list it is and the page's listed cause, never a pa
   }
 });
 
-it("names a Task list or an inbox from its parameters' names and fixed values alone, and ready or undeployed only when true", () => {
+it("names a Task, Doc or inbox list from its parameters' names and fixed values alone, and ready, undeployed or pinned only when true", () => {
   expect(listVariant("/api/tasks", "/api/tasks?status=backlog%2Ctodo%2Cin_progress%2Cwaiting&limit=200")).toBe("open");
   expect(listVariant("/api/tasks", "/api/tasks?status=backlog,todo,in_progress,waiting&limit=200&before=T-90")).toBe("open:more");
   expect(listVariant("/api/tasks", "/api/tasks")).toBe("open");
@@ -262,9 +262,104 @@ it("names a Task list or an inbox from its parameters' names and fixed values al
   expect(listVariant("/api/tasks", "/api/tasks?label=outcome%3DD-4&status=all")).toBe("label");
   expect(listVariant("/api/tasks", "/api/tasks?status=all")).toBe("all");
   expect(listVariant("/api/tasks", "/api/tasks?status=done,todo")).toBe("other");
+  expect(listVariant("/api/docs", "/api/docs")).toBe("all");
+  expect(listVariant("/api/docs", "/api/docs?pinned=true")).toBe("pinned");
+  expect(listVariant("/api/docs", "/api/docs?pinned=false")).toBe("all");
+  expect(listVariant("/api/docs", "/api/docs?pinned=true&folder=pier%2Fsecret&home=%23priv")).toBe("pinned");
+  expect(listVariant("/api/docs", "/api/docs?home=%23secret-room")).toBe("home");
+  expect(listVariant("/api/docs", "/api/docs?folder=pier%2Fsecret-folder")).toBe("folder");
+  expect(listVariant("/api/docs", "/api/docs?status=active")).toBe("active");
+  expect(listVariant("/api/docs", "/api/docs?status=archived")).toBe("archived");
+  expect(listVariant("/api/docs", "/api/docs?status=secret")).toBe("other");
   expect(listVariant("/api/inbox", "/api/inbox")).toBe("all");
   expect(listVariant("/api/inbox", "/api/inbox?kind=thread")).toBe("thread");
   expect(listVariant("/api/inbox", "/api/inbox?kind=thread&include_read=true&before=x")).toBe("thread:read:more");
   expect(listVariant("/api/inbox", "/api/inbox?kind=secret")).toBe("other");
   expect(listVariant("/api/refs", "/api/refs?ref=T-1")).toBeUndefined();
+});
+
+it("breaks down request_counts by variant for fast and slow list GETs, resets each minute, and logs no parameter values", async () => {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const stop = startRequestCounts(1_000);
+  try {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const app = new Hono();
+    app.use(captureRoute);
+    const answer = (c: { req: { query(name: string): string | undefined }; text(body: string): Response }) => {
+      now += Number(c.req.query("ms") ?? "1");
+      return c.text("ok");
+    };
+    app.get("/api/docs", answer);
+    app.post("/api/docs", answer);
+    app.get("/api/tasks", answer);
+    app.get("/api/inbox", answer);
+    app.get("/api/version", answer);
+    const server = createServer(timeRequests(getRequestListener(app.fetch)));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      await (await fetch(`${base}/api/docs?ms=1`)).text();
+      await (await fetch(`${base}/api/docs?ms=25`)).text();
+      await (await fetch(`${base}/api/docs?pinned=true&ms=2`)).text();
+      await (await fetch(`${base}/api/docs?folder=pier%2Ftop-secret-folder&ms=1`)).text();
+      await (await fetch(`${base}/api/docs?ms=1`, { method: "POST" })).text();
+      await (await fetch(`${base}/api/tasks?status=done&undeployed=true&ms=3`)).text();
+      await (await fetch(`${base}/api/tasks?status=done&undeployed=true&ms=25`)).text();
+      await (await fetch(`${base}/api/tasks?ms=2`)).text();
+      await (await fetch(`${base}/api/inbox?kind=thread&include_read=true&ms=2`)).text();
+      log.mockClear();
+      now += 1_000;
+      vi.advanceTimersByTime(1_000);
+
+      const [first] = log.mock.calls.map(([text]) => JSON.parse(text) as {
+        routes: Record<string, { requests: number; slow: number }>;
+        variants?: Record<string, Record<string, { requests: number; slow: number }>>;
+      });
+      expect(first?.routes).toEqual({
+        "GET /api/docs": { requests: 4, slow: 1 },
+        "GET /api/inbox": { requests: 1, slow: 0 },
+        "GET /api/tasks": { requests: 3, slow: 1 },
+        "POST /api/docs": { requests: 1, slow: 0 },
+      });
+      expect(first?.variants).toEqual({
+        "GET /api/docs": {
+          all: { requests: 2, slow: 1 },
+          folder: { requests: 1, slow: 0 },
+          pinned: { requests: 1, slow: 0 },
+        },
+        "GET /api/inbox": {
+          "thread:read": { requests: 1, slow: 0 },
+        },
+        "GET /api/tasks": {
+          open: { requests: 1, slow: 0 },
+          undeployed: { requests: 2, slow: 1 },
+        },
+      });
+      // Every route's variant totals sum to its route total.
+      for (const [routeKey, byVariant] of Object.entries(first!.variants!)) {
+        const totals = Object.values(byVariant).reduce(
+          (acc, entry) => ({ requests: acc.requests + entry.requests, slow: acc.slow + entry.slow }),
+          { requests: 0, slow: 0 },
+        );
+        expect(totals, routeKey).toEqual(first!.routes[routeKey]);
+      }
+      expect(JSON.stringify(first)).not.toContain("top-secret-folder");
+
+      // Next minute clears variants; a route without variants omits the `variants` field.
+      log.mockClear();
+      await (await fetch(`${base}/api/version?ms=1`)).text();
+      now += 1_000;
+      vi.advanceTimersByTime(1_000);
+      const [second] = log.mock.calls.map(([text]) => JSON.parse(text) as Record<string, unknown>);
+      expect(second?.routes).toEqual({ "GET /api/version": { requests: 1, slow: 0 } });
+      expect("variants" in second!).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
 });

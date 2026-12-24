@@ -158,10 +158,10 @@ describe("a Task's line under the message it was made from", () => {
     const beside = (overrides: Partial<TaskReportDto>, asked = asks("alice", "human")) => read(task(1, asked), seen({ reports: [{ ...report, ...overrides } as TaskReportDto] }));
     expect(beside({})).toBe("scout | asks you | 12m");
     expect(beside({}, asks("alice", "human", { waiting_later_until: ago(-45) }))).toBe("scout | asks you, back 10:45");
-    expect(beside({ text: `${"Long ".repeat(23)}Lo…` }, asks("alice", "human", { waiting_note: `TL;DR: ${"Long ".repeat(60)}` }))).toBe("scout | asks you | 12m");
+    expect(beside({ text: `${"Long ".repeat(24).trim()}…` }, asks("alice", "human", { waiting_note: `TL;DR: ${"Long ".repeat(60)}` }))).toBe("scout | asks you | 12m");
     expect(shortLine(task(1, asks("alice", "human")), seen({ reports: [report] })).title).toContain("asks you: Which release?");
     // Of another Task, of an earlier question, or of how the Task ended before it was reopened.
-    for (const other of [{ task_ref: "T-18" }, { text: "Which colour?" }, { status: "done" as const }]) expect(beside(other)).toBe("scout | asks you: Which release? | 12m");
+    for (const other of [{ task_ref: "T-18" }, { text: "Which colour?" }, { text: "Which" }, { status: "done" as const }]) expect(beside(other)).toBe("scout | asks you: Which release? | 12m");
   });
 
   it("puts what waits on the reader first, then what nobody is on, and closed Tasks last, each once", () => {

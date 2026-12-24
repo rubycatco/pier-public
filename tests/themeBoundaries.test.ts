@@ -6,22 +6,16 @@ import { expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../packages/web/src/", import.meta.url));
 
-// Pixel Pier defines its Tailwind tokens in index.css and its dark mode and icon colors in pixel/.
-const paletteFiles = new Set(["index.css", "pixel/theme.css"]);
-const themeSelectorFiles = new Set(["pixel/theme.css"]);
+// Pixel Pier defines its Tailwind tokens in index.css and its dark mode and icon colors in pixel/. What only the sign-in
+// page needs of it loads with that page.
+const paletteFiles = new Set(["index.css", "pixel/theme.css", "pixel/signIn.css"]);
+const themeSelectorFiles = new Set(["pixel/theme.css", "pixel/signIn.css"]);
 
 // These documents render outside the page and cannot inherit its CSS variables.
 const standaloneDocuments = new Set(["messages/diagram.ts", "pwa/beaconFavicon.ts"]);
 
 // Keep each exception local to its file and count repeated uses. Delete it when the use goes away.
 const existing: Record<string, string[]> = {
-  // The shared controls still set the pressed button shadow.
-  // These shadows separate floating panes, popups and keycaps from the page.
-  "sidePane.ts": ["rgb(51_28_48/0.11)", "rgb(51_28_48/0.06)", "rgb(0_0_0/0.42)", "rgb(0_0_0/0.3)"],
-  "ui/DocPage.tsx": ["#24102214"],
-  "ui/DocSelectionComments.tsx": ["#24102214"],
-  "ui/KeyboardShortcuts.tsx": ["oklch(21.6%_0.017_255/0.12)", "rgb(0_0_0/0.45)"],
-  "ui/kit.tsx": ["oklch(21.6%_0.017_255/0.16)", "oklch(21.6%_0.017_255/0.04)", "rgb(0_0_0/0.5)"],
   // The authenticator QR code stays black on white in both modes.
   "ui/TwoFactorSettings.tsx": ["#000"],
 };

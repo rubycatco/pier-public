@@ -2,6 +2,7 @@ import type { ActivityRowView } from "../activityFeed.ts";
 import { isPlainLeftClick } from "../routes.ts";
 import { Avatar, ChannelIcon, formatTime, Icon, UnreadBadge, Working } from "./bits.tsx";
 import { LaterMenuSlot } from "./LazyLater.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 interface MentionRowProps {
   readonly row: ActivityRowView;
@@ -60,7 +61,7 @@ export function ActivityMentionRow({ row, senderOf, onRegisterRow, onOpenTask }:
             )}
             <span className="flex min-w-0 flex-1 items-center gap-1.5 max-md:basis-32">
               {row.isPrivate && <><ChannelIcon kind="private" className="size-3" /><span className="sr-only">Private channel</span></>}
-              {target !== needing?.sender && <span className="truncate font-mono text-[11px]">{target}</span>}
+              {target !== needing?.sender && <RefStub text={target} cut />}
               {where && <span className="min-w-0 flex-1 truncate">· {where}</span>}
               {row.workingLabel && <Working label={row.workingLabel} />}
             </span>

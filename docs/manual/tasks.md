@@ -38,7 +38,7 @@ That session has none of your conversation, only the `<pier-task>` block (title,
 
 With `--from-msg '#ch:12'` (or a message in a direct conversation) the Task's Home is that conversation, and Pier writes in the thread under that message (in a direct conversation, in the conversation itself): that it was created, each question or approval it waits on a *person* for, and its result. So do not announce any of these yourself. Waiting on an agent, claims, answers and reopenings are not reported.
 
-- A person may put off what a Task asks them (**Later**): it stays waiting, and `later` in `pier task show` says until when. Do not ask again meanwhile.
+- A person may put off what a Task asks them (**Later**): the Task stays waiting. `pier task show` gives the reminder time or **Someday** if they chose no reminder. Ask again only for something new.
 - A Task asked for in a direct conversation but done by someone not in it: `--from-msg @x:12 --home '#ch'` (a public channel) or `--everyone`. It still reports back in the direct conversation.
 
 ## The work it is part of

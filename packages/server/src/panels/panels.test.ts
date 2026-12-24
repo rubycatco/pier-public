@@ -89,6 +89,8 @@ let api: ApiClient;
 let clock: { now: Date };
 let onlineRunners: Set<string>;
 let pausedRunners: Set<string>;
+/** What browsers would be told of Runs. */
+let runAnnouncements: unknown[];
 let startedFrames: { runnerId: string; frame: PanelStartFrame }[];
 let stoppedFrames: { runnerId: string; frame: PanelStopFrame }[];
 let materialHandler: (
@@ -171,8 +173,11 @@ beforeEach(async () => {
     },
   });
 
+  runAnnouncements = [];
   panelsSvc = createPanels({
     db: database.db,
+    onRunsChanged: () => runAnnouncements.push("runs"),
+    onRunActivity: (run) => runAnnouncements.push(run),
     send: (runnerId: string, frame: ServerFrame) => {
       if (!onlineRunners.has(runnerId)) return false;
       if (frame.type === "task:review_material_request") {
@@ -1281,6 +1286,21 @@ describe("carry-forward (T-881:20 seed 13326), plan vs code resolution, deadline
     const switched = await startReviews("Check account switch");
     const claudeSwitchedFrame = startedFrames.find((f) => f.frame.panel_id === switched.claudePanel.id)!;
     const codexSwitchedFrame = startedFrames.find((f) => f.frame.panel_id === switched.codexPanel.id)!;
+
+    // What a live one is doing is told by itself, as stored and with where its panel is: no one reads every Run again (T-1742).
+    runAnnouncements = [];
+    const doing = { type: "panel:event", panel_run_id: claudeSwitchedFrame.frame.panel_run_id, summary: "Reading a.ts", last_activity_at: clock.now.toISOString() } as const;
+    await panelsSvc.eventReported(workspace.runnerId, doing);
+    // Not one that has ended, nor one another machine runs.
+    await panelsSvc.eventReported(workspace.runnerId, { ...doing, panel_run_id: claudeFrame.frame.panel_run_id });
+    await panelsSvc.eventReported("00000000-0000-4000-8000-000000000999", doing);
+    expect(runAnnouncements).toEqual([
+      {
+        id: claudeSwitchedFrame.frame.panel_run_id,
+        conversationId: switched.claudePanel.conversation.id,
+        activity: { summary: "Reading a.ts", lastActivityAt: clock.now.toISOString() },
+      },
+    ]);
 
     await database.db.transaction((tx) =>
       recordLimit(

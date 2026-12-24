@@ -98,6 +98,8 @@ describe("vendor chunk classification", () => {
     expect(vendorChunkName("/x/node_modules/react/index.js")).toBe("vendor-react");
     expect(vendorChunkName("/x/node_modules/react-dom/client.js")).toBe("vendor-react");
     expect(vendorChunkName("/x/node_modules/@base-ui/react/dialog/index.js")).toBe("vendor-ui");
+    expect(vendorChunkName("/x/node_modules/@base-ui/react/select/root/SelectRoot.mjs")).toBe("vendor-select");
+    expect(vendorChunkName("/x/node_modules/@base-ui/react/combobox/root/AriaCombobox.mjs")).toBe("vendor-select");
     expect(vendorChunkName("/x/node_modules/@floating-ui/dom/dist/index.mjs")).toBe("vendor-ui");
     expect(vendorChunkName("/x/node_modules/@tanstack/query-core/build/modern/index.js")).toBe("vendor-query");
     expect(vendorChunkName("/x/node_modules/react-markdown/index.js")).toBe("vendor-markdown");

@@ -13,6 +13,7 @@ import { actors, conversationMembers, conversations, messages, obligations, read
 import { DOC_REVIEW_DIRECT_FOR_KEY } from "../docs/comments.ts";
 import type { Message } from "../messages/appendMessage.ts";
 import { isRequest, isRequestMessage, REQUEST_DECISION_KEY, REQUEST_FOR_KEY } from "../messages/requestStanding.ts";
+import { openAsksOf } from "../tasks/asks.ts";
 import { ASKS_KEY, owedBy, type Candidate, type CallingPlace } from "./owedBy.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -53,15 +54,25 @@ const requestIdOf = (decision: unknown): string | undefined => {
   return typeof id === "string" && UUID.test(id) ? id : undefined;
 };
 
+/** What is so of a message for whom it calls on, stored or, for a draft (messages/previewSend.ts), not. */
+type Calling = Pick<Message, "id" | "conversationId" | "convSeq" | "senderId" | "kind" | "mentions" | "metadata" | "wakeDepth">;
+
+/** What sending a draft makes before it stores the message: taken as there already. */
+interface NotMadeYet {
+  /** Those its mentions put in the channel: they see what is said there. */
+  readonly joining?: readonly string[];
+  /** For the first reply under a message, which makes the thread: those who follow it from its start. The draft's `conversationId` is then of the channel. */
+  readonly newThreadFollowedBy?: readonly string[] | undefined;
+}
+
 /** The rows for whom the message calls on, and why (`owedBy`), as things stand now. */
-export async function owedRowsFor(tx: DbTx, message: Message): Promise<Row[]> {
+export async function owedRowsFor(tx: DbTx, message: Calling, { joining = [], newThreadFollowedBy }: NotMadeYet = {}): Promise<Row[]> {
   const [found] = await tx
     .select({
       kind: conversations.kind,
       taskId: tasks.id,
       assigneeId: tasks.assigneeId,
       status: tasks.status,
-      waitingForId: tasks.waitingForId,
       senderKind: actors.kind,
     })
     .from(conversations)
@@ -69,20 +80,28 @@ export async function owedRowsFor(tx: DbTx, message: Message): Promise<Row[]> {
     .leftJoin(actors, eq(actors.id, message.senderId))
     .where(eq(conversations.id, message.conversationId));
   if (found === undefined) return [];
+  const openAsks = found.taskId === null || found.status !== "waiting" ? [] : ((await openAsksOf(tx, [found.taskId])).get(found.taskId) ?? []);
+  const askedNow = openAsks.flatMap((ask) => ask.askedId ?? []);
+  const kind = newThreadFollowedBy === undefined ? found.kind : "thread";
   const place: CallingPlace = {
-    kind: found.kind,
+    kind,
     task:
       found.taskId === null || found.status === null
         ? null
-        : { id: found.taskId, assigneeId: found.assigneeId, status: found.status, waitingForId: found.waitingForId },
+        : { id: found.taskId, assigneeId: found.assigneeId, status: found.status, asked: askedNow },
   };
   const metadata = (message.metadata ?? {}) as Readonly<Record<string, unknown>>;
   const asked = metadata[ASKS_KEY];
   const requestFor = metadata[REQUEST_FOR_KEY];
   const directFor = metadata[DOC_REVIEW_DIRECT_FOR_KEY];
   const ids = [asked, requestFor, ...(Array.isArray(directFor) ? directFor : [])].filter((id): id is string => typeof id === "string" && UUID.test(id));
-  const named = [...new Set([...message.mentions, message.senderId, ...ids])];
-  const candidates = await candidatesFor(tx, message, found.kind, named);
+  const named = [...new Set([...message.mentions, message.senderId, ...ids, ...askedNow])];
+  const candidates =
+    newThreadFollowedBy === undefined
+      ? await candidatesFor(tx, message, kind, named)
+      : (await candidatesFor(tx, message, undefined, [...new Set([...named, ...newThreadFollowedBy])])).map((each) => ({
+          ...each, following: newThreadFollowedBy.includes(each.id), repliesWakeAfterSeq: 0,
+        }));
   const owed = owedBy(
     {
       id: message.id,
@@ -95,7 +114,7 @@ export async function owedRowsFor(tx: DbTx, message: Message): Promise<Row[]> {
       wakeDepth: message.wakeDepth,
     },
     place,
-    candidates,
+    candidates.map((each) => (joining.includes(each.id) ? { ...each, reachable: true } : each)),
   );
   return owed.map((each) => ({
     debtorId: each.debtorId,
@@ -110,11 +129,11 @@ export async function owedRowsFor(tx: DbTx, message: Message): Promise<Row[]> {
 }
 
 /**
- * Everyone the message may call on, with what is so of each there: those it names or asks, its sender (for its own
- * wake), the members of a direct conversation, those watching a channel, those following a thread, and whoever has
- * or is asked by the Task whose workroom it is.
+ * Everyone the message may call on, with what is so of each there: `named`, those it names or asks, its sender (for its
+ * own wake) and whom the Task whose workroom it is asks; the members of a direct conversation, those watching a channel,
+ * those following a thread, and whoever has that Task. Without a `kind`, only those `named`.
  */
-async function candidatesFor(tx: DbTx, message: Message, kind: string, named: readonly string[]): Promise<Candidate[]> {
+async function candidatesFor(tx: DbTx, message: Calling, kind: string | undefined, named: readonly string[]): Promise<Candidate[]> {
   const conversationId = message.conversationId;
   const members =
     kind === "dm"
@@ -130,8 +149,7 @@ async function candidatesFor(tx: DbTx, message: Message, kind: string, named: re
       : undefined;
   const ofTheTask =
     kind === "task"
-      ? sql`SELECT ${tasks.assigneeId} FROM ${tasks} WHERE ${tasks.workroomConversationId} = ${conversationId} AND ${tasks.assigneeId} IS NOT NULL
-          UNION SELECT ${tasks.waitingForId} FROM ${tasks} WHERE ${tasks.workroomConversationId} = ${conversationId} AND ${tasks.waitingForId} IS NOT NULL`
+      ? sql`SELECT ${tasks.assigneeId} FROM ${tasks} WHERE ${tasks.workroomConversationId} = ${conversationId} AND ${tasks.assigneeId} IS NOT NULL`
       : undefined;
   const sources: SQL[] = [
     ...(named.length === 0 ? [] : [sql`${actors.id} IN (${inList(named)})`]),

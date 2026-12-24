@@ -14,7 +14,8 @@
  * `#/search?q=fly%20deploy` for messages and Docs that hold every word (`&sort=newest` for the newest first),
  * `#/docs` for the list of Docs (`#/docs?folder=pier/release` for one folder and those under it,
  * `?unfiled=1` for Docs with no folder, `&status=archived` for a status tab other than Active, `?home=general` for
- * those whose Home is #general), `#/d/D-12` for a Doc, `#/runs` for the agents
+ * those whose Home is #general), `#/d/D-12` for a Doc (`?section=scope` at that section, `&only=1` with it alone),
+ * `#/runs` for the agents
  * at work, `#/manage` for agents and channels, `#/usage` for token usage,
  * `#/computers` for computers (`#/pair/ABCD-EFGH` is that page with a
  * computer's code entered, as `pier daemon login` links to it), and `#/` for the
@@ -226,6 +227,8 @@ export type Place =
       readonly ref: string;
       readonly section?: string | undefined;
       readonly heading?: string | undefined;
+      /** Only that section shows (`&only=1`, T-1724). */
+      readonly only?: true;
     }
   /** `message`: the `conv_seq` brought into view (`?m=<seq>`, T-212), in the thread when `target` names one. */
   | {
@@ -459,7 +462,8 @@ export function placeFromHash(hash: string): Place | undefined {
     // The retired Map (T-1210) was `?v=links`: an old link opens the text.
     if (section === undefined) return { kind: "doc", ref: doc.toUpperCase() };
     const heading = searchParam(query, "heading");
-    return { kind: "doc", ref: doc.toUpperCase(), section, ...(heading === undefined ? {} : { heading }) };
+    const only = new URLSearchParams(query).get("only") === "1";
+    return { kind: "doc", ref: doc.toUpperCase(), section, ...(heading === undefined ? {} : { heading }), ...(only ? { only } : {}) };
   }
   const target = targetFromHash(hash);
   if (target === undefined) return undefined;

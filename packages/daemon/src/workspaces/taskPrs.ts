@@ -30,11 +30,12 @@ export const PR_READ_TIMEOUT_MS = 30_000;
 const PRS_PER_PAGE = 50;
 const MAX_PAGES = 20;
 
-const ENV = { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" };
+const BASE_ENV = { GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", NO_COLOR: "1" };
 
 export const execProgram: Exec = (file, args, { cwd, timeout }) =>
   new Promise((resolve) => {
-    execFile(file, [...args], { cwd, timeout, env: ENV, maxBuffer: 32 * 1024 * 1024, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
+    const env = { ...process.env, ...BASE_ENV, ...(file === "git" ? { LC_ALL: "C" } : {}) };
+    execFile(file, [...args], { cwd, timeout, env, maxBuffer: 32 * 1024 * 1024, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
       const code = error === null ? 0 : typeof error.code === "number" ? error.code : null;
       resolve({ code, stdout, stderr: error !== null && code === null && stderr === "" ? error.message : stderr });
     });

@@ -4,7 +4,7 @@ import { expect } from "vitest";
 import * as schema from "../packages/server/src/db/schema.ts";
 import { createActor, legacyDirectReply } from "../packages/server/src/db/testing.ts";
 import { appendMessage } from "../packages/server/src/messages/appendMessage.ts";
-import type { SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
+import type { SendMessageResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
@@ -256,4 +256,50 @@ describeWeb("Chat layout", () => {
       }
     }
   }, 60_000);
+
+  it("keeps a request's link inside its card in a docked thread, and its title readable, however long", async ({ web }) => {
+    const { api, browser, server, signIn, workspace: { channelName, agent, owner } } = web;
+    const post = async (target: string, content: string) =>
+      (await api<SendMessageResponse>("POST", `/api/conversations/${encodeURIComponent(target)}/messages`, { content, force: true })).message.conv_seq;
+    const thread = `#${channelName}:${await post(`#${channelName}`, "Get the release ready")}`;
+    const refs: string[] = [];
+    for (const title of [
+      "Ship it", "Publish the release notes and tell everyone who runs a server of their own how to upgrade",
+      "发布", "把下一个版本的说明整理好，发布以后再告诉所有自己运行服务器的人怎么升级",
+    ]) {
+      const { task } = await api<TaskResponse>("POST", "/api/tasks", {
+        title, assignee: agent.handle, from_message: { target: thread, seq: await post(thread, title) },
+      });
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "waiting", waiting_on: "approval", waiting_for: owner.handle, waiting_note: "May I?" }, agent.token);
+      refs.push(task.ref);
+    }
+    const context = await browser.newContext({ viewport: { width: 1180, height: 720 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/${hashForTarget(thread)}`);
+      const card = (ref: string) => page.locator(`[data-projection-waiting="${ref}"]:visible`);
+      await card(refs.at(-1)!).waitFor();
+      const list = card(refs[0]!).locator("xpath=ancestor::*[@data-message-scroller]/..");
+      expect((await at(list)).width).toBeLessThan(480);
+
+      // As docked, then at widths of the list alone: the window stays wide.
+      for (const width of [undefined, 320, 671, 672]) {
+        if (width !== undefined) await list.evaluate((node, px) => { (node as unknown as { style: Record<string, string> }).style.width = `${px}px`; }, width);
+        for (const ref of refs) {
+          const link = card(ref).getByRole("link", { name: `Open Task ${ref}` });
+          const row = await at(link.locator(".."));
+          const button = await at(link);
+          const title = await at(link.locator("xpath=preceding-sibling::*[1]"));
+          const where = `${ref} at ${width ?? "docked"}`;
+          expect(button.x + button.width, where).toBeLessThanOrEqual(row.x + row.width + 0.5);
+          expect(title.width, where).toBeGreaterThan(90);
+          expect(title.y >= button.y + button.height, where).toBe(width !== 672);
+        }
+      }
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
 });

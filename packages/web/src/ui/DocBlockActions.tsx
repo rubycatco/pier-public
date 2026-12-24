@@ -69,7 +69,7 @@ export function DocBlockActions(props: Props) {
     };
     const locate = (event: MouseEvent) => {
       const el = event.target;
-      if (!(el instanceof HTMLElement) || el.closest(".doc-editor,[data-doc-covered]")) return;
+      if (!(el instanceof HTMLElement) || el.closest(".doc-editor,[data-doc-covered],[data-doc-under]")) return;
       const host = el.closest<HTMLElement>("[data-doc-block]");
       const found = host && renderedBlock(host, scope);
       if (!found || !host) return;

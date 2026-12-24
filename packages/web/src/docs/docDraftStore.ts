@@ -20,6 +20,13 @@ export interface DocDraftStore<T> {
    * finishing save or discard never erases newer text written meanwhile or in another tab.
    */
   clear(docRef: string, expected: T): void;
+  /**
+   * Puts `next` in place of `expected`, `undefined` for no draft, and says whether the draft is `next` now. When it was
+   * no longer `expected`, someone else wrote it meanwhile, in another tab or in another place on the page: it stays.
+   */
+  swap(docRef: string, expected: T | undefined, next: T | undefined): boolean;
+  /** The draft is still `expected`, or this store is no longer in use and there is nothing left to protect. */
+  holds(docRef: string, expected: T | undefined): boolean;
   /** Monotonic counter incremented whenever drafts in this store or a sibling tab change. */
   getRevision(): number;
   subscribe(listener: () => void): () => void;
@@ -154,6 +161,9 @@ export function createDocDraftStore<T>(
     return key === "" ? undefined : key;
   };
 
+  const equal = (left: T | undefined, right: T | undefined): boolean =>
+    left === undefined || right === undefined ? left === right : codec.same(left, right);
+
   return {
     get(docRef) {
       const key = usableKey(docRef);
@@ -190,6 +200,23 @@ export function createDocDraftStore<T>(
       map.delete(key);
       writeCurrentMap(map, key, undefined);
       notify();
+    },
+    swap(docRef, expected, next) {
+      const key = usableKey(docRef);
+      if (key === undefined) return true;
+      const map = readCurrentMap();
+      const current = map.get(key);
+      if (equal(current, next)) return true;
+      if (!equal(current, expected) || (next !== undefined && codec.invalid?.(next) === true)) return false;
+      if (next === undefined) map.delete(key);
+      else map.set(key, next);
+      writeCurrentMap(map, key, next);
+      notify();
+      return true;
+    },
+    holds(docRef, expected) {
+      const key = usableKey(docRef);
+      return key === undefined || equal(readCurrentMap().get(key), expected);
     },
     getRevision: () => revision,
     subscribe(listener) {

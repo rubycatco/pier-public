@@ -1,5 +1,6 @@
 import type { FormEvent, ReactNode } from "react";
 
+import "../pixel/signIn.css";
 import { SHEET, SHEET_TITLE, Wordmark } from "./bits.tsx";
 
 /** Sign-in and email links share the same form over the harbor. */

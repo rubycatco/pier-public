@@ -35,6 +35,7 @@ export const PIER_COMMANDS = {
     "resolve",
     "settle",
     "reopen",
+    "rename",
     "mv",
     "archive",
     "unarchive",

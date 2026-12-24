@@ -10,7 +10,7 @@ export default defineConfig({
   test: {
     ...CI_TIMEOUTS,
     ...(process.env.GITHUB_ACTIONS === "true" ? { reporters: ["default", "github-actions", new TimeBudgetReporter({ name: "postgres" })] } : {}),
-    include: ["packages/*/src/**/*.realPg.test.ts", "tests/**/*.realPg.test.ts", "packages/*/src/**/*.realS3.test.ts"],
+    include: ["packages/*/src/**/*.realPg.test.ts", "packages/server/spec/*.realPg.test.ts", "tests/**/*.realPg.test.ts", "packages/*/src/**/*.realS3.test.ts"],
     // The end-to-end tests run the built `pier` command; build it once for all of them.
     globalSetup: ["tests/e2e/buildCli.ts"],
   },

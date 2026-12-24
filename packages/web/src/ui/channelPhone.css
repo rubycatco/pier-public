@@ -1,3 +1,49 @@
+/*
+ * A channel's top on a wide screen is one strip in cells: its name, its views and its guide. The lines between them run
+ * down to the water, and the thick line under the open view lies on the strip's lower edge. What fits depends on the
+ * page's own width, since a pane may stand beside it. The name's room depends on nothing else, so the views have one
+ * place on the channel's messages, Board and Docs, whatever stands at the right end there.
+ */
+@media (width >= 40rem) {
+  .channel-top { container: channel-top / inline-size; }
+  .channel-strip {
+    flex-wrap: nowrap;
+    padding-block: 0;
+    > :not(h1) { flex-shrink: 0; }
+    > h1 { max-width: calc(100cqw - 42.5rem); }
+    > .channel-all ~ * { margin-left: 0; }
+  }
+  /* Under any conversation the words about who is at work give way first, and the buttons beside them stay whole. */
+  :is(.channel-strip, header) > .channel-now {
+    flex-shrink: 9999;
+    min-width: min-content;
+    > :is(p, [data-header-thread-work]) { display: grid; grid-auto-flow: column; grid-template-columns: auto; grid-auto-columns: minmax(0, auto); }
+  }
+}
+/*
+ * Its sky (`.sky-strip`) has the horizon where every page has it, under the strip. On a phone, which has nothing beside
+ * it, the horizon is under the views.
+ */
+.channel-top { position: relative; isolation: isolate; }
+.channel-top:has(> .sky-strip[data-sky]) > .channel-strip { background: none; border-bottom-color: transparent; }
+@media (width >= 40rem) { .channel-top > .sky-strip { bottom: auto; height: 3.25rem; } }
+@media (width < 40rem) { .channel-top:has(> .sky-strip[data-sky]) > [data-channel-views] { border-bottom-color: transparent; } }
+/* Narrower, icons do without their words, as on a phone, and the guide is in the channel's details. */
+@container channel-top (width < 60rem) {
+  .channel-strip > h1 { max-width: calc(100cqw - 27rem); }
+  .channel-tabs a { padding-inline: 10px; }
+  .channel-guide, .strip-words { display: none; }
+  .strip-icon { display: inline-flex; }
+  /* The link back takes room too while there is no sidebar. */
+  @media (width < 48rem) { .channel-strip > h1 { max-width: calc(100cqw - 29rem); } }
+}
+/* Beside a wide pane the views take the phone's row of their own. */
+@container channel-top (width < 34rem) {
+  .channel-strip > h1 { max-width: none; }
+  .channel-tabs, .channel-strip > .channel-all { display: none; }
+  [data-channel-views] { display: flex; }
+}
+
 /* The channel's views share one strip. Leave room for “All channels” on Board and Docs. */
 .channel-phone-tabs {
   display: flex;
@@ -10,7 +56,7 @@
   place-items: center;
   height: 2.75rem;
   padding-inline: clamp(5px, 3vw, 14px);
-  color: var(--color-ink-500);
+  color: light-dark(var(--color-ink-600), var(--color-ink-300));
   font-size: .875rem;
   font-weight: var(--font-weight-medium);
   text-decoration: none;

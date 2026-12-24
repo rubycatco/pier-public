@@ -2,7 +2,7 @@
  * Seven calendar days of Tasks done, pull requests merged and requests made of the owner, for the Board's figures
  * (T-422, T-1192). Read from the visible workrooms' events once, without loading any Task's details.
  */
-import { and, asc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, eq, gte, lt, sql, type SQL } from "drizzle-orm";
 import type { TaskMergedPrDto, TaskTrendsResponse } from "@pier/shared/protocol";
 
 import { requireOwnerWebSession } from "../auth/permissions.ts";
@@ -15,6 +15,17 @@ import { isRequest, REQUEST_FOR_KEY } from "../messages/requestStanding.ts";
 import { parseUsageTimeZone, reportDay, shiftDateKey, startOfDayInZone } from "../usage/workspaceUsage.ts";
 import { PR_RESULT_KEY } from "./prWatch.ts";
 import { asksOf, readDay, type AskEvent } from "./taskDay.ts";
+
+interface TrendEventRow {
+  readonly room: string;
+  readonly seq: number | string;
+  readonly by: string | null;
+  readonly at: Date | string;
+  readonly content: string;
+  readonly index: number;
+  readonly by_server: boolean;
+  readonly prs: TaskMergedPrDto[] | string | null;
+}
 
 export async function getTaskTrends(
   db: DbPool, reader: Actor, selected: string, tz: string | undefined, now: Date,
@@ -30,24 +41,49 @@ export async function getTaskTrends(
   const since = startOfDayInZone(days[0]!.date, formatter);
   const lastEnd = days[6]!.until;
   // The web and server use the same IANA midnights, including on 23-hour and 25-hour days.
-  const bucket = sql<number>`case ${sql.join(days.map(({ until }, i) =>
-    sql`when ${messages.createdAt} < ${until.toISOString()}::timestamptz then ${i}::int`), sql` `)} end`;
+  const bucketOf = (column: SQL): SQL => sql`case ${sql.join(days.map(({ until }, i) =>
+    sql`when ${column} < ${until.toISOString()}::timestamptz then ${i}::int`), sql` `)} end`;
+  const bucket = bucketOf(sql`${messages.createdAt}`);
   const visible = and(gte(messages.createdAt, since), lt(messages.createdAt, lastEnd), visibleTo(reader.id));
   return db.transaction(async (tx) => {
-    // The page asks again every minute while the Board is open, so only what is counted is read (T-1721): what became of
-    // a pull request changes no Task's state, and a Task's merged ones come once, with its first event.
-    const events = await tx.select({
-      room: conversations.id, by: actors.handle, at: messages.createdAt, content: messages.content, index: bucket,
-      byServer: sql<boolean>`${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb`,
-      prs: sql<TaskMergedPrDto[] | null>`CASE WHEN row_number() OVER (PARTITION BY ${conversations.id} ORDER BY ${messages.createdAt}, ${messages.convSeq}) = 1
-        THEN ${tasks.mergedPrs} END`,
-    }).from(messages)
-      .innerJoin(conversations, eq(conversations.id, messages.conversationId))
-      .innerJoin(root, isRootOfConversation)
-      .innerJoin(tasks, eq(tasks.workroomConversationId, conversations.id))
-      .leftJoin(actors, eq(actors.id, messages.senderId))
-      .where(and(visible, eq(messages.kind, "event"), sql`NOT ${messages.metadata} ? ${PR_RESULT_KEY}`))
-      .orderBy(asc(messages.createdAt), asc(messages.convSeq));
+    // The page asks again every minute while the Board is open, so only what is counted is read (T-1721, T-1741):
+    // materialize the seven-day non-PR events first so PostgreSQL uses `idx_messages_non_pr_event_created_at`
+    // instead of scanning every visible workroom's message history, then apply visibility and pick each Task's
+    // merged PRs once with its first event.
+    const eventsResult = (await tx.execute(sql`
+      WITH "recent_events" AS MATERIALIZED (
+        SELECT
+          ${messages.conversationId} AS "conversation_id",
+          ${messages.convSeq} AS "conv_seq",
+          ${messages.senderId} AS "sender_id",
+          ${messages.createdAt} AS "created_at",
+          ${messages.content} AS "content",
+          (${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb) AS "by_server"
+        FROM ${messages}
+        WHERE ${messages.kind} = 'event'
+          AND NOT (${messages.metadata} ? ${sql.raw(`'${PR_RESULT_KEY}'`)})
+          AND ${messages.createdAt} >= ${since.toISOString()}::timestamptz
+          AND ${messages.createdAt} < ${lastEnd.toISOString()}::timestamptz
+      )
+      SELECT
+        ${conversations.id} AS "room",
+        "recent_events"."conv_seq" AS "seq",
+        ${actors.handle} AS "by",
+        "recent_events"."created_at" AS "at",
+        "recent_events"."content" AS "content",
+        ${bucketOf(sql`"recent_events"."created_at"`)} AS "index",
+        "recent_events"."by_server" AS "by_server",
+        CASE WHEN row_number() OVER (PARTITION BY ${conversations.id} ORDER BY "recent_events"."created_at", "recent_events"."conv_seq") = 1
+          THEN ${tasks.mergedPrs} END AS "prs"
+      FROM "recent_events"
+      INNER JOIN ${conversations} ON ${conversations.id} = "recent_events"."conversation_id"
+      INNER JOIN ${conversations} AS ${sql.identifier("root")} ON ${isRootOfConversation}
+      INNER JOIN ${tasks} ON ${tasks.workroomConversationId} = ${conversations.id}
+      LEFT JOIN ${actors} ON ${actors.id} = "recent_events"."sender_id"
+      WHERE ${visibleTo(reader.id)}
+      ORDER BY "recent_events"."created_at" ASC, "recent_events"."conv_seq" ASC
+    `)) as { readonly rows: readonly TrendEventRow[] };
+    const events = eventsResult.rows;
 
     // Requests in messages (T-1027) are asks too: waited for until decided, or asked again, or the day's end.
     const askedInMessages = await tx.select({
@@ -64,12 +100,19 @@ export async function getTaskTrends(
 
     const daily = days.map(() => new Map<string, AskEvent[]>());
     const recorded = new Map<string, readonly TaskMergedPrDto[]>();
-    for (const { room, by, at, content, byServer, index, prs } of events) {
-      if (prs !== null) recorded.set(room, prs);
-      const rooms = daily[index]!;
-      const list = rooms.get(room) ?? [];
-      list.push({ by: byServer ? null : by, at, content, metadata: {} });
-      rooms.set(room, list);
+    for (const row of events) {
+      const prs = typeof row.prs === "string" ? (JSON.parse(row.prs) as TaskMergedPrDto[]) : row.prs;
+      if (prs !== null) recorded.set(row.room, prs);
+      const rooms = daily[Number(row.index)]!;
+      const list = rooms.get(row.room) ?? [];
+      list.push({
+        seq: Number(row.seq),
+        by: row.by_server ? null : row.by,
+        at: row.at instanceof Date ? row.at : new Date(row.at),
+        content: row.content,
+        metadata: {},
+      });
+      rooms.set(row.room, list);
     }
     const result = days.map(({ date, until }, index) => {
       const merged = new Set<string>();

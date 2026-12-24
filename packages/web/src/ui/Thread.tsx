@@ -65,6 +65,7 @@ import {
   MessageReceiptsDialog,
 } from "./MessageList.tsx";
 import { ConversationUsageBadge, useConversationUsageAction } from "./ConversationUsage.tsx";
+import { DocChangeLines } from "./DocChangeLines.tsx";
 import { ReferencesChip, useReferencesAction } from "./References.tsx";
 import { messageOf, useActors, useChannels, useCompactViewport, useRuns, useSession, useThreadInbox, useTimelineTasks } from "./session.ts";
 import { widePaneLayout } from "./PaneContext.ts";
@@ -661,6 +662,7 @@ function RootMessage({
         <div className="message-prose">
           <Markdown chat text={message.content} mentions={markdownMentions} codeFold={ROOT_CODE_FOLD} />
         </div>
+        <DocChangeLines changes={message.doc_changes} label="Docs changed for this message" />
         {originTasks !== undefined && originTasks.length > 0 && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <ShortTaskLines tasks={originTasks} tasksFresh={tasksFresh} />

@@ -170,9 +170,8 @@ export function DisplayTimeZoneSection() {
                           aria-selected={selected}
                           onMouseEnter={() => setHighlightedIndex(index)}
                           onClick={() => choose(option)}
-                          className={`${MENU_ITEM} w-full min-w-0 text-left ${
-                            highlighted ? "bg-ink-100 dark:bg-ink-700" : ""
-                          }`}
+                          data-highlighted={highlighted ? "" : undefined}
+                          className={`${MENU_ITEM} w-full min-w-0 text-left`}
                         >
                           <span className="flex w-3.5 shrink-0 items-center justify-center text-ink-950 dark:text-ink-50">
                             {selected && <Icon name="check" className="size-3.5" />}

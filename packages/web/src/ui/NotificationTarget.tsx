@@ -4,6 +4,7 @@ import { ApiError, type Api } from "../api/client.ts";
 import type { PushTarget } from "../pushTarget.ts";
 import { withMessage } from "../routeHash.ts";
 import { hashForBoard, hashForDoc, hashForTarget, INBOX_HASH, navigateHash } from "../routes.ts";
+import { PageSkyAhead } from "./PageSky.tsx";
 import { useSession } from "./session.ts";
 
 /** Where a tapped notification goes, and the history state that opens a Doc's comments at the one it is about. */
@@ -57,7 +58,10 @@ export function NotificationTarget({ actorId, target }: { actorId: string; targe
       navigateHash(lookup.data.hash, "replace", lookup.data.state ?? null);
     }
   }, [lookup.data, lookup.isSuccess, lookup.isFetchedAfterMount, lookup.isFetching]);
-  return <div className="m-auto p-4" role="status">
-    {lookup.isError ? <button type="button" onClick={() => void lookup.refetch()}>Could not open this notification. Try again</button> : "Opening…"}
-  </div>;
+  return <>
+    <PageSkyAhead />
+    <div className="m-auto p-4" role="status">
+      {lookup.isError ? <button type="button" onClick={() => void lookup.refetch()}>Could not open this notification. Try again</button> : "Opening…"}
+    </div>
+  </>;
 }

@@ -42,7 +42,7 @@ import {
   segmentClass,
   TONE,
 } from "./bits.tsx";
-import { Select } from "./kit.tsx";
+import { Select } from "./kitSelect.tsx";
 import { ArchivedAgents } from "./ManageAgentArchive.tsx";
 import { FORM_FIELD, FORM_GRID, ModelFields, RUNTIME_OPTIONS } from "./AgentSettingsForm.tsx";
 import { AgentRow } from "./ManageAgentRow.tsx";

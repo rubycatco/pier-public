@@ -3,10 +3,13 @@ import { createHash } from "node:crypto";
 import { refsInMarkdown } from "@pier/shared/protocol";
 
 import { parseMarkdown } from "../messages/mentions.ts";
+import { linkDefinitions, passageRange, type PassageRange } from "./passage.ts";
 
 interface Occurrence {
   readonly line: number;
   readonly text: string;
+  /** Where the paragraph or the table row around it is, for a Doc's row in "Mentioned in". */
+  readonly passage?: PassageRange | undefined;
 }
 
 /**
@@ -26,11 +29,17 @@ export function createMarkdownRefCache(maxTexts: number, maxRefs: number) {
       return hit;
     }
 
-    const found = refsInMarkdown(parseMarkdown(content));
-    if (maxTexts <= 0 || found.length > maxRefs) return found;
+    // The grammar bounds the length of each match. Copy it so a substring cannot retain a whole Doc, and keep no
+    // node of the parse.
+    const tree = parseMarkdown(content);
+    const definitions = linkDefinitions(content, tree);
+    const refs = refsInMarkdown(tree, content).map((found) => ({
+      line: found.line,
+      text: Buffer.from(found.text).toString(),
+      passage: passageRange(content, found, definitions),
+    }));
+    if (maxTexts <= 0 || refs.length > maxRefs) return refs;
 
-    // The grammar bounds the length of each match. Copy it so a substring cannot retain a whole Doc.
-    const refs = found.map(({ line, text }) => ({ line, text: Buffer.from(text).toString() }));
     for (const [oldest, previous] of entries) {
       if (entries.size < maxTexts && count + refs.length <= maxRefs) break;
       entries.delete(oldest);

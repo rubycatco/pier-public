@@ -601,7 +601,8 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
         onGiven: () => {
           proxy.recordDelivered(runId, shows);
           const messageIds = shows.flatMap((place) => place.messages.map((message) => message.id));
-          if (messageIds.length > 0) {
+          // A numbered delivery is said to be taken also when it only pointed to a message too long to show (T-1799).
+          if (messageIds.length > 0 || delivery.deliverySeq !== undefined) {
             onEvent(runId, { kind: "given", messageIds, ...(delivery.deliverySeq === undefined ? {} : { deliverySeq: delivery.deliverySeq }) });
           }
         },

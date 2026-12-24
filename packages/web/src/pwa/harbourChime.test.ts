@@ -1,4 +1,4 @@
-import type { ConversationKind, InboxEntry, InboxRequest, InboxResponse, TaskDto } from "@pier/shared/protocol";
+import { SOMEDAY, type ConversationKind, type InboxEntry, type InboxRequest, type InboxResponse, type TaskDto } from "@pier/shared/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -398,6 +398,17 @@ describe("harbour chime attention tracker (T-1186)", () => {
     expect(page.step({ requests: [asked("r1"), asked("r2")] }, { minutes: 61 })).toBe(false);
     expect(page.step({ tasks: [waiting("t1", "e1")] }, { minutes: 60 + sec(3) })).toBe(true);
     expect(page.step({ tasks: [waiting("t1", "e1")] }, { minutes: 62 })).toBe(false);
+  });
+
+  it("keeps Someday silent past the previous due time and on manual return, then rings for a new question", () => {
+    const page = tab();
+    const later = (until?: string) => ({ requests: [asked("r1", until)], tasks: [waiting("t1", "e1", until)] });
+    expect(page.step(later(at(60)))).toBe(false);
+    expect(page.step(later(SOMEDAY), { minutes: 30 })).toBe(false);
+    expect(page.step(later(SOMEDAY), { minutes: 61 })).toBe(false);
+    expect(page.step(later(), { minutes: 62 })).toBe(false);
+    expect(page.step(later(SOMEDAY), { minutes: 63 })).toBe(false);
+    expect(page.step({ tasks: [waiting("t1", "e2")] }, { minutes: 64 })).toBe(true);
   });
 
   it("does not ring for one brought back by hand five seconds before its time, so a DM just after still does (tibo on #628)", () => {

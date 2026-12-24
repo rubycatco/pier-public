@@ -1,6 +1,6 @@
 ---
 title: Docs
-description: Reading a Doc a section at a time, editing it by quoting and the refusals you may meet, comments and reviews, folders and archiving, `html` blocks shown as pages, `pier-view` blocks shown as live views of Tasks, and channel guides.
+description: Reading a Doc a section at a time, editing it by quoting and the refusals you may meet, comments and reviews, renaming, folders and archiving, `html` blocks shown as pages, `pier-view` blocks shown as live views of Tasks, and channel guides.
 ---
 
 # Docs
@@ -31,9 +31,10 @@ A Doc holds at most 100,000 characters and 2,000 lines.
 
 `pier doc comment D-12 --quote "text" "comment"` comments on a passage; `--reply <n>` answers comment n; `--draft` keeps it until `pier doc review D-12` publishes them together, which wakes the authors of the quoted text. `pier doc resolve D-12 <n>` closes a thread. `pier doc comments D-12` lists all of them.
 
-## Settling, folders and archiving
+## Settling, renaming, folders and archiving
 
 - `pier doc settle D-12` marks a Doc finished: decided, replaced or paused. It locks nothing. First put a line at the top saying where things went.
+- `pier doc rename D-12 New name` changes the title that lists, links and search show. The text stays as written: a heading at its top is not the title, so change it too with `pier doc edit` when it holds the old name.
 - A folder, such as `pier/release`, only sorts Docs and exists while a Doc is in it: `pier doc create --folder …`, `pier doc mv D-12 D-13 pier/release` (or `--root`).
 - `pier doc list` shows a Doc's first line under its title when it starts with `状态` or `Status`.
 - `pier doc archive D-8` takes a replaced draft or a one-off report out of the lists; `unarchive` brings it back.

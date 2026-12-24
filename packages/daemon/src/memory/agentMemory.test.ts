@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { git } from "../workspaces/testing.ts";
 import { fileMemory, gitMemory, type AgentMemory } from "./agentMemory.ts";
@@ -23,6 +23,7 @@ beforeEach(async () => {
   await git(remote, "init", "--quiet", "--bare", "--initial-branch=main");
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -689,5 +690,54 @@ describe("memory that is only a file", () => {
     expect((await memory.updateBlockFor("session-1")).text).toBe("");
     expect(await readdir(directory)).toEqual(["MEMORY.md"]);
     expect((await fileMemory(join(root, "nowhere")).indexBlock()).text).toBe("");
+  });
+});
+
+describe("git locale isolation in agent memory", () => {
+  it("runs git with LC_ALL=C under a non-English daemon locale", async () => {
+    const fakeBin = join(root, "fake-bin");
+    const logFile = join(root, "git-locales.log");
+    await mkdir(fakeBin);
+    const originalPath = process.env.PATH ?? "";
+    await writeFile(
+      join(fakeBin, "git"),
+      [
+        "#!/bin/sh",
+        'printf "%s\\n" "$LC_ALL" >> "$PIER_TEST_GIT_LOG"',
+        'if [ "$LC_ALL" != "C" ]; then',
+        '  echo "提示：请先检查配置" >&2',
+        '  echo "致命错误：本地化输出" >&2',
+        "  exit 128",
+        "fi",
+        'PATH="$PIER_TEST_REAL_PATH" exec git "$@"',
+        "",
+      ].join("\n"),
+    );
+    await chmod(join(fakeBin, "git"), 0o755);
+
+    vi.stubEnv("LC_ALL", "zh_CN.UTF-8");
+    vi.stubEnv("LANG", "zh_CN.UTF-8");
+    vi.stubEnv("PIER_TEST_REAL_PATH", originalPath);
+    vi.stubEnv("PIER_TEST_GIT_LOG", logFile);
+    vi.stubEnv("PATH", `${fakeBin}:${originalPath}`);
+
+    await write("MEMORY.md", "- Keep locale pinned.\n");
+    await memoryIn().bringUpToDate();
+    expect(await onServer("MEMORY.md")).toBe("- Keep locale pinned.");
+    expect(logged).toEqual([]);
+
+    const broken = gitMemory({
+      directory,
+      gitDirectory: join(root, "memory", "broken.git"),
+      handle: "scout",
+      remoteUrl: join(root, "missing.git"),
+      log: (message) => logged.push(message),
+    });
+    await broken.bringUpToDate();
+    expect(logged).toEqual([expect.stringMatching(/failed \(git fetch: (?!fatal:|error:|hint:|.*本地化)/)]);
+
+    const seen = (await readFile(logFile, "utf8")).trim().split("\n");
+    expect(seen.length).toBeGreaterThan(0);
+    expect(new Set(seen)).toEqual(new Set(["C"]));
   });
 });

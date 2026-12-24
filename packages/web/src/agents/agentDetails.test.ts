@@ -126,7 +126,7 @@ describe("describeAgentHealth", () => {
     });
     expect(health).toMatchObject({
       label: "2 working",
-      tone: "sea",
+      tone: "active",
       working: true,
       runnerState: "paused",
       runnerNotice: "Its computer (mini) is paused: maintenance",

@@ -1,7 +1,10 @@
 import { expect } from "vitest";
 
 import type { DocResponse, InboxResponse, SendMessageResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
-import { describeWeb, webTest as it } from "./web/harness.ts";
+import { describeWeb, webTests } from "./web/harness.ts";
+
+// What a test makes, such as a channel by its name, would fail its second attempt on the same Pier.
+const it = webTests({ ownPier: true });
 
 describeWeb("Workspace detail panels", () => {
   it("splits Board and Activity by default, replaces list choices and remembers the layout on close", async ({ web }) => {

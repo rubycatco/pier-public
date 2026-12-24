@@ -3,8 +3,10 @@
  * HTTP server's own port (see `http/upgrades.ts`).
  *
  * A connection says who it is with its first frame, and from then on is told
- * when something changed that its actor may see. It is never told what: the
+ * when something changed that its actor may see. It is not told what: the
  * page asks the HTTP API, so there is one place that decides what an actor sees.
+ * The one exception, what a Run at work is doing, is decided here by the same
+ * rule, and only a connection whose sign-in still stands is told (T-1742).
  */
 
 import type { IncomingMessage } from "node:http";
@@ -16,11 +18,12 @@ import { HEARTBEAT_INTERVAL_MS, WEB_CLOSE_UNAUTHENTICATED, type WebServerFrame }
 
 import { operations, timeTick } from "../slowOperations.ts";
 import { isOwner } from "../auth/permissions.ts";
-import { authenticate, type Actor } from "../auth/tokens.ts";
-import { actorOfSession, isOwnOrigin, sessionCookieOf } from "../auth/webSessions.ts";
+import { authenticate, hashToken, type Actor } from "../auth/tokens.ts";
+import { actorOfSession, isOwnOrigin, sessionCookieOf, sessionHash, signInsStanding } from "../auth/webSessions.ts";
 import { actorsWhoSee } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import type { UpgradeHandler } from "../http/upgrades.ts";
+import type { RunActivityEntry } from "../runs/runActivity.ts";
 
 export interface WebHubOptions {
   readonly db: DbPool;
@@ -42,6 +45,11 @@ export interface WebHub {
   threadDeleted(deleted: { readonly conversationId: string; readonly threadId: string; readonly rootSeq: number }): void;
   /** A Run started, ended, or changed between working and waiting: everyone connected is told. */
   runsChanged(): void;
+  /**
+   * Only what one Run at work, or a panel's model run, is doing changed: connected actors who may see its conversation
+   * are told what `current` has, and nothing when it has none by the time they are known.
+   */
+  runActivityChanged(runId: string, conversationId: string, current: () => RunActivityEntry | undefined): void;
   /** A Task was made or changed: everyone connected is told that one was, and not which. */
   tasksChanged(): void;
   /** Docs, or personal Doc preferences, changed, and not one Doc's alone: tells that actor's connections, or everyone when omitted. */
@@ -71,6 +79,8 @@ interface Connection {
   actorId?: string;
   /** Set with `actorId`: an owner is told of new records of what messages led to. */
   owner?: boolean;
+  /** Set with `actorId`: what is stored of the token or sign-in it came with (`signInsStanding`). */
+  signIn?: string;
   lastHeardAt: number;
 }
 
@@ -82,11 +92,17 @@ const transmit = (socket: WebSocket, frame: WebServerFrame): void => {
   if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame));
 };
 
+/** What is stored of the credentials a connection signed in with. */
+const signInOf = ({ token, session_key: key = "" }: { token?: string | undefined; session_key?: string | undefined }, request: IncomingMessage): string =>
+  token === undefined ? sessionHash({ cookie: sessionCookieOf(request.headers.cookie) ?? "", key }) : hashToken(token);
+
 export function createWebHub(options: WebHubOptions): WebHub {
   const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_INTERVAL_MS;
   const authTimeoutMs = options.authTimeoutMs ?? 10_000;
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
   const connections = new Set<Connection>();
+  /** The Runs whose activity is on its way to browsers, by id: where each works and how to read what it is doing. */
+  const activityAsked = new Map<string, { readonly conversationId: string; readonly current: () => RunActivityEntry | undefined }>();
 
   /**
    * Who the `auth` frame says the connection is: the actor of its API token,
@@ -123,6 +139,7 @@ export function createWebHub(options: WebHubOptions): WebHub {
           if (actor === undefined) return refuse();
           connection.actorId = actor.id;
           connection.owner = isOwner(actor);
+          connection.signIn = signInOf(frame, request);
           transmit(socket, { type: "ready", actor: { id: actor.id, handle: actor.handle, kind: actor.kind } });
         },
         (error: unknown) => {
@@ -148,8 +165,9 @@ export function createWebHub(options: WebHubOptions): WebHub {
   const heartbeat = setInterval(() => timeTick("web_heartbeat", ping), heartbeatMs);
   heartbeat.unref();
 
-  const signedIn = (): (Connection & { actorId: string })[] =>
-    [...connections].filter((connection): connection is Connection & { actorId: string } => connection.actorId !== undefined);
+  type SignedIn = Connection & { actorId: string; signIn: string };
+  const signedIn = (): SignedIn[] =>
+    [...connections].filter((connection): connection is SignedIn => connection.actorId !== undefined);
 
   function tellWhoSees(conversationId: string, frame: WebServerFrame): void {
     const actorIds = [...new Set(signedIn().map((connection) => connection.actorId))];
@@ -163,6 +181,38 @@ export function createWebHub(options: WebHubOptions): WebHub {
       },
       (error: unknown) => console.error(`Telling browsers ${frame.type} failed:`, error),
     );
+  }
+
+  /**
+   * Tells who may know what the Run is doing. What came in while that was asked is not sent on the old answer: access
+   * may have been taken back meanwhile. It is asked again, for the newest only, so a slow database is not asked more.
+   */
+  async function tellActivity(runId: string): Promise<void> {
+    try {
+      for (;;) {
+        const asked = activityAsked.get(runId);
+        const activity = asked?.current();
+        const told = signedIn();
+        if (asked === undefined || activity === undefined || told.length === 0) return;
+        const [allowed, standing] = await Promise.all([
+          actorsWhoSee(options.db, asked.conversationId, [...new Set(told.map(({ actorId }) => actorId))]),
+          signInsStanding(options.db, [...new Set(told.map(({ signIn }) => signIn))]),
+        ]);
+        const now = activityAsked.get(runId)?.current();
+        // Its turn has ended, which the browsers have been told: this would show in the next one.
+        if (now === undefined) return;
+        if (now.summary !== activity.summary || now.lastActivityAt !== activity.lastActivityAt) continue;
+        const frame: WebServerFrame = {
+          type: "run:status",
+          activity: { run_id: runId, summary: now.summary, last_activity_at: now.lastActivityAt },
+        };
+        for (const { socket, actorId, signIn } of told) if (allowed.has(actorId) && standing.has(signIn)) transmit(socket, frame);
+        return;
+      }
+    } finally {
+      // At once: what comes in from here on is asked anew.
+      activityAsked.delete(runId);
+    }
   }
 
   return {
@@ -188,6 +238,14 @@ export function createWebHub(options: WebHubOptions): WebHub {
 
     runsChanged() {
       for (const connection of signedIn()) transmit(connection.socket, { type: "run:status" });
+    },
+
+    runActivityChanged(runId, conversationId, current) {
+      const asking = activityAsked.has(runId);
+      if (!asking && signedIn().length === 0) return;
+      activityAsked.set(runId, { conversationId, current });
+      if (asking) return;
+      operations.exit(tellActivity, runId).catch((error: unknown) => console.error("Telling browsers what a Run is doing failed:", error));
     },
 
     tasksChanged() {

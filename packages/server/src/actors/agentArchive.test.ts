@@ -58,6 +58,8 @@ beforeEach(async () => {
     }),
   );
   await orchestrator.handleFrame(workspace.runnerId, { type: "runner:ready", runner_version: "test", active_run_ids: [] });
+  // The pass that begins is over before a test puts anything there for it to find.
+  await orchestrator.reconcile();
   magpie = await database.db.transaction(async (tx) => {
     const agent = await createActor(tx, "agent", { defaultRunnerId: workspace.runnerId, runtime: "claude", model: "opus" });
     await joinConversation(tx, workspace.channelId, agent.id);

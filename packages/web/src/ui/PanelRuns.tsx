@@ -43,7 +43,7 @@ function PanelRunRow({ run, live }: { readonly run: LivePanelRunDto; readonly li
         <span className="font-semibold text-ink-900 dark:text-ink-100">{name}</span>
         {run.model !== null && <span className="font-mono text-[11px] text-ink-500 dark:text-ink-400">{run.model}</span>}
         <Working label={`${name} is at work on a ${what.toLowerCase()}`} />
-        <span className={`${CHIP} ${TONE.sea}`}>{what}</span>
+        <span className={`${CHIP} ${TONE.active}`}>{what}</span>
         {run.conversation === null ? (
           <span className="text-ink-500 dark:text-ink-400">in a conversation you cannot see</span>
         ) : (

@@ -52,7 +52,7 @@ export function currentOffset(state: EditorState, pos: number): number {
   return pos >= preview.to ? pos + to - preview.to : pos;
 }
 
-function lineBreak(doc: Text, at: number): string {
+export function lineBreak(doc: Text, at: number): string {
   const line = doc.lineAt(at);
   return doc.line(line.to < doc.length || line.number === 1 ? line.number : line.number - 1).text.endsWith("\r") ? "\r\n" : "\n";
 }
@@ -85,6 +85,23 @@ function move(view: EditorView, forward: boolean, extend: boolean, vertical: boo
   return true;
 }
 
+/**
+ * The ends of a line, and pressed again of the whole unwrapped line. The other blocks are hidden on the same line as the
+ * ends of this one, so what CodeMirror takes for the end of the last line is the end of the Doc.
+ */
+function toLineEnd(view: EditorView, forward: boolean, extend: boolean): boolean {
+  const { state } = view;
+  const { from, to } = state.field(liveSpan);
+  const selection = state.selection.main;
+  const line = state.doc.lineAt(selection.head);
+  const edge = view.moveToLineBoundary(selection, forward);
+  const whole = forward ? Math.min(to, line.to) : Math.max(from, line.from);
+  const inside = edge.head !== selection.head && (forward ? edge.head < whole : edge.head > whole);
+  const cursor = inside ? edge : EditorSelection.cursor(whole);
+  view.dispatch({ selection: extend ? EditorSelection.range(selection.anchor, cursor.head) : cursor, scrollIntoView: true, userEvent: "select" });
+  return true;
+}
+
 function join(view: EditorView, back: boolean): boolean {
   const { state } = view;
   const { head, empty } = state.selection.main;
@@ -106,6 +123,12 @@ export const liveKeys = keymap.of([
     key,
     run: (view: EditorView) => move(view, index % 2 === 1, false, index < 2),
     shift: (view: EditorView) => move(view, index % 2 === 1, true, index < 2),
+  })),
+  ...[{ key: "Home" }, { key: "End" }, { mac: "Cmd-ArrowLeft" }, { mac: "Cmd-ArrowRight" }].map((key, index) => ({
+    ...key,
+    run: (view: EditorView) => toLineEnd(view, index % 2 === 1, false),
+    shift: (view: EditorView) => toLineEnd(view, index % 2 === 1, true),
+    preventDefault: true,
   })),
   { key: "Backspace", run: (view) => join(view, true) },
   { key: "Delete", run: (view) => join(view, false) },

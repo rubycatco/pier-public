@@ -24,6 +24,7 @@ import {
   sidePaneWidthStore,
 } from "../sidePane.ts";
 import { BackLink, HEADER, Icon, ICON_BUTTON, ICON_TOGGLE_BUTTON, PAGE_REF, PAGE_TITLE } from "./bits.tsx";
+import { SkyStrip } from "./SkyStrip.tsx";
 import { MoreMenu, Tip, type MenuAction } from "./kit.tsx";
 import { isPlainLeftClick } from "../routes.ts";
 import { InsidePane, usePane } from "./PaneContext.ts";
@@ -196,6 +197,7 @@ export function SidePane({
             <Icon name="close" />
           </button>
         </div>
+        <SkyStrip />
       </header>
       <InsidePane value={true}>{children}</InsidePane>
     </section>

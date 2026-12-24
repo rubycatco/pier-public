@@ -231,13 +231,13 @@ onThisPlatform("a Task's session with a repo label", () => {
   it("works in the agent's own directory, and says why, when the label names no listed repository", async () => {
     const { supervising, runtime, asked } = await supervisor();
 
-    await supervising.start(spec({ repo: "voyager" }));
+    await supervising.start(spec({ repo: "webapp" }));
     await supervising.deliver(RUN_ID, { text: "fix the clock", urgent: true });
     const turn = await runtime.untilTurn(1);
 
     expect(turn.options.cwd).toBe(agentDir);
     expect(turn.options.additionalDirectories).toBeUndefined();
-    expect(turn.input).toContain(`The Task's label repo=voyager was not used, because this machine lists no repository named "voyager"`);
+    expect(turn.input).toContain(`The Task's label repo=webapp was not used, because this machine lists no repository named "webapp"`);
     expect(asked).toEqual([]);
     expect(await exists(join(home, "worktrees"))).toBe(false);
   });

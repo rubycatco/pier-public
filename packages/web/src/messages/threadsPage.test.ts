@@ -147,7 +147,7 @@ describe("the Threads page's list (T-1213)", () => {
     });
     // Approved on another device: the thread leaves the inbox and stays here, as read.
     const read = threadsForVisit(threadsForVisit([], threadsPageQueue([asking])), []);
-    const waiting = { ...task("T-3", "waiting"), waiting_on: "approval" as const };
+    const waiting = { ...task("T-3", "waiting"), title: "Deploy", waiting_on: "approval" as const, waiting_note: "May I deploy build 41?" };
     expect(liveThreadsPage(read, now({ tasks: new Map([["T-3", waiting]]) }))[0]?.reports).toHaveLength(1);
     expect(liveThreadsPage(read, now({ tasks: new Map([["T-3", { ...task("T-3", "in_progress"), waiting_on: null }]]) }))[0]).toMatchObject({
       readHere: true,

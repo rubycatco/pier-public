@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 
 import { withoutTldrLabel, type ActorDto, type InboxEntry, type TaskDto, type TaskReportDto } from "@pier/shared/protocol";
 
@@ -14,6 +14,7 @@ import { shortAge } from "../runs/activity.ts";
 import { sameCalendarDay } from "../time.ts";
 import { Avatar, Icon, MESSAGE_ROW } from "./bits.tsx";
 import { useDisplayTimeZone, useNow, useSession } from "./session.ts";
+import { TimelineTasksContext } from "./rowThread.ts";
 import { SharedProgress } from "./ShortTaskLines.tsx";
 import { TaskReportLines, useReadReports } from "./TaskReports.tsx";
 
@@ -55,7 +56,6 @@ export function ReplyBar({
   href,
   presentation,
   summary,
-  tasks,
   inbox,
   actors,
   open,
@@ -69,7 +69,6 @@ export function ReplyBar({
   readonly href: string;
   readonly presentation: ThreadLinkPresentation;
   readonly summary: ThreadSummary | undefined;
-  readonly tasks: ReadonlyMap<string, TaskDto>;
   /** The thread in the inbox, while something in it is unread. */
   readonly inbox: InboxEntry | undefined;
   readonly actors: ReadonlyMap<string, ActorDto>;
@@ -93,6 +92,7 @@ export function ReplyBar({
   const frame = framed
     ? `${MESSAGE_ROW.reply} ${unread ? MESSAGE_ROW.newReplies : MESSAGE_ROW.read}`
     : `${LEGACY_BAR} ${tone === "open" ? "bg-paper ring-line" : QUIET_BAR}`;
+  const tasks = useContext(TimelineTasksContext);
   const { read, onSeen } = useReadReports();
   const readHere = withoutReopenedReports(read, tasks).values().next().value;
   // What was read here stays while it is the thread's last word: not once someone replied, or the Task is at work again.
@@ -110,7 +110,7 @@ export function ReplyBar({
   const inline = !unread && preview.lines.length === 1 && preview.more === 0 && preview.reports.length === 0;
   const reportLabels = preview.reports.map((report) => {
     const request = report.status === "waiting" && tasks.get(report.task_ref);
-    return reportSentence(report, !!request && waitsForMe(request, me.handle));
+    return reportSentence(report, !!request && waitsForMe(request, me.handle, report.waiting_on));
   });
   const label = [presentation.ariaLabel ?? presentation.label, lastReply && `last reply ${lastReply}`, ...reportLabels]
     .filter(Boolean).join(", ");

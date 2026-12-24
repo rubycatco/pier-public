@@ -8,6 +8,7 @@
 
 import type { ActorKind, TaskDto, TaskStatus, TaskWaitingOn } from "@pier/shared/protocol";
 
+import { asksOf, type Asking } from "./asks.ts";
 import { mayAnswer, mayDecideApproval } from "./board.ts";
 
 /** First lines up to this visible length stay intact (including a second short "how to reply" sentence). */
@@ -76,7 +77,7 @@ export function waitingHeading(
 
 /** The chat button keeps saying what it sends even after typing replaces the placeholder. */
 export function taskComposer(
-  task: Pick<TaskDto, "status" | "waiting_on" | "waiting_for" | "waiting_for_kind"> | undefined,
+  task: Asking & Pick<TaskDto, "waiting_on" | "waiting_for" | "waiting_for_kind"> | undefined,
   myHandle: string,
   target: string,
 ): { readonly placeholder: string; readonly action?: "Comment"; readonly hint?: string } {
@@ -84,7 +85,7 @@ export function taskComposer(
     return {
       placeholder: "Ask a follow-up…",
       action: "Comment",
-      hint: mayDecideApproval(task) ? "A comment leaves the approval open." : "A comment leaves the question open.",
+      hint: `A comment leaves the ${asksOf(task).length > 1 ? "requests" : mayDecideApproval(task) ? "approval" : "question"} open.`,
     };
   }
   return { placeholder: `Message ${target}` };

@@ -14,7 +14,7 @@
 
 import type { TaskStatus } from "@pier/shared/protocol";
 
-import { readEvent } from "./taskFlow.ts";
+import { readEvent, stillAskedAfter } from "./taskFlow.ts";
 
 /** A workroom event, as the day reads it. */
 export interface DayEvent {
@@ -71,8 +71,9 @@ export function readDay(events: readonly DayEvent[], status: TaskStatus | undefi
   return { kind: atEnd === "in_progress" || atEnd === "waiting" ? "moving" : null, closedAt: null, merged };
 }
 
-/** A workroom event and who wrote it, null for what the server said. */
+/** A workroom event with its `conv_seq` and who wrote it, null for what the server said. */
 export interface AskEvent extends DayEvent {
+  readonly seq: number;
   readonly by: string | null;
 }
 
@@ -85,24 +86,25 @@ export interface Ask {
 /**
  * The asks in one workroom's events, oldest first: making the Task wait for someone's answer or approval asks them,
  * reviews included, until the next event that changes what the Task waits for (a change of status, a new wait, or one
- * that cannot be read), whoever wrote it; giving the Task to someone else does not. Asking oneself, and what the
- * server said, ask nobody. Read so for the collaboration map (T-251) too, until it was retired (T-1274).
+ * that cannot be read) or that ends this one of several asked at once (asks.ts), whoever wrote it; giving the Task to
+ * someone else does not. Asking oneself, and what the server said, ask nobody. Read so for the collaboration map (T-251)
+ * too, until it was retired (T-1274).
  */
 export function asksOf(events: readonly AskEvent[], until: Date): Ask[] {
-  const read = events.map((event) => readEvent(event.content, event.metadata));
-  const endsWait = read.map((each) => each.effects.some((effect) => effect.kind !== "assignee" && effect.kind !== "merged"));
-  const asks: Ask[] = [];
-  let next = 0;
-  for (const [index, event] of events.entries()) {
+  const asks: { readonly seq: number; readonly to: string; readonly at: Date; end: Date }[] = [];
+  let open: typeof asks = [];
+  for (const event of events) {
+    const read = readEvent(event.content, event.metadata);
+    const still = stillAskedAfter(open, read);
+    for (const ask of open) if (!still.includes(ask)) ask.end = event.at;
+    open = still;
     if (event.by === null) continue;
-    for (const change of read[index]?.changes ?? []) {
+    for (const change of read.changes) {
       if (change.kind !== "asked" || change.whom === null || change.whom === event.by) continue;
-      // The cursor only moves forward, even in a Task with many rounds of questions.
-      next = Math.max(index + 1, next);
-      while (next < events.length && !endsWait[next]) next++;
-      const end = events[next]?.at ?? until;
-      asks.push({ to: change.whom, waitedMs: Math.max(0, end.getTime() - event.at.getTime()) });
+      const ask = { seq: event.seq, to: change.whom, at: event.at, end: until };
+      asks.push(ask);
+      open.push(ask);
     }
   }
-  return asks;
+  return asks.map(({ to, at, end }) => ({ to, waitedMs: Math.max(0, end.getTime() - at.getTime()) }));
 }

@@ -126,4 +126,24 @@ describe("pier usage (T-408)", () => {
   it("writes counts short", () => {
     expect([950, 12_345, 4_500_000, 1_200_000_000, 2_000_000].map(compactCount)).toEqual(["950", "12.3k", "4.5M", "1.2B", "2M"]);
   });
+
+  it("aligns columns by terminal width when a machine name contains CJK characters", async () => {
+    const withCjk: WorkspaceUsageResponse = {
+      ...USAGE,
+      by_computer: [
+        series("computer:id-mini", { dimension: "computer", runner_name: "mini" }, summary(8, 30_000_000, 200_000, 70)),
+        series("computer:id-zh", { dimension: "computer", runner_name: "测试机" }, summary(4, 11_200_000, 110_000, 28.5)),
+      ],
+    };
+    const { shown, context } = server(withCjk);
+    await usageCommand(context, []);
+    const text = shown[0] ?? "";
+    expect(text).toContain(
+      [
+        "By machine",
+        "  mini                8     30M         27M    200k   $70.00",
+        "  测试机              4   11.2M       10.1M    110k   $28.50",
+      ].join("\n"),
+    );
+  });
 });

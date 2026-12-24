@@ -3,11 +3,12 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { DocContentResponse, DocDto } from "@pier/shared/protocol";
 
-import { extractDocOutline, type DocHeading, type DocOutline } from "../docs/toc.ts";
-import { diffVersions, versionBlocks, type VersionDiffGap, type VersionDiffHunk, type VersionDiffRow } from "../docs/versionDiff.ts";
-import { ALERT, FILTER_SELECT, INLINE_QUIET_BUTTON, INSET } from "./bits.tsx";
-import { Select } from "./kit.tsx";
-import { PassageDiffText } from "./PassageDiffText.tsx";
+import { diffDocVersions, docVersionQuery, type VersionOutline } from "../docs/docVersions.ts";
+import { extractDocOutline } from "../docs/toc.ts";
+import type { VersionDiffGap } from "../docs/versionDiff.ts";
+import { ALERT, FILTER_SELECT, INLINE_QUIET_BUTTON } from "./bits.tsx";
+import { DocDiffRow, DocHunk, sectionName } from "./DocHunk.tsx";
+import { Select } from "./kitSelect.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 /**
@@ -28,32 +29,21 @@ export function DocChanges({
   readonly base: number;
   onBase(version: number): void;
   /** The latest version's outline, to say which section each change is in. */
-  readonly outline: Outline;
+  readonly outline: VersionOutline;
   /** Called once the changes up to `current` are on screen: only then has the reader seen that version. */
   onShown(doc: DocDto): void;
   /** Leaves the changes for the text, at this span of the latest version. */
   onShowInText(start: number, end: number): void;
 }) {
   const { api } = useSession();
-  const { doc } = current;
-  // Each version's text never changes: kept for the visit apart from the Doc's own queries, which events refresh.
-  const earlier = useQuery({
-    queryKey: ["doc-version", doc.id, base],
-    queryFn: () => api.docVersion(doc.ref, base),
-    staleTime: Infinity,
-    retry: false,
-  });
+  const { doc, content, blocks } = current;
+  const { headings } = outline;
+  const earlier = useQuery(docVersionQuery(api, doc.ref, base));
   const compared = earlier.data?.doc.id === doc.id ? earlier.data : undefined;
   const earlierOutline = useMemo(() => (compared === undefined ? undefined : extractDocOutline(compared.content)), [compared]);
   const diff = useMemo(
-    () =>
-      compared === undefined || earlierOutline === undefined
-        ? undefined
-        : diffVersions(
-            versionBlocks(compared.content, compared.blocks, earlierOutline.headings.map((heading) => heading.startOffset)),
-            versionBlocks(current.content, current.blocks, outline.headings.map((heading) => heading.startOffset)),
-          ),
-    [compared, earlierOutline, current.content, current.blocks, outline.headings],
+    () => (compared === undefined || earlierOutline === undefined ? undefined : diffDocVersions(compared, earlierOutline, { content, blocks }, { headings })),
+    [compared, earlierOutline, content, blocks, headings],
   );
   useEffect(() => {
     if (diff !== undefined) onShown(doc);
@@ -67,6 +57,12 @@ export function DocChanges({
         return { value: version, label: [`v${version}`, ...notes].join(" · ") };
       }),
     [doc.version, doc.settled_version],
+  );
+
+  const inText = (target: { readonly start: number; readonly end: number } | undefined) => target !== undefined && (
+    <button type="button" className={INLINE_QUIET_BUTTON} onClick={() => onShowInText(target.start, target.end)}>
+      Show in text
+    </button>
   );
 
   return (
@@ -89,45 +85,12 @@ export function DocChanges({
             piece.kind === "gap" ? (
               <Gap key={`${base}:${index}`} piece={piece} />
             ) : (
-              <Hunk key={`${base}:${index}`} piece={piece} heading={sectionName(piece, { before: earlierOutline, after: outline })} onShowInText={onShowInText} />
+              <DocHunk key={`${base}:${index}`} piece={piece} heading={sectionName(piece, { before: earlierOutline, after: outline })} action={inText(piece.target)} />
             ),
           )}
         </div>
       )}
     </section>
-  );
-}
-
-type Outline = Pick<DocOutline, "headings" | "omittedLeadingH1Slug">;
-
-/** The section a change is in, by its heading's text in that version's outline; the opening before the first section. */
-function sectionName({ section }: VersionDiffHunk, outlines: { readonly before: Outline | undefined; readonly after: Outline }): string {
-  const outline = section === undefined ? undefined : outlines[section.in];
-  if (section === undefined || outline === undefined) return "Opening";
-  let found: DocHeading | undefined;
-  for (const heading of outline.headings) {
-    if (heading.startOffset >= section.block.end) break;
-    found = heading;
-  }
-  return found === undefined || found.slug === outline.omittedLeadingH1Slug ? "Opening" : found.text;
-}
-
-function Hunk({ piece, heading, onShowInText }: { readonly piece: VersionDiffHunk; readonly heading: string; onShowInText(start: number, end: number): void }) {
-  const { target } = piece;
-  return (
-    <div data-doc-change className={`${INSET} overflow-hidden`}>
-      <div className="flex items-center justify-between gap-2 border-b border-hairline bg-ink-50 py-1 pr-1 pl-3 text-xs text-ink-500 dark:bg-ink-950/40 dark:text-ink-400">
-        <span className="min-w-0 truncate font-medium">{heading}</span>
-        {target !== undefined && (
-          <button type="button" className={INLINE_QUIET_BUTTON} onClick={() => onShowInText(target.start, target.end)}>
-            Show in text
-          </button>
-        )}
-      </div>
-      <div className="space-y-2 px-3 py-2">
-        {piece.rows.map((row, index) => <Row key={index} row={row} />)}
-      </div>
-    </div>
   );
 }
 
@@ -142,24 +105,9 @@ function Gap({ piece }: { readonly piece: VersionDiffGap }) {
       </button>
       {open && (
         <div className="mt-2 space-y-2 px-3">
-          {piece.rows.map((row, index) => <Row key={index} row={row} />)}
+          {piece.rows.map((row, index) => <DocDiffRow key={index} row={row} />)}
         </div>
       )}
     </div>
   );
-}
-
-const SOURCE = "whitespace-pre-wrap break-words";
-
-function Row({ row }: { readonly row: VersionDiffRow }) {
-  switch (row.kind) {
-    case "same":
-      return <p className={`${SOURCE} text-ink-500 dark:text-ink-400`}>{row.after.text}</p>;
-    case "removed":
-      return <p className={SOURCE}><PassageDiffText parts={[{ value: row.before.text, removed: true }]} side="both" /></p>;
-    case "added":
-      return <p className={SOURCE}><PassageDiffText parts={[{ value: row.after.text, added: true }]} side="both" /></p>;
-    case "changed":
-      return <p className={SOURCE}><PassageDiffText parts={row.parts} side="both" /></p>;
-  }
 }

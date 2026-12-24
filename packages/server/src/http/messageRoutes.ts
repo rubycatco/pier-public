@@ -15,7 +15,7 @@ import { listThreads } from "../conversations/listThreads.ts";
 import { markAllRead, markRead } from "../conversations/markRead.ts";
 import { setConversationPinned } from "../conversations/pins.ts";
 import { messageTransaction } from "../db/asyncCommit.ts";
-import type { DbPool } from "../db/client.ts";
+import type { DbPool, DbTx } from "../db/client.ts";
 import { retryWhenReportMoves } from "../messages/passToTask.ts";
 import { previewSend } from "../messages/previewSend.ts";
 import { readMessages } from "../messages/readMessages.ts";
@@ -53,7 +53,12 @@ export function serveMessages(
     const query = valid(parseWith(apiV1.listMessages.query, c.req.query()));
     const changes: ReceiptChanges = new Set();
     const readAt = parseReadAt(c.req.header(READ_AT_HEADER));
-    const page = await messageTransaction(db, (tx) => readMessages(tx, c.var.actor, c.req.param("target"), query, changes, wakeDepthLimit, readAt));
+    const read = (tx: DbTx) => readMessages(tx, c.var.actor, c.req.param("target"), query, changes, wakeDepthLimit, readAt);
+    const page =
+      query.peek === "true"
+        ? await db.transaction(read, { accessMode: "read only" })
+        : // The owner looking on at two others' direct conversation writes nothing either: nothing to commit early.
+          await messageTransaction(db, read, { durable: ({ conversation }) => conversation.between !== undefined });
     tellReceipts(changes);
     return c.json(page);
   });
@@ -63,7 +68,7 @@ export function serveMessages(
     return c.json(await readReceipts(db, c.var.actor, c.req.param("target"), query));
   });
 
-  // Whom a person's draft would be for, were it sent now: the send itself, rolled back (messages/previewSend.ts).
+  // Whom a person's draft would be for, were it sent now (messages/previewSend.ts).
   app.post("/api/conversations/:target/messages/preview", async (c) => {
     const { content } = valid(parseWith(sendPreviewBodySchema, await jsonBody(c.req)));
     return c.json(await previewSend(db, c.var.actor, c.req.param("target"), content));

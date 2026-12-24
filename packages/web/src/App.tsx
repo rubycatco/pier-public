@@ -5,6 +5,7 @@ import type { LoginResponse, MeResponse } from "@pier/shared/protocol";
 import { ApiError, createApi } from "./api/client.ts";
 import { endSignIn, rememberSignIn, signIn } from "./api/signIn.ts";
 import { emailLinkOf } from "./emailLink.ts";
+import { loadPortraits } from "./pixel/portraitSheet.ts";
 import { isTransientServerError } from "./pwa/connectivity.ts";
 import { pageReleaseTracker } from "./release.ts";
 import { serverClock } from "./serverClock.ts";
@@ -13,10 +14,11 @@ import {
 } from "./session.ts";
 import { ALERT, PRIMARY_BUTTON } from "./ui/bits.tsx";
 import { createLazyComponent, LazySlot } from "./ui/LazySlot.tsx";
-import { Login } from "./ui/Login.tsx";
 import { OfflineDraftShell } from "./ui/OfflineDraftShell.tsx";
 import { Workspace } from "./ui/Workspace.tsx";
 
+// Who is signed in never sees it.
+const LazyLogin = createLazyComponent(async () => (await import("./ui/Login.tsx")).Login);
 const LazyEmailLinkPage = createLazyComponent(async () => (await import("./ui/EmailLinkPage.tsx")).EmailLinkPage);
 
 export type SignOutReason = "asked" | "refused" | "changed";
@@ -78,6 +80,9 @@ export function App() {
       }
       if (cancelled) return;
       const key = loadSessionKey();
+      // Fetched while the server is asked who this is, so that neither waits for the other.
+      if (key === undefined) LazyLogin.preload();
+      else loadPortraits();
       const resolved = await checkSignIn(key, state.cold === true);
       if (cancelled) return;
       if (resolved.kind === "signed_out") {
@@ -109,6 +114,7 @@ export function App() {
 
   const signedIn = useCallback(({ actor, session_key: sessionKey, session_expires_at: sessionExpiresAt }: LoginResponse) => {
     if (sessionKey !== loadSessionKey()) return recheck();
+    loadPortraits();
     setState({ kind: "signed_in", actor, sessionKey, sessionExpiresAt });
   }, [recheck]);
 
@@ -145,7 +151,13 @@ export function App() {
     );
   }
 
-  if (state.kind === "signed_out") return <Login notice={state.notice} onSignedIn={signedIn} />;
+  if (state.kind === "signed_out") {
+    return (
+      <LazySlot resetKey="login" label="the sign-in form">
+        <LazyLogin notice={state.notice} onSignedIn={signedIn} />
+      </LazySlot>
+    );
+  }
 
   if (state.kind === "offline_drafts") {
     return (

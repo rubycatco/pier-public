@@ -1,5 +1,6 @@
 // A Task's quiet time and the review panel running on it come with the Task in `findTasks`' one list query (T-1461):
-// the same as the two queries they replaced read, for the rows a list returns, in no more statements than that.
+// the same as the two queries they replaced read, for the rows a list returns, in no more statements than that. What a
+// Task depends on, and who may see it, come in one statement (T-1748).
 import { and, desc, eq, inArray } from "drizzle-orm";
 import type pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -206,7 +207,7 @@ it("lists each Task once, newest first, page by page, even were a running panel 
   expect(working.body.task.active_panel).toMatchObject({ id: world.panelId, runtime: "codex" });
 });
 
-it("takes at most nine statements for a list when every part of a Task has something to show", async () => {
+it("takes at most eight statements for a list when every part of a Task has something to show", async () => {
   const database = postgres.connect();
   const world = await seedWorld(database);
   const { db } = database;
@@ -235,14 +236,14 @@ it("takes at most nine statements for a list when every part of a Task has somet
     decisions: [expect.objectContaining({ decision: "approved" })],
     active_run: expect.objectContaining({ status: "running" }),
   });
-  expect(statements).toBe(9);
-  expect(checkouts).toBe(9);
+  expect(statements).toBe(8);
+  expect(checkouts).toBe(8);
 
   // Through the API: the token's one statement, then the list.
   const api = apiClient(createApp({ db, isDraining: () => false, waitingWakes: { list: () => [wake] } }));
   const listed = await counted(() => api.tasks(world.workspace.owner));
   expect(listed.result.status).toBe(200);
   expect(listed.result.body.tasks.find((task) => task.id === world.ids.quiet)?.queued_wake).toMatchObject({ reason: "no_runner" });
-  expect(listed.statements).toBe(10);
-  expect(listed.checkouts).toBe(10);
+  expect(listed.statements).toBe(9);
+  expect(listed.checkouts).toBe(9);
 });

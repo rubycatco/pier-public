@@ -199,6 +199,66 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
     }
   });
 
+  it("keeps the sun clear of a floating pane and the sea whole as the pane is resized, closed and docked (T-1781)", { timeout: 90_000 }, async ({
+    web: { api, browser, server, signIn, workspace: { owner, agent } },
+  }) => {
+    const refs: string[] = [];
+    for (const title of ["First request", "Second request", "Third request"]) {
+      const { task } = await api<TaskResponse>("POST", "/api/tasks", { title, assignee: agent.handle });
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: "Which way?" }, agent.token);
+      refs.push(task.ref);
+    }
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1200, height: 740 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/board?view=decisions&task=${refs[0]}`);
+      const pane = page.locator('[data-side-pane="floating"]');
+      await page.getByRole("link", { name: `Open ${refs[0]} as a full page` }).waitFor();
+      /** Right edge of the sun and of what each strip shows and paints, in the window. */
+      const sky = () => page.locator(".sky-strip[data-sky]").evaluateAll((all) => all.map((strip) => {
+        const canvas = strip.querySelector("canvas")!;
+        const { sun } = (JSON.parse(canvas.dataset["painted"]!.split("] ")[0]! + "]") as [{ sun: { x: number; radius: number } }])[0];
+        return { sun: (sun.x + sun.radius) * 3, right: strip.getBoundingClientRect().right, painted: canvas.getBoundingClientRect().right };
+      }));
+      const check = async (end: number) => {
+        await expect.poll(async () => (await sky()).every(({ sun }) => sun < end)).toBe(true);
+        const now = await sky();
+        // A narrow pane needs two lines for its header, and then has no sky.
+        expect(now.length).toBeGreaterThanOrEqual(2);
+        for (const strip of now) {
+          expect(strip.sun).toBeLessThan(end);
+          expect(strip.painted).toBeGreaterThanOrEqual(strip.right);
+        }
+        expect(new Set(now.map(({ sun }) => sun)).size).toBe(1);
+        return now[0]!.sun;
+      };
+      const left = async () => (await pane.boundingBox())!.x;
+      const start = await left();
+      await check(start);
+      expect(await sky()).toHaveLength(3);
+
+      const handle = page.getByRole("separator", { name: "Resize side panel" });
+      await handle.focus();
+      for (const [key, times] of [["ArrowRight", 2], ["ArrowRight", 6], ["ArrowLeft", 12]] as const) {
+        const before = await left();
+        for (let i = 0; i < times; i++) await page.keyboard.press(key);
+        await expect.poll(left).not.toBe(before);
+        await check(await left());
+      }
+      expect(await left()).toBeLessThan(start);
+
+      await page.getByRole("button", { name: /^Close/ }).last().click();
+      await pane.waitFor({ state: "detached" });
+      // With the header in sight again, the sun goes back to where it stands for three.
+      expect(await check(1200)).toBeGreaterThan(start - 200);
+    } finally {
+      await context.close();
+      for (const ref of refs) await api("PATCH", `/api/tasks/${ref}`, { status: "canceled" });
+    }
+  });
+
   it("keeps Today on one line and shows the comparisons on demand at every desk width (T-1691)", { timeout: 60_000 }, async ({
     web: { browser, server, signIn },
   }) => {
@@ -239,14 +299,18 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
         await page.setViewportSize({ width, height: 812 });
         expect((await strip.boundingBox())!.height).toBeLessThanOrEqual(36);
         expect(await strip.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-        expect(await usage.isVisible()).toBe(true);
+        // A phone's line has room for what got done, and a tap shows the rest (T-1774).
+        const phone = width < 640;
+        expect(await usage.isVisible()).toBe(!phone);
+        if (phone) expect(await strip.innerText()).toMatch(/90 done\s+89 PRs/);
         expect(await today.getAttribute("aria-expanded")).toBe("false");
         await today.press("Enter");
         expect(await today.getAttribute("aria-expanded")).toBe("true");
         const expanded = await strip.innerText();
-        for (const text of ["102 Asked of you", "1h 2m", "89 PRs merged", "Usually 45m", "Usually 90 Tasks", "Usually $1,292", "3.26B tokens"]) {
+        for (const text of [phone ? "102 asked of you" : "102 Asked of you", "1h 2m", "89 PRs merged", "Usually 45m", phone ? "Usually 90" : "Usually 90 Tasks", "Usually $1,292", "3.26B tokens"]) {
           expect(expanded).toContain(text);
         }
+        expect(await usage.getAttribute("href")).toBe("#/usage?period=7d&by=agent");
         await today.press("Enter");
       }
     } finally {

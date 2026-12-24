@@ -4,9 +4,10 @@ import type { InboxEntry, TaskDto } from "@pier/shared/protocol";
 
 import { activityByline, type ActivityKind, type ActivityRowView } from "../activityFeed.ts";
 import { isPlainLeftClick } from "../routes.ts";
-import { ChannelIcon, CHIP, formatTime, Icon, REF, TONE, UnreadBadge, Working } from "./bits.tsx";
+import { ChannelIcon, CHIP, formatTime, Icon, TONE, UnreadBadge, Working } from "./bits.tsx";
 import { TaskReportLines } from "./TaskReports.tsx";
 import { Who } from "./Who.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 const KIND_ICON: Readonly<Record<ActivityKind, "thread" | "task" | "docs">> = {
   thread: "thread",
@@ -18,7 +19,7 @@ const KIND_ICON: Readonly<Record<ActivityKind, "thread" | "task" | "docs">> = {
 function ActivitySource({ row }: { readonly row: ActivityRowView }) {
   return (
     <span className="activity-source">
-      {row.ref && <span className={REF}>{row.ref}</span>}
+      {row.ref && <RefStub text={row.ref} />}
       {row.versionLabel && <span className="shrink-0">{row.versionLabel}</span>}
       {row.isPrivate && <><ChannelIcon kind="private" className="size-3" /><span className="sr-only">Private channel</span></>}
       {row.locator && <span className="truncate">{row.locator}</span>}

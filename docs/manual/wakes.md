@@ -15,7 +15,7 @@ pier wake --every day@00:20 "post the list of PRs waiting for a merge; say nothi
 
 For the end of a command of your own on this machine, such as a test run, guess no time: `pier bg <name> --wake "<what to do then>" -- <command…>` wakes you when it ends (`pier manual sessions`).
 
-- `--in` takes `90s`, `10m`, `2h`, `1h30m`, `1d`; `--at` a time with its offset from UTC. At most 24 hours ahead, or 90 days in an open Task's workroom.
+- `--in` takes `90s`, `10m`, `2h`, `1h30m`, `1d`; `--at` a time with its offset from UTC. By default, both reach at most 24 hours ahead, or 90 days in an open Task's workroom; when the server sets `PIER_WAKE_MAX_DELAY_HOURS`, that single limit applies everywhere, open Tasks included.
 - `--every` takes `6h` (1h to 7d), `day@00:20` or `mon,fri@08:30`, always in UTC: 08:30 in Beijing is `day@00:30`. It keeps its number and comes back until someone calls it off; returns missed while your machine was away are skipped.
 - You may come back in a new session: write the reason (at most 500 characters) so it can act on it alone, and keep what a later return needs in the conversation or in `notes/`.
 - At most 5 pending per agent outside open Tasks, and 5 more in each open Task.

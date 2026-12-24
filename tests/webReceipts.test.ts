@@ -21,15 +21,20 @@
  * 6. Scenario E (T-1101): a phone shows the hint on a new Doc Discussion message until someone answers it.
  * 7. Scenario F (T-1174): the live transcript says how full the Run's context is, and opening a step's output keeps
  *    that step in view rather than following the transcript to its end, until the reader scrolls back there.
+ * 8. Scenario G (T-1756): beside a message its one recipient has not received stands what the agent is busy with, on
+ *    one line at 375px, and the details say it in full. It goes back to `Pending` once the queue gives no reason.
  */
 
 import { expect } from "vitest";
 
-import type { RunLogsResponse, SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
+import type { QueuedWakeDto, RunDto, RunLogsResponse, SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
 import * as schema from "../packages/server/src/db/schema.ts";
 import { createActor, createConversation, type TestActor } from "../packages/server/src/db/testing.ts";
 import { markReadMessages, markReceived } from "../packages/server/src/messages/receipts.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
+
+/** Run in the page: whether an element's text is cut short. */
+const cut = (node: { readonly scrollWidth: number; readonly clientWidth: number }) => node.scrollWidth > node.clientWidth;
 
 /** Antigravity's command number `n` in a transcript, printing 30 + n lines, so each output's button is named apart. */
 function antigravityStep(n: number): RunLogsResponse["entries"][number] {
@@ -307,7 +312,8 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
 
         const latestRow = page.locator(`li[data-conv-seq="${latestPending.conv_seq}"]`);
         await latestRow.waitFor();
-        await latestRow.locator("[data-receipt-summary]").getByText("Pending").waitFor();
+        // The agent has no machine to run on, and that is what the message waits for (T-1756).
+        await latestRow.locator("[data-receipt-summary]").getByText(`${agentCharlie.handle} · No machine set`).waitFor();
         expect(await page.locator('[data-message-receipts="inline"]').count()).toBe(1);
 
         // Tap the row outside the clickable @mention link (T-152) to reveal the continued row's touch action bar.
@@ -319,6 +325,7 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         expect(await dialog.locator(`li[data-receipt-actor="${agentCharlie.handle}"]`).textContent()).toContain(
           "Not received yet",
         );
+        await dialog.getByText("the agent has no runtime or machine set, so it cannot be woken").waitFor();
         await dialog.getByRole("button", { name: "Close" }).tap();
       } finally {
         await context.close();
@@ -511,6 +518,90 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         expect(await otherPage.locator('[data-message-receipts="inline"]').count()).toBe(0);
       } finally {
         await otherContext.close();
+      }
+    },
+    60_000,
+  );
+
+  it(
+    "scenario G (desktop and phone, T-1756): says beside a pending message where its recipient is busy, with a link there",
+    async ({ web: { api, browser, database, server, signIn, workspace } }) => {
+      // Short names that a second attempt on the same database does not repeat.
+      const name = `g${Date.now() % 100_000}`;
+      const { conversation, golf } = await database.db.transaction(async (tx) => {
+        const agent = await createActor(tx, "agent", { handle: name });
+        return { golf: agent, conversation: await createConversation(tx, { kind: "channel", name }, [workspace.ownerId, agent.id]) };
+      });
+      const send = async (content: string) =>
+        (await api<SendMessageResponse>("POST", `/api/conversations/${encodeURIComponent(`#${name}`)}/messages`, { content })).message;
+      const topic = await send("Draw the header of this page.");
+      const asked = await send(`@${golf.handle} and what about the footer?`);
+
+      let target = `#${name}:${topic.conv_seq}`;
+      let waiting = true;
+      const live = () => {
+        const run = {
+          id: "run-busy", agent_handle: golf.handle, runner_id: workspace.runnerId, runner_name: "laptop", runtime: "claude", for_task: false, status: "running",
+          conversation: { id: "conv-busy", kind: "thread", name: null, target }, started_at: asked.created_at, activity: null, last_activity_at: null, last_said: null,
+        } as RunDto;
+        const wake: QueuedWakeDto = {
+          agent_handle: golf.handle, runner_id: workspace.runnerId, runner_name: "laptop", runtime: "claude", for_task: false,
+          conversation: { id: conversation.id, kind: "channel", name, target: `#${name}` },
+          reason: "busy", since: asked.created_at, until: null, held_by: [run.id],
+        };
+        return { runs: [run], limits: [], queued: waiting ? [wake] : [] };
+      };
+
+      for (const phone of [false, true]) {
+        const context = await browser.newContext({
+          viewport: phone ? { width: 375, height: 812 } : { width: 1280, height: 800 }, isMobile: phone, hasTouch: phone, serviceWorkers: "block",
+        });
+        try {
+          const page = await context.newPage();
+          let announceRuns: () => void;
+          await page.routeWebSocket("**/ws/web", (ws) => {
+            ws.connectToServer();
+            announceRuns = () => ws.send(JSON.stringify({ type: "run:status" }));
+          });
+          await page.route("**/api/runs", (route) => route.fulfill({ json: live() }));
+          await signIn(page, workspace.owner.token);
+          await page.goto(`${server.url}/#/c/${name}`);
+          const inline = page.locator(`li[data-conv-seq="${asked.conv_seq}"] [data-message-receipts="inline"]`);
+          const summary = inline.locator("[data-receipt-summary]");
+          const words = summary.getByText(`${golf.handle} is busy in`, { exact: true });
+          await words.waitFor();
+          const reason = `its Run is at work in ${target} and comes here when that turn ends`;
+          expect(await inline.getAttribute("title")).toBe(`@${golf.handle}: Not received yet, ${reason}`);
+
+          // The details say it in full. Their link leads there and closes them.
+          await summary.click();
+          const dialog = page.getByRole("dialog", { name: "Receipts" });
+          await dialog.getByText(reason).waitFor();
+          await dialog.getByRole("link", { name: target }).click();
+          await dialog.waitFor({ state: "detached" });
+          await page.locator(`[data-thread-root-card="${topic.conv_seq}"]`).waitFor();
+          await page.goto(`${server.url}/#/c/${name}`);
+          await inline.getByRole("link", { name: `#${topic.conv_seq}`, exact: true }).click();
+          await page.locator(`[data-thread-root-card="${topic.conv_seq}"]`).waitFor();
+          await page.goto(`${server.url}/#/c/${name}`);
+
+          if (phone) {
+            // A long name is cut short: the line neither wraps nor widens the page. The words before it stay whole while they fit.
+            target = "#a-channel-whose-name-does-not-fit-beside-the-time:839";
+            announceRuns!();
+            await inline.getByRole("link", { name: target }).waitFor();
+            expect((await inline.boundingBox())!.height).toBeLessThan(24);
+            expect((await page.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
+            await page.setViewportSize({ width: 430, height: 812 });
+            await expect.poll(async () => [await words.evaluate(cut), await inline.getByRole("link").evaluate(cut)]).toEqual([false, true]);
+            waiting = false;
+            announceRuns!();
+            await summary.getByText("Pending", { exact: true }).waitFor();
+            expect(await inline.getByRole("link").count()).toBe(0);
+          }
+        } finally {
+          await context.close();
+        }
       }
     },
     60_000,

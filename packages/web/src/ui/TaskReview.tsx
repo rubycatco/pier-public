@@ -26,7 +26,8 @@ import {
   type ReviewSubject,
 } from "../panels/reviewRequest.ts";
 import { ALERT_TEXT, FIELD, FIELD_HELP, GROUP_LABEL, INLINE_QUIET_BUTTON, PRIMARY_BUTTON, Working } from "./bits.tsx";
-import { POP, Select, SURFACE } from "./kit.tsx";
+import { POP, SURFACE } from "./kit.tsx";
+import { Select } from "./kitSelect.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 export function TaskReview({

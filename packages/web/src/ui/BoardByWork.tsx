@@ -12,8 +12,9 @@ import { openFrom } from "../backTo.ts";
 import { hashForBoard, isPlainLeftClick } from "../routes.ts";
 import { doneLabel, workStatus, type WorkBall, type WorkRow } from "../tasks/byWork.ts";
 import type { IconName } from "./icons.ts";
-import { Icon, REF } from "./bits.tsx";
+import { Icon } from "./bits.tsx";
 import { useSession } from "./session.ts";
+import { RefStub } from "./RefStub.tsx";
 
 const BALL: Readonly<Record<WorkBall, { readonly mark: IconName; readonly words: string; readonly tone: string }>> = {
   running: { mark: "dot", words: "At work", tone: "text-working dark:text-purple-300" },
@@ -77,12 +78,12 @@ export function WorkHeading({
           event.preventDefault();
           openFrom(href, location.hash);
         }}
-        className="flex min-w-0 gap-2.5 rounded-md px-1 py-1 transition-colors outline-none hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-focus dark:hover:bg-ink-800/60"
+        className="flex min-w-0 gap-2.5 rounded-md px-1 py-1 max-sm:px-2 transition-colors outline-none hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-focus dark:hover:bg-ink-800/60"
       >
         <Icon name={ball.mark} className={`h-5 w-4 p-0.5 ${ball.tone}`} />
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex min-w-0 items-baseline gap-2">
-            <span className={REF}>{row.doc}</span>
+            <RefStub text={row.doc} />
             <span className="line-clamp-2 min-w-0 flex-1 text-[15px] font-semibold text-ink-900 sm:text-[14px] dark:text-ink-100" title={doc?.title}>
               {doc?.title ?? row.doc}
             </span>

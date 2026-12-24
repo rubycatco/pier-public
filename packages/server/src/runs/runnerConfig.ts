@@ -76,29 +76,26 @@ const slotKey = (runnerId: string, runtime: string): string => `${runnerId} ${ru
 /**
  * How many Runs may be at work at once, per runtime on a machine: they share
  * one login and its rate limits. A Run waiting between turns uses none of it.
+ * What every machine has at work is read once, when first asked for; `take` keeps it current from then on.
  */
 export function slotCounter(db: DbPool, defaultTaskSlots: number) {
   /** What is left per runtime on a machine: for any Run, and of that for Runs of Tasks. */
   type Capacity = { any: number; forTasks: number; idleStopMinutes: number | null };
   const left = new Map<string, Capacity>();
+  let machines: ReturnType<typeof atWorkByMachine> | undefined;
   const freeOn = async (runnerId: string, runtime: string): Promise<Capacity> => {
     const known = left.get(slotKey(runnerId, runtime));
     if (known !== undefined) return known;
 
-    const [runner] = await db.select({ config: runners.config }).from(runners).where(eq(runners.id, runnerId));
-    const taskSlots = taskSlotsOfConfig(runner?.config, defaultTaskSlots);
-    const [atWork] = await db
-      .select({
-        all: sql<number>`count(*)::int`,
-        forTasks: sql<number>`count(${runs.taskId})::int`,
-      })
-      .from(runs)
-      .innerJoin(actors, eq(actors.id, runs.agentId))
-      .where(and(eq(runs.runnerId, runnerId), eq(actors.runtime, runtime), inArray(runs.status, AT_WORK_RUN_STATUSES)));
+    machines ??= atWorkByMachine(db);
+    const onMachine = (await machines).filter((row) => row.runnerId === runnerId);
+    const config = onMachine[0]?.config;
+    const atWork = onMachine.find((row) => row.runtime === runtime);
+    const taskSlots = taskSlotsOfConfig(config, defaultTaskSlots);
     const free = {
       any: 1 + taskSlots - (atWork?.all ?? 0),
       forTasks: taskSlots - (atWork?.forTasks ?? 0),
-      idleStopMinutes: idleStopOfConfig(runner?.config),
+      idleStopMinutes: idleStopOfConfig(config),
     };
     left.set(slotKey(runnerId, runtime), free);
     return free;
@@ -120,4 +117,21 @@ export function slotCounter(db: DbPool, defaultTaskSlots: number) {
       return free.idleStopMinutes;
     },
   };
+}
+
+/** Each machine's settings with how many Runs of a runtime are at work there: a row per runtime, and one without any when none is. */
+function atWorkByMachine(db: DbPool) {
+  return db
+    .select({
+      runnerId: runners.id,
+      config: runners.config,
+      runtime: actors.runtime,
+      all: sql<number>`count(${runs.id})::int`,
+      forTasks: sql<number>`count(${runs.taskId})::int`,
+    })
+    .from(runners)
+    .leftJoin(runs, and(eq(runs.runnerId, runners.id), inArray(runs.status, AT_WORK_RUN_STATUSES)))
+    .leftJoin(actors, eq(actors.id, runs.agentId))
+    .groupBy(runners.id, actors.runtime)
+    .execute();
 }

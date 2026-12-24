@@ -7,6 +7,7 @@ import { ApiError, isUnauthenticatedError, type Api } from "../api/client.ts";
 import { withFetchCause } from "../api/fetchCause.ts";
 import { applyChange, refreshEverything, reopenFailedTimelines } from "../messages/timelineStore.ts";
 import { installForegroundResume } from "../pwa/connectivity.ts";
+import { createRunActivityUpdates } from "./runActivityUpdates.ts";
 import { connectEvents, RESUME_COALESCE_MS, type ChangeEvent, type Liveness } from "./eventSocket.ts";
 import { ALL_BUT_TIMELINES, createQueryRefresher } from "./queryRefresh.ts";
 
@@ -117,6 +118,7 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
   // A list fetching when an event comes is fetched again once that fetch is done, unless the page went offline,
   // signed out or is confirming who is signed in by then.
   const refresher = createQueryRefresher(options.queries, { canFetch: canSync });
+  const activity = createRunActivityUpdates(options.queries);
 
   const clearJobTimer = (job: SyncJob): void => {
     if (job.retryTimer !== undefined) {
@@ -143,6 +145,7 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
 
   const cancelRetries = (): void => {
     dropBatch();
+    activity.forget();
     for (const key of jobs.keys()) dropJob(key);
   };
 
@@ -237,6 +240,7 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
   return {
     refresh(refreshOptions) {
       if (!canSync()) return false;
+      activity.forget();
       const cause = refreshOptions?.cause;
       // A reconnect waiting to retry must still check history. A foreground resume only appends new messages.
       if (refreshOptions?.skipIfInFlight === true && jobs.has("refresh")) {
@@ -261,6 +265,12 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
     },
     apply(event) {
       if (!canSync()) return;
+      if (event.type === "run:status") {
+        // Shown at once and apart from the batch, so that it neither starts a read nor takes the place of an event
+        // that does. The read such an event starts brings what every Run is doing by then (T-1742).
+        if (event.activity !== undefined) return activity.show(event.activity);
+        activity.forget();
+      }
       if (batch === undefined) batch = { events: new Map(), timer: setTimeout(flushBatch, LIVE_SYNC_BATCH_MS) };
       batch.events.set(changeKey(event), event);
     },

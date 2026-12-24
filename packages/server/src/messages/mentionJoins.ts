@@ -80,8 +80,27 @@ export async function joinMentioned(
   channel: ChannelToJoin,
   handles: readonly string[],
 ): Promise<readonly string[]> {
+  const outside = await namedOutside(tx, sender, channel, handles);
+  if (outside.length === 0) return [];
+
+  const added = await tx
+    .insert(conversationMembers)
+    .values(outside.map((actor) => ({ conversationId: channel.id, actorId: actor.id })))
+    .onConflictDoNothing()
+    .returning({ actorId: conversationMembers.actorId });
+  const addedIds = new Set(added.map((row) => row.actorId));
+  return outside.filter((actor) => addedIds.has(actor.id)).map((actor) => actor.handle);
+}
+
+/** Those the handles name whom the sender's mention puts in the channel: not in it yet, and not the sender. */
+export async function namedOutside(
+  tx: DbTx,
+  sender: Pick<Mentioner, "id">,
+  channel: Pick<ChannelToJoin, "id">,
+  handles: readonly string[],
+): Promise<{ readonly id: string; readonly handle: string }[]> {
   if (handles.length === 0) return [];
-  const outside = await tx
+  return tx
     .select({ id: actors.id, handle: actors.handle })
     .from(actors)
     .where(
@@ -99,15 +118,6 @@ export async function joinMentioned(
       ),
     )
     .orderBy(asc(actors.handle));
-  if (outside.length === 0) return [];
-
-  const added = await tx
-    .insert(conversationMembers)
-    .values(outside.map((actor) => ({ conversationId: channel.id, actorId: actor.id })))
-    .onConflictDoNothing()
-    .returning({ actorId: conversationMembers.actorId });
-  const addedIds = new Set(added.map((row) => row.actorId));
-  return outside.filter((actor) => addedIds.has(actor.id)).map((actor) => actor.handle);
 }
 
 /** Records in the channel that the sender's mention put these in it. After the message that did. */

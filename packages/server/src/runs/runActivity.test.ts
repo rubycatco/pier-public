@@ -113,6 +113,7 @@ describe("live Run activity across orchestrator, /api/runs and /api/tasks", () =
         return true;
       },
       onRunsChanged: () => announced.push("runs"),
+      onRunActivity: ({ id, conversationId }) => announced.push(`activity of ${id} in ${conversationId}`),
       onConversationUpdated: (id) => announced.push(id),
       onTasksChanged: () => announced.push("tasks"),
       runActivity,
@@ -163,13 +164,13 @@ describe("live Run activity across orchestrator, /api/runs and /api/tasks", () =
       { id: runId, status: "running", activity: null, last_activity_at: null },
     ]);
 
-    // A second bare frame renews leaseExpiresAt without re-announcing unchanged UI state.
+    // A second bare frame finds the lease long enough, and re-announces no unchanged UI state.
     now = new Date("2026-12-06T17:00:25.000Z");
     announced.length = 0;
     await orchestrator.handleFrame(workspace.runnerId, { type: "run:event", run_id: runId });
     expect(announced).toEqual([]);
     const [renewedRow] = await database.db.select().from(runs).where(eq(runs.id, runId));
-    expect(renewedRow?.leaseExpiresAt?.toISOString()).toBe("2026-12-06T17:10:25.000Z");
+    expect(renewedRow?.leaseExpiresAt?.toISOString()).toBe("2026-12-06T17:12:05.000Z");
 
     // Reporting a step updates both `/api/runs` and `/api/tasks/:ref`, and stores no message.
     await orchestrator.handleFrame(workspace.runnerId, {
@@ -178,7 +179,8 @@ describe("live Run activity across orchestrator, /api/runs and /api/tasks", () =
       summary: "Running pnpm test",
       last_activity_at: "2026-12-06T17:00:26.000Z",
     });
-    expect(announced).toEqual(["runs"]);
+    // Only what the Run is doing changed: browsers are told that, and not to read every Run again (T-1742).
+    expect(announced).toEqual([`activity of ${runId} in ${task.workroom_conversation_id}`]);
     expect(await messagesOf(database.db, task.workroom_conversation_id)).toHaveLength(messagesBefore.length);
     expect((await api.runs(workspace.owner)).body.runs[0]).toMatchObject({
       id: runId,

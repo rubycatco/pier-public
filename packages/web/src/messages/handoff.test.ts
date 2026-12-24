@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { discussLine } from "@pier/shared/protocol";
+import { discussLine, type MessageDto } from "@pier/shared/protocol";
 
-import { handoffExcerpt, pairHandoffs, repeatsPinnedRequest, requestSettled, roughSpan } from "./handoff.ts";
+import { handoffExcerpt, pairHandoffs, repeatsPinnedRequest, replacedRequests, requestSettled, roughSpan } from "./handoff.ts";
 import { parseTaskWait } from "./taskWait.ts";
 
 const row = (seq: number, handle: string, content: string) => ({ seq, handle, at: `2026-12-14T10:${String(seq).padStart(2, "0")}:00Z`, wait: parseTaskWait(content), content });
+const message = (seq: number, content: string): MessageDto => ({
+  id: `e-${seq}`, conversation_id: "room", conv_seq: seq, sender_id: "keel", sender_handle: "keel", kind: "event", content, mentions: [], created_at: "2026-12-14T10:00:00Z",
+});
 
 describe("pairHandoffs", () => {
   it("pairs a reply with the request it answers across messages between them", () => {
@@ -152,6 +155,65 @@ describe("roughSpan", () => {
     expect(roughSpan(at(0), at(150))).toBe("3 h");
     expect(roughSpan(at(0), at(60 * 50))).toBe("2 d");
     expect(roughSpan(at(5), at(0))).toBe("under a minute");
+  });
+});
+
+describe("a Task that asks several things (T-1155)", () => {
+  const asked = [
+    row(2, "keel", "in progress → waiting; waits for a person's approval from @ada: Merge #81?"),
+    row(3, "keel", "also waits for an answer from @bob: Which schema?"),
+    row(4, "keel", "also waits for a person's approval from @ada: Merge #82?"),
+  ];
+
+  it("pairs each reply with the request it names, in any order, and leaves the rest open", () => {
+    const some = pairHandoffs([...asked, row(5, "bob", "answered [3]: The new one.; still waiting"), row(6, "ada", "approved [4]: Merge #82? (note: Go.); still waiting")]);
+    expect(some.get(2)).toEqual({ open: true });
+    expect(some.get(3)?.reply).toMatchObject({ seq: 5, handle: "bob", wait: { text: "The new one." } });
+    expect(some.get(4)?.reply).toMatchObject({ seq: 6, wait: { text: "Go." } });
+    expect(some.get(6)?.request).toMatchObject({ seq: 4, excerpt: "Merge #82?" });
+    // The last one is said as for a single request.
+    const all = pairHandoffs([...asked.slice(0, 2), row(5, "bob", "answered [3]: The new one.; still waiting"), row(6, "ada", "approved: Merge #81?; waiting → in progress")]);
+    expect([all.get(2)?.reply?.seq, all.get(3)?.reply?.seq]).toEqual([6, 5]);
+  });
+
+  it("does not guess which request a reply was for when it names none that is loaded", () => {
+    const pairs = pairHandoffs([...asked.slice(1), row(5, "ada", "approved [2]: Merge #81?; still waiting")]);
+    expect([pairs.has(5), pairs.get(3), pairs.get(4)]).toEqual([false, { open: true }, { open: true }]);
+  });
+
+  it("says which was asked again and which the Task gave up", () => {
+    const pairs = pairHandoffs([...asked, row(5, "keel", "no longer asks [3]; also waits for an answer from @bob: Which schema, old or new?"), row(6, "keel", "no longer asks [2]")]);
+    expect(pairs.get(3)?.ended).toMatchObject({ seq: 5, why: "replaced" });
+    expect(pairs.get(2)?.ended).toMatchObject({ seq: 6, why: "moved_on" });
+    expect([pairs.get(4), pairs.get(5)]).toEqual([{ open: true }, { open: true }]);
+    // One that is not beside the others takes the place of them all, and a Task that goes on asks nothing.
+    expect(pairHandoffs([...asked, row(5, "keel", "waiting → done; result: Shipped.")]).get(4)?.ended).toMatchObject({ why: "moved_on" });
+    expect(pairHandoffs([...asked, row(5, "keel", "waits for something outside Pier: CI")]).get(2)?.ended).toMatchObject({ why: "replaced" });
+  });
+
+  it("knows which requests one took the place of, and never one that was answered", () => {
+    const single = [
+      message(1, "in progress → waiting; waits for a person's answer from @ada: Which port?"),
+      message(2, "waits for a person's answer from @ada: Which port, 80 or 81?"),
+      message(4, "waits for a person's answer from @ada: Which port, 80, 81 or 82?"),
+    ];
+    expect(replacedRequests(single, "e-4")).toEqual(["e-2", "e-1"]);
+    expect(replacedRequests(single.slice(2), "e-4")).toEqual([]);
+    expect(replacedRequests(single, null)).toEqual([]);
+    // Put to someone else in between, or for something else, the one before it is another request.
+    const city = message(1, "in progress → waiting; waits for a person's answer from @ada: Which city?");
+    const day = message(3, "waits for a person's answer from @ada: Which day?");
+    expect(replacedRequests([city, message(2, "waits for an answer from @bob: Which database?"), day], "e-3")).toEqual([]);
+    expect(replacedRequests([city, message(2, "waits for a person's answer from @eve: Which city?"), day], "e-3")).toEqual([]);
+    expect(replacedRequests([city, message(2, "waits for a person's approval from @ada: Book it?"), day], "e-3")).toEqual([]);
+    expect(replacedRequests([city, message(2, "waits for a person's answer: Which town?"), day], "e-3")).toEqual([]);
+    const beside = [
+      message(1, "in progress → waiting; waits for a person's answer from @ada: Which port?"),
+      message(2, "also waits for a person's answer from @ada: Which host?"),
+    ];
+    expect(replacedRequests(beside, "e-2")).toEqual([]);
+    expect(replacedRequests([...beside, message(3, "answered [1]: 8080; still waiting")], "e-2")).toEqual([]);
+    expect(replacedRequests([beside[0]!, message(2, "answered: 8080; waiting → in progress"), message(3, "in progress → waiting; waits for a person's answer from @ada: Which host?")], "e-3")).toEqual([]);
   });
 });
 

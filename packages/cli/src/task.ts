@@ -123,7 +123,9 @@ export const TASK_HELP = `Usage: pier task <command> [options]
                                    Either one goes with the decision as its note
   answer <T-n> <answer...>       When a Task waits for your answer: give it. It is recorded in the workroom,
                                  and the Task goes back to whoever has it. Anything you say there with
-                                 pier send is a question back, and the Task keeps waiting
+                                 pier send is a question back, and the Task keeps waiting.
+                                 T-<n>:<number> answers the question with that number, when the Task asks several;
+                                 approve and decline take it too
   approve <T-n> [note...]        As the owner: approve what a Task waits for. It is recorded, and the Task goes back to work.
                                  What an admin agent asked the server to do is approved on the Task's page, which shows it
   decline <T-n> [reason...]      As the owner: say no to it. Also recorded; the Task goes back to work, to find another way
@@ -163,6 +165,28 @@ const taskPath = (reference: string | undefined): string => {
   }
   return `/api/tasks/${reference}`;
 };
+
+/**
+ * What an answer or a decision is for: the Task, and with `T-42:12` which of the things it asks, by the number of the
+ * event that asks it. The server is told which by that event's id, so one no longer asked is refused, whatever replaced it.
+ */
+async function askNamed(client: Client, reference: string | undefined): Promise<{
+  readonly path: string;
+  readonly named: { readonly waiting_event_id?: string };
+  /** Approving it has the server do something: only a page that shows the values may name such a request. */
+  readonly does: boolean;
+}> {
+  const [, ref, seq] = /^(T-\d+):(\d+)$/i.exec(reference ?? "") ?? [];
+  if (ref === undefined) return { path: taskPath(reference), named: {}, does: false };
+  const path = taskPath(ref);
+  const { task } = await client.get<TaskResponse>(path);
+  const ask = (task.asks ?? []).find((each) => each.waiting_seq === Number(seq));
+  if (ask?.waiting_event_id == null) {
+    const asks = (task.asks ?? []).flatMap((each) => (each.waiting_seq === null ? [] : [`${task.ref}:${each.waiting_seq}`]));
+    throw new UsageError(`${task.ref} does not ask [${seq}] now${asks.length === 0 ? "" : `. It asks ${asks.join(", ")}`}: read it with pier task show ${task.ref}.`);
+  }
+  return { path, named: { waiting_event_id: ask.waiting_event_id }, does: ask.waiting_action != null };
+}
 
 function labelsFrom(pairs: readonly string[] = []): Record<string, string> {
   return Object.fromEntries(
@@ -473,10 +497,10 @@ async function answer({ client, show }: TaskContext, args: string[]): Promise<nu
   const text = positionals.slice(1).join(" ").trim();
   if (text === "") throw new UsageError("Give the answer: pier task answer T-<n> \"...\".");
   // The question answered is the one this session has seen: in a Run, the daemon's proxy tells the server what that is.
-  const body: TaskAnswerBody = { answer: text };
-  const path = `${taskPath(positionals[0])}/answer`;
+  const { path, named } = await askNamed(client, positionals[0]);
+  const body: TaskAnswerBody = { answer: text, ...named };
   try {
-    show(await client.post<TaskResponse>(path, body), (response) => withNotWoken(`Answered. ${formatTask(response.task)}`, response));
+    show(await client.post<TaskResponse>(`${path}/answer`, body), (response) => withNotWoken(`Answered. ${formatTask(response.task)}`, response));
     return EXIT.done;
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== "UNSEEN_MESSAGES") throw error;
@@ -499,9 +523,11 @@ const decide =
   async ({ client, show }: TaskContext, args: string[]): Promise<number> => {
     const { positionals } = parseArgs({ args, allowPositionals: true });
     const note = positionals.slice(1).join(" ").trim();
-    const body: TaskDecisionBody = note === "" ? {} : { note };
+    const { path, named, does } = await askNamed(client, positionals[0]);
+    if (does && verb === "approve") throw new UsageError(`Approving ${positionals[0]} has the server do what it asks: approve it on the Task's page, which shows the values.`);
+    const body: TaskDecisionBody = { ...(note === "" ? {} : { note }), ...named };
     const said = verb === "approve" ? "Approved." : "Declined.";
-    show(await client.post<TaskResponse>(`${taskPath(positionals[0])}/${verb}`, body), ({ task }) => `${said} ${formatTask(task)}`);
+    show(await client.post<TaskResponse>(`${path}/${verb}`, body), ({ task }) => `${said} ${formatTask(task)}`);
     return EXIT.done;
   };
 

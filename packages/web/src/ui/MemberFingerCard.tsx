@@ -10,7 +10,6 @@ import {
   CHIP,
   Icon,
   ICON_BUTTON_SM,
-  LINK,
   OUTLINE_BUTTON,
   QUIET_BUTTON,
   RuntimeIcon,
@@ -29,7 +28,7 @@ import {
   useRuns,
   useSession,
 } from "./session.ts";
-import { PlaceLink } from "./TaskLink.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 function copyHandleToClipboard(handle: string): void {
   const value = `@${handle}`;
@@ -68,12 +67,7 @@ function DutyValue({ duty, onNavigate }: { readonly duty: FingerDuty; onNavigate
               if (isPlainLeftClick(event)) onNavigate();
             }}
           >
-            <PlaceLink
-              href={duty.targetHref}
-              className={LINK}
-            >
-              {duty.target}
-            </PlaceLink>
+            <RefStub text={duty.target} live href={duty.targetHref} />
           </span>
           {duty.suffix}
         </span>

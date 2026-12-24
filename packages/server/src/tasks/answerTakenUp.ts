@@ -7,8 +7,9 @@
  * `updateTask` asks this when an agent makes a Task done, after the pull request check, unless that change recorded a
  * merged pull request. It looks at the Task's workroom as it is, newest event first, through what the server wrote
  * there: the round since the Task was last reopened, the person's last answer in it (`answered:`; an agent's answer
- * to another agent, an approval or a decline is not one), and the question that answer answered, the asking event
- * just before it (`asks`, or `readEvent` for one written before that was recorded). Only a question card
+ * to another agent, an approval or a decline is not one), and the question that answer answered: the event it names
+ * (`answers`, asks.ts), or for one written before that was recorded the asking event just before it (`asks`, or
+ * `readEvent`). Only a question card
  * (`waiting_questions`) counts: answers to options only, to an approval or in words are left as they are.
  *
  * Taken up by the result: a line first that says nothing follows (`No follow-up: <why>`), which the person reads
@@ -21,7 +22,7 @@
 
 import { and, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 
-import { refsInText, taskRef } from "@pier/shared/protocol";
+import { refsInText, STILL_WAITING, taskRef } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
 import type { DbTx } from "../db/client.ts";
@@ -30,6 +31,7 @@ import { TaskConflictError } from "../errors.ts";
 import { appendMessage, type Message } from "../messages/appendMessage.ts";
 import { ASKS_KEY } from "../obligations/owedBy.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
+import { ANSWERS_KEY } from "./asks.ts";
 import { readEvent } from "./taskFlow.ts";
 import { visibleTaskIds } from "./taskView.ts";
 import { WAITING_ACTION_KEY } from "./waitingAction.ts";
@@ -43,9 +45,9 @@ export const DONE_REFUSED_KEY = "done_refused";
  */
 export const DONE_REFUSED_RESULT_KEY = "done_refused_result";
 
-const ANSWERED = "answered: ";
-/** What `answerTask` ends its record with: it only ever puts a waiting Task back in progress. */
-const BACK_IN_PROGRESS = "; waiting → in progress";
+/** How `answerTask` begins its record, naming the question when the Task asked several, and how it ends it. */
+const ANSWERED = /^answered(?: \[\d+\])?: /;
+const ENDINGS = ["; waiting → in progress", `; ${STILL_WAITING}`];
 /** The first line of a result that says nothing follows the answer, with why on the same line. */
 const NOTHING_FOLLOWS = /^No follow-up\s*[:：][ \t]*\S/i;
 
@@ -70,8 +72,9 @@ export interface CardAnswer {
 
 /** The words of a person's answer, from its record; undefined for any other event. */
 export function answerIn(event: WorkroomEvent): string | undefined {
-  if (event.senderKind !== "human" || !event.content.startsWith(ANSWERED) || !event.content.endsWith(BACK_IN_PROGRESS)) return undefined;
-  return event.content.slice(ANSWERED.length, -BACK_IN_PROGRESS.length);
+  const lead = event.senderKind === "human" ? ANSWERED.exec(event.content)?.[0] : undefined;
+  const ending = ENDINGS.find((each) => event.content.endsWith(each));
+  return lead === undefined || ending === undefined ? undefined : event.content.slice(lead.length, -ending.length);
 }
 
 /** The event moved the Task out of done or canceled: what came before it belongs to an earlier round. */
@@ -87,17 +90,20 @@ function asks(event: WorkroomEvent): boolean {
 
 /**
  * The person's last answer in this round of the Task, when it answered a question card. `newestFirst` is the
- * workroom's events, the newest first. A person answers only what the Task asks now, the last thing asked before
- * the answer: the card is that one, not an earlier card it replaced.
+ * workroom's events, the newest first. A person answers only what the Task asks now: what the answer names, else the
+ * last thing asked before it, not an earlier card that one replaced.
  */
 export function cardAnswerIn(newestFirst: readonly WorkroomEvent[]): CardAnswer | undefined {
   let answer: CardAnswer | undefined;
+  let answers: unknown;
   for (const event of newestFirst) {
     if (answer === undefined) {
       const text = answerIn(event);
-      if (text !== undefined) answer = { eventId: event.id, seq: event.seq, by: event.senderHandle, text };
-      else if (reopens(event)) return undefined;
-    } else if (asks(event)) {
+      if (text !== undefined) {
+        answer = { eventId: event.id, seq: event.seq, by: event.senderHandle, text };
+        answers = event.metadata[ANSWERS_KEY];
+      } else if (reopens(event)) return undefined;
+    } else if (answers === undefined ? asks(event) : event.id === answers) {
       return WAITING_QUESTIONS_KEY in event.metadata ? answer : undefined;
     }
   }

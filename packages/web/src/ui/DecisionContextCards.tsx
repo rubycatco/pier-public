@@ -21,6 +21,7 @@ import { MessageTime } from "./MessageBody.tsx";
 import { useActors, useDoc, useSession, useTask } from "./session.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { Who, WhoText } from "./Who.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 export const MUTED = "text-ink-500 dark:text-ink-400";
 const CARD_FRAME = `${PANEL} min-w-0 px-3.5`;
@@ -40,11 +41,7 @@ export function messageQuery(api: ReturnType<typeof useSession>["api"], message:
 function CardHead({ label, href, children }: { readonly label: string; readonly href: string | undefined; readonly children?: ReactNode }) {
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-      {href === undefined ? (
-        <span className="font-mono font-medium text-ink-700 dark:text-ink-200">{label}</span>
-      ) : (
-        <a href={href} className={`font-mono font-medium ${LINK}`}>{label}</a>
-      )}
+      <RefStub text={label} href={href} />
       {children}
     </p>
   );
@@ -221,7 +218,7 @@ export function CitedPrCard({ item, known }: { readonly item: Extract<CitedItem,
         {item.pr}
       </a>
       {known !== undefined && (
-        <span className={`${CHIP} ${known.state === "merged" ? TONE.emerald : TONE.sea}`}>
+        <span className={`${CHIP} ${known.state === "merged" ? TONE.emerald : TONE.active}`}>
           {known.state}
           {known.deployed === undefined ? "" : known.deployed ? " · live" : " · not live yet"}
         </span>

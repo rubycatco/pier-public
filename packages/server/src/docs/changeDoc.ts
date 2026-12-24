@@ -34,6 +34,11 @@
  * is unarchived. A real change of status records one event (`Archived D-n`, `D-n is working again`, with
  * `metadata.doc_status`) that followers count unread and that wakes no agent; asking for the status the Doc
  * already has records nothing. Edits to an archived Doc are not refused and leave it archived.
+ *
+ * A rename (`{title}`, on its own) is tidying too (T-1757): it changes `docs.title` and nothing else, whatever the
+ * Doc's status, so it needs no `reopen` and holds back for no unread comment. Unlike a move it records one event with
+ * both names, which counts as unread for nobody and wakes no one, since the old name is kept nowhere else. The text is
+ * left as written: a heading at its top is text, and editing that heading does not rename the Doc.
  */
 
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -352,10 +357,11 @@ export async function submitDoc(tx: DbTx, writer: Actor, reference: string, body
  * to a folder. Settling locks nothing: the next change is refused once, and goes through when sent again
  * with `reopen`. Unarchiving makes an archived Doc `working`, and leaves any other as it is. A move is
  * tidying, not a change to the Doc: no version, no event, no new `updated_at`, no follow, and a settled
- * Doc stays settled.
+ * Doc stays settled. A new title is tidying as well, but recorded (`renameDoc`).
  */
 export async function updateDoc(tx: DbTx, actor: Actor, reference: string, body: UpdateDocBody): Promise<DocChange> {
   const doc = await lockDoc(tx, actor, reference);
+  if (body.title !== undefined) return renameDoc(tx, actor, doc, body.title);
   if (body.status !== undefined && doc.status === "archived") {
     throw new InvalidRequestError(`${doc.ref} is archived: unarchive it first, which makes it working.`);
   }
@@ -386,6 +392,23 @@ export async function updateDoc(tx: DbTx, actor: Actor, reference: string, body:
     breaksFreshness: false,
   });
   await follow(tx, [actor.id], doc.conversationId);
+  return { doc: await getDoc(tx, actor.id, doc.id), event: toMessageDto({ ...event, senderHandle: actor.handle }) };
+}
+
+/** Gives the locked Doc another title and says so in its conversation. Asking for the title it has does nothing. */
+async function renameDoc(tx: DbTx, actor: Actor, doc: LockedDoc, title: string): Promise<DocChange> {
+  if (title === doc.title) return { doc: await getDoc(tx, actor.id, doc.id), event: undefined };
+  await tx.update(docs).set({ title }).where(eq(docs.id, doc.id));
+  const event = await appendMessage(tx, {
+    conversationId: doc.conversationId,
+    senderId: actor.id,
+    kind: "event",
+    content: `Renamed ${doc.ref} from "${doc.title}" to "${title}"`,
+    wakeDepth: doc.wakeDepth,
+    // For whoever looks for the old name later; nobody has to have read it.
+    countsUnread: false,
+    breaksFreshness: false,
+  });
   return { doc: await getDoc(tx, actor.id, doc.id), event: toMessageDto({ ...event, senderHandle: actor.handle }) };
 }
 

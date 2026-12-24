@@ -115,7 +115,8 @@ export interface DocDto {
   readonly sidebar_position?: number | null | undefined;
   /**
    * The Doc's line of status, conclusion and next step (`docStatusLine`), cut to 200 characters; null when its
-   * opening does not start with one. Only `GET /api/docs` gives it; absent elsewhere and from an older server.
+   * opening does not start with one. Only full `GET /api/docs` listings give it; omitted by `GET /api/docs?pinned=true`,
+   * single-Doc reads, and older servers.
    */
   readonly status_line?: string | null | undefined;
   readonly created_at: string;
@@ -344,13 +345,17 @@ export interface DocSettledDetails {
  *   other as it is. Not with `status`.
  * - `folder`: moves the Doc to this folder, or out of any with null or "". Tidying only: no version, no event,
  *   no change to `updated_at`, and a settled Doc need not be reopened for it.
+ * - `title`: renames the Doc, and comes alone. Its text stays as written, a heading at its top included: no version,
+ *   no change to `updated_at` or `settled_version`, and a settled or archived Doc stays so.
  *
- * A change of status records an event in the Doc's conversation; asking for the status the Doc has records none.
+ * A change of status and a new title each record an event in the Doc's conversation; asking for the status or the
+ * title the Doc has records none.
  */
 export interface UpdateDocBody {
   readonly status?: "settled" | "working" | undefined;
   readonly archived?: boolean | undefined;
   readonly folder?: string | null | undefined;
+  readonly title?: string | undefined;
 }
 
 export const MAX_DOC_COMMENT_LENGTH = 10_000;

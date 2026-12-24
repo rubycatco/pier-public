@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FLOW_TEXT_LIMIT, readEvent } from "./taskFlow.ts";
+import { FLOW_TEXT_LIMIT, readEvent, stillAskedAfter } from "./taskFlow.ts";
 
 describe("readEvent", () => {
   it("reads the parts of a change in the order they are written", () => {
@@ -73,6 +73,56 @@ describe("readEvent", () => {
     expect(readEvent("declined: merge? (reason: not yet); waiting → in progress", {}).changes[0]).toEqual({ kind: "decided", decision: "declined", note: null });
     // Without that ending it is not what these writers write: shown as it is, and nobody's time after it.
     expect(readEvent("answered: yes", {})).toEqual({ about: true, changes: [{ kind: "unclear", text: "answered: yes" }], effects: [{ kind: "unknown" }] });
+  });
+
+  it("reads which of several things asked an event ends, and that one more is asked beside them (T-1155)", () => {
+    expect(readEvent("answered [12]: yes; still waiting", {})).toEqual({
+      about: true,
+      changes: [{ kind: "answered", text: "yes" }],
+      effects: [{ kind: "asks_ended", asks: [12] }],
+    });
+    expect(readEvent("declined [14]: merge? (reason: not yet; still waiting); still waiting", {})).toEqual({
+      about: true,
+      changes: [{ kind: "decided", decision: "declined", note: null }],
+      effects: [{ kind: "asks_ended", asks: [14] }],
+    });
+    // The last one answered ends the wait, as the only one does.
+    expect(readEvent("approved [12]: merge?; waiting → in progress", {}).effects).toEqual([{ kind: "status", from: "waiting", to: "in_progress" }]);
+    expect(readEvent("also waits for an answer from @kim: v2; no longer asks [12]", {})).toEqual({
+      about: true,
+      changes: [{ kind: "asked", waiting_on: "answer", whom: "kim", note: "v2; no longer asks [12]" }],
+      effects: [{ kind: "waits", on: "answer", whom: "kim", also: true }],
+    });
+    expect(readEvent("gave it to @kim; no longer asks [12], [14]", {})).toEqual({
+      about: true,
+      changes: [{ kind: "assigned", to: "kim" }],
+      effects: [{ kind: "assignee", to: "kim" }, { kind: "asks_ended", asks: [12, 14] }],
+    });
+    // A card of questions with no words before them.
+    const card = '\n\nQuestions:\n1. Which; gave it to @max? (choose one)\n   - "v1"';
+    expect(readEvent(`no longer asks [12]; also waits for an answer from @kim${card}`, {})).toEqual({
+      about: true,
+      changes: [{ kind: "asked", waiting_on: "answer", whom: "kim", note: '1. Which; gave it to @max? (choose one)\n   - "v1"' }],
+      effects: [{ kind: "asks_ended", asks: [12] }, { kind: "waits", on: "answer", whom: "kim", also: true }],
+    });
+    expect(readEvent(`in progress → waiting; waits for a person's answer from @kim${card}`, {}).effects).toEqual([
+      { kind: "status", from: "in_progress", to: "waiting" },
+      { kind: "waits", on: "answer", whom: "kim", also: false },
+    ]);
+    // Neither which one was answered nor that the wait is over: not what these writers write.
+    expect(readEvent("answered: yes; still waiting", {}).effects).toEqual([{ kind: "unknown" }]);
+  });
+
+  it("knows what a Task still asks after an event", () => {
+    const asked = [{ seq: 12 }, { seq: 14 }, { seq: 17 }];
+    const after = (content: string): number[] => stillAskedAfter(asked, readEvent(content, {})).map((ask) => ask.seq);
+    expect(after("answered [14]: yes; still waiting")).toEqual([12, 17]);
+    expect(after("no longer asks [12], [17]; also waits for an answer from @kim")).toEqual([14]);
+    expect(after("gave it to @kim")).toEqual([12, 14, 17]);
+    expect(after("changed its labels")).toEqual([12, 14, 17]);
+    for (const over of ["waits for an answer from @kim", "answered [14]: yes; waiting → in progress", "waiting → done; result: ok", "todo → in progress; something new"]) {
+      expect(after(over), over).toEqual([]);
+    }
   });
 
   it("shows a change it cannot read to the end as it is", () => {

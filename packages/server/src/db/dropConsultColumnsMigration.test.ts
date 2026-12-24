@@ -23,7 +23,7 @@ afterEach(async () => {
   cleanup = undefined;
 });
 
-/** A database migrated up to the one before `MIGRATION`, and a way to apply `MIGRATION` and the rest. */
+/** A database migrated up to the one before `MIGRATION`, and a way to apply `MIGRATION` itself. */
 async function beforeTheMigration() {
   const folder = await mkdtemp(join(tmpdir(), "pier-migrations-"));
   await cp(MIGRATIONS_FOLDER, folder, { recursive: true });
@@ -39,7 +39,13 @@ async function beforeTheMigration() {
     await rm(folder, { recursive: true, force: true });
   };
   const rows = async (query: SQL) => (await db.execute<Record<string, unknown>>(query)).rows;
-  return { rows, finish: () => migrate(db, { migrationsFolder: MIGRATIONS_FOLDER }) };
+  return {
+    rows,
+    finish: async () => {
+      await writeFile(journalPath, JSON.stringify({ ...journal, entries: journal.entries.filter((entry) => entry.idx <= MIGRATION) }));
+      await migrate(db, { migrationsFolder: folder });
+    },
+  };
 }
 
 const without = (row: Record<string, unknown>, column: string) => Object.fromEntries(Object.entries(row).filter(([name]) => name !== column));

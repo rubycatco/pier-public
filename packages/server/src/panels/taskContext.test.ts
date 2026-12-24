@@ -12,7 +12,9 @@ import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
+import { ASKS_KEY } from "../obligations/owedBy.ts";
 import { PASSED_REPLY_KEY } from "../runs/wake.ts";
+import { ANSWERS_KEY } from "../tasks/asks.ts";
 import { PR_RESULT_KEY } from "../tasks/prWatch.ts";
 import { loadTaskContext, type TaskContext } from "./taskContext.ts";
 
@@ -184,6 +186,51 @@ describe("what a Task promised, as its review reads it (T-1595)", () => {
     const { text } = await contextOf(ref);
     expect(text).toContain("Idea two.");
     expect(text).not.toContain("Idea one");
+  });
+
+  it("holds of several plans asked about at once those agreed to, each by its own answer (T-1155)", async () => {
+    const ref = await taskOf(keel, workspace.agent.handle);
+    const plans: string[] = [];
+    for (const words of ["Plan A: write commas.", "Plan B: write semicolons.", "Plan C: write tabs."]) plans.push(await say(ref, workspace.agent, words));
+    const { workroomConversationId } = await rowOf(ref);
+    const event = (who: { readonly id: string }, content: string, metadata: Record<string, unknown>) =>
+      database.db.transaction((tx) =>
+        appendMessage(tx, { conversationId: workroomConversationId, senderId: who.id, kind: "event", content, metadata, wakeDepth: 0, countsUnread: false, breaksFreshness: false }),
+      );
+    const owner = { id: workspace.ownerId };
+    const first = await event(workspace.agent, `in progress → waiting; waits for an answer from @keel: What of ${plans[0]}?`, { [ASKS_KEY]: keel.id });
+    const second = await event(workspace.agent, `also waits for a person's answer from @${workspace.owner.handle}: What of ${plans[1]}?`, { [ASKS_KEY]: owner.id });
+    const third = await event(workspace.agent, `also waits for an answer from @keel: What of ${plans[2]}?`, { [ASKS_KEY]: keel.id });
+
+    await event(keel, `answered [${first.convSeq}]: Yes.; still waiting`, { [ANSWERS_KEY]: first.id });
+    const one = (await contextOf(ref)).text;
+    expect(one).toContain("Plan A");
+    expect(one).not.toMatch(/Plan [BC]/);
+
+    // The person just says so: that is about the question they were asked, not the newest one.
+    await event(workspace.agent, `no longer asks [${third.convSeq}]`, {});
+    await say(ref, owner, "Fine by me.");
+    const two = (await contextOf(ref)).text;
+    expect(two).toMatch(/\(proposal, see the answer from \[\d+\] on\): Plan B/);
+    await say(ref, keel, "Thanks.");
+    expect((await contextOf(ref)).text).not.toContain("Plan C");
+    expect(second.convSeq).toBeLessThan(third.convSeq);
+  });
+
+  it("holds what an answer is recorded for, whatever came between that cannot be read, and never another's (T-1155)", async () => {
+    const ref = await taskOf(keel, workspace.agent.handle);
+    const [a, b] = [await say(ref, workspace.agent, "Plan A: write commas."), await say(ref, workspace.agent, "Plan B: write semicolons.")];
+    const { workroomConversationId } = await rowOf(ref);
+    const event = (who: { readonly id: string }, content: string, metadata: Record<string, unknown>) =>
+      database.db.transaction((tx) =>
+        appendMessage(tx, { conversationId: workroomConversationId, senderId: who.id, kind: "event", content, metadata, wakeDepth: 0, countsUnread: false, breaksFreshness: false }),
+      );
+    const first = await event(workspace.agent, `in progress → waiting; waits for an answer from @keel: What of ${a}?`, { [ASKS_KEY]: keel.id });
+    await event(workspace.agent, `also waits for an answer from @keel, as a later release says it: What of ${b}?`, { [ASKS_KEY]: keel.id });
+    await event(keel, `answered [${first.convSeq}]: Yes.; still waiting`, { [ANSWERS_KEY]: first.id });
+    const { text } = await contextOf(ref);
+    expect(text).toContain("Plan A");
+    expect(text).not.toContain("Plan B");
   });
 
   it("holds the owner's decision and what it was asked to decide", async () => {

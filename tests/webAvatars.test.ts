@@ -1,3 +1,4 @@
+import type { Locator } from "playwright";
 import { expect } from "vitest";
 
 import { describeWeb, webTest } from "./web/harness.ts";
@@ -32,7 +33,42 @@ const it = webTest.extend("picker", async ({ web }, { onCleanup }) => {
   return { page, chat, person, cat, dialog, save };
 });
 
+/** Whether the portrait's drawing is on the page, not only its name. */
+const drawn = (portrait: Locator) =>
+  portrait.evaluate((el) => (globalThis as unknown as { getComputedStyle(of: unknown): { backgroundImage: string } }).getComputedStyle(el).backgroundImage.startsWith("url("));
+
 describeWeb("Fixed portraits", () => {
+  it("fetches the drawings for whoever is signed in, not for the sign-in form, and again after a failure (T-1744)", async ({
+    web: { browser, server, signIn },
+  }) => {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      const asked: string[] = [];
+      let refuse = true;
+      await page.route("**/assets/portraits-*.css", async (route) => {
+        asked.push(route.request().url());
+        await (refuse ? route.abort() : route.continue());
+      });
+      await page.goto(server.url);
+      await page.getByRole("button", { name: /^Sign in$/i }).waitFor();
+      expect(asked).toEqual([]);
+
+      await signIn(page);
+      const portrait = page.locator("[data-portrait]:visible").first();
+      await portrait.waitFor();
+      await expect.poll(() => asked.length).toBe(1);
+      expect(await drawn(portrait)).toBe(false);
+
+      refuse = false;
+      await page.evaluate('window.dispatchEvent(new Event("online"))');
+      await expect.poll(() => drawn(portrait)).toBe(true);
+      expect(asked).toHaveLength(2);
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+
   it("keeps a person's choice across tabs until they reset it", async ({
     picker: { page, person, dialog, save },
   }) => {

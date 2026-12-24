@@ -1,10 +1,11 @@
-import { outcomeOf, type InboxRequest, type InboxResponse } from "@pier/shared/protocol";
+import { outcomeOf, SOMEDAY, type InboxRequest, type InboxResponse } from "@pier/shared/protocol";
+import { approvalTargets } from "../later.ts";
 import { requestHeadline } from "../messages/ownerRequests.ts";
 import { hashForTarget, withMessage } from "../routeHash.ts";
 import { backLaterWhen } from "./backLaterWhen.ts";
 import type { Ball } from "./ball.ts";
 import type { TaskCard } from "./board.ts";
-import type { Desk, DeskRow } from "./desk.ts";
+import type { Desk, DeskRow, WorkGroup } from "./desk.ts";
 import { taskLine, type LineGroup, type TaskLine, type TaskLineOptions } from "./taskLine.ts";
 
 /**
@@ -24,6 +25,7 @@ export interface OverviewMessage {
   readonly headline: string;
   readonly href: string;
   readonly approval: boolean;
+  readonly multipleApprovals?: boolean;
   readonly later: string | undefined;
 }
 
@@ -38,10 +40,14 @@ function approval({ message, target, later_until }: InboxRequest): OverviewMessa
 /** A reminder can be for an ordinary message as well as a request. Each conversation comes back once. */
 function messageReminders(inbox: InboxResponse | undefined): OverviewMessage[] {
   if (!inbox) return [];
-  const reminders = (inbox.requests ?? []).filter((entry) => entry.later_until !== undefined).map(approval);
-  const included = new Set(reminders.map((row) => row.conversationId));
+  const requests = (inbox.requests ?? []).filter((entry) => entry.later_until !== undefined);
+  const targets = approvalTargets(requests);
+  const reminders: OverviewMessage[] = requests.map(entry => {
+    const row = approval(entry);
+    return (targets.get(row.conversationId)?.approvalIds?.length ?? 0) > 1 ? { ...row, multipleApprovals: true } : row;
+  });
   for (const { conversation, later_until, needs_me_message } of inbox.entries) {
-    if (!later_until || conversation.kind === "task" || included.has(conversation.id)) continue;
+    if (!later_until || later_until === SOMEDAY || conversation.kind === "task" || targets.has(conversation.id)) continue;
     const { id, target } = conversation;
     reminders.push({
       id, conversationId: id, target, sender: needs_me_message?.sender_handle, headline: needs_me_message?.text ?? target,
@@ -58,6 +64,8 @@ export interface OverviewSection {
   readonly messages: readonly OverviewMessage[];
   /** The Home every line of the section shares, said once beside its title instead of on each line (T-1336). */
   readonly home?: string | undefined;
+  /** The same lines, in the same order, under the name of their Home (T-1774). */
+  readonly byHome?: readonly { readonly name: string; readonly rows: readonly OverviewRow[] }[] | undefined;
 }
 
 /**
@@ -74,15 +82,45 @@ export function shareHomes(sections: readonly OverviewSection[]): OverviewSectio
   });
 }
 
+/** What waits on the reader keeps its own order, and what comes back is in the order of time. */
+const IN_ORDER: ReadonlySet<LineGroup> = new Set(["requests", "upcoming"]);
+
+/**
+ * On a phone a Home beside each title takes the room the title needs (T-1774), so the lines go under their Homes. The
+ * Homes keep the order in which the Board's own order first comes to them, and what everyone sees goes last. Sorted by
+ * the last thing said instead, they would change places under the finger while agents write.
+ */
+export function groupHomes(sections: readonly OverviewSection[]): OverviewSection[] {
+  return sections.map((section) => {
+    if (IN_ORDER.has(section.id) || section.rows.every(({ home }) => home === undefined)) return section;
+    const homes = Map.groupBy(section.rows, ({ home }) => home);
+    const everyone = homes.get(undefined);
+    homes.delete(undefined);
+    const byHome = [...homes].map(([name, rows]) => ({ name: name!, rows: rows.map((row) => ({ ...row, home: undefined })) }));
+    if (everyone) byHome.push({ name: "Everyone", rows: everyone.map((row) => ({ ...row, home: undefined })) });
+    return { ...section, byHome, rows: byHome.flatMap(({ rows }) => rows) };
+  });
+}
+
+/** How many Tasks agents are at work on and how many have nobody on them, whether or not work is grouped by Doc. */
+export function underWay(sections: readonly OverviewSection[], work: readonly WorkGroup[] = []): { readonly working: number; readonly nobody: number } {
+  const count = (id: LineGroup, state: Ball["state"]) =>
+    sections.reduce((sum, section) => section.id === id ? sum + section.rows.length : sum, 0)
+    + work.reduce((sum, { lines }) => sum + lines.filter(({ ball }) => ball.state === state).length, 0);
+  return { working: count("running", "working"), nobody: count("nobody", "nobody") };
+}
+
 const time = (row: OverviewRow) => row.due ? Date.parse(row.due) : 0;
 
 export interface OverviewOptions extends Omit<TaskLineOptions, "repeats"> {
   /** With work grouped by Doc, keep the queue, reminders and ungrouped To do above those groups. */
   readonly byWork?: boolean;
+  /** Where the lines come from more than one Home, put them under the names of their Homes. */
+  readonly byHome?: boolean;
 }
 
 /** Group by the next step, without changing the place the Board gave any Task. */
-export function boardOverview(desk: Desk, todo: readonly TaskCard[], inbox: InboxResponse | undefined, ballFor: (card: TaskCard) => Ball, { now, zone, runOf, byWork }: OverviewOptions): OverviewSection[] {
+export function boardOverview(desk: Desk, todo: readonly TaskCard[], inbox: InboxResponse | undefined, ballFor: (card: TaskCard) => Ball, { now, zone, runOf, byWork, byHome }: OverviewOptions): OverviewSection[] {
   const groups: OverviewSection[] = [];
   const add = (id: OverviewSection["id"], title: string, messages: readonly OverviewMessage[] = []): OverviewRow[] => {
     const rows: OverviewRow[] = [];
@@ -110,5 +148,6 @@ export function boardOverview(desk: Desk, todo: readonly TaskCard[], inbox: Inbo
     rowsOf[group].push({ ...row, ...line, home: homes.size > 1 ? row.card.task.home?.target : undefined });
   }
   rowsOf.upcoming.sort((a, b) => time(a) - time(b));
-  return shareHomes(groups.filter(({ id, rows, messages }) => id === "requests" || rows.length || messages.length));
+  const shared = shareHomes(groups.filter(({ id, rows, messages }) => id === "requests" || rows.length || messages.length));
+  return byHome ? groupHomes(shared) : shared;
 }

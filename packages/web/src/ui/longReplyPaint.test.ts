@@ -52,7 +52,7 @@ function stack(heights: readonly number[], gap = 8) {
 
 describe("layerReaches", () => {
   it("reaches each part down into the next, and the last up into the one before (T-1211)", () => {
-    // #heymoney:116:2 in two groups: the first ends 187 px above the screen after New messages.
+    // A long reply in two groups: the first ends 187 px above the screen after New messages.
     expect(layerReaches(stack([783, 868]), 1024)).toEqual([239, -154]);
     expect(layerReaches(stack([600, 500, 600]), 1024)).toEqual([240, 240, -240]);
   });

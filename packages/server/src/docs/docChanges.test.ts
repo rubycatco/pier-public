@@ -125,6 +125,20 @@ describe("under a reply", () => {
     expect((await messagesOf(database.db, threadId)).map((message) => message.content)).toEqual(["Take your time.", "Done.", "And the rest."]);
   });
 
+  it("comes with every page of messages for a browser, which reads new ones without previews, and for others when asked", async () => {
+    const { at, asRun } = await threadWithRun();
+    const doc = await make(workspace.owner);
+    await change(asRun, doc.ref, "two", "2");
+    const said = await say(asRun, at, "Done.");
+    const browser = await api.webLogin(workspace.owner);
+    const read = async (caller: Parameters<ApiClient["read"]>[0]) => ok(await api.read(caller, at, `?peek=true&after=${said.conv_seq - 1}`)).messages;
+    expect(await read(browser)).toMatchObject([{ content: "Done.", doc_changes: [{ doc_ref: doc.ref }] }]);
+    for (const caller of [workspace.owner, workspace.agent]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other.
+      expect((await read(caller))[0]).not.toHaveProperty("doc_changes");
+    }
+  });
+
   it("leaves out what others, or another Run of the agent's, wrote in between", async () => {
     const { at, asRun } = await threadWithRun();
     const task = await taskWithRun();

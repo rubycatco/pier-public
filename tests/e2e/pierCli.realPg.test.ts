@@ -818,6 +818,9 @@ describe("pier, used by an agent inside a Run", () => {
     expect((await asOwner(["doc", "show", ref])).stdout).toContain("in ops/old/)");
     expect((await asOwner(["doc", "mv", ref, other])).code).toBe(2);
 
+    expect((await asOwner(["doc", "rename", ref, "Rolling", "back"])).stdout.trim()).toBe(`${ref} is called Rolling back. Its text is as it was.`);
+    expect((await asOwner(["doc", "rename", ref, "Rollback"])).code).toBe(0);
+
     const archived = await asOwner(["doc", "archive", ref, other]);
     expect([archived.code, archived.stdout.trim()]).toEqual([0, `${ref}  archived  Rollback\n${other}  archived  Checklist`]);
     expect((await asOwner(["doc", "list", "ops"])).stdout.trim()).toBe("No Docs in ops.");

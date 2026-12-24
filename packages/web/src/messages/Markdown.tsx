@@ -12,9 +12,10 @@ import { internalHashFromHref } from "../routes.ts";
 import { AttachmentImage, AttachmentLink, isAttachmentPath, MarkdownAttachmentContext } from "../ui/Attachments.tsx";
 import { MemberFingerPopover } from "../ui/MemberFingerCard.tsx";
 import { RefPreviewLink } from "../ui/RefPreviewCard.tsx";
+import { RefParts } from "../ui/RefStub.tsx";
 import { createLazyComponent, LazySlot } from "../ui/LazySlot.tsx";
 import { PlaceLink } from "../ui/TaskLink.tsx";
-import { Avatar, Icon, OUTLINE_BUTTON } from "../ui/bits.tsx";
+import { Avatar, Icon, OUTLINE_BUTTON, REF_STUB } from "../ui/bits.tsx";
 import { CodeBlock, CodeFoldContext, type CodeFold } from "./CodeBlock.tsx";
 import { Diagram } from "./Diagram.tsx";
 import { autolinkEnd } from "./autolinkEnd.ts";
@@ -23,16 +24,13 @@ import type { MarkdownNode } from "./diagram.ts";
 import { htmlAsText } from "./htmlAsText.ts";
 import { attachmentFilename, createAttachmentScope, type HastNode } from "./imagePreview.ts";
 import { everyoneMentionTitle, pierRefs, pierRefTag, type EveryoneMention, type MentionedActor } from "./pierRefs.ts";
+import { breakBeforeRefs } from "./refBreaks.ts";
 import { groupMessageAttachments } from "./messageAttachments.ts";
 import { PaintGroupsContext, paintGroups } from "./paintGroups.ts";
 import { refPreviewTarget } from "./refPreview.ts";
 import { RICH_BLOCK_LABEL, richBlockOf, type RichBlock } from "./richBlock.ts";
 import { endInYouDot, highlightRequest } from "./requestLead.ts";
 import { highlightTldr } from "./tldrFold.ts";
-
-/** Inline badge for a `T-n`, `D-n`, `#channel:seq`, `#channel`, or `dm:<a>+<b>:<seq>` reference in prose and compact rows. */
-export const INLINE_REF_TAG =
-  "inline-flex items-baseline rounded border border-ink-300/80 bg-ink-50/90 px-1 font-mono text-[0.85em] leading-[1.35] font-medium text-ink-800 tabular-nums no-underline transition-colors hover:border-signal-400 hover:bg-signal-50 hover:text-ink-950 dark:border-ink-700 dark:bg-ink-800/80 dark:text-ink-200 dark:hover:border-signal-500 dark:hover:bg-ink-800";
 
 /** Inline trigger pill for a valid `@handle` mention of another actor in message prose. */
 export const INLINE_MENTION_LINK =
@@ -67,15 +65,18 @@ export interface MarkdownMentionOptions {
 
 const MarkdownMentionsContext = createContext<MarkdownMentionOptions | undefined>(undefined);
 
+/**
+ * What a Doc's text is drawn from. A new one parses the text again, so what only marks a place in it for a moment is
+ * told to the marked blocks apart from this (`DocMarksContext`, ui/DocMarkdown.tsx).
+ */
 export interface DocReadingOptions {
   readonly scope: DocReadingScope;
   readonly components: Components;
   readonly omittedLeadingH1Slug?: string | null | undefined;
-  readonly copiedSlug?: string | undefined;
-  readonly highlightedBlockId?: string | undefined;
-  readonly highlightedRow?: { readonly from: number; readonly to: number } | undefined;
-  readonly highlightedHeadingSlug?: string | undefined;
   onCopySectionLink(heading: DocHeading): void;
+  /** The section shown alone, and how to show another one so (T-1724). */
+  readonly onlySlug?: string | undefined;
+  onShowOnly(heading: DocHeading): void;
   onSelectComment(commentNumber: number): void;
 }
 
@@ -231,13 +232,14 @@ function MarkdownLink({
       }
     } else {
       const target = refPreviewTarget(refTag, viewerHandle);
+      const parts = <RefParts text={label!} viewer={viewerHandle} />;
       return target === undefined ? (
-        <PlaceLink href={(internalHash ?? href)!} data-pier-ref={refTag.ref} className={INLINE_REF_TAG}>
-          {children}
+        <PlaceLink href={(internalHash ?? href)!} data-pier-ref={refTag.ref} className={REF_STUB}>
+          {parts}
         </PlaceLink>
       ) : (
-        <RefPreviewLink href={(internalHash ?? href)!} pierRef={refTag.ref} target={target} className={INLINE_REF_TAG}>
-          {children}
+        <RefPreviewLink href={(internalHash ?? href)!} pierRef={refTag.ref} target={target} className={REF_STUB}>
+          {parts}
         </RefPreviewLink>
       );
     }
@@ -374,7 +376,7 @@ export const Markdown = memo(function Markdown({
   const grouped = useContext(PaintGroupsContext) && chat;
   const rehypePlugins = useMemo(
     () => [
-      htmlAsText, rehypeSanitize, scope.plugin,
+      htmlAsText, rehypeSanitize, breakBeforeRefs, scope.plugin,
       ...(youDot ? [endInYouDot] : []),
       ...(chat && !deferMedia ? [groupMessageAttachments] : []),
       ...(docPlugin === undefined ? [] : [docPlugin]),

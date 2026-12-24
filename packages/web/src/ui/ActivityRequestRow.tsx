@@ -7,6 +7,7 @@ import { LaterMenuSlot } from "./LazyLater.tsx";
 import { widePaneLayout } from "./PaneContext.ts";
 import { useSession } from "./session.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 interface RequestRowProps {
   readonly row: ActivityRowView;
@@ -31,12 +32,13 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
   // A conversation without a topic is named by its target alone, which the row already shows.
   const untitled = row.title === target || `#${row.title}` === target;
   const detail = doc ? "Comment for you" : row.title === prompt || untitled ? row.locator : row.title;
-  const status = row.chips.filter((chip) => chip.tone === "sea").map((chip) => chip.label).join(" · ");
+  const status = row.chips.filter((chip) => chip.tone === "active").map((chip) => chip.label).join(" · ");
   const info = [row.fullTitle, row.locator, status].filter(Boolean).join(" · ");
 
   return (
     <li
       data-request-target={target}
+      data-request-card={request?.task.waiting_event_id ?? target}
       className={`group relative transition-colors ${row.selected ? "bg-ink-100 dark:bg-ink-800" : "hover:bg-ink-50 dark:hover:bg-ink-800/60"}`}
     >
       <div className="flex items-center gap-2 pr-2.5 @[34rem]:gap-3 @[34rem]:pr-4">
@@ -81,7 +83,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
             )}
             <span className={`flex items-center gap-1.5 text-xs leading-4 text-ink-500 dark:text-ink-400 ${compact || note ? "" : "mt-1"}`}>
               {row.isPrivate && <><ChannelIcon kind="private" className="size-3 shrink-0" /><span className="sr-only">Private channel</span></>}
-              <span className="shrink-0 font-mono text-[11px]">{target}</span>
+              <RefStub text={target} />
               {(note || (pr && action !== "Answer")) && (
                 <span className="shrink-0 font-semibold text-you">{action}</span>
               )}
@@ -124,9 +126,9 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
           <Markdown text={note} tldr requestLead={Boolean(quick)} deferMedia deferBlocks />
         </div>
       )}
-      {note && !quick && row.kind === "task" && (
+      {note && !quick && row.kind === "task" && request && (
         <div className="relative flex w-fit max-w-full px-2.5 pt-1.5 pb-3 @[34rem]:px-4">
-          <AllContextButton taskRef={target} className="-ml-2" />
+          <AllContextButton task={request.task} className="-ml-2" />
         </div>
       )}
       {quick && (
@@ -140,7 +142,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
               onOpenTask(hashForTarget(target), event.currentTarget);
             }}
           />
-          {row.kind === "task" && <AllContextButton taskRef={target} />}
+          {row.kind === "task" && <AllContextButton task={quick.task} />}
         </div>
       )}
     </li>

@@ -8,6 +8,7 @@ import { Icon, MESSAGE_ROW } from "./bits.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 import { useActivityFold } from "./TaskUpdates.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 interface Build {
   readonly release: ReleaseAnnouncement;
@@ -71,10 +72,9 @@ export function ReleaseGroup({ entries, summary, fold, coarsePointer, onUserBody
 function ReleaseTasks({ tasks }: Pick<ReleaseAnnouncement, "tasks">) {
   return tasks.map(({ ref, title, prs }) => (
     <TaskLink key={ref} taskRef={ref} title={title} className={MESSAGE_ROW.detail}>
-      <Icon name="task" monochrome className="size-3.5" />
-      <span className="font-mono text-[11px] font-medium wrap-anywhere text-signal-700 dark:text-signal-300">{ref}</span>
+      <RefStub text={ref} live />
       <span className="line-clamp-2 min-w-0 leading-5 wrap-anywhere @md:line-clamp-1">{title}</span>
-      <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] wrap-anywhere @max-md:col-span-2 @max-md:col-start-2">
+      <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] wrap-anywhere @max-md:col-start-2">
         <Icon name="pr" monochrome className="size-3 shrink-0" />{prs}
       </span>
     </TaskLink>
@@ -137,7 +137,7 @@ export function ReleaseRow({ release, message, coarsePointer, onUserBodyResize, 
             {(!coarsePointer || expanded) && <span className={`flex shrink-0 ${line ? "absolute left-full" : ""}`}>{menu}</span>}
           </div>
           {expanded && (
-            <div className={branch ? "ml-3 border-l border-ink-200 pl-2 dark:border-ink-600" : "message-branches"}>
+            <div className={branch ? "ml-3 border-l border-hairline pl-2" : "message-branches"}>
               <ReleaseTasks tasks={tasks} />
             </div>
           )}

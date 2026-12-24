@@ -18,6 +18,7 @@ import {
   type ChannelMembershipResponse,
   type CreateChannelResponse,
   type InboxResponse,
+  type MeResponse,
   LINKS_PATH,
   type LinksResponse,
   type TasksResponse,
@@ -94,9 +95,11 @@ async function inbox({ client, show, env }: Context, args: string[]): Promise<nu
   noArguments("pier inbox", positionals);
   const unread = await client.get<InboxResponse>(values.all ? "/api/inbox?all=true" : "/api/inbox");
   const { tasks } = await client.get<TasksResponse>("/api/tasks?waiting_for=me");
+  // A Task that asks several things may ask someone else too: only what it asks the caller is listed.
+  const me = tasks.some((task) => (task.asks ?? []).length > 1) ? (await client.get<MeResponse>("/api/me")).actor.handle : undefined;
   // An agent, as in a Run, is listed only what is unread where it owes a response (T-1262).
   const owed = !values.all && env.PIER_PROXY_URL !== undefined;
-  show({ ...unread, waiting_on_you: tasks }, (response) => formatInbox(response, { owed }));
+  show({ ...unread, waiting_on_you: tasks }, (response) => formatInbox(response, { owed, me }));
   return EXIT.done;
 }
 

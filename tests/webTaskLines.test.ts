@@ -219,8 +219,8 @@ describeWeb("A Task's line under the message it was made from in WebKit", () => 
         }))));
         for (const [i, line] of cells.entries()) {
           const label = `${refs[i]} at ${JSON.stringify(size)}: ${JSON.stringify(line)}`;
-          // In a channel the mark and the number are one stub.
-          expect(line, label).toHaveLength(attribute === "data-origin-task" ? 4 : 5);
+          // The mark and the number are one stub.
+          expect(line, label).toHaveLength(4);
           const extent = (await lines[i]!.boundingBox())!;
           expect(line[0]!.left, label).toBe(cells[0]![0]!.left);
           expect(line.at(-1)!.right, label).toBeLessThanOrEqual(Math.round(extent.x + extent.width));

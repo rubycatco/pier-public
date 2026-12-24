@@ -1,19 +1,20 @@
 // A request or one execution of a periodic job owns its own query counters, and writes at most one log line:
 // a slow one, a refused request (4xx from a caller the server recognises), or a failure (5xx). One JSON object
 // per line, with extra query and pool detail on slow operations. Weekly and per-release reports read the same lines
-// (`scripts/request-log.ts`). Never a raw path, message text, target name, handle or token. A slow read of a Task list
-// or the inbox says which list it is (`variant`), and a read the web page made for a listed reason says it (`cause`):
-// both fixed names, so slow reads can be put down to what started them (T-1351).
+// (`scripts/request-log.ts`). Never a raw path, message text, target name, handle or token. A slow read of a Task,
+// Doc or inbox list says which list it is (`variant`), and a read the web page made for a listed reason says it
+// (`cause`): both fixed names, so slow reads can be put down to what started them (T-1351).
 //
 // Once a minute one `request_counts` line says how many requests each route template answered and how many of them
-// were slow, which a count of slow lines alone cannot (T-404), and how late the event loop ran callbacks: a query
-// that is quick in Postgres is still timed long here when the loop is busy.
+// were slow, which a count of slow lines alone cannot (T-404), broken down by `variant` in `variants` for the list
+// routes that carry one, and how late the event loop ran callbacks: a query that is quick in Postgres is still timed
+// long here when the loop is busy.
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { RequestListener } from "node:http";
 import { monitorEventLoopDelay, type EventLoopUtilization } from "node:perf_hooks";
 import type { MiddlewareHandler } from "hono";
 import { matchedRoutes } from "hono/route";
-import { CONVERSATION_KINDS, FETCH_CAUSE_HEADER, FETCH_CAUSES, OPEN_TASK_STATUSES, type FetchCause } from "@pier/shared/protocol";
+import { CONVERSATION_KINDS, DOC_LIST_STATUSES, FETCH_CAUSE_HEADER, FETCH_CAUSES, OPEN_TASK_STATUSES, type FetchCause } from "@pier/shared/protocol";
 import type { QueryPhase } from "./db/queryPhase.ts";
 
 type Tick = "reconcile" | "push_delivery" | "side_question_sweep" | "panel_sweep" | "pr_watch" | "web_heartbeat" | "daemon_heartbeat";
@@ -203,16 +204,35 @@ function finish(op: Operation, fields: () => object, logged = false): boolean {
   return slow;
 }
 
-/** Per route template (`GET /api/inbox`) or tick (`tick reconcile`): operations finished this minute, and slow ones. */
-const counts = new Map<string, { requests: number; slow: number }>();
+type CountBucket = { requests: number; slow: number };
 
-function count(key: string, slow: boolean): void {
-  const entry = counts.get(key);
+/** Per route template (`GET /api/inbox`) or tick (`tick reconcile`): operations finished this minute, and slow ones. */
+const counts = new Map<string, CountBucket>();
+/** Per list route template (`GET /api/docs`, `GET /api/tasks`, `GET /api/inbox`): operations this minute by `listVariant`. */
+const variantCounts = new Map<string, Map<string, CountBucket>>();
+
+function bump(map: Map<string, CountBucket>, key: string, slow: boolean): void {
+  const entry = map.get(key);
   if (entry) {
     entry.requests += 1;
     if (slow) entry.slow += 1;
-  } else counts.set(key, { requests: 1, slow: slow ? 1 : 0 });
+  } else map.set(key, { requests: 1, slow: slow ? 1 : 0 });
 }
+
+function count(key: string, slow: boolean, variant?: string): void {
+  bump(counts, key, slow);
+  if (variant !== undefined) {
+    let byVariant = variantCounts.get(key);
+    if (byVariant === undefined) {
+      byVariant = new Map();
+      variantCounts.set(key, byVariant);
+    }
+    bump(byVariant, variant, slow);
+  }
+}
+
+const sortedObject = <T>(entries: Iterable<readonly [string, T]>): Record<string, T> =>
+  Object.fromEntries([...entries].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 
 const round1 = (ms: number): number => Math.round(ms * 10) / 10;
 
@@ -222,6 +242,7 @@ const round1 = (ms: number): number => Math.round(ms * 10) / 10;
  */
 export function startRequestCounts(intervalMs = 60_000): () => void {
   counts.clear();
+  variantCounts.clear();
   const delay = monitorEventLoopDelay({ resolution: 20 });
   delay.enable();
   let utilization: EventLoopUtilization = performance.eventLoopUtilization();
@@ -231,17 +252,23 @@ export function startRequestCounts(intervalMs = 60_000): () => void {
     const busy = performance.eventLoopUtilization(utilization);
     utilization = performance.eventLoopUtilization();
     if (counts.size > 0) {
-      const routes = Object.fromEntries([...counts].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+      const routes = sortedObject(counts);
+      const variants =
+        variantCounts.size === 0
+          ? undefined
+          : sortedObject([...variantCounts].map(([routeKey, byVariant]) => [routeKey, sortedObject(byVariant)] as const));
       console.log(JSON.stringify({
         event: "request_counts",
         commit: deployedCommit,
         window_ms: Math.round(now - since),
         routes,
+        ...(variants === undefined ? {} : { variants }),
         loop_delay_ms: { p50: round1(delay.percentile(50) / 1e6), p99: round1(delay.percentile(99) / 1e6), max: round1(delay.max / 1e6) },
         loop_utilization: Math.round(busy.utilization * 1000) / 1000,
       }));
     }
     counts.clear();
+    variantCounts.clear();
     delay.reset();
     since = now;
   }, intervalMs);
@@ -272,15 +299,25 @@ const ONLY_WHEN_TRUE = new Set(["undeployed", "ready"]);
 const openStatuses = new Set<string>(OPEN_TASK_STATUSES);
 const closedStatuses = new Set(["done", "canceled"]);
 const conversationKinds = new Set<string>(CONVERSATION_KINDS);
+const docListStatuses = new Set<string>(DOC_LIST_STATUSES);
 
 /**
- * Which list a `GET /api/tasks` or `GET /api/inbox` is (T-1351), from the names of its parameters and the fixed values
- * of `status`, `kind` and `include_read` alone: never a target, a reference, a label or an id.
+ * Which list a `GET /api/tasks`, `GET /api/docs` or `GET /api/inbox` is (T-1351), from the names of its parameters
+ * and the fixed values of `status`, `kind`, `pinned` and `include_read` alone: never a target, a folder, a reference,
+ * a label or an id.
  */
 export function listVariant(route: string, url: string | undefined): string | undefined {
-  if (route !== "/api/tasks" && route !== "/api/inbox") return undefined;
+  if (route !== "/api/tasks" && route !== "/api/inbox" && route !== "/api/docs") return undefined;
   const at = url?.indexOf("?") ?? -1;
   const query = new URLSearchParams(url === undefined || at < 0 ? "" : url.slice(at + 1));
+  if (route === "/api/docs") {
+    if (query.get("pinned") === "true") return "pinned";
+    if (query.has("home")) return "home";
+    if (query.has("folder")) return "folder";
+    const status = query.get("status");
+    if (status === null) return "all";
+    return docListStatuses.has(status) ? status : "other";
+  }
   const more = query.has("before") ? ":more" : "";
   if (route === "/api/inbox") {
     const kind = query.get("kind");
@@ -314,8 +351,7 @@ export const captureRoute: MiddlewareHandler = (c, next) => {
 };
 
 /** What a slow read adds: which list it is, and why the web page says it asked. */
-function listedReads(route: string, url: string | undefined, header: string | string[] | undefined): object {
-  const variant = listVariant(route, url);
+function listedReads(variant: string | undefined, header: string | string[] | undefined): object {
   const cause = causeOf(header);
   return { ...(variant === undefined ? {} : { variant }), ...(cause === undefined ? {} : { cause }) };
 }
@@ -331,6 +367,7 @@ export function timeRequests(listener: RequestListener): RequestListener {
       const caller = op.caller ?? (req.headers.authorization === undefined ? "none" : "token");
       const method = req.method && methods.has(req.method) ? req.method : "OTHER";
       const route = op.unmatched ? "not_found" : op.route?.() ?? "unmatched";
+      const variant = method === "GET" ? listVariant(route, req.url) : undefined;
       const slow = finish(op, () => ({
         event: eventOf(status),
         commit: deployedCommit,
@@ -339,10 +376,10 @@ export function timeRequests(listener: RequestListener): RequestListener {
         status,
         code: op.code ?? null,
         caller,
-        ...(method === "GET" && listedReads(route, req.url, req.headers[FETCH_CAUSE_HEADER])),
+        ...(method === "GET" && listedReads(variant, req.headers[FETCH_CAUSE_HEADER])),
         ...op.failure,
       }), loggedAnyway(status, caller));
-      count(`${method} ${route}`, slow);
+      count(`${method} ${route}`, slow, variant);
     };
     res.once("finish", done);
     res.once("close", done);

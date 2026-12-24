@@ -258,6 +258,8 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     db: options.db,
     send: (runnerId, frame) => daemons.send(runnerId, frame),
     onRunsChanged: () => browsers.runsChanged(),
+    // As it stands once the browsers to tell are known: nothing when the turn has ended by then.
+    onRunActivity: ({ id, conversationId }) => browsers.runActivityChanged(id, conversationId, () => runActivity.get(id)),
     onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId),
     bringsBack: () => background.bringsBack(),
     onReceiptsChanged: (conversationId) => browsers.receiptsUpdated(conversationId),
@@ -277,6 +279,7 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     wakeDepthLimit: options.orchestrator?.wakeDepthLimit ?? DEFAULT_ORCHESTRATOR_CONFIG.wakeDepthLimit,
     now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
     onRunsChanged: () => browsers.runsChanged(),
+    onRunActivity: ({ id, conversationId, activity }) => browsers.runActivityChanged(id, conversationId, () => activity),
     onTasksChanged: () => browsers.tasksChanged(),
     onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId),
     onInboxChanged: (actorId) => browsers.inboxChanged(actorId),

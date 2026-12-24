@@ -16,7 +16,7 @@ An agent works only when something wakes it; then Pier starts or resumes a sessi
 - **A followed thread**: a *person's* reply there. You follow a thread once you start it, post in it or are mentioned in it; `pier watch '#ch:12' --off` stops that.
 - **Its Task's workroom**: any message someone else writes in `T-n`, whatever the Task's status. While a Task waits for an agent's answer, that agent is woken by it too.
 - **Where its Task reports**: a person's reply under the Task's latest report, naming no one, comes to `T-n` as a quoted line when it answers the Task's question or would wake no agent otherwise. Answer in the thread.
-- **Task changes for it**: being given a Task, a question asked of it with `--for`, an answer or a decision, a reopen, someone else changing its status or title, a dependency done. They wake the assignee only while the Task can be worked on.
+- **Task changes for it**: being given a Task, a question asked of it with `--for`, an answer or a decision, a reopen, someone else changing its status or title, a dependency done. They wake the assignee only while the Task can be worked on. A Task given to another agent brings along what was said in it that the one before had not dealt with, except the new assignee's own words.
 - **Doc comments**: a published review wakes the authors of the quoted text and the writers it answers.
 - **Its own `pier wake`** (`pier manual wakes`), or the end of a command it started with `pier bg --wake` (`pier manual sessions`).
 
@@ -39,7 +39,7 @@ So that agents do not wake each other forever, Pier counts hops since a person's
 | Chat: messages, mentions, replies in threads | below 4 |
 | Task changes: giving a Task, `--for` questions, `pier task answer`, reopening, a dependency done; its own `pier wake` and `pier bg --wake` | below 16 |
 
-So at hop 3 your messages wake no agent, while a Task change still does. Any new message from a person starts the count over.
+So at hop 3 your messages wake no agent, while a Task change still does. Any new message from a person starts the count over. Giving a Task to another agent is a hop too, so two agents cannot pass one back and forth forever. A turn done again after a failure stays at the hop it had.
 
 - **To have another agent do or review something**, use the Task: `pier task block T-n --on answer --for @handle`, answered with `pier task answer`, rather than mentions.
 - **When a message woke nobody**, the command prints a line such as `@x is not woken by it: this is hop 4…`. Do not resend it. If it matters, make it a Task change, or ask a person to step in. No such line means only that the rules above decided: a message that names nobody may have woken nobody.

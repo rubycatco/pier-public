@@ -128,7 +128,7 @@ describe("a Task whose pull request is open", () => {
     expect(now.workspaces).toEqual([worktree]);
     expect((await events(task)).some((content) => content.includes("→ done"))).toBe(false);
     await setRunStatus(database.db, run.id, "stopped");
-    expect(await workspacesToSettle(database.db, workspace.runnerId)).toEqual([]);
+    expect(await workspacesToSettle(database.db, [workspace.runnerId])).toEqual([]);
     expect((await api.updateTask(workspace.agent, later.ref, { status: "in_progress" })).error?.code).toBe("TASK_BLOCKED");
 
     // Merged: the same request goes through.
@@ -349,8 +349,8 @@ describe("a Task with worktrees on two machines", () => {
     expect(now.status).toBe("in_progress");
     expect(now.workspaces).toHaveLength(2);
     await setRunStatus(database.db, run.id, "stopped");
-    expect(await workspacesToSettle(database.db, workspace.runnerId)).toEqual([]);
-    expect(await workspacesToSettle(database.db, second!.id)).toEqual([]);
+    expect(await workspacesToSettle(database.db, [workspace.runnerId])).toEqual([]);
+    expect(await workspacesToSettle(database.db, [second!.id])).toEqual([]);
     expect((await api.updateTask(workspace.agent, later.ref, { status: "in_progress" })).error?.code).toBe("TASK_BLOCKED");
   });
 });

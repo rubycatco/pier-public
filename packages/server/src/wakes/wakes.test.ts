@@ -283,8 +283,8 @@ describe("setting a wake", () => {
     const run = await runAtRest();
     await database.db.update(runs).set({ targetConversationId: workspace.channelId, wakeDepth: 4 }).where(eq(runs.id, run.id));
 
-    await setWake(run.id, 20 * 60, "check the upgrade");
-    advance(20 * MINUTE);
+    await setWake(run.id, 10 * 60, "check the upgrade");
+    advance(10 * MINUTE);
     await orchestrator.reconcile();
 
     expect(deliveries()).toMatchObject([{ run_id: run.id }]);

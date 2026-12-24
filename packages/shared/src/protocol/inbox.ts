@@ -83,7 +83,7 @@ export interface InboxEntry {
    * answered or the thread is opened. Absent when anything else is unread there, and from older servers.
    */
   readonly task_reports?: readonly TaskReportDto[] | undefined;
-  /** While the caller has put off what waits here (`later.ts`): until when. It then goes under "Later"; unread stays. */
+  /** The reminder time or SOMEDAY while put off (later.ts). Unread stays. */
   readonly later_until?: string | undefined;
   readonly last_chat_at: string | null;
   /**

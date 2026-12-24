@@ -17,7 +17,7 @@ export const OFF_SCALE: Readonly<Record<string, readonly string[]>> = {
     "mx-[0.1em]", "px-[0.3em]", "py-[0.1em]", "text-[0.81em]", "text-[0.875em]",
     "text-[0.8em]",
   ],
-  "messages/Markdown.tsx": ["mr-[0.2em]", "text-[0.85em]", "text-[0px]"],
+  "messages/Markdown.tsx": ["mr-[0.2em]"],
   "ui/activity.css": [
     ".activity > header { column-gap: 5px }", ".activity > header { padding: 6px var(--pad) }",
     ".activity-filters [role=group] { gap: 11px }", ".activity-filters [role=group] { gap: clamp(12px, 4vw, 20px) }",
@@ -65,11 +65,11 @@ export const OFF_SCALE: Readonly<Record<string, readonly string[]>> = {
   "ui/MobileBottomNav.tsx": ["leading-3"],
   "ui/MobileCount.tsx": ["leading-[15px]"],
   "ui/ReceiptAvatars.tsx": ["gap-x-[7px]"],
-  "ui/References.tsx": ["text-[0.85em]", "text-[12.5px]"],
+  "ui/References.tsx": ["text-[0.85em]"],
   "ui/RunTranscript.tsx": ["leading-[1.45]"],
   "ui/SidebarSection.tsx": ["gap-1.75"],
   "ui/TaskPanel.tsx": ["px-[max(1rem,50%_-_31rem)]"],
-  "ui/Who.tsx": ["mr-[0.25em]", "text-[0px]"],
+  "ui/Who.tsx": ["mr-[0.25em]"],
 };
 
 /** `PRESET + classes` put on a shared control, `selector { property }` in stylesheets, and arbitrary variants. */
@@ -134,10 +134,6 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
   "ui/decisionContextOpen.tsx": ["QUIET_BUTTON + gap-1"],
   "ui/DocFolder.tsx": ["QUIET_BUTTON + px-1.5", "QUIET_BUTTON + py-0.5"],
   "ui/Docs.tsx": ["FIELD + pl-8", "FIELD + pr-8", "PRESSED_BUTTON/OUTLINE_BUTTON + px-1.5", "PRESSED_BUTTON/OUTLINE_BUTTON + py-0"],
-  "ui/DocSelectionComments.tsx": [
-    "DANGER_BUTTON/QUIET_BUTTON + px-2", "DANGER_BUTTON/QUIET_BUTTON + py-0", "OUTLINE_BUTTON + px-2", "OUTLINE_BUTTON + px-2",
-    "OUTLINE_BUTTON + py-0", "OUTLINE_BUTTON + py-0",
-  ],
   "ui/EmailSettings.tsx": ["FIELD + font-mono", "FIELD + py-1.5", "QUIET_BUTTON + px-0"],
   "ui/Later.tsx": [
     "QUIET_BUTTON + dark:data-popup-open:bg-ink-800", "QUIET_BUTTON + data-popup-open:bg-ink-100", "QUIET_BUTTON + gap-1",
@@ -165,6 +161,6 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
     "Select + border-transparent", "Select + dark:hover:border-ink-700", "Select + dark:text-ink-200", "Select + font-medium",
     "Select + hover:border-ink-200", "Select + px-1.5", "Select + py-0.5", "Select + text-ink-700", "Select + text-xs",
   ],
-  "ui/TimeZoneSettings.tsx": ["FIELD + pl-8", "FIELD + pr-8", "MENU_ITEM + bg-ink-100", "MENU_ITEM + dark:bg-ink-700"],
+  "ui/TimeZoneSettings.tsx": ["FIELD + pl-8", "FIELD + pr-8"],
   "ui/TwoFactorSettings.tsx": ["FIELD + font-mono", "FIELD + py-1.5", "FIELD + tracking-wider"],
 };

@@ -60,7 +60,15 @@ const joined = (...parts: readonly (string | undefined)[]) => parts.filter(Boole
 type Said = Pick<ShortLine, "mark" | "text"> & { readonly who?: string | null; readonly tone?: ShortLine["tone"]; readonly full?: string | undefined; readonly timed?: boolean };
 
 const lower = (text: string) => text.replace(/^[A-Z](?=[a-z])/, (first) => first.toLowerCase());
-const asks = (task: TaskDto) => (task.waiting_on === "approval" ? "asks for approval" : "asks you");
+const asks = ({ task, asksMe: [first = task, ...more] }: TaskCard) =>
+  more.length > 0 ? `asks you ${more.length + 1} things` : first.waiting_on === "approval" ? "asks for approval" : "asks you";
+
+/** Several things asked of others: whom, after the name the line starts with. All that is asked is on hover. */
+function severalAsked(newest: string | null, all: NonNullable<TaskLine["asks"]>): Said {
+  const others = [...new Set(all.map(({ of }) => of))].filter((of) => of !== `@${newest}`);
+  const text = others.length === 0 ? `to reply to ${all.length} requests` : `and ${others.length === 1 ? others[0] : `${others.length} others`} to reply`;
+  return { mark: "waiting", text, full: `${text}: ${all.map((ask) => `${ask.of} ${ask.text}`).join(" · ")}` };
+}
 
 const LINE_TONE = { plain: "plain", quiet: "stuck", failed: "stuck" } as const;
 
@@ -68,8 +76,9 @@ function said(card: TaskCard, line: TaskLine, kind: ReturnType<typeof ballOf>, q
   const { task } = card;
   switch (line.group) {
     case "requests": {
-      const full = `${asks(task)}: ${line.note}`;
-      return { mark: "you", tone: "you", text: questionShown ? asks(task) : full, full };
+      const first = `${asks(card)}: ${line.note}`;
+      const full = line.asks ? `${asks(card)}: ${line.asks.filter(({ mine }) => mine).map(({ text }) => text).join(" · ")}` : first;
+      return { mark: "you", tone: "you", text: questionShown ? asks(card) : first, full };
     }
     case "nobody":
       if (line.who === null) return { mark: "nobody", tone: "stuck", text: "Nobody on it" };
@@ -80,7 +89,7 @@ function said(card: TaskCard, line: TaskLine, kind: ReturnType<typeof ballOf>, q
     case "upcoming": {
       // Put off by the reader: it comes back to them, not to who asks.
       if (card.later !== undefined) {
-        const back = `${asks(task)}, ${lower(line.status)}`;
+        const back = `${asks(card)}, ${lower(line.status)}`;
         return { mark: "later", text: questionShown ? back : `${back}: ${line.note}`, full: `${back}: ${line.note}` };
       }
       const mark = kind.kind === "pr" ? "pr" : kind.kind === "command" ? "waiting" : "later";
@@ -100,6 +109,7 @@ function said(card: TaskCard, line: TaskLine, kind: ReturnType<typeof ballOf>, q
     case "person":
       // A person's own Task is theirs to move.
       if (task.status !== "waiting") return { mark: "waiting", text: "has it" };
+      if (line.asks) return severalAsked(line.who, line.asks);
       return { mark: "waiting", text: `to ${task.waiting_on === "approval" ? "approve" : "answer"}: ${line.status}`, full: line.statusTitle };
     case "backlog":
       return { mark: null, who: null, text: "Backlog" };

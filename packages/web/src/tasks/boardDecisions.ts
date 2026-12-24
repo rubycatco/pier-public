@@ -1,43 +1,88 @@
-import type { InboxRequest, LinkPrDto, LinksResponse, TaskDto } from "@pier/shared/protocol";
+import { SOMEDAY, type InboxRequest, type LinkPrDto, type LinksResponse, type TaskDto } from "@pier/shared/protocol";
+import { approvalTargets, taskLaterTarget, type LaterTarget } from "../later.ts";
 import { requestHeadline } from "../messages/ownerRequests.ts";
 import type { TaskCard } from "./board.ts";
 import { CITED_LIMIT, citedItems, type CitedItem } from "./decisionContext.ts";
 import { decisionExcerpts, otherCitations, type DecisionExcerpt } from "./decisionExcerpts.ts";
 import type { Desk } from "./desk.ts";
+import { requestLine } from "./taskLine.ts";
 import { requestKeyForTask } from "./waitingPrompt.ts";
 
+/** One thing the reader is asked. A Task that asks them several has one for each, whose `card.task` asks only that. */
 export type Decision = {
   readonly id: string;
   readonly request: string | null;
+  /** The Task that asks it, when one does. */
+  readonly ref?: string | undefined;
   readonly title: string;
+  /** What this one asks, where the Task asks the reader more than that under the same title. */
+  readonly asks?: string | undefined;
+  readonly laterTarget: LaterTarget;
 } & ({ readonly card: TaskCard } | { readonly message: InboxRequest });
 
 /** Use the existing request order, including message approvals. */
 export function boardDecisions({ messages, requests }: Pick<Desk, "messages" | "requests">): Decision[] {
+  const targets = approvalTargets(messages);
   return [
-    ...messages.map((entry) => ({ id: entry.message.id, request: entry.message.id, title: requestHeadline(entry.message), message: entry })),
-    ...requests.map((card) => ({ id: card.task.ref, request: requestKeyForTask(card.task), title: card.task.title, card })),
+    ...messages.map((entry) => ({
+      id: entry.message.id, request: entry.message.id, title: requestHeadline(entry.message), message: entry,
+      laterTarget: targets.get(entry.message.conversation_id)!,
+    })),
+    ...requests.flatMap((card) => card.asksMe.map((task) => {
+      const request = requestKeyForTask(task);
+      return {
+        id: `${task.ref}:${request ?? ""}`, request, ref: task.ref, title: task.title, card: { ...card, task },
+        ...(card.asksMe.length > 1 ? { asks: requestLine(task) ?? "" } : {}),
+        laterTarget: taskLaterTarget(card.asksMe, task.workroom_conversation_id, card.inbox?.needs_me_message?.seq),
+      };
+    })),
   ];
+}
+
+/** The separate list never takes a position in the active queue or a turn with J and K. */
+export function somedayDecisions(later: readonly TaskCard[], messages: readonly InboxRequest[] = []): Decision[] {
+  return boardDecisions({
+    requests: later.filter(card => card.later === SOMEDAY),
+    messages: messages.filter(entry => entry.later_until === SOMEDAY),
+  });
 }
 
 export interface DecisionCursor {
   readonly id: string;
   readonly request: string | null;
+  readonly ref: string | undefined;
+  /** It is all its Task asks the reader. */
+  readonly alone: boolean;
   readonly index: number;
   readonly askedAgain: boolean;
+  /** The reader went to it. Any other came by itself, as the one before it ended. */
+  readonly chosen: boolean;
+}
+
+/**
+ * Where the reader's request is now. The only thing a Task asked them, put anew, is the same request (`Asked again`).
+ * With several, what the Task still asks was there all along, and never takes the place of the one that ended.
+ */
+export function decisionPlace(items: readonly Decision[], cursor: Pick<DecisionCursor, "id" | "ref" | "alone"> | undefined): number {
+  if (cursor === undefined) return -1;
+  const same = items.findIndex(({ id }) => id === cursor.id);
+  if (same >= 0 || !cursor.alone || cursor.ref === undefined) return same;
+  const now = items.flatMap(({ ref }, index) => (ref === cursor.ref ? [index] : []));
+  return now.length === 1 ? now[0]! : -1;
 }
 
 /** New arrivals do not move the reader. When their request leaves, the next takes its place. */
 export function decisionCursor(items: readonly Decision[], before: DecisionCursor | undefined, choose?: string): DecisionCursor | undefined {
-  const found = items.findIndex((item) => item.id === (choose ?? before?.id));
+  const found = choose === undefined ? decisionPlace(items, before) : items.findIndex((item) => item.id === choose);
   const previous = before?.index ?? 0;
   const index = found >= 0 ? found : previous < items.length ? previous : 0;
   const current = items[index];
   if (!current) return undefined;
-  const { id, request } = current;
-  const same = before?.id === id;
-  if (same && before.index === index && before.request === request) return before;
-  return { id, request, index, askedAgain: same && (before.askedAgain || before.request !== request) };
+  const { id, request, ref } = current;
+  const alone = current.asks === undefined;
+  const same = found >= 0 && before !== undefined && decisionPlace(items, before) === index;
+  if (same && before.id === id && before.index === index && before.alone === alone) return before;
+  return { id, request, ref, alone, index, askedAgain: same && (before.askedAgain || before.request !== request), chosen: choose !== undefined || (before?.id === id && before.chosen) };
 }
 
 /** The requests before and after the reader's place. Once theirs has left the list, the next one stands in its place. */

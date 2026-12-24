@@ -15,6 +15,7 @@ import { ALL_THREADS_HASH, hashForTarget, isPlainLeftClick, navigateHash, placeF
 import { Icon, ICON_LABEL_BUTTON, UnreadBadge, Working } from "./bits.tsx";
 import { POP, SURFACE } from "./kit.tsx";
 import { PaneContext } from "./PaneContext.ts";
+import { RefStub } from "./RefStub.tsx";
 
 /**
  * The channel top bar's unread threads (T-1193): how many, and on a press the list of them in the order to read them,
@@ -45,9 +46,9 @@ export function UnreadThreadsMenu({
         className={ICON_LABEL_BUTTON}
       >
         <Icon name="thread" />
-        <span className="max-sm:hidden">Threads</span>
+        <span className="strip-words max-sm:hidden">Threads</span>
         <UnreadBadge unread={{ count: summary.count, capped: false, mentioned: summary.mentioned }} />
-        <Icon name="chevronDown" className="size-4 max-sm:hidden" />
+        <Icon name="chevronDown" className="strip-words size-4 max-sm:hidden" />
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner className="z-50 outline-none" sideOffset={4} align="end">
@@ -151,7 +152,7 @@ export function NextUnreadThread({ parent, step }: { readonly parent: string | u
       <span className="shrink-0 font-medium text-ink-800 dark:text-ink-100">Next unread</span>
       {parent === undefined ? (
         // A channel's name may be long: it gives way, up to half the line, so the count and the arrow stay in view.
-        <span className="max-w-1/2 min-w-0 truncate font-mono text-ink-500 tabular-nums dark:text-ink-400">{next.target}</span>
+        <RefStub text={next.target} cut className="max-w-1/2" />
       ) : (
         <span className="shrink-0 font-mono text-ink-500 tabular-nums dark:text-ink-400">#{next.seq}</span>
       )}

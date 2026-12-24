@@ -210,7 +210,7 @@ function AgentState({ view }: { readonly view: ManagedAgentView }) {
       {view.working !== null && (
         <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
           <Working label={`@${agent.handle} is working`} />
-          <span className={`${CHIP} ${TONE.sea}`}>
+          <span className={`${CHIP} ${TONE.active}`}>
             {view.working.count > 1 ? `${view.working.count} working` : "Working"}
           </span>
           {view.working.conversation !== null && (

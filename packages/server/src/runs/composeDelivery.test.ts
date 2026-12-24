@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { estimateTokens, QUOTE_GUTTER } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { conversationMembers, messages, readStates, runs, tasks, wakes } from "../db/schema.ts";
+import { conversationMembers, messages, obligations, readStates, runs, tasks, wakes } from "../db/schema.ts";
 import {
   createActor,
   createConversation,
@@ -1570,6 +1570,8 @@ async function questionAt(room: string, wakeDepth: number) {
   const [task] = await database.db.select({ questionId: tasks.waitingEventId }).from(tasks).where(eq(tasks.workroomConversationId, room));
   const questionId = task?.questionId ?? "";
   const [question] = await database.db.update(messages).set({ wakeDepth }).where(eq(messages.id, questionId)).returning({ convSeq: messages.convSeq });
+  // As the server stores them, together (obligations/record.ts).
+  await database.db.update(obligations).set({ depth: wakeDepth }).where(eq(obligations.causeId, questionId));
   return { id: questionId, convSeq: question?.convSeq ?? 0 };
 }
 
@@ -2079,7 +2081,7 @@ describe("whether only the agent's own wakes with a rule brought a delivery (T-6
 
     const retried = await quietDm();
     await cameDue(retried, "1h");
-    const delivery = await compose(retried, { retry: { from: 0, through: 999, reason: "the runtime exited" } });
+    const delivery = await compose(retried, { retry: { from: 0, through: 999, reason: "the runtime exited", wakeDepth: 1 } });
     expect(delivery?.onlyEveryWakes).toBe(false);
   });
 });

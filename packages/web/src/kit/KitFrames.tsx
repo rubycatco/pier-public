@@ -54,7 +54,7 @@ export function KitFrames() {
                 title={`UI Kit samples: ${what}`}
                 src={`/kit.html?frame=${mode}${hash}`}
                 data-kit-frame={mode}
-                className="min-h-0 flex-1 rounded-xl ring-1 ring-ink-200 dark:ring-ink-700/70"
+                className="min-h-0 flex-1 ring-1 ring-hairline"
                 style={{ colorScheme: mode, width: width === "fill" ? "100%" : `${width}px` }}
               />
             </figure>

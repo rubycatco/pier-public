@@ -630,7 +630,11 @@ onThisPlatform("a Run that cannot go on", () => {
     runtime.emit({ kind: "compaction_ended" });
     await until("stopped");
 
-    expect(events.map(({ event }) => event)).toEqual([expect.objectContaining({ kind: "stopped", reason: "failed" })]);
+    // Only the first was taken: the one held and then refused is not said to be.
+    expect(events.map(({ event }) => event)).toEqual([
+      { kind: "given", messageIds: [], deliverySeq: 1 },
+      expect.objectContaining({ kind: "stopped", reason: "failed" }),
+    ]);
   });
 
   it("is stopped when it has sat idle past the limit, whatever its runtime", async () => {

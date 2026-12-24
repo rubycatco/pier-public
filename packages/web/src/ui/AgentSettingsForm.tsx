@@ -18,7 +18,8 @@ import { effortAfterModelChange, effortChoices, modelChoices } from "../agents/m
 import { agentChange, agentSettings } from "../manage/agentSettings.ts";
 import { descriptionLength, descriptionTooLong } from "../manage/agentDescription.ts";
 import { ALERT_TEXT, Icon, Avatar, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, type AvatarSize } from "./bits.tsx";
-import { reportFailure, Select } from "./kit.tsx";
+import { reportFailure } from "./kit.tsx";
+import { Select } from "./kitSelect.tsx";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { LABEL, NOTE, useRefresh } from "./ManageShared.tsx";

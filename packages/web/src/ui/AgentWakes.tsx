@@ -1,7 +1,7 @@
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useState } from "react";
 
-import type { WakeDto } from "@pier/shared/protocol";
+import { parseRef, type WakeDto } from "@pier/shared/protocol";
 
 import { previewedMessage, previewLine } from "../messages/refPreview.ts";
 import { hashForConversation } from "../routes.ts";
@@ -10,6 +10,7 @@ import { formatFullDateTime } from "../time.ts";
 import { ALERT, Icon, INLINE_QUIET_BUTTON, LIST_PANEL, OUTLINE_BUTTON, SECTION_TITLE } from "./bits.tsx";
 import { useDisplayTimeZone, useNow, useSession, useWakes } from "./session.ts";
 import { StopButton } from "./StopButton.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 /** Titles change seldom, and a wrong one for a few minutes misleads no one: read them at most this often. */
 const TITLE_STALE_MS = 5 * 60_000;
@@ -65,8 +66,8 @@ function Place({ wake, place, title }: { readonly wake: WakeDto; readonly place:
       title={title === undefined ? label : `${label} · ${title}`}
       className="group/place flex min-w-0 items-center gap-1.5 text-xs text-ink-600 hover:text-ink-900 dark:text-ink-300 dark:hover:text-ink-50"
     >
-      <Icon name={PLACE_ICON[place.kind]} className="size-3.5 text-ink-400 dark:text-ink-500" />
-      <span className="min-w-0 truncate font-mono font-medium text-ink-700 group-hover/place:underline dark:text-ink-200">{label}</span>
+      {parseRef(label) === undefined && <Icon name={PLACE_ICON[place.kind]} className="size-3.5 text-ink-400 dark:text-ink-500" />}
+      <RefStub text={label} live cut />
       {title !== undefined && <span className="min-w-0 flex-1 truncate">{title}</span>}
     </a>
   );

@@ -134,7 +134,7 @@ describe("what wakes an agent", () => {
     });
     expect(run?.leaseExpiresAt).toEqual(new Date(now.getTime() + 10 * MINUTE));
     expect(sent).toEqual([
-      { type: "runner:welcome", live_run_ids: [] },
+      { type: "runner:welcome", live_run_ids: [], idle_report_ms: 120_000 },
       { type: "run:start", run_id: run?.id, agent_handle: workspace.agent.handle, runtime: "claude" },
       {
         type: "run:deliver",

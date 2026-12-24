@@ -461,16 +461,21 @@ export async function threadOfKnownMessage(
 export const isThreadDeleted = (thread: { readonly id: string; readonly created: boolean } | typeof THREAD_DELETED): thread is typeof THREAD_DELETED =>
   "deleted" in thread;
 
-/** Subscribes the root message's author and anyone it named, not those its `@all` alone reached, to a newly created thread. */
+/** Subscribes to a newly created thread those who follow it from its start. */
 export async function followNewThread(
   tx: DbTx,
   threadId: string,
   message: { readonly id: string; readonly senderId: string },
 ): Promise<void> {
+  await follow(tx, await followersOfNewThread(tx, message), threadId);
+}
+
+/** Who follows a thread under `message` from its start: its author and anyone it named, not those its `@all` alone reached. */
+export async function followersOfNewThread(tx: DbTx, message: { readonly id: string; readonly senderId: string }): Promise<string[]> {
   const [parent] = await tx.select({ mentions: messages.mentions, metadata: messages.metadata }).from(messages).where(eq(messages.id, message.id));
   // Those the message's `@all` reached follow it only if it names them too (messages/mentionAll.ts).
   const named = parent === undefined ? [] : (mentionAllOf(parent.metadata)?.named ?? parent.mentions);
-  await follow(tx, [...new Set([message.senderId, ...named])], threadId);
+  return [...new Set([message.senderId, ...named])];
 }
 
 /**
@@ -601,11 +606,8 @@ export async function homeOfRun(tx: DbTx, actorId: string, runId: string, of: "T
  * Safe to race: `dm_key` is unique, and the loser of the race reuses the winner's row.
  */
 export async function ensureDirectConversation(tx: DbTx, actorId: string, handle: string): Promise<void> {
-  const otherId = await findActorId(tx, handle);
+  const otherId = await otherInDirect(tx, actorId, handle);
   if (otherId === undefined) return;
-  if (otherId === actorId) {
-    throw new InvalidRequestError("A direct conversation needs two different actors.");
-  }
 
   const key = dmKey(actorId, otherId);
   await tx.insert(conversations).values({ kind: "dm", dmKey: key }).onConflictDoNothing({ target: conversations.dmKey });
@@ -618,6 +620,15 @@ export async function ensureDirectConversation(tx: DbTx, actorId: string, handle
       { conversationId: dm.id, actorId: otherId },
     ])
     .onConflictDoNothing();
+}
+
+/** Who `@handle` is, for a direct conversation with them, there yet or not: undefined when nobody has that handle. */
+export async function otherInDirect(tx: DbTx, actorId: string, handle: string): Promise<string | undefined> {
+  const otherId = await findActorId(tx, handle);
+  if (otherId === actorId) {
+    throw new InvalidRequestError("A direct conversation needs two different actors.");
+  }
+  return otherId;
 }
 
 /** `conversations.dm_key` of the DM between two actors: their ids, sorted, joined with ':'. */

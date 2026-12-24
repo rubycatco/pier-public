@@ -32,6 +32,8 @@ describeWeb("A lazy page in WebKit (T-1644)", () => {
       await page.evaluate('window.hideLoaded = false; location.hash = "#/board?view=decisions"');
       await header.getByRole("button", { name: "Decisions", pressed: true }).waitFor();
       expect(await page.evaluate("document.activeElement?.title")).toBe("New Task");
+      // Decisions with nothing waiting has nothing to filter (T-1750). The open filters are back with the Overview.
+      await page.evaluate('location.hash = "#/board"');
       expect(await filters.getAttribute("aria-expanded")).toBe("true");
     } finally {
       await context.close();

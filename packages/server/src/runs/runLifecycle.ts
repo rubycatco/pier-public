@@ -19,10 +19,11 @@ import {
 
 import type { DbPool, DbTx } from "../db/client.ts";
 import { heldConversations } from "../conversations/readState.ts";
-import { readStates, runs, runTurnUsage, type NamedListing, type PendingDelivery, type SessionStart } from "../db/schema.ts";
+import { readStates, runs, runTurnUsage, type NamedListing, type PendingDelivery, type SessionStart, type UntakenDelivery } from "../db/schema.ts";
 import { markVersionsShown } from "../docs/versionsShown.ts";
 import { markReadThrough, type ReceiptChanges } from "../messages/receipts.ts";
-import { settleGiven } from "../obligations/settle.ts";
+import { settledOf } from "../obligations/owed.ts";
+import { markDoneWith, settleGiven } from "../obligations/settle.ts";
 import { countsOfReport, modelTokensOfReport } from "../usage/wire.ts";
 import { withActiveTarget } from "./activeTarget.ts";
 
@@ -40,6 +41,7 @@ export function addPending(earlier: PendingDelivery | undefined, next: PendingDe
   const announced = [...(earlier.announced ?? []), ...(next.announced ?? [])];
   const guides = [...(earlier.guides ?? []), ...(next.guides ?? [])];
   const named = [...(earlier.named ?? []), ...(next.named ?? [])];
+  const untaken = [...(earlier.untaken ?? []), ...(next.untaken ?? [])];
   return {
     delivered: Math.max(earlier.delivered, next.delivered),
     ...(read === undefined ? {} : { read }),
@@ -47,8 +49,52 @@ export function addPending(earlier: PendingDelivery | undefined, next: PendingDe
     ...(announced.length === 0 ? {} : { announced }),
     ...(guides.length === 0 ? {} : { guides }),
     ...(named.length === 0 ? {} : { named }),
+    ...(untaken.length === 0 ? {} : { untaken }),
   };
 }
+
+/** What a delivery that starts after `from` gives a turn already under way: its runtime has yet to take it (`takenInto`). */
+export const handedInto = (given: PendingDelivery, from: number): PendingDelivery => ({ ...given, untaken: [{ delivery: deliverySeqOf(given), after: from }] });
+
+/**
+ * What the turn was given once the daemon says that the runtime took a delivery into it, or undefined when that changes
+ * nothing. A daemon that does not number it (from before 2026-12-07) is believed only of one delivery that showed
+ * exactly the messages it names.
+ */
+export function takenInto(
+  pending: PendingDeliveries,
+  { deliverySeq, messageIds }: { readonly deliverySeq: number | undefined; readonly messageIds: readonly string[] },
+): PendingDeliveries | undefined {
+  const said = new Set(messageIds);
+  const isIt = (given: PendingDelivery, delivery: number): boolean => {
+    if (deliverySeq !== undefined) return delivery === deliverySeq;
+    const showed = (given.shown ?? []).filter((message) => message.delivery === delivery);
+    return showed.length > 0 && showed.length === said.size && showed.every((message) => said.has(message.id));
+  };
+  const taken = Object.entries(pending).flatMap(([conversationId, given]) =>
+    (given.untaken ?? []).filter(({ delivery }) => isIt(given, delivery)).map(({ delivery }) => ({ conversationId, delivery })),
+  );
+  const [it] = taken;
+  if (it === undefined || taken.length > 1) return undefined;
+  const { untaken = [], ...given } = pending[it.conversationId] as PendingDelivery;
+  return { ...pending, [it.conversationId]: { ...given, ...withUntaken(untaken.filter(({ delivery }) => delivery !== it.delivery)) } };
+}
+
+const withUntaken = (untaken: readonly UntakenDelivery[]) => (untaken.length === 0 ? {} : { untaken });
+
+const eachOf = (pending: PendingDeliveries, change: (given: PendingDelivery) => PendingDelivery): PendingDeliveries =>
+  Object.fromEntries(Object.entries(pending).map(([conversationId, given]) => [conversationId, change(given)]));
+
+/** All the turn was handed, whether or not its runtime took it. */
+const withoutUntaken = (pending: PendingDeliveries): PendingDeliveries => eachOf(pending, ({ untaken: _untaken, ...given }) => given);
+
+/** What the turn's runtime took: without what an untaken delivery showed, whose stretches `untaken` still names. */
+const onlyTaken = (pending: PendingDeliveries): PendingDeliveries =>
+  eachOf(pending, (given) => {
+    const left = new Set((given.untaken ?? []).map(({ delivery }) => delivery));
+    const took = <T extends { readonly delivery: number }>(from: readonly T[] | undefined): readonly T[] => (from ?? []).filter(({ delivery }) => !left.has(delivery));
+    return left.size === 0 ? given : { ...given, shown: took(given.shown), announced: took(given.announced) };
+  });
 
 /**
  * What a delivery gives a turn, with the messages it shows in full under its `delivery_seq`. A message left out
@@ -120,8 +166,9 @@ export function splitPending(
       const steer = steerOf(listing);
       return steer === undefined || steerLeft(steer);
     });
-    const { named: _named, ...rest } = delivery;
-    if (deliverySeqOf(delivery) > through) toCome[conversationId] = later[conversationId] = { ...rest, ...withNamed(goesOn) };
+    const { named: _named, untaken = [], ...rest } = delivery;
+    if (deliverySeqOf(delivery) > through)
+      toCome[conversationId] = later[conversationId] = { ...rest, ...withNamed(goesOn), ...withUntaken(untaken.filter((each) => each.delivery > through)) };
     else if (goesOn.some((listing) => steerOf(listing) !== undefined)) toCome[conversationId] = { delivered: delivery.delivered, named: goesOn.filter((listing) => steerOf(listing) !== undefined) };
     const steeredHere = listed.filter((listing) => steered.includes(steerOf(listing) ?? ""));
     const delivered = Math.min(delivery.delivered, through);
@@ -182,23 +229,25 @@ export function guideShown(given: PendingDelivery): { readonly id: string; reado
 export async function acknowledgeDeliveries(
   tx: DbTx,
   agentId: string,
-  pending: PendingDeliveries,
+  handed: PendingDeliveries,
   options: {
     readonly markRead: boolean;
     readonly receipts?: ReceiptChanges;
     readonly runId?: string;
     /** As the daemon reported the turn's end; left out, what the Run read all counts for the turn. */
     readonly ending?: TurnEnding;
+    /** The turn was stopped: what its runtime had not taken (`PendingDelivery.untaken`) stays owed. */
+    readonly leaveUntaken?: boolean;
   },
 ): Promise<void> {
-  // What the turn was given it is done with, as the record of who owes a response says too (obligations/settle.ts):
-  // ended well, what it was shown and what its Run read in it; stopped or given up on, all it was handed.
-  await settleGiven(tx, agentId, pending, options.runId, options.markRead, readInTurn(options.ending));
+  const pending = options.leaveUntaken === true ? onlyTaken(handed) : withoutUntaken(handed);
   // A thread the owner deleted since it was given keeps no read state (conversations/readState.ts, `heldConversations`).
   const there = await heldConversations(tx, Object.keys(pending));
   for (const [conversationId, given] of Object.entries(pending)) {
     if (!there.has(conversationId)) continue;
-    const { delivered, read } = given;
+    const { read } = given;
+    // Up to the first delivery left owed: the next one starts there, and shows what came after it too.
+    const delivered = Math.min(deliverySeqOf(given), ...(given.untaken ?? []).map(({ after }) => after));
     const readStretch = options.markRead ? read : undefined;
     const guide = options.markRead ? guideShown(given) : undefined;
     if (guide !== undefined) await markVersionsShown(tx, agentId, guide.id, guide.through);
@@ -234,6 +283,13 @@ export async function acknowledgeDeliveries(
       await markReadThrough(tx, agentId, conversationId, state.lastReadSeq, options.receipts);
     }
   }
+  // What the turn was given it is done with, as the record of who owes a response says too (obligations/settle.ts):
+  // ended well, what it was shown and what its Run read in it; stopped, what its runtime took; given up on, all it was
+  // handed. After the read states above, the order settle.ts gives.
+  const itsRunRead = readInTurn(options.ending);
+  await settleGiven(tx, agentId, pending, options.runId, options.markRead, itsRunRead);
+  // Not what the Run read when it was stopped or given up on: only what it was handed counts then.
+  if (options.runId !== undefined) await markDoneWith(tx, agentId, pending, options.runId, options.markRead ? itsRunRead : undefined);
 }
 
 /**
@@ -548,8 +604,32 @@ export async function keepForRetry(tx: DbTx, run: EndedRun, reason: string): Pro
   const here = run.pending[run.targetConversationId];
   await tx
     .update(runs)
-    .set({ failureReason: shortReason(reason), ...(here === undefined ? {} : { retryThrough: here.delivered }) })
+    .set({ failureReason: shortReason(reason), ...(here === undefined ? {} : { retryThrough: here.delivered, pendingDeliveries: await doneWithOf(tx, run, here) }) })
     .where(eq(runs.id, run.id));
+}
+
+/**
+ * Of what the failed turn was shown there, what called on the agent and it was done with before it failed. How far the
+ * turn reached does not tell that from what another session answered, which this one was never given.
+ */
+async function doneWithOf(tx: DbTx, run: EndedRun, here: PendingDelivery): Promise<PendingDeliveries> {
+  const given = [...(here.shown ?? []), ...(here.announced ?? [])];
+  const settled = await settledOf(tx, run.agentId, run.targetConversationId, given.map((message) => message.id));
+  if (settled.size === 0) return {};
+  return { [run.targetConversationId]: { delivered: here.delivered, shown: given.filter((message) => settled.has(message.id)) } };
+}
+
+/**
+ * How far into the Task's workroom the agent's turns on the Task that have not ended well were given it: the turn in
+ * flight, or one that failed. Read it before `endRun` and `dropRetriesOfTask` forget it.
+ */
+export async function givenOnTask(tx: DbTx, task: { readonly id: string; readonly workroomId: string }, agentId: string): Promise<number> {
+  const inFlight = sql`(${runs.pendingDeliveries} -> ${task.workroomId}::text ->> 'delivered')::bigint`;
+  const [given] = await tx
+    .select({ through: sql<number>`coalesce(max(GREATEST(${inFlight}, ${runs.retryThrough})), 0)`.mapWith(Number) })
+    .from(runs)
+    .where(and(eq(runs.taskId, task.id), eq(runs.agentId, agentId)));
+  return given?.through ?? 0;
 }
 
 /**

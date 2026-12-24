@@ -76,8 +76,7 @@ interface PreviewAsk {
  * The ask once the names in the draft have held still for `ms`. It keeps the text from when its key last changed, which
  * names the same handles as the key: asked again while newer names wait to settle, it asks about the draft its key is for.
  */
-function useSettledAsk(target: string, content: string, ms: number): PreviewAsk | undefined {
-  const key = previewKey(target, content);
+function useSettledAsk(key: string | undefined, target: string, content: string, ms: number): PreviewAsk | undefined {
   const [asked, setAsked] = useState<PreviewAsk | undefined>(key === undefined ? undefined : { key, target, content });
   if (asked?.key !== key) setAsked(key === undefined ? undefined : { key, target, content });
   return useSettled(asked, ms);
@@ -145,13 +144,16 @@ export function Composer({
     () => channels?.find((entry) => entry.target === target || entry.id === target),
     [channels, target],
   );
-  const draftHandles = useMemo(() => (channel === undefined ? [] : mentionedHandles(text)), [channel, text]);
-  const hasDraftMention = draftHandles.length > 0;
+  // What Send submits (drafts.beginSend): the text with its files' links, trimmed. Finding whom it names parses it, so
+  // that is done once for each change, for all that is said about the draft below.
+  const outgoing = draftContent(draft).trim();
+  const draftHandles = useMemo(() => mentionedHandles(outgoing), [outgoing]);
+  const hasDraftMention = channel !== undefined && draftHandles.length > 0;
   const channelActors = useActorsIn(target, hasDraftMention);
   const allActors = useActors();
   const notice = useMemo(
     () =>
-      archivedMentionNotice(channel === undefined ? mentionedHandles(text) : draftHandles, allActors.data?.actors, dmWith) ??
+      archivedMentionNotice(draftHandles, allActors.data?.actors, dmWith) ??
       (channel === undefined
         ? undefined
         : channelMentionNotice(draftHandles, {
@@ -161,16 +163,14 @@ export function Composer({
             channelActors: channelActors.data?.actors,
             allActors: allActors.data?.actors,
           })),
-    [draftHandles, channel, me.handle, channelActors.data, allActors.data, dmWith, text],
+    [draftHandles, channel, me.handle, channelActors.data, allActors.data, dmWith],
   );
 
   // Whom the draft is for, asked once the names in it have stopped changing (messages/sendPreview.ts), and asked again
   // when something happens where it goes (timelineStore.ts). Only the answer for the draft as it is now is shown.
-  // What Send submits (drafts.beginSend): the text with its files' links, trimmed.
   const previewTarget = sendTarget ?? target;
-  const outgoing = draftContent(draft).trim();
-  const askKey = previewKey(previewTarget, outgoing);
-  const settled = useSettledAsk(previewTarget, outgoing, PREVIEW_SETTLE_MS);
+  const askKey = previewKey(previewTarget, outgoing, draftHandles);
+  const settled = useSettledAsk(askKey, previewTarget, outgoing, PREVIEW_SETTLE_MS);
   const preview = useQuery({
     queryKey: [PREVIEW_QUERY, settled?.key],
     queryFn:

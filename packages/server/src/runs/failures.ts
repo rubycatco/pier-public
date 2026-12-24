@@ -76,17 +76,21 @@ export async function dropSpentRetries(
   return dropped.map(({ id }) => id);
 }
 
-/** Where an agent waits after a failure, and until when: the latest wait of those there, since the last failure's is the longest. */
+/**
+ * Where an agent waits after a failure, and until when: the latest wait of those there, since the last failure's is the
+ * longest. Not for one that is only still to be dropped (`dropSpentRetries`): it is done with, and new messages do not wait.
+ */
 export async function waitsAfterFailures(
   db: DbPool,
   now: Date,
+  wakeDepthLimit: number,
 ): Promise<(place: { readonly agentId: string; readonly conversationId: string }) => Date | undefined> {
   const until = max(runs.retryAt);
   const rows = await db
     .select({ agentId: runs.agentId, conversationId: runs.targetConversationId, until })
     .from(runs)
     .leftJoin(readStates, readStateOfRun)
-    .where(isUnsettledFailure)
+    .where(and(isUnsettledFailure, sql`NOT ${onlyRecallsSettled(wakeDepthLimit)}`))
     .groupBy(runs.agentId, runs.targetConversationId)
     .having(gt(until, now));
   // A Run of a deleted thread has no place (T-1493); deleting it dropped its retries.

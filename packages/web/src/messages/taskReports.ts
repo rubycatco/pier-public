@@ -6,6 +6,8 @@
 
 import { summarizeThreadTopic, type InboxEntry, type TaskDto, type TaskReportDto } from "@pier/shared/protocol";
 
+import { asksOf } from "../tasks/asks.ts";
+
 /** How long a report must stay in view to count as seen, so that scrolling past reads nothing. */
 export const REPORT_SEEN_AFTER_MS = 1_000;
 
@@ -54,28 +56,61 @@ export function stillEnded(report: Pick<TaskReportDto, "status" | "task_ref">, t
   return report.status === "waiting" || task === undefined || task.status === report.status;
 }
 
+/** The server cuts what a report says here. */
+const REPORT_CHARS = 120;
+
+/** What tells whether a Task still asks what was reported. */
+type AskedTask = Pick<TaskDto, "status" | "title" | "waiting_on" | "waiting_note"> & Partial<Pick<TaskDto, "asks" | "waiting_for_kind">>;
+
+/** The question of `ask` in the words of a report, which the server makes in the same way (`taskReportOf`). */
+const questionOf = (ask: Pick<TaskDto, "waiting_note">): string | undefined =>
+  summarizeThreadTopic((ask.waiting_note ?? "").replace(/^\s*TL;DR:\s+(?=.)/i, ""), REPORT_CHARS);
+
+/** All a report of `ask` says: the Task's title when it asks nothing in words. */
+const textOf = (ask: AskedTask): string => questionOf(ask) ?? summarizeThreadTopic(ask.title, REPORT_CHARS) ?? "";
+
 /**
- * Whether a report still says how its Task stands, for one kept on screen after its thread was read (T-1213:17): an
- * ending while the Task stays ended (`stillEnded`), a question or a request for approval while the Task still waits
- * for that. Answered or approved, it asks nothing any more. A Task the page does not know is taken at the report's word.
+ * `reports` as their Tasks stand now, for those kept on screen after their thread was read (T-1213:17): an ending while
+ * the Task stays ended (`stillEnded`), and one report for each thing the Task still asks a person. Answered or approved,
+ * a request is not told any more. A report does not name its request, so it is known by all its words, as #83 also
+ * begins #831; when none has those of what is asked now, the latest of its kind says that instead. A Task the page does
+ * not know is taken at their word.
  */
-export function reportStillHolds(report: Pick<TaskReportDto, "status" | "task_ref" | "waiting_on">, tasks: ReadonlyMap<string, Pick<TaskDto, "status" | "waiting_on">>): boolean {
-  if (report.status !== "waiting") return stillEnded(report, tasks);
-  const task = tasks.get(report.task_ref.toUpperCase());
-  return task === undefined || (task.status === "waiting" && (report.waiting_on === undefined || task.waiting_on === report.waiting_on));
+export function reportsNow(reports: readonly TaskReportDto[], tasks: ReadonlyMap<string, AskedTask>): readonly TaskReportDto[] {
+  const now = new Map<number, TaskReportDto>();
+  const waiting = new Map<string, TaskReportDto[]>();
+  for (const report of reports) {
+    const ref = report.task_ref.toUpperCase();
+    if (report.status === "waiting" && tasks.has(ref)) waiting.set(ref, [report, ...(waiting.get(ref) ?? [])]);
+    else if (stillEnded(report, tasks)) now.set(report.seq, report);
+  }
+  for (const [ref, latestFirst] of waiting) {
+    const untold = new Set(asksOf(tasks.get(ref)!).filter((ask) => ask.waiting_for_kind !== "agent").toReversed());
+    const tell = (says: (report: TaskReportDto, ask: AskedTask) => TaskReportDto | undefined): void => {
+      for (const report of latestFirst) {
+        if (now.has(report.seq)) continue;
+        for (const ask of untold) {
+          const told = report.waiting_on === undefined || ask.waiting_on === report.waiting_on ? says(report, ask) : undefined;
+          if (told === undefined) continue;
+          now.set(report.seq, told);
+          untold.delete(ask);
+          break;
+        }
+      }
+    };
+    tell((report, ask) => (textOf(ask) === report.text ? report : undefined));
+    tell((report, ask) => ({ ...report, text: textOf(ask) }));
+  }
+  return reports.flatMap(({ seq }) => now.get(seq) ?? []);
 }
 
-/** More of a question than a report keeps: the server cuts it at 120 characters. */
-const QUESTION_CHARS = 500;
-
 /**
- * Whether `reports` already give the question `task` asks now, for a line shown beside them (T-1525). A report opens as
- * the question does, so one of an earlier question does not count.
+ * Whether `reports` already give the question `task` asks now, for a line shown beside them (T-1525). One of an earlier
+ * question does not count.
  */
 export function reportsGiveQuestion(reports: readonly TaskReportDto[], task: Pick<TaskDto, "ref" | "waiting_note">): boolean {
-  const asked = summarizeThreadTopic((task.waiting_note ?? "").replace(/^\s*TL;DR:\s+(?=.)/i, ""), QUESTION_CHARS);
-  return asked !== undefined && reports.some(({ status, task_ref, text }) =>
-    status === "waiting" && task_ref.toUpperCase() === task.ref.toUpperCase() && text !== "" && asked.startsWith(text.replace(/…$/, "")));
+  const asked = questionOf(task);
+  return asked !== undefined && reports.some(({ status, task_ref, text }) => status === "waiting" && task_ref.toUpperCase() === task.ref.toUpperCase() && text === asked);
 }
 
 /** `one` and `other` as one list by their place in the thread, each report once. */

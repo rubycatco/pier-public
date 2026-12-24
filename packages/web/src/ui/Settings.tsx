@@ -8,9 +8,10 @@ import { pushOutcomeText } from "../pwa/pushOutcomeText.ts";
 import { COMPUTERS_HASH, hashForManageSection } from "../routes.ts";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
 import {
-  ALERT, Avatar, BackLink, FIELD, FIELD_HELP, FIELD_LABEL, HEADER, Icon, OUTLINE_BUTTON, PAGE_TITLE, PRESSED_BUTTON, PRIMARY_BUTTON,
+  ALERT, Avatar, BackLink, FIELD, FIELD_HELP, FIELD_LABEL, Icon, OUTLINE_BUTTON, PAGE_TITLE, PRESSED_BUTTON, PRIMARY_BUTTON,
   SECTION_TITLE,
 } from "./bits.tsx";
+import { PageHeader } from "./PageSky.tsx";
 import { NativeSelect, toasts } from "./kit.tsx";
 import { NOTE } from "./ManageShared.tsx";
 import type { DeviceNotificationsState } from "./PushSettings.tsx";
@@ -29,10 +30,10 @@ export function Settings({ notifications }: { readonly notifications: DeviceNoti
   const changeAvatar = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <header className={HEADER}>
+      <PageHeader>
         <BackLink />
         <h1 className={PAGE_TITLE}>Settings</h1>
-      </header>
+      </PageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-3xl space-y-6 px-4 pt-4 pb-8 text-sm sm:px-6 sm:pt-6">
           <div className="flex items-center gap-3">

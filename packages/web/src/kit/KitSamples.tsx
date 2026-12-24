@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
 import { FIELD_HELP, LIST_PANEL, PAGE_TITLE, QUIET_BUTTON } from "../ui/bits.tsx";
+import { CHANNEL_SECTION } from "./channelSamples.tsx";
 import { CONTROL_SECTIONS } from "./controlSamples.tsx";
 import { SHEET_SECTION } from "./sheetSamples.tsx";
 import { STATUS_SECTIONS } from "./statusSamples.tsx";
@@ -9,7 +10,7 @@ import { STATUS_SECTIONS } from "./statusSamples.tsx";
 export interface KitSample {
   /** The export, as a page imports it. `tests/uiKitSamples.test.ts` wants one sample for each. */
   readonly name: string;
-  readonly from: "ui/bits.tsx" | "ui/kit.tsx" | "ui/Segmented.tsx";
+  readonly from: "ui/bits.tsx" | "ui/kit.tsx" | "ui/PageSky.tsx" | "ui/Segmented.tsx" | "ui/ChannelViewSwitch.tsx";
   /** When to reach for it. */
   readonly use: string;
   /** How a page writes it. */
@@ -24,7 +25,7 @@ export interface KitSection {
   readonly samples: readonly KitSample[];
 }
 
-const SECTIONS: readonly KitSection[] = [...CONTROL_SECTIONS, SHEET_SECTION, ...STATUS_SECTIONS];
+const SECTIONS: readonly KitSection[] = [...CONTROL_SECTIONS, SHEET_SECTION, CHANNEL_SECTION, ...STATUS_SECTIONS];
 
 /** Every sample, grouped by need: what it is for, how to write it, and the real thing to hover, Tab to and click. */
 export function KitSamples() {

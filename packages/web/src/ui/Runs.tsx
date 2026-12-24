@@ -23,7 +23,6 @@ import {
   ALERT,
   CHIP,
   formatTime,
-  HEADER,
   Icon,
   INSET,
   LINK,
@@ -38,6 +37,7 @@ import {
   TONE,
   Working,
 } from "./bits.tsx";
+import { PageHeader } from "./PageSky.tsx";
 import { StopButton } from "./StopButton.tsx";
 import { PanelRunsSection } from "./PanelRuns.tsx";
 import { OfflineRow, QueuedRow, TargetWhere } from "./RunsQueue.tsx";
@@ -204,13 +204,13 @@ export function Runs() {
 
   return (
     <>
-      <header className={HEADER}>
+      <PageHeader>
         <ReturningBackLink />
         <h1 className={PAGE_TITLE}>Runs</h1>
         {model.headerAtWorkLabel !== null && (
           <span className="text-sm text-ink-400 tabular-nums">{model.headerAtWorkLabel}</span>
         )}
-      </header>
+      </PageHeader>
 
       <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[70rem] space-y-6 px-3 py-3.5 sm:px-6 sm:py-5">

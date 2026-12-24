@@ -298,7 +298,7 @@ export function KeyboardShortcutsProvider({
 const ShortcutList = createLazyComponent(() => import("./ShortcutList.tsx").then((module) => module.ShortcutList));
 
 const KEYCAP =
-  "inline-flex min-w-5 items-center justify-center rounded border border-ink-300/90 bg-ink-50 px-1.5 py-0.5 font-mono text-[11px] leading-4 font-medium text-ink-800 shadow-[0_1px_0_0_oklch(21.6%_0.017_255/0.12)] dark:border-ink-600 dark:bg-ink-900 dark:text-ink-100 dark:shadow-[0_1px_0_0_rgb(0_0_0/0.45)]";
+  "inline-flex min-w-5 items-center justify-center border border-hairline bg-ink-50 px-1.5 py-0.5 font-mono text-[11px] leading-4 font-medium text-ink-800 dark:bg-ink-900 dark:text-ink-100";
 
 export function Keycap({ children }: { readonly children: ReactNode }) {
   return <kbd className={KEYCAP}>{children}</kbd>;

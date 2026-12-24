@@ -401,6 +401,10 @@ describe("Doc section links and same-origin hash normalization", () => {
     // A heading without a section is no section link.
     expect(hashForDoc("D-46", undefined, "4. 提议")).toBe("#/d/D-46");
     expect(placeFromHash("#/d/D-46?heading=x")).toEqual({ kind: "doc", ref: "D-46" });
+    // That section alone (T-1724); without a section there is nothing to show alone.
+    expect(hashForDoc("D-46", "scope", undefined, true)).toBe("#/d/D-46?section=scope&only=1");
+    expect(placeFromHash("#/d/D-46?section=scope&only=1")).toEqual({ kind: "doc", ref: "D-46", section: "scope", only: true });
+    expect(placeFromHash("#/d/D-46?only=1")).toEqual({ kind: "doc", ref: "D-46" });
   });
 
   it("normalizes same-origin workspace URLs to internal fragments without intercepting /p/ or external origins", () => {
@@ -459,17 +463,17 @@ describe("retired pages: Today (T-1192), the collaboration map (T-1274) and Agen
 
 describe("one channel's Chat, Board and Docs (T-913)", () => {
   it("names the channel in the Board's and the Docs list's fragment, so a view can be bookmarked", () => {
-    expect(hashForChannelView("#heymoney", "chat")).toBe("#/c/heymoney");
-    expect(hashForChannelView("#heymoney", "board")).toBe("#/board?home=heymoney");
-    expect(hashForChannelView("#heymoney", "docs")).toBe("#/docs?home=heymoney");
-    expect(placeFromHash("#/board?home=heymoney")).toEqual({ kind: "board", home: "#heymoney" });
-    expect(placeFromHash("#/docs?home=heymoney")).toEqual({ kind: "docs", home: "#heymoney" });
+    expect(hashForChannelView("#shop", "chat")).toBe("#/c/shop");
+    expect(hashForChannelView("#shop", "board")).toBe("#/board?home=shop");
+    expect(hashForChannelView("#shop", "docs")).toBe("#/docs?home=shop");
+    expect(placeFromHash("#/board?home=shop")).toEqual({ kind: "board", home: "#shop" });
+    expect(placeFromHash("#/docs?home=shop")).toEqual({ kind: "docs", home: "#shop" });
   });
 
   it("keeps the channel with the Board's other scopes, the Docs folder and status, and an open Task", () => {
-    const board = hashForBoard("t-5", BY_WORK, "#heymoney");
-    expect(board).toBe("#/board?home=heymoney&by=work&task=T-5");
-    expect(placeFromHash(board)).toEqual({ kind: "board", taskRef: "T-5", byWork: true, home: "#heymoney" });
+    const board = hashForBoard("t-5", BY_WORK, "#shop");
+    expect(board).toBe("#/board?home=shop&by=work&task=T-5");
+    expect(placeFromHash(board)).toEqual({ kind: "board", taskRef: "T-5", byWork: true, home: "#shop" });
     const docs = hashForDocs({ folder: "pier/design", status: "archived", home: "#pier" });
     expect(docs).toBe("#/docs?home=pier&folder=pier/design&status=archived");
     expect(placeFromHash(docs)).toEqual({ kind: "docs", folder: "pier/design", status: "archived", home: "#pier" });

@@ -20,35 +20,39 @@ import {
 } from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
+import { keepingDocChanges } from "../docs/docChangeLine.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { BOARD_HASH, hashForTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 import { describeTaskActivity, queuedWakeForTask, type ShownTaskQueuedWake, WAKE_WAIT_LABEL } from "../runs/activity.ts";
 import { askEntry, liveRunForTask } from "../runs/sideQuestion.ts";
-import { asksAnAgent, mayAnswer, mayDecideApproval, statusLabel } from "../tasks/board.ts";
+import { asksOf } from "../tasks/asks.ts";
+import { asksAnAgent, statusLabel } from "../tasks/board.ts";
 import { movesFrom, type TaskMove } from "../tasks/taskMoves.ts";
-import { activeDecisionFor, type TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
+import { mayReply } from "./askActions.ts";
 import { ALERT_TEXT, Icon, ChannelIcon, CHIP, CONTENT_TITLE, DANGER_BUTTON, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working, PANEL } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
+import { DocChangeLines } from "./DocChangeLines.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { MoreMenu, reportFailure, Select } from "./kit.tsx";
+import { MoreMenu, reportFailure } from "./kit.tsx";
+import { Select } from "./kitSelect.tsx";
 import { ReferencesChip } from "./References.tsx";
 import { PINNED_HEADING, usePinnedRequest } from "./requestLayout.ts";
 import { messageOf, useActors, useNow, useRuns, useSession, useTask } from "./session.ts";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
-import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
+import { TaskRequests } from "./TaskWaitingBox.tsx";
 import { TaskLabels } from "./TaskLabels.tsx";
 import { TaskReview } from "./TaskReview.tsx";
-import { TaskLink } from "./TaskLink.tsx";
 import { TaskStageLine, useTaskStage } from "./TaskStage.tsx";
 import { isArchived } from "../agents/archived.ts";
 import { Who, WhoFace, WhoText } from "./Who.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 export const TASK_STATUS_TONE = {
   backlog: TONE.neutral,
   todo: TONE.neutral,
-  in_progress: TONE.sea,
+  in_progress: TONE.active,
   waiting: TONE.neutral,
   done: TONE.emerald,
   canceled: TONE.neutral,
@@ -67,10 +71,12 @@ export interface TaskActionController {
   readonly loadFailed: boolean;
   readonly actors: readonly ActorDto[];
   readonly busy: boolean;
-  readonly mayDecide: boolean;
-  readonly answerable: boolean;
-  readonly deciding: TaskReplyChoice | undefined;
-  readonly note: string;
+  /** Each thing it asks, the oldest first (`asksOf`). */
+  readonly asks: readonly TaskDto[];
+  /** Something it asks can be answered or decided by the reader. */
+  readonly answering: boolean;
+  /** One of those replies is being written. */
+  readonly replying: boolean;
   readonly closing: TaskMove | undefined;
   readonly conclusion: string;
   readonly asking: boolean;
@@ -78,17 +84,18 @@ export interface TaskActionController {
   readonly queued: ShownTaskQueuedWake | undefined;
   readonly askRun: ReturnType<typeof liveRunForTask>;
   readonly ask: ReturnType<typeof askEntry>;
-  setDeciding(choice: TaskReplyChoice | undefined): void;
-  setNote(note: string): void;
   setClosing(move: TaskMove | undefined): void;
   setConclusion(conclusion: string): void;
   /** True when the server took the change; a refusal is reported here. */
-  change(body: UpdateTaskBody | TaskReplyChoice): Promise<boolean>;
+  change(body: UpdateTaskBody): Promise<boolean>;
   move(to: TaskMove): void;
   close(to: TaskMove): Promise<void>;
 }
 
-/** Shared live state, session-scoped form drafts and mutations for both `TaskPanel` and `TaskPane`. */
+/**
+ * Shared live state, session-scoped form drafts and mutations for both `TaskPanel` and `TaskPane`. The reply to each
+ * thing the Task asks is its card's own (`useAskActions`).
+ */
 export function useTaskActions(taskRef: string): TaskActionController {
   const { api, me, taskDrafts } = useSession();
   const queries = useQueryClient();
@@ -106,23 +113,14 @@ export function useTaskActions(taskRef: string): TaskActionController {
   const getSnapshot = useCallback(() => taskDrafts.get(upperRef), [taskDrafts, upperRef]);
   const draft = useSyncExternalStore(subscribe, getSnapshot);
 
-  const mayDecide = task !== undefined && mayDecideApproval(task);
-  const answerable = task !== undefined && mayAnswer(task, me.handle);
-  const request = task === undefined ? null : requestKeyForTask(task);
-  const { choice: deciding, note } = activeDecisionFor(draft, request, mayDecide || answerable);
+  const asks = task === undefined ? [] : asksOf(task);
+  const answerable = asks.filter((ask) => mayReply(ask, me.handle));
+  const replying = useSyncExternalStore(subscribe, () => answerable.some((ask) => taskDrafts.get(upperRef, requestKeyForTask(ask)).decision !== undefined));
 
   const availableMoves = task === undefined ? [] : movesFrom(task);
   const closing = draft.closing === undefined ? undefined : availableMoves.find((candidate) => candidate.status === draft.closing && candidate.closes);
   const conclusion = draft.conclusion;
 
-  const setDeciding = useCallback(
-    (choice: TaskReplyChoice | undefined) => taskDrafts.chooseDecision(upperRef, choice, request),
-    [taskDrafts, upperRef, request],
-  );
-  const setNote = useCallback(
-    (next: string) => taskDrafts.writeNote(upperRef, next, request),
-    [taskDrafts, upperRef, request],
-  );
   const setClosing = useCallback(
     (to: TaskMove | undefined) => taskDrafts.chooseClosing(upperRef, to?.status),
     [taskDrafts, upperRef],
@@ -132,37 +130,19 @@ export function useTaskActions(taskRef: string): TaskActionController {
     [taskDrafts, upperRef],
   );
 
-  const change = async (body: UpdateTaskBody | TaskReplyChoice): Promise<boolean> => {
+  const change = async (body: UpdateTaskBody): Promise<boolean> => {
     if (task === undefined) return false;
     setBusy(true);
     let changedOk = false;
     try {
-      const changed =
-        body === "answer" || body === "discuss"
-          ? // The answer is to the question shown: asked again since, the server refuses it. Discussing a request for
-            // approval needs it named: without one the server refuses it.
-            await api.answerTask(task.ref, {
-              answer: note.trim(),
-              ...(task.waiting_event_id === null ? {} : { waiting_event_id: task.waiting_event_id }),
-            })
-          : body === "approve" || body === "decline"
-            ? // So is the decision: on a request asked anew since, it decides nothing.
-              await api.decideTask(task.ref, body, {
-                ...(note.trim() === "" ? {} : { note: note.trim() }),
-                ...(task.waiting_event_id === null ? {} : { waiting_event_id: task.waiting_event_id }),
-              })
-            : await api.updateTask(task.ref, body);
-      queries.setQueryData<TaskResponse>(["tasks", "one", task.ref], changed);
-      if (typeof body === "string") {
-        taskDrafts.clearDecision(task.ref, request);
-      } else if (body.status === "done" || body.status === "canceled") {
-        taskDrafts.clearClosing(task.ref);
-      }
+      const changed = await api.updateTask(task.ref, body);
+      queries.setQueryData<TaskResponse>(["tasks", "one", task.ref], keepingDocChanges(changed));
+      if (body.status === "done" || body.status === "canceled") taskDrafts.clearClosing(task.ref);
       void queries.invalidateQueries({ queryKey: ["tasks"] });
       void queries.invalidateQueries({ queryKey: ["inbox"] });
       changedOk = true;
     } catch (error) {
-      // Keep the draft, but do not leave a stale question on screen while waiting for a socket event.
+      // Do not leave a stale Task on screen while waiting for a socket event.
       if (error instanceof ApiError && error.status === 409) {
         void queries.invalidateQueries({ queryKey: ["tasks"] });
         void queries.invalidateQueries({ queryKey: ["inbox"] });
@@ -198,10 +178,9 @@ export function useTaskActions(taskRef: string): TaskActionController {
     loadFailed: detail.isError,
     actors,
     busy,
-    mayDecide,
-    answerable,
-    deciding,
-    note,
+    asks,
+    answering: answerable.length > 0,
+    replying,
     closing,
     conclusion,
     asking,
@@ -209,8 +188,6 @@ export function useTaskActions(taskRef: string): TaskActionController {
     queued,
     askRun,
     ask,
-    setDeciding,
-    setNote,
     setClosing,
     setConclusion,
     change,
@@ -240,14 +217,14 @@ export function TaskOverview({
   readonly titleRef?: Ref<HTMLParagraphElement> | undefined;
 }) {
   const askId = useId();
+  const { me } = useSession();
   const {
     task,
     actors,
     busy,
-    mayDecide,
-    answerable,
-    deciding,
-    note,
+    asks,
+    answering,
+    replying,
     closing,
     conclusion,
     asking,
@@ -255,8 +232,6 @@ export function TaskOverview({
     queued,
     askRun,
     ask,
-    setDeciding,
-    setNote,
     setClosing,
     setConclusion,
     change,
@@ -276,7 +251,7 @@ export function TaskOverview({
   useEscapeLayer(closing !== undefined && !busy, cancelClosing, "overlay");
 
   useLayoutEffect(() => {
-    if (closing !== undefined || deciding !== undefined || pendingFocusMoveRef.current === undefined) {
+    if (closing !== undefined || replying || pendingFocusMoveRef.current === undefined) {
       return;
     }
     const moveTarget = pendingFocusMoveRef.current;
@@ -285,24 +260,21 @@ export function TaskOverview({
       ? moreMovesButtonRef.current
       : moveButtonRefs.current.get(moveTarget.status);
     button?.focus({ preventScroll: true });
-  }, [closing, deciding]);
+  }, [closing, replying]);
 
-  const answering = mayDecide || answerable;
   const headRef = useRef<HTMLDivElement>(null);
-  usePinnedRequest(headRef, !inSidebar && task !== undefined && answering && deciding === undefined, task === undefined ? null : requestKeyForTask(task));
+  usePinnedRequest(headRef, !inSidebar && answering && !replying, asks.map(requestKeyForTask).join("\n"));
 
   if (task === undefined) return null;
 
   const heldUp = heldUpBy(task);
   const writtenClass = inSidebar ? "" : WRITTEN_PINNED;
-  // In the sidebar, a Task waiting for a person or external work pins its prompt banner above MessageList so long conversations never scroll it off screen.
-  const showWaitingHere =
-    task.status === "waiting" &&
-    (!inSidebar || asking) &&
-    (task.waiting_note !== null || (!inSidebar && (mayDecide || answerable)));
+  // In the sidebar, what it asks a person and what it waits for outside Pier are pinned above MessageList, so long
+  // conversations never scroll them off screen. What it asks agents stays here.
+  const asksHere = asks.filter((each) => (inSidebar ? asksAnAgent(each) && each.waiting_note !== null : each.waiting_note !== null || mayReply(each, me.handle)));
 
   // Keep status changes separate from the answers. A narrow pane leaves the title row to the request.
-  const moves = closing === undefined && deciding === undefined && (
+  const moves = closing === undefined && !replying && (
     <span className={`flex flex-wrap items-center gap-1.5 ${inSidebar && !answering ? "mt-2" : ""}`}>
       {movesFrom(task)
         .filter((to) => !to.secondary)
@@ -338,8 +310,8 @@ export function TaskOverview({
 
   return (
     <Wrapper data-task-overview="" aria-label={inSidebar ? undefined : `Task ${task.ref}`} className={`bg-paper px-[max(1rem,50%_-_31rem)] text-sm dark:bg-ink-900 ${inSidebar ? "py-2" : `${panelHeight} overflow-y-auto py-3`}`}>
-      {(!inSidebar || !(mayDecide || answerable)) && (
-        <div ref={headRef} className={`flex flex-wrap items-start justify-between gap-x-4 gap-y-2 ${inSidebar ? "" : `-mt-3 pt-3 ${PINNED_HEADING} data-in-view:-top-3`}`}>
+      {(!inSidebar || !answering) && (
+        <div ref={headRef} className={`flex flex-wrap items-start justify-between gap-x-4 gap-y-2 ${inSidebar ? "" : `-mt-3 pt-3 ${PINNED_HEADING} data-in-view:-top-3`}`} data-request-heading>
           <p ref={titleRef} className={`min-w-0 flex-1 break-words ${inSidebar ? "title-type text-base leading-snug" : CONTENT_TITLE}`}>
             {task.title}
           </p>
@@ -348,7 +320,7 @@ export function TaskOverview({
       )}
       {stage !== undefined && <TaskStageLine stage={stage} className="not-first:mt-1.5" />}
       <p className={`not-first:mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 ${META}`}>
-        {!inSidebar && !answering && <span className={`${CHIP} ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}><WhoText text={statusLabel(task)} /></span>}
+        {!inSidebar && !answering && <span className={`${CHIP} ${asking ? TONE.active : TASK_STATUS_TONE[task.status]}`}><WhoText text={statusLabel(task)} /></span>}
         {liveActivity !== null && (
           <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-ink-700 dark:text-ink-300">
             <Working label={`@${liveActivity.agentHandle} is working on ${task.ref}`} />
@@ -441,20 +413,8 @@ export function TaskOverview({
           />
         </div>
       )}
-      {showWaitingHere && (
-        <TaskWaitingBox
-          task={task}
-          mayDecide={!inSidebar && mayDecide}
-          answerable={!inSidebar && answerable}
-          deciding={!inSidebar ? deciding : undefined}
-          note={note}
-          busy={busy}
-          setDeciding={setDeciding}
-          setNote={setNote}
-          onSubmitDecision={(choice) => void change(choice)}
-          variant="card"
-        />
-      )}
+      {asksHere.length > 0 && <TaskRequests asks={asksHere} variant="card" />}
+      <DocChangeLines changes={task.doc_changes} label="Docs this Task changed" first={3} />
       {task.result !== null && (
         <div className={`${PANEL} ${writtenClass} mt-3 px-3 py-3`}>
           <Markdown text={task.result.summary} />
@@ -482,9 +442,7 @@ export function TaskOverview({
           {heldUp.map((needed, index) => (
             <span key={needed.ref}>
               {index > 0 && ", "}
-              <TaskLink taskRef={needed.ref} className={LINK}>
-                {needed.ref}
-              </TaskLink>
+              <RefStub text={needed.ref} live href={hashForTarget(needed.ref)} />
               {needed.title === null ? "" : ` ${needed.title}`}
             </span>
           ))}

@@ -94,6 +94,11 @@ export async function follow(tx: DbTx, actorIds: readonly string[], conversation
     });
 }
 
+/** Takes the actor's read state there and changes nothing, for who settles what it owes there next (obligations/settle.ts). */
+export async function holdReadState(tx: DbTx, actorId: string, conversationId: string): Promise<void> {
+  await tx.select({ actorId: readStates.actorId }).from(readStates).where(ofConversation(actorId, conversationId)).for("no key update");
+}
+
 /**
  * Gives the actors a read cursor in the thread, Task workroom or Doc conversation that does not follow it, unless
  * they have one: what then reaches them there, such as a mention by `@all`, does not make them follow it, as a

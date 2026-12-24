@@ -1,0 +1,27 @@
+/* Only signing in uses the wide view. Keep the words legible even before the picture arrives. */
+html[data-theme="pixel-pier"] {
+  --harbor-wide: url("./dusk-wide-light.webp");
+  &:where([data-scheme="dark"]) { --harbor-wide: url("./dusk-wide-dark.webp"); }
+  .auth-page {
+    background: #27235a var(--harbor-wide) 62% bottom / cover no-repeat;
+    image-rendering: pixelated;
+    --color-brand: white;
+    .pixel-wordmark { filter: drop-shadow(0 1px 4px #141446aa); }
+    @media (width >= 64rem) { background-position: right bottom; }
+  }
+  /* Fit the figures below the form on phones, even when a notice or an extra field changes its height.
+     The top of the taller figure is 42% of the picture up from the pier. Leave a little sky over the hat. */
+  .auth-harbor {
+    container: auth / size;
+    @container auth (min-height: 80px) {
+      &::before {
+        content: "";
+        position: absolute;
+        inset: auto 0 0;
+        height: min(100dvh, 225cqh);
+        background: var(--harbor-wide) 62% bottom / cover no-repeat;
+        mask-image: linear-gradient(transparent, black 35%);
+      }
+    }
+  }
+}

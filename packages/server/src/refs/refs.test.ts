@@ -284,6 +284,9 @@ describe("one row per place, and each reference on its own (T-219)", () => {
       [8, `- Sat: closed ${task}`],
     ]);
     expect(each.sources.every((source) => source.count === undefined)).toBe(true);
+    // With the paragraph or item around it, for a Doc's rows alone (T-1724); nothing else of the Doc goes out.
+    expect(grouped.sources.map((source) => source.passage)).toEqual([`- Mon: opened ${task}`, undefined, undefined]);
+    expect(Object.keys(each.sources[0] ?? {}).toSorted()).toEqual(["at", "conversation_target", "excerpt", "kind", "line", "passage", "ref", "title"]);
     // One place's references, as the page opens a row.
     const inThread = await refsOf(owner, task, `&place=${encodeURIComponent(thread)}`);
     expect([inThread.total, inThread.sources.map((source) => source.ref)]).toEqual([3, [`${thread}:3`, `${thread}:2`, `${thread}:1`]]);

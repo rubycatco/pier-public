@@ -4,7 +4,8 @@ import type { SavedItem } from "@pier/shared/protocol";
 
 import { messageText } from "../messages/docReview.ts";
 import { SAVED_LIST_KEY, savedExcerpt, savedItemHref, savedPlaceLabel } from "../saved/saved.ts";
-import { ALERT, BackLink, CHIP, formatTime, HEADER, Icon, ICON_BUTTON_SM, OUTLINE_BUTTON, TONE, PAGE_TITLE, EMPTY_LIST } from "./bits.tsx";
+import { ALERT, BackLink, CHIP, formatTime, Icon, ICON_BUTTON_SM, OUTLINE_BUTTON, TONE, PAGE_TITLE, EMPTY_LIST } from "./bits.tsx";
+import { PageHeader } from "./PageSky.tsx";
 import { LIST } from "./ManageShared.tsx";
 import { useSavedToggle } from "./savedActions.ts";
 import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
@@ -81,11 +82,11 @@ export function Saved() {
 
   return (
     <>
-      <header className={HEADER}>
+      <PageHeader>
         <BackLink />
         <h1 className={PAGE_TITLE}>Saved</h1>
         {saved.isFetching && saved.data !== undefined && <span className="text-xs text-ink-400">Updating…</span>}
-      </header>
+      </PageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-4xl px-3 py-3.5 sm:px-5 sm:py-4">
           {saved.error !== null && (

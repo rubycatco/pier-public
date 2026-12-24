@@ -204,4 +204,6 @@ export const listDocsQuerySchema = z.strictObject({
   folder: docFolder.optional(),
   /** `active` (working and settled) or `archived`; without it, all. */
   status: z.enum(DOC_LIST_STATUSES).optional(),
+  /** `true`: only unarchived Docs the caller pinned in their sidebar, omitting `status_line`. */
+  pinned: z.enum(["true", "false"]).optional(),
 });

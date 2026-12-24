@@ -44,11 +44,10 @@ import {
   CHIP,
   HEADER,
   Icon,
-  ICON_BUTTON,
+  ICON_LABEL_BUTTON,
   ICON_TOGGLE_BUTTON,
   PinIcon,
   PRIMARY_BUTTON,
-  REF,
   TONE,
   Working,
   PAGE_REF,
@@ -61,22 +60,25 @@ import {
 import { AboveComposer } from "./AboveComposer.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { DiscussionDocLink } from "./DiscussionDocLink.tsx";
+import { CalmSky } from "./PageSky.tsx";
 import { ConversationUsageBadge } from "./ConversationUsage.tsx";
 import { UnreadThreadsMenu } from "./UnreadThreads.tsx";
 import { Tip, toasts } from "./kit.tsx";
 import { useFocusMessage } from "./focusMessage.ts";
 import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyTaskOverviewSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
 import { AGENT_DETAILS_ID, CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
-import { type LocateMessageRequest, MessageList, type ThreadControls } from "./MessageList.tsx";
+import { type LocateMessageRequest, MessageList } from "./MessageList.tsx";
+import type { ThreadControls } from "./rowThread.ts";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
 import { messageOf, useActors, useChannels, useCompactViewport, useDmPins, useLookOnRefresh, useRuns, useSession, useTask, useThreadInbox } from "./session.ts";
 import { SaveAllowedContext } from "./savedActions.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
 import { TaskRequestScope } from "./TaskUpdates.tsx";
 import { TaskSidebarContext, ThreadSidebarContext, type ThreadSidebarHandle } from "./TaskLink.tsx";
-import { ChannelViewPhoneRow, ChannelViewSwitch } from "./ChannelViewSwitch.tsx";
+import { CHANNEL_STRIP, ChannelCells, ChannelViewPhoneRow } from "./ChannelViewSwitch.tsx";
 import { Thread } from "./Thread.tsx";
 import { useChannelThreads } from "./useThreadPreviews.ts";
+import { RefStub } from "./RefStub.tsx";
 
 const report = (error: unknown): void => console.error("Updating the conversation failed:", error);
 
@@ -379,7 +381,7 @@ function Stream({
     working.length > 0
       ? `${working.map((run) => `@${run.agent_handle}`).join(", ")} ${working.length === 1 ? "is" : "are"} working`
       : undefined;
-  const mobileThreadWorkLabel =
+  const threadWorkLabel =
     headerThreadWork === null
       ? undefined
       : channelWorkingText === undefined
@@ -472,7 +474,7 @@ function Stream({
             href={hashForDoc(guide.doc)}
             className={`${INSET} mt-2.5 flex min-w-0 items-center gap-2 px-3 py-2 text-[13px] no-underline transition-colors hover:bg-ink-100/70 dark:hover:bg-ink-800/70`}
           >
-            <span className={REF}>{guide.doc}</span>
+            <RefStub text={guide.doc} />
             <span className="min-w-0 flex-1 truncate font-medium text-ink-800 dark:text-ink-100">
               Channel guide: {guide.title}
             </span>
@@ -487,7 +489,7 @@ function Stream({
     <>
       {!(asDetail && openThread !== undefined) && <div className={`min-h-0 min-w-0 flex-col overflow-hidden ${sidePaneMainClass(hasRightPane)}`}>
         <div data-channel-chat={channelViews !== undefined || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col bg-paper dark:bg-ink-900">
-          {!asDetail && <header className={`${HEADER} max-sm:min-h-10 max-sm:flex-nowrap max-sm:py-1 max-sm:gap-x-1.5`}>
+          {!asDetail && <div className={channelViews === undefined ? "@container/page shrink-0" : "channel-top shrink-0"}><header className={`${channelViews === undefined ? HEADER : CHANNEL_STRIP} flex-nowrap! max-sm:min-h-10 max-sm:py-1 max-sm:gap-x-1.5`}>
             <ReturningBackLink />
             {direct === undefined && !isTask && (isChannel || target.startsWith("#")) && (
               <ChannelIcon kind={channelKind} className="size-4 text-ink-600 sm:size-5 dark:text-ink-300" />
@@ -495,7 +497,7 @@ function Stream({
             {direct === undefined && !isTask && kind === "thread" && (
               <Icon name="thread" className="size-4 text-ink-400 dark:text-ink-500" />
             )}
-            <h1 className={`min-w-0 truncate ${isTask ? PAGE_REF : PAGE_TITLE}`}>
+            <h1 title={channelViews} className={`min-w-0 truncate ${isTask ? PAGE_REF : PAGE_TITLE}`}>
               {direct !== undefined ? (
                 <><span className="max-sm:hidden">{direct.display_name}</span><span className="sm:hidden">{direct.handle}</span></>
               ) : isTask ? (
@@ -509,69 +511,39 @@ function Stream({
                 discussionRef ? `${discussionRef} discussion` : displayName
               )}
             </h1>
-            {channelViews !== undefined && <ChannelViewSwitch channel={channelViews} current="chat" className="max-sm:hidden" />}
+            {channelViews !== undefined && <ChannelCells channel={channelViews} current="chat" guide={channelInfo?.guide} />}
             {isArchived && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Archived</span>}
             {between !== undefined && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Read-only</span>}
-            {direct !== undefined && <span className="min-w-0 truncate text-sm text-ink-500 max-sm:hidden">@{direct.handle}</span>}
-            {agent !== undefined && <AgentTag />}
+            {direct !== undefined && <span className="min-w-0 truncate text-sm text-ink-500 @max-xl/page:hidden">@{direct.handle}</span>}
+            {/* Beside a wide pane the name and the buttons need the room of the tag. */}
+            {agent !== undefined && <span className="contents sm:@max-sm/page:hidden"><AgentTag /></span>}
             {(isDm || isTask || kind === "thread") && <ConversationUsageBadge conversationId={conversationId} />}
-            {canOpenChannelDetails && channelInfo?.guide != null && (
-              <a
-                data-pane-link
-                href={hashForDoc(channelInfo.guide.doc)}
-                title={channelInfo.guide.title}
-                className={`${CHIP} shrink-0 max-sm:hidden ${TONE.neutral} hover:bg-ink-100 dark:hover:bg-ink-800`}
-              >
-                guide {channelInfo.guide.doc}
-              </a>
-            )}
-            <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:shrink sm:gap-3">
+            <div className="channel-now ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:shrink sm:gap-3">
               {discussionRef && <DiscussionDocLink docRef={discussionRef} />}
-              {headerThreadWork !== null && mobileThreadWorkLabel !== undefined && (
+              {headerThreadWork !== null ? (
+                // The dots and the words are one link: a full header cuts the words short, and what is left still leads there.
                 <a
                   href={headerThreadWork.href}
                   data-header-thread-work
                   data-pane-link="thread"
-                  aria-label={mobileThreadWorkLabel}
-                  title={mobileThreadWorkLabel}
-                  className={`${ICON_BUTTON} sm:hidden`}
+                  aria-label={threadWorkLabel}
+                  title={threadWorkLabel}
+                  className={`${ICON_LABEL_BUTTON} w-7 min-w-0 sm:w-auto sm:shrink`}
                 >
                   <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-0.5">
                     <span className="size-1.5 animate-pulse rounded-full bg-working" />
                     <span className="size-1.5 animate-pulse rounded-full bg-working [animation-delay:200ms]" />
                     <span className="size-1.5 animate-pulse rounded-full bg-working [animation-delay:400ms]" />
                   </span>
-                </a>
-              )}
-              {(channelWorkingText !== undefined || headerThreadWork !== null) && (
-                <p
-                  className={`${
-                    headerThreadWork !== null ? "hidden sm:flex" : "flex"
-                  } min-w-0 items-center gap-2 text-xs text-ink-500`}
-                >
-                  <Working
-                    label={
-                      channelWorkingText !== undefined && headerThreadWork !== null
-                        ? "Agents are working"
-                        : channelWorkingText !== undefined
-                          ? channelWorkingText
-                          : (headerThreadWork?.label ?? "An agent is working")
-                    }
-                  />
-                  <span className="truncate max-sm:hidden">
-                    {channelWorkingText}
-                    {channelWorkingText !== undefined && headerThreadWork !== null && " · "}
-                    {headerThreadWork !== null && (
-                      <a
-                        data-pane-link="thread"
-                        href={headerThreadWork.href}
-                        title={headerThreadWork.label}
-                        className="font-medium text-ink-600 hover:text-ink-900 hover:underline dark:text-ink-300 dark:hover:text-ink-100"
-                      >
-                        {headerThreadWork.text}
-                      </a>
-                    )}
+                  <span className="strip-words ml-1 truncate max-sm:hidden">
+                    {headerThreadWork.text}
+                    {channelWorkingText !== undefined && <span className="font-normal"> · {channelWorkingText}</span>}
                   </span>
+                </a>
+              ) : channelWorkingText !== undefined && (
+                <p className="flex min-w-0 items-center gap-2 text-xs text-ink-500">
+                  <Working label={channelWorkingText} />
+                  <span className="strip-words truncate max-sm:hidden">{channelWorkingText}</span>
                 </p>
               )}
               {threadParent !== undefined && (
@@ -612,8 +584,9 @@ function Stream({
                 </Tip>
               )}
             </div>
-          </header>}
-          {!asDetail && channelViews !== undefined && <ChannelViewPhoneRow channel={channelViews} current="chat" />}
+            {channelViews === undefined && <CalmSky />}
+          </header>
+          {channelViews !== undefined && <><ChannelViewPhoneRow channel={channelViews} current="chat" /><CalmSky /></>}</div>}
           {isTask && <LazyTaskPanelSlot taskRef={target} phone={compactViewport} />}
           {/* A Task's request shares one column with the messages and the composer, so it can take the room they leave. */}
           <div className={isTask ? "contents" : "flex min-h-0 min-w-0 flex-1 flex-col"}>

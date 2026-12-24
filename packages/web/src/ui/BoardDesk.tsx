@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, type ReactNode, type Ref } from "react";
 
 import { DOC_REF_PATTERN, type DocDto, type MeResponse, type RunDto } from "@pier/shared/protocol";
 
@@ -9,23 +9,29 @@ import type { BoardBackground, RowBackground } from "../tasks/boardBackground.ts
 import type { BookmarkColumnId } from "../tasks/boardBookmarks.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import { phoneStep, waitingOnYou, type Desk, type DeskRow, type WorkGroup } from "../tasks/desk.ts";
+import { askLines } from "../tasks/taskLine.ts";
 import type { IconName } from "./icons.ts";
-import { GROUP_HEADING, GROUP_ROWS, ICON_BUTTON_SM, Icon, LINK, QUIET_BUTTON, UnreadBadge, Working, YouDot } from "./bits.tsx";
+import { ALERT_TEXT, CONTENT_TITLE, GROUP_HEADING, GROUP_ROWS, ICON_BUTTON_SM, Icon, LINK, QUIET_BUTTON, UnreadBadge, Working, YouDot } from "./bits.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { PlaceLink } from "./TaskLink.tsx";
 import type { QueueProps } from "./BoardDecisions.tsx";
 import { BoardOverview, GtdName } from "./BoardOverview.tsx";
-import type { OverviewSection } from "../tasks/boardOverview.ts";
+import { underWay, type OverviewSection } from "../tasks/boardOverview.ts";
 import type { WaitingFigure } from "../tasks/boardMetrics.ts";
 import type { Review } from "../tasks/boardReview.ts";
+import { AllClear } from "./DecisionsSky.tsx";
+import { SomedayList } from "./SomedayList.tsx";
+import { SURFACE } from "./kit.tsx";
 import { BoardDependencies, DependencySummary } from "./BoardDependencies.tsx";
 import type { Dependencies } from "../tasks/boardDependencies.ts";
 import { Segmented } from "./Segmented.tsx";
 import { BackgroundFold, ProcessHint } from "./BoardBackground.tsx";
 import { Card } from "./BoardCard.tsx";
+import { LineAsks } from "./CardAsks.tsx";
 import { BackLaterFold, LaterFold } from "./BoardFolds.tsx";
-import { Who } from "./Who.tsx";
+import { Who, WhoText } from "./Who.tsx";
 import { useDoneCounts, WorkHeading } from "./BoardByWork.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 const BoardDecisions = createLazyComponent(async () => (await import("./BoardDecisions.tsx")).BoardDecisions);
 const BoardReview = createLazyComponent(async () => (await import("./BoardReview.tsx")).BoardReview);
@@ -142,14 +148,18 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
   const tone = selected
     ? "bg-ink-100 dark:bg-ink-700"
     : "hover:bg-ink-50 dark:hover:bg-ink-800/60";
-  const who = ball.who === null ? <span className={TONE.nobody}>nobody</span> : <Who handle={ball.who} className="max-sm:whitespace-normal" />;
+  // Several things asked of others, each told; what is asked of the reader is in Decisions.
+  const asks = ball.kind === "agent" || ball.kind === "person" ? askLines(card) : undefined;
+  const who = asks ? <WhoText text={ball.waitingOn} className="max-sm:whitespace-normal" /> : ball.who === null ? <span className={TONE.nobody}>nobody</span> : <Who handle={ball.who} className="max-sm:whitespace-normal" />;
   const closed = task.status === "done" || task.status === "canceled";
   const waits = closed ? ball.waitingOn : ball.kind === "working" ? "at work" : ball.state === "nobody" ? "nobody on it" : `waits on ${ball.waitingOn}`;
   const queued = card.queued;
   // Where a busy agent is at work instead, linked first so a short line still shows it (T-78).
   const busyIn = ball.kind === "queue" && queued?.reason === "busy" ? queued.busyTarget : undefined;
   const next =
-    busyIn === undefined ? (
+    asks ? (
+      <LineAsks asks={asks} phone={phone} />
+    ) : busyIn === undefined ? (
       ball.next
     ) : (
       <>
@@ -207,7 +217,7 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
       <li data-ball={ball.kind} data-task-live-state={LIVE_STATE[ball.kind]} className={row}>
         {link}
         {step.showNext && (
-          <div className="mt-0.5 line-clamp-2 text-xs leading-[17px] text-ink-600 [overflow-wrap:anywhere] dark:text-ink-300" title={ball.next}>
+          <div className={`mt-0.5 ${asks ? "" : "line-clamp-2"} text-xs leading-[17px] text-ink-600 [overflow-wrap:anywhere] dark:text-ink-300`} title={asks ? undefined : ball.next}>
             {next}
           </div>
         )}
@@ -230,7 +240,7 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
           </span>
           <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] text-ink-500 tabular-nums dark:text-ink-400">
             {ball.age !== undefined && <span>{ball.age}</span>}
-            <span className="font-mono">{task.ref}</span>
+            <RefStub text={task.ref} />
             {inbox !== undefined && <span className="flex min-w-[1.375rem] justify-end">{badge}</span>}
           </span>
         </div>
@@ -250,7 +260,7 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
           {link}
           {badge}
         </span>
-        <span className="col-span-2 col-start-2 row-start-2 min-w-0 truncate text-xs text-ink-600 @3xl/desk:col-span-1 @3xl/desk:col-start-auto @3xl/desk:row-start-auto dark:text-ink-300" title={ball.next}>
+        <span className="col-span-2 col-start-2 row-start-2 min-w-0 truncate text-xs text-ink-600 @3xl/desk:col-span-1 @3xl/desk:col-start-auto @3xl/desk:row-start-auto dark:text-ink-300" title={asks ? undefined : ball.next}>
           {next}
         </span>
         <span className="col-span-2 col-start-2 row-start-3 min-w-0 truncate text-xs text-ink-600 @3xl/desk:col-span-1 @3xl/desk:col-start-auto @3xl/desk:row-start-auto dark:text-ink-300">
@@ -263,7 +273,7 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
         <span className={`hidden min-w-0 truncate text-xs font-medium @3xl/desk:inline ${TONE[ball.kind]}`} title={ball.waitingOn}>{ball.waitingOn}</span>
         <span className="col-start-3 row-start-1 text-right font-mono text-[11px] whitespace-nowrap text-ink-500 tabular-nums @3xl/desk:col-start-auto @3xl/desk:row-start-auto dark:text-ink-400">
           {ball.age !== undefined && <span className="mr-1.5 font-sans">{ball.age}</span>}
-          {task.ref}
+          <RefStub text={task.ref} />
         </span>
       </div>
       {hint}
@@ -320,20 +330,39 @@ function Section({ id, title, count, tone, aside, tools, onFold, requestColumns,
  * Decisions has room for the whole harbor. Elsewhere the fishing cat fits beside the sentence.
  * A note takes the place of both when the queue may not be the whole story.
  */
-function EmptyRequests({ overview, hero, note }: {
+function EmptyRequests({ overview, phone, hero, note }: {
   readonly overview: boolean;
+  /** What is under way, on the phone's overview: said under All clear, where the page starts (T-1774). */
+  readonly phone: ReturnType<typeof underWay> | undefined;
   readonly hero: boolean;
   readonly note: string | undefined;
 }) {
   if (note === undefined) {
+    if (hero) return <AllClear />;
+    if (phone) {
+      const { working, nobody } = phone;
+      return (
+        <div data-all-clear="phone" className="board-all-clear">
+          <div>
+            <p role="status">
+              <strong className={`${CONTENT_TITLE} block`}>All clear.</strong>{" "}
+              <span className={working + nobody > 0 ? "sr-only" : undefined}>Nothing waits on you.</span>
+            </p>
+            {working > 0 && <p>{working} working</p>}
+            {nobody > 0 && <p className={ALERT_TEXT}>{nobody} with nobody on it</p>}
+          </div>
+          <span aria-hidden="true" className="board-all-clear-art" />
+        </div>
+      );
+    }
     return (
-      <div role="status" data-all-clear={hero ? "hero" : "row"} className="board-all-clear">
-        {!hero && <span aria-hidden="true" className="board-all-clear-art" />}
+      <div role="status" data-all-clear="row" className="board-all-clear">
+        <span aria-hidden="true" className="board-all-clear-art" />
         <p><strong className="title-type">All clear.</strong> <span>Nothing waits on you.</span></p>
       </div>
     );
   }
-  const spacing = overview ? "px-0.5 max-sm:py-1 max-sm:text-xs max-sm:leading-4" : "px-1 py-1.5 font-medium";
+  const spacing = overview ? "px-0.5 max-sm:px-2 max-sm:py-1 max-sm:text-xs max-sm:leading-4" : "px-1 py-1.5 font-medium";
   return <p role="status" className={`text-[13px] text-ink-600 dark:text-ink-300 ${spacing}`}>{note}</p>;
 }
 
@@ -371,7 +400,8 @@ export function BoardDesk(props: DeskProps) {
     <WorkLine
       key={card.task.id}
       phone={props.phone}
-      background={props.background?.byTask.get(card.task.ref)}
+      // On the phone's overview what runs in the background is told once, at its end.
+      background={props.phone && props.overview ? undefined : props.background?.byTask.get(card.task.ref)}
       card={card}
       ball={ball}
       icon={icon}
@@ -381,7 +411,14 @@ export function BoardDesk(props: DeskProps) {
     />
   );
   const count = waitingOnYou(desk);
-  const empty = <EmptyRequests overview={props.overview !== undefined} hero={only === "requests"} note={props.requestNote} />;
+  const empty = <EmptyRequests overview={props.overview !== undefined} phone={props.phone && props.overview ? underWay(props.overview, work) : undefined} hero={only === "requests"} note={props.requestNote} />;
+
+  // An empty page does not wait for the code of `BoardDecisions`, so its picture shows together with the header that stands
+  // on it (`Board.tsx`). The next request needs that code, so it is fetched ahead.
+  const nothingWaits = props.decisions.items.length === 0 && props.decisions.left === undefined;
+  useEffect(() => {
+    if (only === "requests" && nothingWaits) BoardDecisions.preload();
+  }, [only, nothingWaits]);
 
   const later = only !== "closed" && desk.later.length > 0 && <LaterFold cards={desk.later} now={now} onSelectCard={props.onSelectCard} />;
   const processes = props.background && <BackgroundFold background={props.background} />;
@@ -390,11 +427,11 @@ export function BoardDesk(props: DeskProps) {
   const nothingElse = desk.nobody.length === 0 && desk.work.length === 0 && desk.backLater.length === 0;
   return (
     // A floating Task pane lies over the desk, which keeps its width and layout (T-512); side by side, the desk narrows.
-    <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : props.review ? "review" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 @min-[40rem]:px-5 bg-paper data-[board-view=decisions]:bg-transparent dark:bg-ink-900 dark:data-[board-view=decisions]:bg-ink-900">
+    <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : props.review ? "review" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 max-sm:data-[board-view=overview]:px-2 @min-[40rem]:px-5 bg-paper data-[board-view=decisions]:bg-transparent dark:bg-ink-900 dark:data-[board-view=decisions]:bg-ink-900">
       <div className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
         {props.overview ? (
           <>
-            <BoardOverview settings={{ ...props, decide: props.decisions.select }} groups={props.overview} metrics={props.metrics} oldest={props.oldest} empty={empty}>
+            <BoardOverview phone={props.phone} settings={{ ...props, decide: props.decisions.select }} groups={props.overview} metrics={props.metrics} oldest={props.oldest} empty={empty}>
               {work?.map(({ row, lines }) => (
                 <section key={row?.doc ?? "none"} data-work-group={row?.doc ?? "none"} aria-label={row === undefined ? "Other work" : `${row.doc} ${docs.get(row.doc)?.title ?? ""}`.trim()} className={`@container/desk flex flex-col ${row === undefined ? "" : "gap-1.5"}`}>
                   {row === undefined ? (
@@ -407,7 +444,7 @@ export function BoardDesk(props: DeskProps) {
               ))}
             </BoardOverview>
             {emptyNote && !work?.length && props.overview.every(({ rows, messages }) => !rows.length && !messages.length) && (
-              <p className="px-1 text-sm text-ink-500 dark:text-ink-400">{emptyNote}</p>
+              <p className="px-1 text-sm text-ink-500 max-sm:px-2 dark:text-ink-400">{emptyNote}</p>
             )}
           </>
         ) : props.review ? (
@@ -422,10 +459,19 @@ export function BoardDesk(props: DeskProps) {
               }}
             />
           </LazySlot>
+        ) : only === "requests" && nothingWaits ? (
+          <div data-desk-section="requests">
+            {empty}
+            {props.decisions.someday.length > 0 && (
+              <div className={props.requestNote === undefined ? `saved-decisions overflow-y-auto p-2 ${SURFACE}` : "mt-3"}>
+                <SomedayList items={props.decisions.someday} />
+              </div>
+            )}
+          </div>
         ) : only === "requests" ? (
           <LazySlot resetKey="decisions" label="requests" loadingLabel="Loading requests…">
             <div data-desk-section="requests">
-              <BoardDecisions {...props.decisions} empty={empty} now={now} />
+              <BoardDecisions {...props.decisions} now={now} />
             </div>
           </LazySlot>
         ) : (
@@ -544,7 +590,7 @@ export function BoardDesk(props: DeskProps) {
           </Section>
         ))}
         {folded.length > 0 && (
-          <p className="flex flex-wrap gap-1.5 px-1">
+          <p className={`flex flex-wrap gap-1.5 ${props.phone && props.overview ? "px-px" : "px-1"}`}>
             {folded.map((column) => (
               <button
                 key={column.id}

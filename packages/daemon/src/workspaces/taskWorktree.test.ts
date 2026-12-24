@@ -2,7 +2,7 @@ import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ensureTaskWorktree, settleTaskWorktree, WorkspaceError } from "./taskWorktree.ts";
 import { commitFile, GIT_ENV, git, makeRepository } from "./testing.ts";
@@ -17,6 +17,7 @@ beforeEach(async () => {
   repo = await repository("app");
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -434,5 +435,65 @@ describe("the worktree of a closed Task", () => {
     expect((await git(repo, "worktree", "list", "--porcelain")).match(/^worktree /gm)).toHaveLength(1);
     // And a new one can be made in its place.
     expect((await ensure("T-42", repo)).created).toBe(true);
+  });
+});
+
+describe("git locale isolation", () => {
+  it("runs git and remote fetches with LC_ALL=C under a non-English locale, while leaving setupEnv untouched", async () => {
+    await withSetup('#!/bin/sh\nprintf "%s" "$LC_ALL" > setup-locale.txt\n');
+    await git(repo, "remote", "add", "origin", join(root, "nowhere.git"));
+    await git(repo, "checkout", "--quiet", "-b", "pier/T-99");
+    await git(repo, "checkout", "--quiet", "main");
+
+    const fakeBin = join(root, "fake-bin");
+    const logFile = join(root, "git-locales.log");
+    await mkdir(fakeBin);
+    const originalPath = process.env.PATH ?? "";
+    await writeFile(
+      join(fakeBin, "git"),
+      [
+        "#!/bin/sh",
+        'printf "%s\\n" "$LC_ALL" >> "$PIER_TEST_GIT_LOG"',
+        'if [ "$LC_ALL" != "C" ]; then',
+        '  echo "提示：请检查分支" >&2',
+        '  echo "致命错误：本地化输出" >&2',
+        "  exit 128",
+        "fi",
+        'PATH="$PIER_TEST_REAL_PATH" exec git "$@"',
+        "",
+      ].join("\n"),
+    );
+    await chmod(join(fakeBin, "git"), 0o755);
+
+    vi.stubEnv("LC_ALL", "zh_CN.UTF-8");
+    vi.stubEnv("LANG", "zh_CN.UTF-8");
+    vi.stubEnv("PIER_TEST_REAL_PATH", originalPath);
+    vi.stubEnv("PIER_TEST_GIT_LOG", logFile);
+    vi.stubEnv("PATH", `${fakeBin}:${originalPath}`);
+
+    // Local git + gitRemote fetch both pass LC_ALL=C, while .pier/worktree-setup receives setupEnv as given.
+    const made = await ensureTaskWorktree({
+      pierHome,
+      taskRef: "T-42",
+      path: repo,
+      setupEnv: { ...GIT_ENV, LC_ALL: "zh_CN.UTF-8" },
+    });
+    expect(made.created).toBe(true);
+    expect(made.started_from?.remote_skipped).toMatch(/^origin could not be fetched \((?!.*本地化)/);
+    expect(await readFile(join(made.workspace.path, "setup-locale.txt"), "utf8")).toBe("zh_CN.UTF-8");
+    await rm(join(made.workspace.path, "setup-locale.txt"));
+
+    // A locked worktree and a checked-out branch both yield English reasons without advice lines.
+    await git(repo, "worktree", "lock", made.workspace.path);
+    expect(await settle("T-42", made.workspace.path)).toEqual({
+      outcome: "kept",
+      reason: expect.stringMatching(/^git would not remove it \(.*lock/),
+    });
+    await git(repo, "checkout", "--quiet", "pier/T-99");
+    await expect(ensure("T-99", repo)).rejects.toThrow(/'pier\/T-99' is already (checked out|used by worktree) at/);
+
+    const seen = (await readFile(logFile, "utf8")).trim().split("\n");
+    expect(seen.length).toBeGreaterThan(0);
+    expect(new Set(seen)).toEqual(new Set(["C"]));
   });
 });

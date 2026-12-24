@@ -1,16 +1,19 @@
 /* Give both view switches room on the narrowest phones. */
 @media (width < 40rem) {
-  header:has(.decision-switch) > div:first-child { column-gap: .25rem; }
+  header:has(.decision-switch) > div:first-child > div:first-child { column-gap: .25rem; }
 }
 @media (width < 23.4375rem) {
-  header:has(.decision-switch) > div:first-child { padding-inline: .25rem; }
+  header:has(.decision-switch) > div:first-child > div:first-child { padding-inline: .25rem; }
 }
 @media (width < 21rem) {
-  header:has(.decision-switch) > div:first-child { column-gap: 0; }
+  header:has(.decision-switch) > div:first-child > div:first-child { column-gap: 0; }
 }
 @media (width <= 22.5rem) {
   header .decision-switch button { padding-inline: .1875rem; }
 }
+
+/* On a phone a channel's strip over its Board (`CHANNEL_STRIP`) has two lines of its own before the row of views. */
+@media (width < 40rem) { header > .channel-top > .channel-strip { row-gap: 0; padding-block: 0; border-bottom: 0; } }
 
 .board-overview {
   display: grid;
@@ -143,6 +146,32 @@
     color: light-dark(var(--color-ink-950), var(--color-white));
   }
 }
+/* A Task that asks several things: each on its own line, which opens it. What it asks others is quieter, after them. */
+[data-board-overview] [data-desk-section] .overview-line .overview-asks {
+  display: grid;
+  gap: .125rem;
+  white-space: normal;
+  > * {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    @container desk (width < 46rem) {
+      display: -webkit-box;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
+  }
+  a {
+    outline: none;
+    &:hover, &:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+    b { color: var(--color-you); }
+  }
+  span { font-size: .8125rem; font-weight: var(--font-weight-normal); color: light-dark(var(--color-ink-600), var(--color-ink-300)); }
+}
 @container desk (width >= 48rem) {
   .board-process {
     grid-template-columns: 6.25rem 11.5rem minmax(0,1fr) var(--board-who) calc(var(--board-status) + var(--board-since) + .75rem);
@@ -235,7 +264,7 @@
 /* The title on its own line beside the Task's number, the owner, status and age on the next. */
 @container desk (30rem <= width < 46rem) {
   [data-board-overview] .overview-line {
-    grid-template-columns: 3.25rem var(--board-who) minmax(0,1fr) auto;
+    grid-template-columns: 4.75rem var(--board-who) minmax(0,1fr) auto;
     grid-template-areas: "id subject subject subject" ". who status since";
     row-gap: .125rem;
     padding: .5rem;
@@ -246,7 +275,7 @@
   }
   /* The title takes the whole first line; the Home, in full, goes at the end of the next (T-1496). Upcoming has its own, below. */
   [data-board-overview] [data-desk-section]:not([data-desk-section="requests"], [data-desk-section="upcoming"]) .overview-line {
-    grid-template-columns: 3.25rem var(--board-who) minmax(0,1fr) auto auto;
+    grid-template-columns: 4.75rem var(--board-who) minmax(0,1fr) auto auto;
     grid-template-areas: "id subject subject subject badge" ". who status home since";
     &[data-noted] { grid-template-areas: "id subject subject subject badge" ". note note note note" ". who status home since"; }
     .overview-subject { display: contents; }
@@ -271,6 +300,55 @@
 }
 @container desk (width < 30rem) {
   [data-board-overview] [data-desk-section]:not([data-desk-section="upcoming"]) .overview-since-long { display: none; }
+}
+/*
+ * A phone (T-1774). Everything starts on one line 1rem from the edge: half of it is the desk's margin and half the
+ * lines' own padding. A title has the whole width, and all that is said of the Task shares one line below it.
+ */
+@media (width < 40rem) {
+  [data-board-overview] {
+    row-gap: 1.25rem;
+    :is([data-desk-section], [data-home-group]) > ul > li + li::before {
+      content: "";
+      display: block;
+      height: 1px;
+      margin-inline: .5rem;
+      background: var(--color-hairline);
+    }
+    [data-home-group] + [data-home-group] { margin-top: .75rem; }
+    /* Today follows the line the scene stands on. */
+    [data-desk-section="requests"]:has(> [data-all-clear]) + [data-board-metrics] { margin-top: -.75rem; }
+  }
+  [data-board-overview] [data-desk-section]:not([data-desk-section="requests"], [data-desk-section="upcoming"]) .overview-line {
+    grid-template-columns: auto minmax(0,1fr) auto auto auto;
+    grid-template-areas: "subject subject subject subject subject" "who status badge id since";
+    align-items: baseline;
+    gap: .25rem .5rem;
+    padding: .5rem;
+    .overview-subject { display: contents; }
+    .overview-subject a { grid-area: subject; }
+    .overview-who { color: light-dark(var(--color-ink-800), var(--color-ink-200)); }
+    .overview-status { display: block; white-space: nowrap; }
+    .overview-badge { grid-area: badge; }
+    .overview-ref { align-self: baseline; }
+    .overview-since { min-width: 3ch; }
+  }
+  /* Under what is asked, the Task's title gives way to its Home and unread count: the last line has no room for them. */
+  [data-board-overview] [data-desk-section="requests"] .overview-line {
+    grid-template-columns: auto minmax(0,1fr) auto auto;
+    grid-template-areas: "note note note note" "subject subject subject subject" "who status id since";
+    align-items: baseline;
+    row-gap: .25rem;
+    .overview-subject { align-items: baseline; }
+    .overview-subject a { flex: 1; min-width: 0; }
+    .overview-subject .overview-home { flex: none; max-width: 50%; }
+    .overview-ref { align-self: baseline; }
+  }
+  [data-board-overview] [data-desk-section="upcoming"] .overview-line {
+    align-items: baseline;
+    /* The age above makes the last column wide: with no count there, the Home goes on into it. */
+    &:not(:has(.overview-badge)) .overview-home { grid-column-end: -1; }
+  }
 }
 /* In Upcoming, when it comes back on top, then the title, what comes next, and the Task, owner and Home. */
 @container desk (width < 46rem) {
@@ -365,7 +443,7 @@
   > section:first-child .review-step { margin-top: 0; }
   .review-step + section { margin-top: 0; }
   .overview-line {
-    grid-template-columns: 3.25rem minmax(0,1fr) var(--board-who) var(--board-status) var(--board-since) 10.5rem;
+    grid-template-columns: 4.75rem minmax(0,1fr) var(--board-who) var(--board-status) var(--board-since) 10.5rem;
     grid-template-areas: "id subject who status since act";
     padding-inline: .5rem;
   }
@@ -514,6 +592,11 @@
 }
 @container desk (width >= 52rem) {
   .decision-layout[data-queue-first] .decision-side { grid-area: 1 / 2; }
+  /* Reserve room for the title and the first two saved decisions below the reply. */
+  .decision-side:has(.decision-someday) .decision-choices {
+    max-height: max(8rem, calc(var(--reply-space, 100dvh) - 18rem));
+    overflow-y: auto;
+  }
 }
 @container desk (width < 52rem) {
   .decision-layout { grid-template-columns: minmax(0,1fr); grid-template-rows: auto; }
@@ -524,12 +607,13 @@
     display: contents;
     > .decision-answer { order: -1; }
     > .decision-queue { order: 1; }
+    > .decision-someday { order: 2; }
   }
   .decision-top {
     grid-template-areas: "info controls" "title title";
     padding-bottom: .5rem;
     .decision-info { gap: .375rem; font-size: .75rem; }
-    .decision-info > span:not([data-who]) { display: none; }
+    .decision-info > span:not([data-who], :has(> .ref-stub)) { display: none; }
     nav { gap: .375rem; font-size: .75rem; }
   }
   .decision-sources { gap: .375rem .75rem; }
@@ -554,28 +638,79 @@
     aspect-ratio: 104 / 46;
     background: url("../pixel/fishing.svg") center bottom / contain no-repeat;
   }
-  /* The sentence is the subject of the page. In a wide pane it stands over the sun, which the crop keeps at 62%. */
+  /* On a phone the scene stands on a line across the page, with what is under way beside it (T-1774). */
+  &[data-all-clear="phone"] {
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: .5rem;
+    margin-inline: -.5rem;
+    padding-inline: 1rem;
+    border-bottom: 1px solid var(--color-hairline);
+    font-size: .8125rem;
+    > div { min-width: 0; padding-bottom: 1rem; }
+    /* One and a half times its size where the words need the room. */
+    @media (width < 23.4375rem) { .board-all-clear-art { width: 156px; } }
+  }
+  /*
+   * Decisions is the picture of `DecisionsSky.tsx`, and these are its measures as `allClearLayout.ts` has them. The line
+   * of text stands over the words, and under the header in a low window. The words show as text only when they could not
+   * be painted, on the same horizon.
+   */
   &[data-all-clear="hero"] {
-    --axis: 50%;
+    container-type: size;
+    position: relative;
     display: block;
+    overflow: hidden;
     color: var(--harbor-foreground);
     font-size: 1.125rem;
-    p { position: relative; left: var(--axis); display: grid; gap: .75rem; width: max-content; max-width: 100%; translate: -50%; text-align: center; }
-    strong { color: inherit; font-size: 3.5rem; line-height: 1; letter-spacing: -.035em; }
-    @container desk (width >= 46rem) {
-      --axis: 62%;
-      strong { font-size: 6rem; }
+    font-weight: 500;
+    canvas { position: absolute; top: 0; left: 0; max-width: none; image-rendering: pixelated; }
+    p {
+      --shore: max(63.5cqh, 100cqh - 378px);
+      position: absolute;
+      inset: 0;
+      @container (width < 40rem) { --shore: max(63.5cqh, 100cqh - 252px); }
+      @container (width >= 142.5rem) { --shore: max(63.5cqh, 100cqh - 504px); }
     }
-    /* A low or very wide window has no sky over the sun: with room beside the figures, the sentence stands between them and the lighthouse. */
-    @media (orientation: landscape) and (height < 44rem), (aspect-ratio > 2.1) {
-      p { gap: .25rem; }
-      strong { font-size: 3.5rem; }
-      @container desk (width >= 40rem) { --axis: 31%; }
+    span, strong { position: absolute; left: 50%; width: max-content; max-width: 100%; translate: -50%; }
+    span { top: max(3.25rem, var(--shore) - min(19cqw, 40cqh) - 3rem); }
+    strong {
+      bottom: calc(100cqh - var(--shore));
+      color: inherit;
+      font-size: 3.5rem;
+      line-height: 1;
+      letter-spacing: -.035em;
+      @container (width >= 46rem) and (height >= 24rem) { font-size: 6rem; }
+      @container (height < 18rem) { font-size: 2.5rem; }
     }
-    @media (orientation: landscape) and (height < 28rem) {
-      strong { font-size: 2.5rem; }
-      @container desk (width >= 30rem) { --axis: 31%; }
+    &:not([data-words="plain"]) strong { opacity: 0; }
+  }
+}
+/* It fills the page to its edges, and the header stands on it. */
+[data-decisions="clear"] {
+  position: relative;
+  > header { position: absolute; inset: 0 0 auto; z-index: 1; background: none; }
+}
+/* Keep Someday below the horizon on a wide screen. In a narrow pane let the picture fit above it. */
+[data-desk-section]:has(> .saved-decisions) {
+  position: relative;
+  grid-template-rows: minmax(0, 1fr) auto;
+  .saved-decisions {
+    margin: .75rem;
+    max-height: min(16rem, 35dvh);
+    @container desk (width >= 52rem) {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: 24rem;
+      max-height: min(16rem, 30%);
     }
   }
 }
-[data-board-desk]:has([data-all-clear="hero"]) { padding: 2rem 0; }
+/* The sea is the line between the header and its filters. */
+header:has(.sky-strip[data-sky]) > #board-filters { border-top-color: transparent; }
+[data-board-desk]:has([data-all-clear="hero"]) {
+  display: grid;
+  padding: 0;
+  > div, [data-desk-section] { display: grid; max-width: none; margin: 0; }
+}

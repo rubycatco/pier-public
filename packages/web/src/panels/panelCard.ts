@@ -40,7 +40,7 @@ export interface SourceView {
   readonly unfetched: readonly string[];
 }
 
-export type BadgeTone = "emerald" | "amber" | "neutral" | "sea";
+export type BadgeTone = "emerald" | "amber" | "neutral" | "active";
 
 export interface Badge {
   readonly label: string;
@@ -160,7 +160,7 @@ export function runStatusBadge(status: PanelRunStatus): Badge | undefined {
     case "completed":
       return undefined;
     case "running":
-      return { label: "Running", tone: "sea" };
+      return { label: "Running", tone: "active" };
     case "failed":
       return { label: "Failed", tone: "amber" };
     case "timed_out":

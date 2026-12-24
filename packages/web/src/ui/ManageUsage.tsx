@@ -44,7 +44,6 @@ import {
   ALERT,
   Avatar,
   BackLink,
-  HEADER,
   Icon,
   LINK,
   OUTLINE_BUTTON,
@@ -56,6 +55,7 @@ import {
   LIST_PANEL,
   PANEL,
 } from "./bits.tsx";
+import { PageHeader } from "./PageSky.tsx";
 import { DailyUsageChart } from "./DailyUsageChart.tsx";
 import { Segmented } from "./Segmented.tsx";
 import { NOTE, SWATCH_BG, TokenText, UsageSummary } from "./UsageSummary.tsx";
@@ -172,7 +172,7 @@ export function ManageUsage({ filters }: ManageUsageProps) {
 
   return (
     <>
-      <header className={HEADER}>
+      <PageHeader>
         <BackLink />
         <h1 className={PAGE_TITLE}>Token usage</h1>
 
@@ -202,7 +202,7 @@ export function ManageUsage({ filters }: ManageUsageProps) {
             {reading ? "Reading…" : "Reload"}
           </button>
         </div>
-      </header>
+      </PageHeader>
 
       <div ref={viewport} className="min-h-0 flex-1 overflow-y-auto">
         {data === undefined || chart === undefined || scope === undefined ? (
@@ -340,7 +340,7 @@ function DimensionBreakdown({
         <span className="text-left">{BREAKDOWN_LABEL[dimension]}</span>
         <span>Tokens</span><span>Share</span><span>Runs</span><span>Input</span><span>Output</span><span>Est. cost</span>
       </div>
-      <ul className="divide-y divide-hairline @3xl:border-t @3xl:border-ink-100 dark:@3xl:border-ink-800">
+      <ul className="divide-y divide-hairline @3xl:border-t @3xl:border-hairline">
         {rows.map(({ series, swatch, value, sharePercent }) => {
           const { summary } = series;
           const selected = selectedSeriesKey === series.key;
@@ -423,7 +423,7 @@ function AgentBreakdown({
             <span>Agent</span><span>Runtime / computer</span><span>Model</span>
             <span className="text-right">Cache hit</span><span className="text-right">Tokens / share</span><span className="text-right">Est. cost</span>
           </div>
-          <ul className="divide-y divide-hairline @3xl:border-t @3xl:border-ink-100 dark:@3xl:border-ink-800">
+          <ul className="divide-y divide-hairline @3xl:border-t @3xl:border-hairline">
             {entries.map(({ handle, settings, model, usage }) => {
               const series = usage?.series;
               const selected = series?.key === selectedSeriesKey;

@@ -12,6 +12,7 @@ import {
   type RunnersResponse,
 } from "@pier/shared/protocol";
 
+import type { DbPool } from "../db/client.ts";
 import { actors, conversationMembers, credentialLimits, runners, runs } from "../db/schema.ts";
 import {
   createActor,
@@ -25,6 +26,7 @@ import {
 } from "../db/testing.ts";
 import { sendMessage } from "../messages/sendMessage.ts";
 import { createOrchestrator } from "./orchestrator.ts";
+import { signOfLife } from "./runLease.ts";
 import {
   advance,
   agentDeliveries,
@@ -420,8 +422,45 @@ describe("a Run that its daemon reports on", () => {
     expect((await allRuns())[0]).toMatchObject({
       status: "running",
       lastEventAt: now,
-      leaseExpiresAt: new Date(now.getTime() + 10 * MINUTE),
+      leaseExpiresAt: new Date(now.getTime() + 12 * MINUTE),
     });
+  });
+
+  it("has its lease written only once it is shorter than ten minutes, and between turns longer by the time to the next report", async () => {
+    await say(channel, `${mention} first`);
+    const [run] = await allRuns();
+    const alive = async () => {
+      await orchestrator.handleFrame(workspace.runnerId, { type: "run:event", run_id: run?.id ?? "" });
+      const [row] = await allRuns();
+      return { left: ((row?.leaseExpiresAt?.getTime() ?? 0) - now.getTime()) / MINUTE, written: row?.lastEventAt.getTime() === now.getTime() };
+    };
+    expect(await alive()).toEqual({ left: 12, written: true });
+    advance(2 * MINUTE);
+    expect(await alive()).toEqual({ left: 10, written: false });
+    advance(1_000);
+    expect(await alive()).toEqual({ left: 12, written: true });
+
+    await turnEnds(run?.id ?? "");
+    advance(20_000);
+    expect(await alive()).toEqual({ left: 14, written: true });
+    // The daemon reports it every two minutes from here on: its lease is never shorter than ten at the next report.
+    advance(2 * MINUTE);
+    expect(await alive()).toEqual({ left: 12, written: false });
+    advance(2 * MINUTE);
+    expect(await alive()).toEqual({ left: 14, written: true });
+  });
+
+  it("is not brought back by a sign of life that comes as it ends", async () => {
+    await say(channel, `${mention} first`);
+    const [run] = await allRuns();
+    const id = run?.id ?? "";
+    await database.db.update(runs).set({ status: "stopped", endedAt: now }).where(eq(runs.id, id));
+    // Read as it was just before it ended, with its lease due.
+    const asItWas = [{ status: "running", leaseExpiresAt: now, conversationId: workspace.channelId }];
+    const db = { select: () => ({ from: () => ({ where: async () => asItWas }) }), update: database.db.update.bind(database.db) } as unknown as DbPool;
+
+    expect(await signOfLife(db, workspace.runnerId, id, now, 10 * MINUTE)).toBeUndefined();
+    expect((await allRuns())[0]?.status).toBe("stopped");
   });
 
   it("is at work again when its daemon gives it a turn of its own, and rests when that turn ends", async () => {
@@ -573,7 +612,7 @@ describe("a Run that its daemon reports on", () => {
     expect(all.map((run) => run.status)).toEqual(["failed", "starting"]);
     expect(await countedFailures()).toBe(0);
     expect(sent[0]).toEqual({ type: "run:stop", run_id: lost?.id, reason: "ended" });
-    expect(sent[1]).toEqual({ type: "runner:welcome", live_run_ids: [] });
+    expect(sent[1]).toEqual({ type: "runner:welcome", live_run_ids: [], idle_report_ms: 120_000 });
     expect(deliveries().at(-1)?.text).toContain(`${mention} first`);
   });
 
@@ -584,7 +623,7 @@ describe("a Run that its daemon reports on", () => {
 
     await ready([run?.id ?? ""]);
 
-    expect(sent).toEqual([{ type: "runner:welcome", live_run_ids: [run?.id] }]);
+    expect(sent).toEqual([{ type: "runner:welcome", live_run_ids: [run?.id], idle_report_ms: 120_000 }]);
     expect((await allRuns())[0]?.status).toBe("starting");
   });
 
@@ -596,7 +635,7 @@ describe("a Run that its daemon reports on", () => {
 
     await ready([run?.id ?? ""], { [run?.id ?? ""]: through });
 
-    expect(sent).toEqual([{ type: "runner:welcome", live_run_ids: [run?.id] }]);
+    expect(sent).toEqual([{ type: "runner:welcome", live_run_ids: [run?.id], idle_report_ms: 120_000 }]);
     expect((await allRuns())[0]).toMatchObject({ status: "starting", pendingDeliveries: { [workspace.channelId]: { delivered: 1 } } });
   });
 
@@ -621,7 +660,7 @@ describe("a Run that its daemon reports on", () => {
     expect(await countedFailures()).toBe(0);
     expect(sent.slice(0, 2)).toEqual([
       { type: "run:stop", run_id: run?.id, reason: "ended" },
-      { type: "runner:welcome", live_run_ids: [] },
+      { type: "runner:welcome", live_run_ids: [], idle_report_ms: 120_000 },
     ]);
     expect(starts()).toMatchObject([{ run_id: all[1]?.id, resume: "session-1" }]);
     expect(deliveries().at(-1)?.text).toContain(`${mention} second`);
@@ -638,7 +677,7 @@ describe("a Run that its daemon reports on", () => {
     expect((await allRuns())[0]?.status).toBe("failed");
     expect(sent).toEqual([
       { type: "run:stop", run_id: run?.id, reason: "ended" },
-      { type: "runner:welcome", live_run_ids: [] },
+      { type: "runner:welcome", live_run_ids: [], idle_report_ms: 120_000 },
     ]);
   });
 });
@@ -1301,7 +1340,7 @@ describe("a paused runner", () => {
     forgetSent();
 
     await ready();
-    expect(sent).toEqual([{ type: "runner:welcome", live_run_ids: [], pause: expect.objectContaining({ id: "upgrade-1" }) }]);
+    expect(sent).toEqual([{ type: "runner:welcome", live_run_ids: [], idle_report_ms: 120_000, pause: expect.objectContaining({ id: "upgrade-1" }) }]);
     await say(channel, `${mention} anyone?`);
     expect(await allRuns()).toEqual([]);
 
@@ -1325,7 +1364,7 @@ describe("a paused runner", () => {
     setConnected(true);
     forgetSent();
     await ready();
-    expect(sent).toEqual([{ type: "runner:welcome", live_run_ids: [], pause: expect.objectContaining({ id: "upgrade-1" }) }]);
+    expect(sent).toEqual([{ type: "runner:welcome", live_run_ids: [], idle_report_ms: 120_000, pause: expect.objectContaining({ id: "upgrade-1" }) }]);
   });
 
   it("says what waits for it waits for a pause, and whose, not for a machine gone away; one gone away while paused is offline", async () => {

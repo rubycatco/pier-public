@@ -1,4 +1,5 @@
 import { hashForTarget } from "../routes.ts";
+import type { RefMarks } from "../tasks/refMarks.ts";
 import type { AgentDetailsProps } from "./AgentDetails.tsx";
 import type { ChannelDetailsPaneProps } from "./ChannelDetailsPane.tsx";
 import type { DecisionContextProps } from "./DecisionContext.tsx";
@@ -16,6 +17,7 @@ const LazyTaskPane = createLazyComponent(async () => (await import("./TaskPane.t
 const LazyTaskPanel = createLazyComponent(async () => (await import("./TaskPanel.tsx")).TaskPanel);
 const LazyTaskPhoneStrip = createLazyComponent(async () => (await import("./TaskPhonePanel.tsx")).TaskPhoneStrip);
 const LazyTaskPhoneOverview = createLazyComponent(async () => (await import("./TaskPhonePanel.tsx")).TaskPhoneOverview);
+const LazyRefMarksFeed = createLazyComponent(async () => (await import("./RefMarksFeed.tsx")).RefMarksFeed);
 const LazySignInNoticesView = createLazyComponent(async () => (await import("./SignInNotices.tsx")).SignInNotices);
 
 /**
@@ -27,6 +29,15 @@ export function LazySignInNotices(props: SignInNoticesProps) {
   return (
     <LazySlot resetKey="sign-in-notices" quiet>
       <LazySignInNoticesView {...props} />
+    </LazySlot>
+  );
+}
+
+/** What finds the marks of the Tasks named on the page. Without it their numbers keep the mark of a plain Task. */
+export function LazyRefMarks({ onReady }: { onReady(marks: RefMarks): void }) {
+  return (
+    <LazySlot resetKey="ref-marks" quiet>
+      <LazyRefMarksFeed onReady={onReady} />
     </LazySlot>
   );
 }
@@ -55,7 +66,7 @@ export function LazyTaskOverviewSlot({ taskRef }: { readonly taskRef: string }) 
 /** The "All context" view of a request (T-691), over the page; nothing shows while it loads. */
 export function LazyDecisionContextSlot(props: DecisionContextProps) {
   return (
-    <LazySlot resetKey={`decision-context:${props.taskRef}`} quiet>
+    <LazySlot resetKey={`decision-context:${props.taskRef}:${props.eventId}`} quiet>
       <LazyDecisionContext {...props} />
     </LazySlot>
   );

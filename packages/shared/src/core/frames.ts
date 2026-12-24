@@ -405,7 +405,7 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
     run_id: runId,
     question: z.string().min(1).max(SIDE_QUESTION_LIMITS.questionLength),
   }),
-  z.object({ type: z.literal("runner:welcome"), live_run_ids: z.array(runId), live_panel_run_ids: z.array(runId).optional(), pause: runnerPauseSchema.optional() }),
+  z.object({ type: z.literal("runner:welcome"), live_run_ids: z.array(runId), live_panel_run_ids: z.array(runId).optional(), pause: runnerPauseSchema.optional(), idle_report_ms: z.number().int().min(1).optional() }),
   z.object({ type: z.literal("runner:paused"), pause: runnerPauseSchema }),
   z.object({ type: z.literal("runner:resumed") }),
   z.object({ type: z.literal("runtime:usage_request"), request_id: requestId, runtime: runtimeName }),

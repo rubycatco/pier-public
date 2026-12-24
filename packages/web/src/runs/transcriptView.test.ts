@@ -6,9 +6,9 @@ describe("describeToolCall", () => {
   it("reads a Claude Code shell call as its command, with its description as the note", () => {
     const view = describeToolCall(
       "Bash",
-      JSON.stringify({ command: 'cd ~/space/voyager && git show x | grep "^{"', description: "Show the schema", timeout: 60000 }),
+      JSON.stringify({ command: 'cd ~/space/webapp && git show x | grep "^{"', description: "Show the schema", timeout: 60000 }),
     );
-    expect(view).toMatchObject({ label: "Bash", note: "Show the schema", subject: 'cd ~/space/voyager && git show x | grep "^{"', shell: true, details: "timeout: 60000" });
+    expect(view).toMatchObject({ label: "Bash", note: "Show the schema", subject: 'cd ~/space/webapp && git show x | grep "^{"', shell: true, details: "timeout: 60000" });
   });
 
   it("reads a Codex command line without its shell wrapper", () => {

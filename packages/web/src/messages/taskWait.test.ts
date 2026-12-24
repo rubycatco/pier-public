@@ -93,4 +93,25 @@ describe("a Task's waiting events", () => {
     expect(parseTaskWait(`approved: ${request}; waiting → in progress`, wait)?.text).toBe("");
     expect(parseTaskWait(`approved: ${request} again; waiting → in progress`, wait)?.text).toBe(request + " again");
   });
+
+  it("reads which of several requests a reply is for, and that the Task still waits (T-1155)", () => {
+    const still = { transition: undefined, stillWaiting: true };
+    expect(parseTaskWait("answered [12]: The new one.; still waiting")).toMatchObject({ kind: "answered", replyTo: 12, text: "The new one.", ...still });
+    expect(parseTaskWait("answered [12]: The new one.; waiting → in progress")).toMatchObject({ kind: "answered", replyTo: 12, transition: { from: "waiting", to: "in progress" } });
+    const asked = parseTaskWait("also waits for a person's approval from @ada: Merge #82?");
+    expect(asked).toEqual({ kind: "approval", action: "also asked @ada for approval", whom: "ada", also: true, transition: undefined, text: "Merge #82?" });
+    expect(parseTaskWait("approved [14]: Merge #82? (note: Go.); still waiting", asked)).toMatchObject({ kind: "approved", replyTo: 14, text: "Go.", ...still });
+    expect(parseTaskWait("declined [14]: Merge #82? (reason: Not yet.); still waiting", asked)).toMatchObject({ kind: "declined", replyTo: 14, text: "Not yet.", ...still });
+    expect(parseTaskWait(`answered [12]: ${answerOfQuestions(questions, [])}; still waiting`)?.answers).toHaveLength(3);
+    // A single request is said as it always was, its words kept whatever they look like.
+    expect(parseTaskWait("answered: [12]: yes; waiting → in progress")).toMatchObject({ text: "[12]: yes" });
+    expect(parseTaskWait("answered: yes; waiting → in progress")).not.toHaveProperty("replyTo");
+    expect(parseTaskWait("approved: Merge #82?; waiting → in progress")).not.toHaveProperty("stillWaiting");
+  });
+
+  it("reads what the Task asks no more as it asks something else", () => {
+    expect(parseTaskWait("no longer asks [12], [14]; also waits for an answer from @bob: Which schema?")).toMatchObject({ kind: "answer", whom: "bob", also: true, ends: [12, 14], text: "Which schema?" });
+    // Alone it asks nothing.
+    expect(parseTaskWait("no longer asks [12]")).toBeUndefined();
+  });
 });

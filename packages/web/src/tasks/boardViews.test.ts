@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { QueuedWakeDto, RunDto, TaskDto, WakeDto } from "@pier/shared/protocol";
+import { SOMEDAY, type InboxRequest, type QueuedWakeDto, type RunDto, type TaskDto, type WakeDto } from "@pier/shared/protocol";
 import { ballOf } from "./ball.ts";
 import { arrangeBoard, cardFor, type TaskCard } from "./board.ts";
-import { besideCursor, boardDecisions, decisionCursor, decisionPrs, nestedSources, requestSources, sourcesInOrder } from "./boardDecisions.ts";
+import { besideCursor, boardDecisions, decisionCursor, decisionPrs, nestedSources, requestSources, somedayDecisions, sourcesInOrder } from "./boardDecisions.ts";
 import { describeTaskActivity, doingNow } from "../runs/activity.ts";
 import { boardNavigation } from "./boardNavigation.ts";
 import { createBoardViewStore, INITIAL_BOARD_VIEW } from "./taskFormDrafts.ts";
@@ -54,35 +54,51 @@ describe("Board navigation", () => {
   });
 });
 
+const boardApproval = (seq: number, until?: string): InboxRequest => ({
+  target: "#general:3",
+  message: { id: `a${seq}`, conversation_id: "thread", conv_seq: seq, content: `Create agent ${seq}:\nMore` } as InboxRequest["message"],
+  ...(until && { later_until: until }),
+});
+
 describe("Board decisions", () => {
   const items = boardDecisions({ messages: [], requests: [1, 2, 3].map((n) => cardFor(task(n), [], [], [], "tao")) });
-  const selected = decisionCursor(items, undefined, "T-2");
+  const selected = decisionCursor(items, undefined, "T-2:event-2");
+
+  it("lists only indefinite decisions, keeping each message title and the newest visible sequence in its conversation", () => {
+    const later = [SOMEDAY, at].map((until, index) => cardFor(task(index + 1, { waiting_later_until: until }), [], [], [], "tao"));
+    const saved = somedayDecisions(later, [boardApproval(7, SOMEDAY), boardApproval(5, SOMEDAY), boardApproval(9, at), boardApproval(10)]);
+    expect(saved.map(item => [item.id, item.title])).toEqual([["a7", "Create agent 7"], ["a5", "Create agent 5"], ["T-1:event-1", "Task 1"]]);
+    expect(saved[1]?.laterTarget).toEqual({ conversationId: "thread", seq: 7, approvalIds: ["a7", "a5"] });
+    expect(saved[2]?.laterTarget).toMatchObject({ conversationId: "room-1", waitingEventId: "event-1" });
+    // In a Home the Board supplies only its own Tasks.
+    expect(somedayDecisions(later).map(item => item.id)).toEqual(["T-1:event-1"]);
+  });
 
   it("follows the reader when the queue changes and advances only when the selected item leaves", () => {
     expect(decisionCursor(items, selected)).toBe(selected);
-    expect(decisionCursor(items.slice(1), selected)).toMatchObject({ id: "T-2", index: 0, askedAgain: false });
-    expect(decisionCursor(items.filter((item) => item.id !== "T-2"), selected)?.id).toBe("T-3");
-    expect(decisionCursor(items.slice(0, 1), selected)?.id).toBe("T-1");
+    expect(decisionCursor(items.slice(1), selected)).toMatchObject({ id: "T-2:event-2", index: 0, askedAgain: false });
+    expect(decisionCursor(items.filter((item) => item.ref !== "T-2"), selected)?.ref).toBe("T-3");
+    expect(decisionCursor(items.slice(0, 1), selected)?.ref).toBe("T-1");
     expect(decisionCursor([], selected)).toBeUndefined();
   });
 
   it("goes on from a request that left to the one now in its place", () => {
     const ids = (left: boolean, list = items) => {
       const { previous, next } = besideCursor(list, selected, left);
-      return [previous?.id, next?.id];
+      return [previous?.ref, next?.ref];
     };
     expect(ids(false)).toEqual(["T-1", "T-3"]);
-    expect(ids(true, items.filter(({ id }) => id !== "T-2"))).toEqual(["T-1", "T-3"]);
+    expect(ids(true, items.filter(({ ref }) => ref !== "T-2"))).toEqual(["T-1", "T-3"]);
     expect(ids(true, items.slice(0, 1))).toEqual(["T-1", undefined]);
     expect(ids(true, [])).toEqual([undefined, undefined]);
   });
 
   it("keeps a replacement question selected and labels it until the reader moves", () => {
-    const updated = items.map((item) => item.id === "T-2" ? { ...item, request: "event-4" } : item).toReversed();
+    const updated = items.map((item) => item.ref === "T-2" ? { ...item, id: "T-2:event-4", request: "event-4" } : item).toReversed();
     const cursor = decisionCursor(updated, selected);
-    expect(cursor).toMatchObject({ id: "T-2", request: "event-4", askedAgain: true });
+    expect(cursor).toMatchObject({ id: "T-2:event-4", request: "event-4", askedAgain: true });
     expect(decisionCursor(updated, cursor)).toBe(cursor);
-    expect(decisionCursor(updated, cursor, "T-1")?.askedAgain).toBe(false);
+    expect(decisionCursor(updated, cursor, "T-1:event-1")?.askedAgain).toBe(false);
   });
 
   it("keeps a single question's option labels and details available without opening them", () => {
@@ -179,6 +195,7 @@ it("shows each open Task once and distinguishes a handoff, a return, a PR and un
     task(5, { ...free, status: "todo", assignee: null }),
     task(6, { ...free, waiting_on: "external", waiting_note: "Look for a reply." }),
     task(7, { ...free, status: "in_progress" }),
+    task(8, { waiting_later_until: SOMEDAY }),
   ];
   const columns = arrangeBoard({ open, now, closed: [], inbox: [], agents: new Set(["sam", "linus"]), viewerKind: "human", me: "tao", queued: [], runs: [], wakes: [] });
   const ball = (card: TaskCard) => ballOf(card, { now, zone: "UTC" });
@@ -188,7 +205,7 @@ it("shows each open Task once and distinguishes a handoff, a return, a PR and un
   expect(rows).toHaveLength(open.length);
   const grouped = boardOverview(desk, columns.find(({ id }) => id === "todo")!.cards, undefined, ball, { now, zone: "UTC", byWork: true });
   expect(grouped.map((group) => [group.id, group.rows.map(({ card }) => card.task.ref)])).toEqual([
-    ["requests", ["T-1"]], ["upcoming", ["T-4"]], ["todo", ["T-5"]],
+    ["requests", ["T-1"]], ["upcoming", ["T-4", "T-8"]], ["todo", ["T-5"]],
   ]);
   const row = (ref: string) => rows.find(({ card }) => card.task.ref === ref);
   expect(row("T-1")).toMatchObject({ group: "requests", who: "sam", status: "Answer", note: "Merge example/export_jobs#52? This raises the limit to 500 rows." });
@@ -198,7 +215,8 @@ it("shows each open Task once and distinguishes a handoff, a return, a PR and un
   expect(row("T-5")).toMatchObject({ group: "todo", who: null, status: "No owner yet", since: "<1m" });
   expect(row("T-6")).toMatchObject({ group: "upcoming", status: "Waiting outside Pier", note: "Look for a reply." });
   expect(row("T-7")).toMatchObject({ group: "nobody", who: "sam", status: "Nothing set to bring it back" });
-  expect(boardDecisions(desk).map(({ id }) => id)).toEqual(["T-1"]);
+  expect(row("T-8")).toMatchObject({ group: "upcoming", status: "Someday", timed: false });
+  expect(boardDecisions(desk).map(({ ref }) => ref)).toEqual(["T-1"]);
 });
 
 const unasked = { waiting_on: null, waiting_for: null, waiting_for_kind: null, waiting_note: null };
@@ -235,6 +253,16 @@ describe("overview lines", () => {
     expect(cells("T-1")).toEqual(cells("T-2"));
     expect(line("T-1")).toMatchObject({ group: "running", who: "keel", status: "Answering sam", statusTitle: "Answering sam · Thinking…", since: "12m", sinceTitle: "At work for 12m" });
     expect(line("T-2")).toMatchObject({ group: "running", who: "sam", status: "Running pnpm test", since: "12m" });
+  });
+
+  it("says less on a short line: the words alone, and nothing where they would only repeat that it is at work", () => {
+    const working = [1, 2].map((n) => task(n, { ...unasked, status: "in_progress" }));
+    const asked = task(3, { assignee: "sam", waiting_for: "keel", waiting_for_kind: "agent", waiting_by: "sam", waiting_since: minutesAgo(3) });
+    const said = { text: "Tests pass.", at: minutesAgo(5) };
+    const line = overview([...working, asked], [run(1, "sam", { last_said: said }), run(2, "sam", { activity: "Thinking…" }), run(3, "keel", { last_said: said })]);
+    expect(line("T-1")).toMatchObject({ status: "5m ago “Tests pass.”", brief: "Tests pass." });
+    expect(line("T-2")).toMatchObject({ status: "Working on it", brief: "" });
+    expect(line("T-3")).toMatchObject({ status: "Answering sam · 5m ago “Tests pass.”", brief: "Answering sam · Tests pass." });
   });
 
   it("names the agent asked while it is not at work, and who asked it", () => {

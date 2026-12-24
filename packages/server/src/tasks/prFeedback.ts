@@ -21,6 +21,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, messages, tasks } from "../db/schema.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
+import { isPrResultEvent } from "./prWatch.ts";
 
 /** Every handle an agent has or had, in lower case: who may sign. */
 export async function agentSignatures(db: DbPool | DbTx): Promise<ReadonlySet<string>> {
@@ -43,7 +44,7 @@ export async function saidFeedback(db: DbPool, taskIds: readonly string[], max: 
     .select({ taskId: tasks.id, key })
     .from(messages)
     .innerJoin(tasks, eq(tasks.workroomConversationId, messages.conversationId))
-    .where(and(inArray(tasks.id, [...taskIds]), eq(messages.kind, "event"), sql`${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb`, sql`${key} LIKE 'feedback:%'`))
+    .where(and(inArray(tasks.id, [...taskIds]), isPrResultEvent, sql`${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb`, sql`${key} LIKE 'feedback:%'`))
     .orderBy(desc(messages.convSeq));
   for (const { taskId, key: one } of rows) {
     const ids = said.get(taskId) ?? [];

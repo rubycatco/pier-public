@@ -201,7 +201,7 @@ it("checks both new CSS for a control and another use of existing CSS, leaving l
   try {
     const ui = join(dir, "ui");
     mkdirSync(ui);
-    for (const name of ["bits.tsx", "kit.tsx"]) writeFileSync(join(ui, name), "");
+    for (const name of ["bits.tsx", "kit.tsx", "kitSelect.tsx"]) writeFileSync(join(ui, name), "");
     writeFileSync(join(ui, "Page.tsx"), '<button className="save-action selected truncate" />;');
     writeFileSync(join(ui, "page.css"), [
       ".save-action { margin: 4px; width: 100%; }",
@@ -297,7 +297,7 @@ it.runIf(process.env.GITHUB_ACTIONS)("finds the target branch to compare with in
 
 it.runIf(base)("adds no off-scale values, overrides or page-styled controls beyond the target branch", { timeout: 60_000 }, () => {
   expect(addedSince(scanAt(base!), scan(root), movedSince(base!)),
-    `New since ${base}. Use PRIMARY_BUTTON, QUIET_BUTTON or FIELD from ui/bits.tsx, Select from ui/kit.tsx, or extend the kit. See packages/web/UI_KIT.md and tests/styleScale.ts.`)
+    `New since ${base}. Use PRIMARY_BUTTON, QUIET_BUTTON or FIELD from ui/bits.tsx, Select from ui/kitSelect.tsx, or extend the kit. See packages/web/UI_KIT.md and tests/styleScale.ts.`)
     .toEqual([]);
 });
 

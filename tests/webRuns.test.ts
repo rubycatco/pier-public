@@ -15,6 +15,7 @@ import { expect } from "vitest";
 
 import type { BackgroundProcessesResponse, QueuedWakeDto, RunsResponse } from "../packages/shared/src/protocol/index.ts";
 
+import { expectReadable } from "./web/contrast.ts";
 import { explainPage } from "./web/explain.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
@@ -333,6 +334,19 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
         const headerText = (await page.locator("main header").textContent()) ?? "";
         expect(headerText).toContain("14 at work");
         expect(headerText).not.toContain("alive");
+
+        // On the desktop rail the count hangs off the icon's corner: the icons stay in one line and the count inside the rail (T-1751).
+        if (!isMobile) {
+          const tools = page.getByRole("navigation", { name: "Workspace tools" });
+          const runs = tools.getByRole("link", { name: "Runs, 14 at work" });
+          const boxes = await Promise.all((await tools.locator("svg").all()).map((icon) => icon.boundingBox()));
+          expect(new Set(boxes.map((box) => box!.x + box!.width / 2)).size).toBe(1);
+          const [count, rail] = await Promise.all([runs.getByText("14", { exact: true }).boundingBox(), tools.boundingBox()]);
+          expect(count!.x).toBeGreaterThanOrEqual(boxes[0]!.x + boxes[0]!.width);
+          expect(count!.x + count!.width).toBeLessThanOrEqual(rail!.x + rail!.width);
+          await expectReadable(page, 'nav[aria-label="Workspace tools"]', 1);
+          await page.emulateMedia({ colorScheme: scheme });
+        }
 
         // Limit banner distinguishes Pier retry estimate and links to `Computers`.
         const limitBanner = page.locator('main [role="status"]').first();

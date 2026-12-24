@@ -90,18 +90,22 @@ export async function reopenWorkspaces(tx: DbTx, taskId: string): Promise<void> 
 }
 
 /**
- * What to ask the runner's daemon to settle: the worktrees on its machine of
- * Tasks that are closed, have no live Run, and have not been answered for.
- * Derived each time, so a frame that is lost is sent again by the next pass.
+ * What to ask each of these runners' daemons to settle: the worktrees on its
+ * machine of Tasks that are closed, have no live Run, and have not been answered
+ * for. Derived each time, so a frame that is lost is sent again by the next pass.
  */
-export async function workspacesToSettle(db: DbPool, runnerId: string): Promise<WorkspaceSettleFrame[]> {
+export async function workspacesToSettle(
+  db: DbPool,
+  runnerIds: readonly string[],
+): Promise<{ readonly runnerId: string; readonly frame: WorkspaceSettleFrame }[]> {
+  if (runnerIds.length === 0) return [];
   const rows = await db
-    .select({ number: tasks.taskNumber, repoPath: taskWorkspaces.repoPath, path: taskWorkspaces.path })
+    .select({ runnerId: taskWorkspaces.runnerId, number: tasks.taskNumber, repoPath: taskWorkspaces.repoPath, path: taskWorkspaces.path })
     .from(taskWorkspaces)
     .innerJoin(tasks, eq(tasks.id, taskWorkspaces.taskId))
     .where(
       and(
-        eq(taskWorkspaces.runnerId, runnerId),
+        inArray(taskWorkspaces.runnerId, [...runnerIds]),
         isNull(taskWorkspaces.keptAt),
         inArray(tasks.status, ["done", "canceled"]),
         notExists(
@@ -113,7 +117,7 @@ export async function workspacesToSettle(db: DbPool, runnerId: string): Promise<
       ),
     )
     .orderBy(asc(tasks.taskNumber), asc(taskWorkspaces.repoPath));
-  return rows.map((row) => ({ type: "workspace:settle", task_ref: taskRef(row.number), repo_path: row.repoPath, path: row.path }));
+  return rows.map(({ runnerId, number, repoPath, path }) => ({ runnerId, frame: { type: "workspace:settle", task_ref: taskRef(number), repo_path: repoPath, path } }));
 }
 
 /**

@@ -24,7 +24,7 @@ When a Task cannot go on without someone, block it: `pier task block T-n --reaso
 
 `--on answer --for @agent` has another agent review a plan or do a step inside your Task, and wakes both sides far past the point where chat stops waking agents (`pier manual waking`). Send the whole plan first, with each open question and your default, so the answer can be "agree except 2".
 
-When you are the one asked, reply with `pier task answer T-n "…"`. What you `pier send` there instead is a question back, and the Task keeps waiting. An agent that has not answered after two hours is asked again once.
+When you are the one asked, reply with `pier task answer T-n "…"`; `T-n:12` answers the question that is message 12 there, and is refused once the Task no longer asks it. What you `pier send` there instead is a question back, and the Task keeps waiting. An agent that has not answered after two hours is asked again once.
 
 ## Buttons
 

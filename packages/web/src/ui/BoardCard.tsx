@@ -4,6 +4,7 @@ import { formatWakeWait, outcomeOf, type MeResponse, type RunDto, type TaskView 
 
 import { Markdown } from "../messages/Markdown.tsx";
 import { LaterMenuSlot } from "./LazyLater.tsx";
+import { taskLaterTarget } from "../later.ts";
 import { hashForTarget, isPlainLeftClick } from "../routes.ts";
 import { describeTaskActivity, doingNow, WAKE_WAIT_LABEL } from "../runs/activity.ts";
 import { channelBareName } from "../sidebar.ts";
@@ -13,6 +14,7 @@ import {
   statusLabel,
   type TaskCard,
 } from "../tasks/board.ts";
+import { agentsAsked, asksOf } from "../tasks/asks.ts";
 import { commandLabel, handoffLabel, returnLabel, waitAge, waitLabel, wakePreview } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import { requestKeyForTask, shortenPullRequestLinks, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
@@ -21,17 +23,18 @@ import {
   CHIP,
   formatTime,
   Icon,
-  LINK,
-  QUIET_BUTTON,
+    QUIET_BUTTON,
   TONE,
   UnreadBadge,
   Working,
 } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
+import { CardAsks } from "./CardAsks.tsx";
 import { OutcomeDocLink } from "./TaskLabels.tsx";
 import { boardStageStep, taskStage } from "../tasks/stage.ts";
 import { BoardStageStep } from "./TaskStage.tsx";
 import { Who, WhoText } from "./Who.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 const SECONDARY = "mt-[5px] text-xs leading-[17px] text-ink-500 dark:text-ink-300";
 const FOLLOW_UP = "mt-[5px] flex min-w-0 gap-[5px] text-xs leading-[17px] font-semibold text-ink-900 dark:text-ink-50";
@@ -86,6 +89,10 @@ export function Card({
     [scheduledWakes, task.assignee, now, displayTimeZone],
   );
   const isWaiting = task.status === "waiting";
+  // Several things asked at once are listed, each in short: the Task and Decisions have them whole.
+  const asks = asksOf(task);
+  const several = asks.length > 1;
+  const first = card.asksMe[0] ?? task;
   const asking = asksAnAgent(task);
   const request = requestKeyForTask(task);
   const [expandedFor, setExpandedFor] = useState<string | null>(null);
@@ -98,9 +105,9 @@ export function Card({
     [isWaiting, task.waiting_note, whole],
   );
   // A question to an agent reads as handed to it, in Running and in Waiting alike (D-166 ①).
-  const handoff = asking ? handoffLabel(task.waiting_for, card.handedOffAtWork) : null;
+  const handoff = asking ? handoffLabel(agentsAsked(task), card.handedOffAtWork) : null;
   const heading = isWaiting ? (handoff ?? waitingHeading(task)) : "";
-  const age = waitAge(task, now);
+  const age = waitAge(first, now);
   const stageStep = useMemo(
     () => (inView?.pr === false ? undefined : boardStageStep(taskStage(task, { now, me: me.handle }), task.status)),
     [inView?.pr, task, now, me.handle],
@@ -121,7 +128,7 @@ export function Card({
     return () => observer.disconnect();
   }, [shownPrompt, clamp, desktopRow]);
   const canExpand = !whole && (prompt.hasMore || clipped);
-  const showWaitingBox = isWaiting && shownPrompt !== null;
+  const showWaitingBox = isWaiting && (several || shownPrompt !== null);
 
   const reason = wakePreview(task.ref, scheduledWake?.reason ?? null);
   const rowTone = selected
@@ -169,14 +176,14 @@ export function Card({
       </p>
     </>
   );
-  const sameAsker = boardRequest && showWaitingBox && task.waiting_by != null && task.waiting_by === task.assignee;
+  const sameAsker = boardRequest && showWaitingBox && !several && task.waiting_by != null && task.waiting_by === task.assignee;
   const labels = (
     <p className={desktopRow ? "board-request-meta text-ink-500 dark:text-ink-300" : `${SECONDARY} flex min-w-0 items-center gap-1.5`}>
       {desktopRow && (
         <>
-          {task.waiting_by && <Who handle={task.waiting_by} size="icon" className="max-w-full truncate font-medium" />}
-          {task.waiting_on === "approval" && <span className={`${CHIP} ${TONE.sea}`}>Approval</span>}
-          <span className="font-mono text-[11px]">{task.ref}</span>
+          {!several && task.waiting_by && <Who handle={task.waiting_by} size="icon" className="max-w-full truncate font-medium" />}
+          {!several && task.waiting_on === "approval" && <span className={`${CHIP} ${TONE.active}`}>Approval</span>}
+          <RefStub text={task.ref} />
         </>
       )}
       {task.home !== null && (
@@ -188,7 +195,7 @@ export function Card({
         </span>
       )}
       {outcome !== undefined && (
-        <OutcomeDocLink doc={outcome} className="relative z-10 shrink-0 font-mono text-[11px] underline decoration-ink-300 underline-offset-2 hover:text-ink-900 hover:decoration-ink-500 dark:decoration-ink-600 dark:hover:text-ink-100" />
+        <OutcomeDocLink doc={outcome} className="relative z-10" />
       )}
       {inView?.labels.map((name) =>
         !Object.hasOwn(task.labels, name) ? null : (
@@ -211,11 +218,11 @@ export function Card({
           {age && <span className="font-mono tabular-nums"><span className="sr-only">Waiting for </span>{age}</span>}
         </>
       ) : (
-        <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums">{task.ref}</span>
+        <RefStub text={task.ref} className="ml-auto" />
       )}
     </p>
   );
-  const message = shownPrompt !== null && (
+  const message = several ? <CardAsks asks={asks} mine={card.asksMe} now={now} /> : shownPrompt !== null && (
     <div
       ref={promptRef}
       data-board-prompt={desktopRow || undefined}
@@ -226,11 +233,11 @@ export function Card({
       <Markdown text={shortenPullRequestLinks(shownPrompt)} deferMedia deferBlocks />
     </div>
   );
-  const details = canExpand && (
+  const details = canExpand && !several && (
     <div className="relative z-10 mt-2 flex flex-wrap items-center gap-1.5">
       {inView !== undefined && waitsOnMe && (
         <LaterMenuSlot
-          target={{ conversationId: task.workroom_conversation_id, waitingEventId: task.waiting_event_id, seq: inbox?.needs_me_message?.seq }}
+          target={taskLaterTarget(card.asksMe, task.workroom_conversation_id, inbox?.needs_me_message?.seq)}
           name={task.ref}
           className="ml-auto"
         />
@@ -263,7 +270,7 @@ export function Card({
       {queued !== undefined && (
         <p data-task-live-state="queued" className="mt-1.5 text-xs font-medium break-words text-amber-800 dark:text-amber-300" title={nonBusyTitle}>
           {queued.reason === "busy" ? (
-            <><Who handle={queued.agent_handle} />: <BusyWaitNote target={queued.busyTarget} linkClassName={`relative z-10 ${LINK}`} /></>
+            <><Who handle={queued.agent_handle} />: <BusyWaitNote target={queued.busyTarget} className="relative z-10" /></>
           ) : WAKE_WAIT_LABEL[queued.reason]}
         </p>
       )}
@@ -294,7 +301,7 @@ export function Card({
       )}
       {heldUpBy.length > 0 && <p className={`${SECONDARY} font-medium break-words`}>Needs {heldUpBy.join(", ")} first</p>}
       {merged !== null && (
-        <p className={`${SECONDARY} break-words ${merged.tone === "sea" ? "font-medium text-ink-900 dark:text-ink-50" : ""}`} title={merged.title} aria-label={merged.title}>
+        <p className={`${SECONDARY} break-words ${merged.tone === "active" ? "font-medium text-ink-900 dark:text-ink-50" : ""}`} title={merged.title} aria-label={merged.title}>
           {merged.text}
         </p>
       )}
@@ -324,7 +331,7 @@ export function Card({
           <>
             {isWaiting && (
               <p className={`mb-1.5 flex items-baseline justify-between gap-2 text-xs leading-[17px] font-semibold ${waitsOnMe ? "text-you" : "text-ink-600 dark:text-ink-300"}`}>
-                <WhoText text={handoff ?? (showWaitingBox ? heading : waitLabel(task, waitsOnMe))} className="min-w-0 break-words" />
+                <WhoText text={handoff ?? (several ? (waitsOnMe ? `Waits on you for ${card.asksMe.length === 1 ? "1 thing" : `${card.asksMe.length} things`}` : "Waiting") : showWaitingBox ? heading : waitLabel(task, waitsOnMe))} className="min-w-0 break-words" />
                 {age && <span className="shrink-0 font-mono tabular-nums"><span className="sr-only">{handoff === null ? "Waiting for " : "Handed over for "}</span>{age}</span>}
               </p>
             )}

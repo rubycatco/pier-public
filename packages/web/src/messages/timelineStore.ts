@@ -6,7 +6,7 @@
  * an existing sequence. On reconnect, check for missed replacements too.
  */
 
-import type { QueryClient } from "@tanstack/react-query";
+import type { QueryClient, QueryFilters } from "@tanstack/react-query";
 
 import type { ChannelsResponse, DocContentResponse, MeResponse, MessageDto, ReceiptDto, RunsResponse, SendMessageResponse, TaskResponse, TasksResponse } from "@pier/shared/protocol";
 
@@ -508,6 +508,15 @@ function workingRooms(queries: QueryClient): Set<string> {
   return rooms;
 }
 
+/** The single Tasks the page holds with a Run at work on them: a Doc just changed may have been changed for one (T-1723). */
+function tasksAtWork(queries: QueryClient): QueryFilters {
+  const rooms = workingRooms(queries);
+  return {
+    queryKey: ["tasks", "one"],
+    predicate: ({ state }) => rooms.has((state.data as TaskResponse | undefined)?.task?.workroom_conversation_id ?? ""),
+  };
+}
+
 /**
  * The server said something changed: fetch what the page shows of it. The lists it stales are refreshed through
  * `refresher`, which fetches each query once for all the events applied in the same turn.
@@ -564,6 +573,7 @@ export async function applyChange(
   if (event.type === "doc:updated") {
     return refresher.refresh(
       docQueriesStaleAfter(event.doc_ref),
+      tasksAtWork(queries),
       queryPrefix("inbox", "activity"),
       // A Doc's text now may refer to more, or fewer, things than before (T-212).
       queryPrefix("refs"),

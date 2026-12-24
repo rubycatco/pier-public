@@ -8,6 +8,7 @@ import { findListedHome, messageVisibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { conversations, tasks } from "../db/schema.ts";
 import type { LiveReleases, RepoLive } from "../release.ts";
+import { asksSql } from "./asks.ts";
 import { heldUpByNothing } from "./dependencies.ts";
 import { actorByHandle } from "./taskActors.ts";
 import { findTasks, type TaskLiveState } from "./taskView.ts";
@@ -55,7 +56,7 @@ export async function listTasks(
   }
   if (query.waiting_for !== undefined) {
     const personId = query.waiting_for === "me" ? actor.id : (await actorByHandle(db, query.waiting_for)).id;
-    conditions.push(eq(tasks.waitingForId, personId));
+    conditions.push(asksSql(tasks, { whom: personId }));
   }
   if (query.undeployed === "true") {
     if (live.releases === undefined || !releaseTracked) {

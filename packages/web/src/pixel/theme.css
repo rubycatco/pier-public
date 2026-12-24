@@ -1,4 +1,3 @@
-@import "./portraits.css";
 
 /*
  * IBM Plex Sans 3.201, ofl/ibmplexsans/IBMPlexSans[wdth,wght].ttf at google/fonts 0b58fb37. "Plex" is a Reserved Font
@@ -61,7 +60,6 @@ html[data-theme="pixel-pier"] {
   --icon-coral: var(--color-rose-400);
   --icon-mint: var(--color-emerald-300);
   --harbor-side: url("./dusk-side-light.webp");
-  --harbor-wide: url("./dusk-wide-light.webp");
   --water: url("./water-light.webp?no-inline");
   --water-shade: url("./water-shade-light.webp?no-inline");
   --water-sun: url("./water-sun-light.webp?no-inline");
@@ -75,7 +73,7 @@ html[data-theme="pixel-pier"] {
     --font-sans: system-ui, sans-serif;
   }
 
-  &:where([data-scheme="dark"]) {
+  &:where([data-scheme="dark"]), [data-picture-viewer] {
     --color-ink-50: #fbf3e7;
     --color-ink-100: #f0e7da;
     --color-ink-200: #ddd3c5;
@@ -99,7 +97,6 @@ html[data-theme="pixel-pier"] {
     --icon-gold: #ffc67a;
     --icon-coral: var(--color-beacon);
     --harbor-side: url("./dusk-side-dark.webp");
-    --harbor-wide: url("./dusk-wide-dark.webp");
     --water: url("./water-dark.webp?no-inline");
     --water-shade: url("./water-shade-dark.webp?no-inline");
     --water-sun: url("./water-sun-dark.webp?no-inline");
@@ -111,6 +108,12 @@ html[data-theme="pixel-pier"] {
     --welcome: #162f4b;
     --welcome-mark: #21578b;
     --welcome-shadow: 0 2px 0 #030a1888;
+  }
+  /* Pictures are looked at in the dark in both schemes. The lines are worked out at the root, so they are set again here. */
+  [data-picture-viewer] {
+    --color-line: var(--color-ink-300);
+    --color-hairline: var(--color-ink-700);
+    --color-focus: var(--color-ink-50);
   }
 }
 
@@ -361,13 +364,41 @@ html[data-theme="pixel-pier"] :is(.sidebar-rail, .mobile-water) {
 html[data-theme="pixel-pier"] .sidebar-rail {
   background: var(--color-sidebar-water);
   color: #e2f0fa;
-  scrollbar-width: none;
+  > * { scrollbar-width: none; }
   .sidebar-wharf {
     background: var(--color-sidebar-water);
     --color-ink-700: #e2f0fa;
-    --color-signal-700: #fff3c4;
+    --color-ink-950: white;
+    --color-working: #c7b4ff;
   }
   [data-sidebar-row] { outline-offset: -2px; }
+}
+
+/*
+ * The sky over the top of the window: `pageSky.ts` paints it, and each of these shows the part it covers. The words of
+ * a header or sidebar, `relative isolate`, stand on it. In the sidebar it is as high as a header, and the rail below it
+ * is under water.
+ */
+.sky-strip {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  /* The calm sky of `pageSky.ts`, plain, until its picture is there. */
+  background:
+    linear-gradient(transparent calc(100% - 9px), light-dark(#a8a2bc, #2c2c62) 0),
+    linear-gradient(light-dark(#fffcf4, #141328), light-dark(#fdf3e6, #1a193a) 72%, light-dark(#fbe6d9, #282450));
+  canvas { position: absolute; bottom: 0; max-width: none; image-rendering: pixelated; }
+  &:not([data-sky]) { visibility: hidden; }
+}
+/* The water takes the place of the line under a header. */
+header > .sky-strip { bottom: -1px; }
+header:has(> .sky-strip[data-sky]) { border-bottom-color: transparent; }
+.desktop-sky > .sky-strip { inset: var(--safe-top) 0 auto; height: 3.25rem; }
+.desktop-sky:has(> .sky-strip[data-sky]) {
+  &::after { top: calc(var(--safe-top) + 3.25rem); }
+  .sidebar-rail { background: none; > :last-child { background: var(--color-sidebar-water); } }
 }
 
 html[data-theme="pixel-pier"] {
@@ -387,7 +418,6 @@ html[data-theme="pixel-pier"] {
     [data-channel-chat] {
       [data-channel-activity] time { font-size: .75rem; }
       &:where([data-scheme="dark"] *) {
-        > header, [data-channel-views] { background: var(--color-ink-900); }
         [data-reply-bar]:active { background-color: #243f5c; }
       }
     }
@@ -458,42 +488,28 @@ html[data-theme="pixel-pier"] .mobile-water {
   [data-tab-indicator] { background: var(--water-sun) center top / 80px 96px no-repeat; }
 }
 
-/* Only these two surfaces use the wide view. Keep the words legible even before the picture arrives. */
 html[data-theme="pixel-pier"] {
-  .auth-page, [data-board-desk]:has([data-all-clear="hero"]) {
-    background: #27235a var(--harbor-wide) 62% bottom / cover no-repeat;
-    image-rendering: pixelated;
+  /* The evening of `allClearScene.ts` before its picture arrives, or in place of it: the same sky and sea, meeting where it has them meet. */
+  [data-decisions="clear"] { background: light-dark(#1d266e, #161e5e); }
+  [data-all-clear="hero"] {
+    --shore: max(63.5%, 100% - 378px);
+    background: linear-gradient(light-dark(#1d266e, #161e5e), light-dark(#5a3e92, #4a3484) calc(var(--shore) * .48), light-dark(#b84a7c, #9c3e76) calc(var(--shore) * .8), light-dark(#d46064, #be5262) var(--shore), light-dark(#8d4e6b, #7a4266) var(--shore), light-dark(#313672, #2a2d68));
+    @media (width < 40rem) { --shore: max(63.5%, 100% - 252px); }
+    strong { text-shadow: 0 1px 4px rgb(10 18 58 / .45), 0 2px 24px rgb(10 18 58 / .4); }
+    span { text-shadow: 0 1px 3px rgb(10 18 58 / .8); }
   }
-  .auth-page {
-    --color-brand: white;
-    .pixel-wordmark { filter: drop-shadow(0 1px 4px #141446aa); }
-    @media (width >= 64rem) { background-position: right bottom; }
-  }
-  /* Fit the figures below the form on phones, even when a notice or an extra field changes its height.
-     The top of the taller figure is 42% of the picture up from the pier. Leave a little sky over the hat. */
-  .auth-harbor {
-    container: auth / size;
-    @container auth (min-height: 80px) {
-      &::before {
-        content: "";
-        position: absolute;
-        inset: auto 0 0;
-        height: min(100dvh, 225cqh);
-        background: var(--harbor-wide) 62% bottom / cover no-repeat;
-        mask-image: linear-gradient(transparent, black 35%);
-      }
-    }
-  }
-  [data-board-desk]:has([data-all-clear="hero"]) {
-    /* The evening darkens toward the top, where the words are. A low or very wide window crops to sunlit clouds and needs more of it. */
-    --shade: .42;
-    @media (orientation: landscape) and (height < 44rem), (aspect-ratio > 2.1) { --shade: .74; }
-    @media (orientation: landscape) and (height < 28rem) { --shade: .86; }
-    background-image: linear-gradient(rgb(20 16 74 / var(--shade)) 6rem, transparent 20rem), var(--harbor-wide);
-    > div { max-width: none; }
-    [data-all-clear] {
-      strong { text-shadow: 0 1px 4px rgb(10 18 58 / .45), 0 2px 24px rgb(10 18 58 / .4); }
-      span { text-shadow: 0 1px 3px rgb(10 18 58 / .8), 0 1px 14px #0a123a; }
-    }
+  /* The header stands on that sky in both schemes, in the colors of the dark one, a little brighter. */
+  [data-decisions="clear"] > header {
+    color-scheme: dark;
+    color: var(--color-ink-50);
+    --color-paper: var(--color-ink-950);
+    --color-brand: #fff8ea;
+    --color-ink-50: #fff8ea;
+    --color-ink-200: #dcd9f5;
+    --color-ink-300: #dcd9f5;
+    --color-ink-400: #dcd9f5;
+    --color-ink-500: #dcd9f5;
+    --color-ink-800: #3a3f86;
+    --icon-ink: var(--color-ink-50);
   }
 }

@@ -46,7 +46,7 @@
  * order asked, whatever the clock says), and not at all when that reading saw no result yet.
  */
 
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 
 import { PR_FEEDBACK_SAID_MAX, PR_FEEDBACK_SIGNERS_MAX, PR_WATCH_INTERVAL_MS, taskRef, type PrStatusDto } from "@pier/shared/protocol";
 
@@ -64,6 +64,9 @@ import type { TaskPrs } from "./taskPrs.ts";
 
 /** In an event's metadata: which pull request it is about, which result it says, and of which reading. */
 export const PR_RESULT_KEY = "pr_result";
+
+/** Literal predicate matching partial index `idx_messages_pr_result` so PostgreSQL proves it on every query. */
+export const isPrResultEvent: SQL = sql`(${messages.kind} = 'event' AND ${messages.metadata} ? ${sql.raw(`'${PR_RESULT_KEY}'`)})`;
 
 export interface PrResultMark {
   /** `owner/name#n`, the repository in lower case. */
@@ -104,41 +107,37 @@ export interface WatchedPrs {
   readonly merged: Map<string, string>;
 }
 
+/** Whether the pull requests of a Task are watched: one to do, in progress or waiting, held by an agent, with a worktree not kept. */
+export const isWatched = (task: { readonly status: string; readonly assigneeKind: string | null; readonly hasWorktree: boolean }): boolean =>
+  (WATCHED_STATUSES as readonly string[]).includes(task.status) && task.assigneeKind === "agent" && task.hasWorktree;
+
 /**
- * Read the same events as the Task flow, in one batch. A pull request is open only in a workroom still being watched:
- * a Task to do, in progress or waiting, held by an agent, with a worktree not kept. What was merged stays merged.
+ * Read the same events as the Task flow, in one batch, for these workrooms, each with whether its Task's pull requests
+ * are watched (`isWatched`): only then is one open there. What was merged stays merged.
  */
-export async function watchedPrsByRoom(db: DbPool, roomIds: readonly string[]): Promise<Map<string, WatchedPrs>> {
+export async function watchedPrsByRoom(db: DbPool, watchedRooms: ReadonlyMap<string, boolean>): Promise<Map<string, WatchedPrs>> {
   const rooms = new Map<string, WatchedPrs>();
-  if (roomIds.length === 0) return rooms;
-  const watched = and(
-    inArray(tasks.status, [...WATCHED_STATUSES]),
-    eq(actors.kind, "agent"),
-    inArray(tasks.id, db.select({ id: taskWorkspaces.taskId }).from(taskWorkspaces).where(isNull(taskWorkspaces.keptAt))),
-  );
+  if (watchedRooms.size === 0) return rooms;
   const events = await db
     .select({
       room: messages.conversationId,
       at: messages.createdAt,
       mark: sql<PrResultMark>`${messages.metadata} -> ${PR_RESULT_KEY}`,
-      watched: sql<boolean>`coalesce(${watched}, false)`,
     })
     .from(messages)
-    .innerJoin(tasks, eq(tasks.workroomConversationId, messages.conversationId))
-    .leftJoin(actors, eq(actors.id, tasks.assigneeId))
     .where(and(
-      inArray(messages.conversationId, [...roomIds]),
-      eq(messages.kind, "event"),
-      sql`${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb AND ${messages.metadata} -> ${PR_RESULT_KEY} IS NOT NULL`,
+      inArray(messages.conversationId, [...watchedRooms.keys()]),
+      isPrResultEvent,
+      sql`${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb`,
     ))
     .orderBy(messages.convSeq);
-  for (const { room, at, mark, watched: isWatched } of events) {
+  for (const { room, at, mark } of events) {
     const transition = prTransition(mark);
     const prs = rooms.get(room) ?? { open: new Map<string, string>(), merged: new Map<string, string>() };
     rooms.set(room, prs);
     // Checks and reviews update the time of an open PR. They cannot reopen it after a terminal event.
     if (transition?.seen === "watching" || (!transition && prs.open.has(mark?.pr))) {
-      if (isWatched) prs.open.set(mark.pr, at.toISOString());
+      if (watchedRooms.get(room) === true) prs.open.set(mark.pr, at.toISOString());
     } else if (transition) {
       prs.open.delete(transition.pr);
       if (transition.seen === "merged") prs.merged.set(transition.pr, mark.key.slice("merged:".length));
@@ -172,7 +171,7 @@ export async function mergedWhileOpen(db: DbPool | DbTx): Promise<MergedWhileOpe
     .where(
       and(
         inArray(tasks.status, [...WATCHED_STATUSES]),
-        eq(messages.kind, "event"),
+        isPrResultEvent,
         sql`${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb AND ${messages.metadata} -> ${PR_RESULT_KEY} ->> 'key' LIKE 'merged:%'`,
       ),
     )
@@ -374,6 +373,65 @@ function checksResult(pr: PrStatusDto, name: string, before: PrBefore): PrResult
 const failedName = (named: string): string =>
   named.replace(/ \(([a-z_]+)\)$/, (_, conclusion: string) => (conclusion === "failure" ? "" : ` (${conclusion.replaceAll("_", " ")})`));
 
+interface PendingPrResult {
+  readonly prId: string;
+  readonly head: string;
+  readonly result: PrResult;
+}
+
+/**
+ * Computes what has not been said yet of `prs` against `alreadySaid`, in the order `recordPrResults` writes it.
+ * Shared by the lock-free batch pre-check in `watchOnce` and the locked write transaction in `recordPrResults`.
+ */
+function pendingPrResults(
+  ref: string,
+  prs: readonly PrStatusDto[],
+  alreadySaid: readonly PrResultMark[],
+  options: {
+    readonly askedAt: string;
+    readonly late?: ReadonlySet<string> | undefined;
+    readonly parts?: "all" | "all_but_checks" | "checks" | undefined;
+    readonly signers: ReadonlySet<string>;
+    readonly live?: LiveReleases | undefined;
+  },
+): PendingPrResult[] {
+  const said = [...alreadySaid];
+  const pending: PendingPrResult[] = [];
+  for (const pr of prs.toSorted((a, b) => prId(a).localeCompare(prId(b)))) {
+    const id = prId(pr);
+    const ofThis = said.filter((mark) => mark.pr === id);
+    // A reading that started before one that saw another head is late: what it says of its head is old news.
+    const late = options.late?.has(id) === true || ofThis.some((mark) => mark.asked_at > options.askedAt && mark.head !== pr.head);
+    for (const result of resultsOf(pr, ref, { asked_at: options.askedAt, marks: ofThis }, options.signers, options.live)) {
+      if (options.parts === "checks" ? !isChecks(result.key) : options.parts === "all_but_checks" && isChecks(result.key)) continue;
+      if (ofThis.some((mark) => mark.key === result.key)) continue;
+      if (late && result.kind === "result") continue;
+      pending.push({ prId: id, head: pr.head, result });
+      const mark: PrResultMark = { pr: id, key: result.key, head: pr.head, asked_at: options.askedAt, ...(result.total === undefined ? {} : { total: result.total }) };
+      said.push(mark);
+      ofThis.push(mark);
+    }
+  }
+  return pending;
+}
+
+/** Reads all PR result marks stored in the given workrooms in one lock-free query through `idx_messages_pr_result`. */
+async function readPrMarksByRoom(db: DbPool, roomIds: readonly string[]): Promise<Map<string, PrResultMark[]>> {
+  const byRoom = new Map<string, PrResultMark[]>();
+  if (roomIds.length === 0) return byRoom;
+  const rows = await db
+    .select({ room: messages.conversationId, mark: sql<PrResultMark>`${messages.metadata} -> ${PR_RESULT_KEY}` })
+    .from(messages)
+    .where(and(inArray(messages.conversationId, [...roomIds]), isPrResultEvent))
+    .orderBy(messages.convSeq);
+  for (const { room, mark } of rows) {
+    const list = byRoom.get(room) ?? [];
+    list.push(mark);
+    byRoom.set(room, list);
+  }
+  return byRoom;
+}
+
 /**
  * Says in the Task's workroom what it has not said yet of the pull requests read at `askedAt`. Resolves to the
  * workroom when it wrote something, and whether that wakes anyone. Nothing is said of a Task that is no longer
@@ -406,65 +464,53 @@ export async function recordPrResults(
       await tx
         .select({ mark: sql<PrResultMark>`${messages.metadata} -> ${PR_RESULT_KEY}` })
         .from(messages)
-        .where(and(eq(messages.conversationId, task.workroomId), sql`(${messages.metadata} -> ${PR_RESULT_KEY}) IS NOT NULL`))
+        .where(and(eq(messages.conversationId, task.workroomId), isPrResultEvent))
         .orderBy(messages.convSeq)
     ).map((row) => row.mark);
 
     const { mayWake } = task;
     const ref = taskRef(task.number);
     const askedAt = input.askedAt.toISOString();
-
     const signers = input.prs.some((pr) => (pr.feedback?.length ?? 0) > 0) ? await agentSignatures(tx) : new Set<string>();
-    let wrote = false;
+    const pending = pendingPrResults(ref, input.prs, said, { askedAt, late: input.late, parts: input.parts, signers, live: input.live });
     let wakes = false;
-    for (const pr of input.prs.toSorted((a, b) => prId(a).localeCompare(prId(b)))) {
-      const id = prId(pr);
-      const ofThis = said.filter((mark) => mark.pr === id);
-      // A reading that started before one that saw another head is late: what it says of its head is old news.
-      const late = input.late?.has(id) === true || ofThis.some((mark) => mark.asked_at > askedAt && mark.head !== pr.head);
-      for (const result of resultsOf(pr, ref, { asked_at: askedAt, marks: ofThis }, signers, input.live)) {
-        if (input.parts === "checks" ? !isChecks(result.key) : input.parts === "all_but_checks" && isChecks(result.key)) continue;
-        if (ofThis.some((mark) => mark.key === result.key)) continue;
-        if (late && result.kind === "result") continue;
-        // Whoever has the Task hears of it once the Task is theirs to work on; an end, the owner's words, or any
-        // result while the Task waits for something outside Pier, at once, without answering what the Task waits
-        // for. That it is watched wakes nobody.
-        const now = mayWake && task.waitingOn !== null && result.kind !== "said" && (result.kind === "ended" || result.kind === "person" || task.waitingOn === "external");
-        const mark: PrResultMark = { pr: id, key: result.key, head: pr.head, asked_at: askedAt, ...(result.total === undefined ? {} : { total: result.total }) };
-        await appendMessage(tx, {
-          conversationId: task.workroomId,
-          // Under the agent's name, as its own wake is: no person said it, and it is no person's word that starts the hops over.
-          senderId: task.agentId,
-          kind: "event",
-          content: result.content,
-          metadata: {
-            ...BY_SERVER,
-            [PR_RESULT_KEY]: mark,
-            ...(result.kind === "said" ? {} : WAKES_ASSIGNEE),
-            ...(now ? SELF_WAKE : {}),
-          },
-          wakeDepth: task.wakeDepth,
-          countsUnread: false,
-          breaksFreshness: false,
-        });
-        said.push(mark);
-        ofThis.push(mark);
-        wrote = true;
-        if (result.kind !== "said" && mayWake) wakes = true;
-      }
+    for (const { prId: id, head, result } of pending) {
+      // Whoever has the Task hears of it once the Task is theirs to work on; an end, the owner's words, or any
+      // result while the Task waits for something outside Pier, at once, without answering what the Task waits
+      // for. That it is watched wakes nobody.
+      const now = mayWake && task.waitingOn !== null && result.kind !== "said" && (result.kind === "ended" || result.kind === "person" || task.waitingOn === "external");
+      const mark: PrResultMark = { pr: id, key: result.key, head, asked_at: askedAt, ...(result.total === undefined ? {} : { total: result.total }) };
+      await appendMessage(tx, {
+        conversationId: task.workroomId,
+        // Under the agent's name, as its own wake is: no person said it, and it is no person's word that starts the hops over.
+        senderId: task.agentId,
+        kind: "event",
+        content: result.content,
+        metadata: {
+          ...BY_SERVER,
+          [PR_RESULT_KEY]: mark,
+          ...(result.kind === "said" ? {} : WAKES_ASSIGNEE),
+          ...(now ? SELF_WAKE : {}),
+        },
+        wakeDepth: task.wakeDepth,
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+      if (result.kind !== "said" && mayWake) wakes = true;
     }
-    return wrote ? { workroomId: task.workroomId, wakes } : undefined;
+    return pending.length > 0 ? { workroomId: task.workroomId, wakes } : undefined;
   });
 }
 
 /** The watched Tasks' worktrees, by the runner that holds them. */
-async function watchedWorktrees(db: DbPool): Promise<Map<string, Map<string, { ref: string; since: string; workspaces: { repo_path: string; branch: string }[] }>>> {
+async function watchedWorktrees(db: DbPool): Promise<Map<string, Map<string, { ref: string; workroomId: string; since: string; workspaces: { repo_path: string; branch: string }[] }>>> {
   const rows = await db
     .select({
       runnerId: taskWorkspaces.runnerId,
       repoPath: taskWorkspaces.repoPath,
       branch: taskWorkspaces.branch,
       taskId: tasks.id,
+      workroomId: tasks.workroomConversationId,
       number: tasks.taskNumber,
       createdAt: tasks.createdAt,
     })
@@ -472,11 +518,11 @@ async function watchedWorktrees(db: DbPool): Promise<Map<string, Map<string, { r
     .innerJoin(tasks, eq(tasks.id, taskWorkspaces.taskId))
     .innerJoin(actors, eq(actors.id, tasks.assigneeId))
     .where(and(inArray(tasks.status, [...WATCHED_STATUSES]), eq(actors.kind, "agent"), isNull(taskWorkspaces.keptAt)));
-  const byRunner = new Map<string, Map<string, { ref: string; since: string; workspaces: { repo_path: string; branch: string }[] }>>();
+  const byRunner = new Map<string, Map<string, { ref: string; workroomId: string; since: string; workspaces: { repo_path: string; branch: string }[] }>>();
   for (const row of rows) {
-    const mine = byRunner.get(row.runnerId) ?? new Map<string, { ref: string; since: string; workspaces: { repo_path: string; branch: string }[] }>();
+    const mine = byRunner.get(row.runnerId) ?? new Map<string, { ref: string; workroomId: string; since: string; workspaces: { repo_path: string; branch: string }[] }>();
     byRunner.set(row.runnerId, mine);
-    const task = mine.get(row.taskId) ?? { ref: taskRef(row.number), since: row.createdAt.toISOString(), workspaces: [] };
+    const task = mine.get(row.taskId) ?? { ref: taskRef(row.number), workroomId: row.workroomId, since: row.createdAt.toISOString(), workspaces: [] };
     mine.set(row.taskId, task);
     task.workspaces.push({ repo_path: row.repoPath, branch: row.branch });
   }
@@ -517,19 +563,23 @@ export async function watchOnce(options: {
   // What of the owner's feedback each Task has said, and whose signatures leave it out: the daemon carries the rest.
   const said = asking.length === 0 ? new Map<string, string[]>() : await saidFeedback(options.db, asking.flatMap(({ some }) => some.map(([taskId]) => taskId)), PR_FEEDBACK_SAID_MAX);
   const signers = asking.length === 0 ? [] : [...(await agentSignatures(options.db))].toSorted();
+  const signerSet = new Set(signers);
   // A Task asked about of more than one daemon (D-74 A1): their readings of its checks may cross, even when asked
   // for in the same millisecond, and a wake cannot be taken back. So its checks are said once every one of them has
   // answered or given up, from the reading of each pull request asked for last in the round that answered for it;
   // when that one saw no result of them yet, none is said. What else it read is said as it comes.
-  const shared = new Map<string, { ref: string; left: number; readings: Reading[] }>();
+  const shared = new Map<string, { ref: string; workroomId: string; left: number; readings: Reading[] }>();
   for (const { some } of asking) {
     for (const [taskId, task] of some) {
-      const share = shared.get(taskId) ?? { ref: task.ref, left: 0, readings: [] };
+      const share = shared.get(taskId) ?? { ref: task.ref, workroomId: task.workroomId, left: 0, readings: [] };
       share.left += 1;
       shared.set(taskId, share);
     }
   }
   for (const [taskId, share] of shared) if (share.left < 2) shared.delete(taskId);
+  // Tasks that have entered or are queued for a locked write in this round: another daemon's lock-free snapshot
+  // may be stale relative to them, so they re-enter `recordPrResults` instead of skipping.
+  const dirtyTasks = new Set<string>();
 
   const say = async (ref: string, input: Omit<Parameters<typeof recordPrResults>[1], "wakeDepthLimit" | "live">): Promise<void> => {
     try {
@@ -539,7 +589,7 @@ export async function watchOnce(options: {
       console.error(`Saying what became of ${ref}'s pull requests failed:`, error);
     }
   };
-  const sayChecks = async (taskId: string, share: { ref: string; readings: readonly Reading[] }): Promise<void> => {
+  const sayChecks = async (taskId: string, share: { ref: string; workroomId: string; readings: readonly Reading[] }): Promise<void> => {
     const last = new Map<string, Reading & { readonly pr: PrStatusDto }>();
     for (const reading of share.readings) {
       for (const pr of reading.prs) {
@@ -548,7 +598,19 @@ export async function watchOnce(options: {
       }
     }
     const byReading = Map.groupBy([...last.values()].filter((each) => each.pr.checks !== undefined), (each) => each.order);
-    for (const some of byReading.values()) await say(share.ref, { taskId, prs: some.map((each) => each.pr), askedAt: some[0]!.askedAt, parts: "checks" });
+    if (byReading.size === 0) return;
+    // Every daemon's `all_but_checks` pass for this Task has already finished before `share.left` hits 0.
+    const marks = (await readPrMarksByRoom(options.db, [share.workroomId])).get(share.workroomId) ?? [];
+    let checksDirty = false;
+    for (const some of byReading.values()) {
+      const prs = some.map((each) => each.pr);
+      const askedAt = some[0]!.askedAt;
+      if (!checksDirty && pendingPrResults(share.ref, prs, marks, { askedAt: askedAt.toISOString(), parts: "checks", signers: signerSet, live: options.live?.() }).length === 0) {
+        continue;
+      }
+      checksDirty = true;
+      await say(share.ref, { taskId, prs, askedAt, parts: "checks" });
+    }
   };
 
   // The head each pull request of each Task was last seen at in this round, and when that reading was asked for.
@@ -559,9 +621,10 @@ export async function watchOnce(options: {
   let asked = 0;
   await Promise.all(
     asking.map(async ({ runnerId, some }) => {
-      const idOf = new Map(some.map(([taskId, task]) => [task.ref, taskId]));
+      const taskByRef = new Map(some.map(([taskId, task]) => [task.ref, { taskId, workroomId: task.workroomId }]));
       const order = asked++;
       const askedAt = options.now();
+      const askedAtIso = askedAt.toISOString();
       try {
         let answer;
         try {
@@ -578,10 +641,19 @@ export async function watchOnce(options: {
           return;
         }
         if (answer === undefined) return;
+        const answered: {
+          readonly taskId: string;
+          readonly ref: string;
+          readonly workroomId: string;
+          readonly prs: readonly PrStatusDto[];
+          readonly late: ReadonlySet<string>;
+          readonly parts: "all" | "all_but_checks";
+        }[] = [];
         for (const task of answer.tasks) {
-          const taskId = idOf.get(task.task_ref);
+          const matched = taskByRef.get(task.task_ref);
           // What could not all be read is said nothing of this time; a Task not asked about is not answered for.
-          if (taskId === undefined || task.error !== undefined) continue;
+          if (matched === undefined || task.error !== undefined) continue;
+          const { taskId, workroomId } = matched;
           const late = new Set<string>();
           for (const pr of task.prs) {
             const key = `${taskId} ${prId(pr)}`;
@@ -597,7 +669,40 @@ export async function watchOnce(options: {
           }
           const share = shared.get(taskId);
           share?.readings.push({ order, askedAt, prs: task.prs });
-          await say(task.task_ref, { taskId, prs: task.prs, askedAt, late, ...(share === undefined ? {} : { parts: "all_but_checks" as const }) });
+          if (task.prs.length > 0) {
+            answered.push({ taskId, ref: task.task_ref, workroomId, prs: task.prs, late, parts: share === undefined ? "all" : "all_but_checks" });
+          }
+        }
+        const roomsToCheck = [...new Set(answered.filter((item) => !dirtyTasks.has(item.taskId)).map((item) => item.workroomId))];
+        const preloaded = await readPrMarksByRoom(options.db, roomsToCheck);
+        const live = options.live?.();
+        const needsWrite = new Set<string>();
+        for (const item of answered) {
+          if (dirtyTasks.has(item.taskId)) continue;
+          const pending = pendingPrResults(item.ref, item.prs, preloaded.get(item.workroomId) ?? [], {
+            askedAt: askedAtIso,
+            late: item.late,
+            parts: item.parts,
+            signers: signerSet,
+            live,
+          });
+          if (pending.length > 0) {
+            needsWrite.add(item.taskId);
+            dirtyTasks.add(item.taskId);
+          }
+        }
+        for (const item of answered) {
+          // Re-check `dirtyTasks` right before skipping so a concurrent write on a shared Task (such as an earlier
+          // close before this later open) is never missed by a stale lock-free snapshot.
+          if (!needsWrite.has(item.taskId) && !dirtyTasks.has(item.taskId)) continue;
+          dirtyTasks.add(item.taskId);
+          await say(item.ref, {
+            taskId: item.taskId,
+            prs: item.prs,
+            askedAt,
+            late: item.late,
+            ...(item.parts === "all" ? {} : { parts: item.parts }),
+          });
         }
       } finally {
         for (const [taskId] of some) {

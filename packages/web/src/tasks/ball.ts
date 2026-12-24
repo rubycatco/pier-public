@@ -5,6 +5,7 @@
 
 import type { BallOn, BallState } from "@pier/shared/protocol";
 
+import { asksOf } from "./asks.ts";
 import type { TaskCard } from "./board.ts";
 import { WAKE_WAIT_LABEL } from "../runs/activity.ts";
 import { backAt, commandLabel, elapsed, returnLabel, waitAge } from "./liveLabels.ts";
@@ -61,8 +62,12 @@ export function ballOf(card: TaskCard, { now, activity, zone }: BallOptions): Ba
   return { state, kind: on, ...told(card, { now, activity, zone }) };
 }
 
+/** Everyone a Task asks something, each once: `@bob, @linus`. */
+export const everyoneAsked = ({ task }: TaskCard): string => [...new Set(asksOf(task).map((ask) => `@${ask.waiting_for ?? "someone"}`))].join(", ");
+
 function told(card: TaskCard, { now, activity, zone }: BallOptions): Told {
-  const { task } = card;
+  // Of several things it asks, the one that has waited on the viewer longest.
+  const task = (card.ball.on === "you" ? card.asksMe[0] : undefined) ?? card.task;
   const note = plainHeadline(task.waiting_note);
   const age = waitAge(task, now);
   const asked = task.waiting_on === "approval" ? "Approve" : "Answer";
@@ -71,20 +76,20 @@ function told(card: TaskCard, { now, activity, zone }: BallOptions): Told {
       return { next: note ?? (task.waiting_on === "approval" ? "Approve or decline" : "Answer"), who: "you", waitingOn: "you", age };
     case "working": {
       // While the agent it asks is at work on it, what that agent is doing is the next step.
-      if (task.status === "waiting") return { next: activity ?? note ?? "Answer", who: task.waiting_for ?? "an agent", waitingOn: "at work", age };
+      if (task.status === "waiting") return { next: activity ?? note ?? "Answer", who: card.activeRun?.agent_handle ?? task.waiting_for ?? "an agent", waitingOn: "at work", age };
       const agent = card.activeRun?.agent_handle ?? task.active_run?.agent_handle ?? task.assignee;
       return { next: activity ?? "Working on it", who: agent, waitingOn: "at work" };
     }
     case "agent": {
       const agent = task.waiting_for ?? "an agent";
-      return { next: note ?? "Answer", who: agent, waitingOn: `@${agent}`, age };
+      return { next: note ?? "Answer", who: agent, waitingOn: everyoneAsked(card), age };
     }
     case "outside":
       return { next: note ?? "Wait outside Pier", who: task.assignee, waitingOn: "outside Pier", age };
     case "person": {
       if (task.status === "waiting") {
         const whom = task.waiting_for ?? "someone";
-        return { next: note ?? asked, who: whom, waitingOn: `@${whom}`, age };
+        return { next: note ?? asked, who: whom, waitingOn: everyoneAsked(card), age };
       }
       return { next: `Up to @${task.assignee ?? "someone"}`, who: task.assignee, waitingOn: `@${task.assignee ?? "someone"}` };
     }

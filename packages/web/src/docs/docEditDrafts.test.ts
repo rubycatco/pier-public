@@ -22,6 +22,8 @@ function createMemoryStorage(): DraftStorage & { readonly raw: Map<string, strin
   };
 }
 
+const draft = (content: string) => ({ baseVersion: 3, content });
+
 describe("Doc edit draft store", () => {
   it("stores { baseVersion, content } per case-insensitive Doc ref, including an intentionally emptied Doc", () => {
     const storage = createMemoryStorage();
@@ -197,5 +199,36 @@ describe("Doc edit draft store", () => {
     expect(postDisposeEvents).toBe(1);
     store.set("D-2", { baseVersion: 1, content: "Ignored after dispose" });
     expect(postDisposeEvents).toBe(1);
+  });
+
+  it("swaps a draft only for the one the writer last held, whichever tab wrote it", () => {
+    const storage = createMemoryStorage();
+    storage.setItem(SESSION_KEY, "sk-1");
+    const tab = () => createDocEditDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage });
+    const [one, two] = [tab(), tab()];
+
+    // Both started with no draft. The first to write has it, and the other is told so.
+    expect(two.swap("D-12", undefined, draft("Two"))).toBe(true);
+    expect(one.swap("D-12", undefined, draft("One"))).toBe(false);
+    expect(one.holds("D-12", undefined)).toBe(false);
+    expect(one.get("D-12")).toEqual(draft("Two"));
+
+    // It goes on writing, and may take its text back.
+    expect(two.swap("d-12", draft("Two"), draft("Two, more"))).toBe(true);
+    expect(two.holds("D-12", draft("Two, more"))).toBe(true);
+    expect(one.swap("D-12", draft("Two"), undefined)).toBe(false);
+    expect(two.swap("D-12", draft("Two, more"), undefined)).toBe(true);
+    expect(one.get("D-12")).toBeUndefined();
+    // Dropped elsewhere: what was held is no longer there to go on from.
+    expect(two.swap("D-12", draft("Two, more"), draft("Late"))).toBe(false);
+    expect(one.swap("D-12", undefined, draft("One"))).toBe(true);
+
+    // The same text from both is no quarrel.
+    expect(two.swap("D-12", undefined, draft("One"))).toBe(true);
+
+    // Signed out: nothing is kept, and nobody is stopped.
+    storage.setItem(SESSION_KEY, "sk-2");
+    expect(one.swap("D-12", draft("One"), draft("After"))).toBe(true);
+    expect(one.holds("D-12", draft("Anything"))).toBe(true);
   });
 });

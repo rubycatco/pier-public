@@ -1,10 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useState, useSyncExternalStore, type MouseEvent, type Ref } from "react";
+import { useState, type MouseEvent, type Ref } from "react";
 
 import type { TaskDto, TaskResponse, TaskWaitingOption } from "@pier/shared/protocol";
 
+import { keepingDocChanges } from "../docs/docChangeLine.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { optionLabel } from "../tasks/waitingOptions.ts";
+import { useAskDraft } from "./askDraft.ts";
 import { ANSWER_BUTTON, ANSWER_GRID, OptionRow, DECLINE_BUTTON, QUIET_BUTTON, SendsAtOnce } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
@@ -33,12 +35,11 @@ export function WaitingOptionButtons({
   const [sending, setSending] = useState<string | undefined>(undefined);
   // The activity list may still have the old row after the answer is accepted.
   const [answered, setAnswered] = useState<string>();
-  const question = JSON.stringify([task.ref, requestKeyForTask(task)]);
+  const request = requestKeyForTask(task);
+  const question = JSON.stringify([task.ref, request]);
   const locked = disabled || sending !== undefined || answered === question;
-  const subscribe = useCallback((notify: () => void) => taskDrafts.subscribe(task.ref, notify), [taskDrafts, task.ref]);
-  const draft = useSyncExternalStore(subscribe, () => taskDrafts.get(task.ref));
   // A preset would replace the note, including a condition collapsed with Escape on another view.
-  const hasNote = task.waiting_on === "approval" && draft.noteRequest === requestKeyForTask(task) && draft.note !== "";
+  const hasNote = useAskDraft(task, request).note !== "" && task.waiting_on === "approval";
   if (options.length === 0) return null;
 
   const choose = async (option: TaskWaitingOption): Promise<void> => {
@@ -50,8 +51,8 @@ export function WaitingOptionButtons({
           ? await api.answerTask(task.ref, { answer: option.text, ...asked })
           : await api.decideTask(task.ref, option.decision === "approved" ? "approve" : "decline", { note: option.text, ...asked });
       setAnswered(question);
-      queries.setQueryData<TaskResponse>(["tasks", "one", task.ref], changed);
-      taskDrafts.clearDecision(task.ref, requestKeyForTask(task));
+      queries.setQueryData<TaskResponse>(["tasks", "one", task.ref], keepingDocChanges(changed));
+      taskDrafts.clearDecision(task.ref, request);
       void queries.invalidateQueries({ queryKey: ["tasks"] });
       void queries.invalidateQueries({ queryKey: ["inbox"] });
     } catch (error) {

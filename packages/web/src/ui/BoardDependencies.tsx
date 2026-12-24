@@ -4,9 +4,10 @@ import type { TaskDto, TaskLinkDto } from "@pier/shared/protocol";
 
 import { hashForTarget } from "../routes.ts";
 import { dependencyStatus, type Dependencies } from "../tasks/boardDependencies.ts";
-import { CHIP, EMPTY_LIST, GROUP_LABEL, Icon, LINK, LIST_PANEL, PANEL, REF, TONE } from "./bits.tsx";
+import { CHIP, EMPTY_LIST, GROUP_LABEL, Icon, LIST_PANEL, PANEL, TONE } from "./bits.tsx";
 import { PlaceLink, TaskLink } from "./TaskLink.tsx";
 import { Who, WhoText } from "./Who.tsx";
+import { RefStub } from "./RefStub.tsx";
 import "./boardDependencies.css";
 
 const MUTED = "text-xs text-ink-600 dark:text-ink-300";
@@ -89,7 +90,7 @@ export function BoardDependencies({ data, doc, home, incomplete, selected, regis
                     title={[task.title, needs].filter(Boolean).join("\n")}
                   >
                     <span className="dependency-meta">
-                      <span className={REF}>{task.ref}</span>
+                      <RefStub text={task.ref} />
                       <Status task={task} />
                     </span>
                     <span className="min-w-0">
@@ -125,7 +126,7 @@ export function BoardDependencies({ data, doc, home, incomplete, selected, regis
           <ul className={LIST_PANEL}>
             {outside.map(({ link, task, doc: source, neededBy }) => (
               <li key={`${neededBy}:${link.ref}`} className={`dependency-row relative py-2 ${MUTED}`} {...highlight(neededBy)}>
-                <span className={`${REF} justify-self-start`}>{link.ref}</span>
+                <RefStub text={link.ref} className="justify-self-start" />
                 {link.title === null ? (
                   <span className="dependency-title">Title unavailable</span>
                 ) : (
@@ -133,11 +134,11 @@ export function BoardDependencies({ data, doc, home, incomplete, selected, regis
                     {link.title}
                   </TaskLink>
                 )}
-                <span className="font-mono">{source ?? "—"}</span>
+                <span>{source === undefined || source === null ? "—" : <RefStub text={source} />}</span>
                 <span className="min-w-0"><Status task={task ?? link} /></span>
-                <TaskLink taskRef={neededBy} className={`relative ml-auto ${LINK}`}>
-                  <Icon name="right" className="mr-1 inline size-3" /><span className="sr-only">Needed by </span>{neededBy}
-                </TaskLink>
+                <span className="relative ml-auto">
+                  <Icon name="right" className="mr-1 inline size-3" /><span className="sr-only">Needed by </span><RefStub text={neededBy} href={hashForTarget(neededBy)} />
+                </span>
               </li>
             ))}
           </ul>

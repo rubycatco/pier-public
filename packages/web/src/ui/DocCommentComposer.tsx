@@ -71,7 +71,7 @@ export function DocCommentComposer({ docRef, outline, state, variant, fieldRef, 
     <form
       onSubmit={onSubmit}
       // In the popup only the quote and the field give way when the screen is short, so ✕ and the button stay reachable.
-      className={popup ? "flex min-h-0 flex-1 flex-col gap-2 [&>*]:shrink-0" : "flex min-h-0 flex-col gap-2 border-t border-hairline bg-paper px-3 py-3 dark:bg-ink-900"}
+      className={popup ? "flex min-h-0 flex-1 flex-col gap-2 [&>*]:shrink-0" : "flex min-h-0 flex-col gap-2 border-t border-hairline bg-paper px-3 py-3 dark:md:bg-ink-900"}
     >
       {popup ? (
         header

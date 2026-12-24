@@ -52,6 +52,7 @@ import { lockConversationsInOrder } from "../db/locks.ts";
 import { actors, conversationMembers, conversations, messages } from "../db/schema.ts";
 import { putDocChangesUnder } from "../docs/docChanges.ts";
 import { ConversationArchivedError, ConversationNotFoundError, ForbiddenError, InvalidRequestError, RequestNotFoundError, TaskConflictError } from "../errors.ts";
+import { clearSomedayAfterDecision } from "../inbox/later.ts";
 import { enqueueRequestPush } from "../push/queue.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { carryOut, decidesHandles, heldActionOf, prepareAction, sameHeldAction, WAITING_ACTION_KEY, type CarriedOut, type HeldAction } from "../tasks/waitingAction.ts";
@@ -248,6 +249,7 @@ export async function decideRequest(
     breaksFreshness: true,
     wakeDepth: 0,
   });
+  await clearSomedayAfterDecision(tx, actor.id, request.conversationId);
   return { request: await requestMessage(tx, request.id), decision: toMessageDto({ ...stored, senderHandle: actor.handle }), carriedOut };
 }
 

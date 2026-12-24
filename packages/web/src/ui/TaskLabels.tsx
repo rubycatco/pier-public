@@ -11,10 +11,11 @@ import { OUTCOME_LABEL, type TaskDto, type UpdateTaskBody } from "@pier/shared/p
 
 import { hashForDoc } from "../routes.ts";
 import { docSuggestion, labelFromInput, outcomeFromInput, shownLabels } from "../tasks/labels.ts";
-import { ALERT_TEXT, FIELD, FIELD_HELP, GROUP_LABEL, Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, LINK, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
-import { POP, SuggestInput, SURFACE } from "./kit.tsx";
+import { ALERT_TEXT, FIELD, FIELD_HELP, GROUP_LABEL, Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { POP, SURFACE } from "./kit.tsx";
+import { SuggestInput } from "./kitSelect.tsx";
 import { useDocs } from "./session.ts";
-import { PlaceLink } from "./TaskLink.tsx";
+import { RefStub } from "./RefStub.tsx";
 
 /** The Doc's title, when the reader's Doc list has it. */
 function useDocTitle(doc: string): string | undefined {
@@ -25,13 +26,9 @@ const docTitleOf = (docs: readonly { readonly ref: string; readonly title: strin
   docs?.find((each) => each.ref === doc)?.title;
 
 /** `D-166` linking to the Doc, its title on hover; opens beside where the page can. */
-export function OutcomeDocLink({ doc, className = LINK }: { readonly doc: string; readonly className?: string }) {
+export function OutcomeDocLink({ doc, className }: { readonly doc: string; readonly className?: string }) {
   const title = useDocTitle(doc);
-  return (
-    <PlaceLink href={hashForDoc(doc)} data-pier-ref={doc} title={title === undefined ? `Part of the work of ${doc}` : `${doc} ${title}`} className={className}>
-      {doc}
-    </PlaceLink>
-  );
+  return <RefStub text={doc} href={hashForDoc(doc)} title={title === undefined ? `Part of the work of ${doc}` : `${doc} ${title}`} className={className} />;
 }
 
 const LABEL_TEXT = "font-mono text-[11px] text-ink-600 dark:text-ink-300";

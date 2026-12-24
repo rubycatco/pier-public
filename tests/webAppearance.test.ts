@@ -15,10 +15,11 @@ describeWeb("Device appearance", () => {
       const control = page.getByRole("group", { name: "Appearance" });
       const choice = (name: string) => control.getByRole("button", { name });
       const scheme = () => page.evaluate("getComputedStyle(document.body).colorScheme");
-      const water = () => page.locator(".sidebar-rail").evaluate((el) =>
+      // The rail is water from the horizon down.
+      const water = () => page.locator(".sidebar-rail > :last-child").evaluate((el) =>
         el.ownerDocument.defaultView?.getComputedStyle(el).backgroundColor);
       expect(await choice("System").getAttribute("aria-pressed")).toBe("true");
-      expect(await water()).toBe("rgb(39, 35, 90)");
+      await expect.poll(water).toBe("rgb(39, 35, 90)");
       await choice("Dark").click();
       expect(await scheme()).toBe("dark");
       expect(await water()).toBe("rgb(16, 15, 43)");
@@ -28,7 +29,7 @@ describeWeb("Device appearance", () => {
       const field = page.getByRole("searchbox", { name: "Search time zones" });
       expect(await field.evaluate((el) => el.ownerDocument.defaultView?.getComputedStyle(el).colorScheme)).toBe("dark");
       expect(await page.getByRole("dialog").evaluate((el) =>
-        el.ownerDocument.defaultView?.getComputedStyle(el).backgroundColor)).toBe("rgb(43, 38, 32)");
+        el.ownerDocument.defaultView?.getComputedStyle(el).backgroundColor)).toBe("rgb(18, 16, 13)");
       await page.keyboard.press("Escape");
 
       // Hold back the app entirely to inspect the head script's first paint.
@@ -45,7 +46,7 @@ describeWeb("Device appearance", () => {
       expect(await scheme()).toBe("light");
       await page.reload();
       expect(await choice("Light").getAttribute("aria-pressed")).toBe("true");
-      expect(await water()).toBe("rgb(39, 35, 90)");
+      await expect.poll(water).toBe("rgb(39, 35, 90)");
       await choice("System").click();
       expect(await scheme()).toBe("dark");
       await page.emulateMedia({ colorScheme: "light" });
@@ -119,20 +120,19 @@ describeWeb("Device appearance", () => {
     }
   }, 45_000);
 
-  it("loads the wide harbor only for sign-in and an empty Decisions page", async ({
+  it("loads the wide harbor only for sign-in, and paints the words into the harbor of an empty Decisions page", async ({
     web: { browser, server, signIn, workspace },
   }) => {
     const context = await browser.newContext({ colorScheme: "light", serviceWorkers: "block" });
     try {
       const login = await context.newPage();
-      const wide = /\/assets\/dusk-wide-/;
-      const scene = login.waitForRequest(wide);
+      const scene = login.waitForRequest(/\/assets\/dusk-wide-/);
       await signIn(login);
       expect((await scene).url()).toContain("dusk-wide-light");
 
       const page = await context.newPage();
       const pictures: string[] = [];
-      page.on("request", (request) => { if (wide.test(request.url())) pictures.push(request.url()); });
+      page.on("request", (request) => { if (/\/assets\/(dusk-wide|harbor-sprites)-/.test(request.url())) pictures.push(request.url()); });
       await page.goto(`${server.url}/#/c/${workspace.channelName}`);
       const harbor = page.locator(".sidebar-harbor");
       const side = () => harbor.evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el, "::after").content);
@@ -142,41 +142,162 @@ describeWeb("Device appearance", () => {
       expect(pictures).toEqual([]);
 
       await page.goto(`${server.url}/#/board?view=decisions`);
-      await page.locator('[data-all-clear="hero"]').waitFor();
-      await expect.poll(() => pictures).toEqual([expect.stringContaining("dusk-wide-dark")]);
+      const clear = page.locator('[data-all-clear="hero"]');
+      await expect.poll(() => clear.getAttribute("data-words")).toBe("painted");
+      expect(pictures).toEqual([expect.stringContaining("harbor-sprites")]);
       expect(await side()).toBe("none");
+      expect(await clear.textContent()).toBe("All clear. Nothing waits on you.");
 
-      // Low and very wide windows leave no sky over the sun: the sentence moves beside the figures.
-      const desk = page.locator("[data-board-desk]");
-      const beside = async () => {
-        const [pane, words] = [(await desk.boundingBox())!, (await page.locator("[data-all-clear] p").boundingBox())!];
-        return words.x >= pane.x && words.x + words.width / 2 < pane.x + pane.width * 0.4;
+      // The letters and the sun are the only pixels with full red. Together they stand in the middle, whole, at any size.
+      const offCenter = async () => {
+        const { x, width } = (await clear.boundingBox())!;
+        const line = (await clear.locator("span").boundingBox())!;
+        const [left, right, across] = (await page.evaluate(`(() => {
+          const canvas = document.querySelector('[data-all-clear="hero"] canvas');
+          const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+          const grain = canvas.getBoundingClientRect().width / canvas.width;
+          let left = canvas.width, right = 0;
+          for (let i = 0; i < data.length; i += 4) if (data[i] === 255 && data[i + 1] >= 180) {
+            left = Math.min(left, i / 4 % canvas.width);
+            right = Math.max(right, i / 4 % canvas.width + 1);
+          }
+          return [left * grain, right * grain, canvas.width * grain];
+        })()`)) as [number, number, number];
+        if (Math.abs(across - width) > 6) return `the picture is ${across} wide in ${width}`;
+        if (left <= 0 || right >= width || right - left < width * 0.3) return `words from ${left} to ${right} in ${width}`;
+        if (line.x < x || line.x + line.width > x + width) return "the line of text is cut off";
+        return Math.abs((left + right) / 2 - width / 2) < width * 0.03 ? "centered" : `centered on ${(left + right) / 2} in ${width}`;
       };
-      for (const [width, height, moved] of [[1440, 900, false], [2200, 800, true], [568, 320, true]] as const) {
+      for (const [width, height] of [[1440, 900], [2200, 800], [568, 320], [375, 812]] as const) {
         await page.setViewportSize({ width, height });
-        await expect.poll(beside).toBe(moved);
+        await expect.poll(offCenter, { message: `${width} × ${height}` }).toBe("centered");
       }
 
-      // Side by side, the Board can be as narrow as a phone. The page hides its sideways overflow, so measure the words.
+      // Side by side, the Board can be as narrow as a phone.
       await page.evaluate("localStorage.setItem('pier.sidePaneWidth', '2000')");
       await page.goto("about:blank");
       await page.setViewportSize({ width: 1024, height: 768 });
       await page.goto(`${server.url}/#/board?view=decisions&pane=${encodeURIComponent(`/c/${workspace.channelName}`)}`);
       await page.getByRole("button", { name: "Show side by side" }).click();
-      await expect.poll(async () => (await desk.boundingBox())!.width).toBeLessThan(330);
-      for (const height of [768, 690, 430]) {
+      await expect.poll(async () => (await clear.boundingBox())!.width).toBeLessThan(330);
+      for (const height of [768, 430]) {
         await page.setViewportSize({ width: 1024, height });
-        const pane = (await desk.boundingBox())!;
-        for (const words of await page.locator("[data-all-clear] p > *").all()) {
-          const box = (await words.boundingBox())!;
-          expect(box.x).toBeGreaterThanOrEqual(pane.x);
-          expect(box.x + box.width).toBeLessThanOrEqual(pane.x + pane.width);
-        }
+        await expect.poll(offCenter, { message: `beside a pane, ${height} high` }).toBe("centered");
       }
     } finally {
       await context.close();
     }
   }, 45_000);
+
+  it("says All clear in plain words where the picture cannot be painted", async ({
+    web: { browser, server, signIn },
+  }) => {
+    const context = await browser.newContext({ colorScheme: "light", serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      // Nor does it wait for the code that shows a request, as the header is already without a ground of its own.
+      await page.route(/\/assets\/(harbor-sprites|BoardDecisions)-/, (route) => route.abort());
+      await signIn(page);
+      await page.goto(`${server.url}/#/board?view=decisions`);
+      const clear = page.locator('[data-all-clear="hero"]');
+      await expect.poll(() => clear.getAttribute("data-words")).toBe("plain");
+      const words = clear.locator("strong");
+      expect(await words.evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el).opacity)).toBe("1");
+      const [pane, box] = [(await clear.boundingBox())!, (await words.boundingBox())!];
+      expect(Math.abs(box.x + box.width / 2 - pane.x - pane.width / 2)).toBeLessThan(2);
+      expect(box.y).toBeGreaterThan(pane.y);
+      expect(box.y + box.height).toBeLessThan(pane.y + pane.height);
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+
+  it("lowers the sun behind the header of Decisions with every answer, and has one calm sky over every other page", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const { owner, agent } = workspace;
+    const refs: string[] = [];
+    for (const title of ["First request", "Second request"]) {
+      const { task } = await api<{ task: { ref: string } }>("POST", "/api/tasks", { title, home: `#${workspace.channelName}`, assignee: agent.handle });
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "waiting", waiting_for: owner.handle, waiting_on: "answer", waiting_note: "Which one?" }, agent.token);
+      refs.push(task.ref);
+    }
+    const cancel = (ref: string) => api("PATCH", `/api/tasks/${ref}`, { status: "canceled" });
+    const context = await browser.newContext({ colorScheme: "light", serviceWorkers: "block", viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/board`);
+      const header = page.locator("main header").filter({ hasText: "Decisions" });
+      const strips = page.locator(".sky-strip[data-sky]");
+      const boxes = () => strips.evaluateAll((all) => all.map((each) => each.getBoundingClientRect().toJSON() as { left: number; right: number; bottom: number }));
+      await header.getByRole("button", { name: "Decisions" }).waitFor();
+      // One horizon over the whole window: the sidebar's part and the header's meet, and end on one line.
+      await expect.poll(() => strips.count()).toBe(2);
+      const [side, top] = (await boxes()).toSorted((a, b) => a.left - b.left);
+      expect([side!.left, side!.right, side!.bottom]).toEqual([0, top!.left, top!.bottom]);
+      expect(top!.right).toBe(1440);
+      const plain = (await header.boundingBox())!.height;
+      await header.getByRole("button", { name: "Decisions" }).click();
+      const sky = header.locator(".sky-strip canvas");
+      const sun = async () => (JSON.parse((await sky.getAttribute("data-painted"))!.split("] ")[0]! + "]") as [{ sun?: { x: number; y: number } }])[0].sun!;
+      await expect.poll(sun).toBeDefined();
+      const two = await sun();
+      expect((await header.boundingBox())!.height).toBe(plain);
+
+      await cancel(refs[1]!);
+      await expect.poll(async () => (await sun()).y).toBeGreaterThan(two.y);
+      expect((await sun()).x).toBeGreaterThan(two.x);
+      const filters = page.locator("#board-filters");
+      expect(await filters.isVisible()).toBe(true);
+
+      await cancel(refs[0]!);
+      const clear = page.locator('[data-all-clear="hero"]');
+      await expect.poll(() => clear.getAttribute("data-words")).toBe("painted");
+      expect((await clear.boundingBox())!.y).toBe((await header.boundingBox())!.y);
+      expect(await filters.isVisible()).toBe(false);
+      // That picture has a sky of its own, and the sidebar beside it goes back to paper.
+      expect(await strips.count()).toBe(0);
+      const line = (await clear.locator("span").boundingBox())!;
+      const under = (await header.boundingBox())!;
+      expect(line.y).toBeGreaterThan(under.y + under.height);
+      // The header's buttons lie over the picture and still work.
+      await header.getByRole("button", { name: "Overview" }).click();
+      await clear.waitFor({ state: "detached" });
+      expect((await header.boundingBox())!.height).toBe(plain);
+      await expect.poll(() => strips.count()).toBe(2);
+
+      // Every page but the Board has the picture a channel has, and the sidebar keeps it while the next page loads.
+      const go = (hash: string) => page.evaluate(`location.hash = ${JSON.stringify(hash)}`);
+      const pictures = () => strips.locator("canvas").evaluateAll((all) => all.map((canvas) => canvas.dataset["painted"]));
+      await go(`#/c/${workspace.channelName}`);
+      await expect.poll(async () => (await pictures()).filter((picture) => picture?.includes('"time":"calm"')).length).toBe(2);
+      const calm = await pictures();
+      await page.evaluate(`{
+        const sky = document.querySelector("nav .sky-strip");
+        new MutationObserver(() => { if (!sky.hasAttribute("data-sky")) document.body.dataset.skyLost += location.hash; }).observe(sky, { attributes: true });
+        document.body.dataset.skyLost = "";
+      }`);
+      const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Star chart", content: "North is up." });
+      for (const [hash, title] of [
+        [`#/dm/${agent.handle}`, agent.handle], [`#/t/${refs[0]}`, refs[0]], [`#/d/${doc.ref}`, "Star chart"], ["#/docs", "Docs"],
+        ["#/threads", "Threads"], ["#/activity", "Activity"], ["#/saved", "Saved"], ["#/runs", "Runs"], ["#/search", "Search"],
+        ["#/settings", "Settings"], ["#/usage", "Token usage"], ["#/computers", "Computers"], ["#/manage", "Manage"],
+      ] as const) {
+        await go(hash);
+        await page.locator("main header h1").filter({ hasText: title! }).waitFor();
+        await expect.poll(pictures, { message: hash }).toEqual(calm);
+      }
+      expect(await page.locator("body").getAttribute("data-sky-lost")).toBe("");
+      // A header in two lines would have none.
+      await page.setViewportSize({ width: 768, height: 900 });
+      await expect.poll(async () => (await pictures()).length).toBe(2);
+    } finally {
+      await context.close();
+      for (const ref of refs) await cancel(ref).catch(() => undefined);
+    }
+  }, 60_000);
 
   it("updates open Doc previews and diagrams when another tab changes appearance", async ({
     web: { api, browser, server, signIn },

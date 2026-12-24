@@ -135,6 +135,23 @@ describe("a connection", () => {
     ]);
   });
 
+  it("passes on what one Run is doing, and hears what it cannot read of that as a change of any Run (T-1742)", () => {
+    const activity = { run_id: "run-1", summary: "Thinking…", last_activity_at: "2026-12-23T16:00:00.000Z" };
+    const { heard, latest } = connected();
+    latest().says({ type: "ready" });
+    heard.length = 0;
+    latest().says({ type: "run:status", activity });
+    latest().says({ type: "run:status", activity: { ...activity, summary: null } });
+    latest().says({ type: "run:status", activity: { ...activity, summary: 5 } });
+    latest().says({ type: "run:status", activity: null });
+    expect(heard).toEqual([
+      { type: "run:status", activity },
+      { type: "run:status", activity: { ...activity, summary: null } },
+      { type: "run:status" },
+      { type: "run:status" },
+    ]);
+  });
+
   it("answers the server's heartbeat", () => {
     const { latest } = connected();
     latest().opens();

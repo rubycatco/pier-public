@@ -19,12 +19,14 @@ export interface OwnReplies {
 export function createOwnReplies(): OwnReplies {
   const replies = new Map<string, OwnReply>();
   const listeners = new Set<() => void>();
-  const set = (request: string, reply: OwnReply | undefined) => {
-    if (reply === undefined) replies.delete(request);
-    else replies.set(request, reply);
+  const set = (request: string | readonly string[], reply: OwnReply | undefined) => {
+    for (const id of typeof request === "string" ? [request] : request) {
+      if (reply === undefined) replies.delete(id);
+      else replies.set(id, reply);
+    }
     for (const notify of listeners) notify();
   };
-  const during = async <T>(request: string | null | undefined, sending: Promise<T>): Promise<T> => {
+  const during = async <T>(request: string | readonly string[] | null | undefined, sending: Promise<T>): Promise<T> => {
     if (request == null) return sending;
     set(request, "sending");
     try {
@@ -50,7 +52,8 @@ export function createOwnReplies(): OwnReplies {
       answerTask: (ref, body) => during(body.waiting_event_id, api.answerTask(ref, body)),
       decideTask: (ref, verb, body) => during(body.waiting_event_id, api.decideTask(ref, verb, body)),
       decideRequest: (messageId, verb, body) => during(messageId, api.decideRequest(messageId, verb, body)),
-      setLater: (conversationId, body) => during(body.waiting_event_id, api.setLater(conversationId, body)),
+      // A message approval has no Task event. All visible approvals in this conversation, or requests of the Task, leave together.
+      setLater: (conversationId, body, together) => during(together ?? body.waiting_event_id, api.setLater(conversationId, body)),
     }),
   };
 }

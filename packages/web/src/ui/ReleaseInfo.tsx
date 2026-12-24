@@ -15,7 +15,7 @@ import {
 import { BOARD_HASH, isPlainLeftClick, navigateHash } from "../routes.ts";
 import { summarizeUndeployedPrs } from "../tasks/mergedPrs.ts";
 import { BOARD_VIEW_FOR_NOT_IN_BUILD } from "../tasks/taskFormDrafts.ts";
-import { AgentTag, ALERT, GROUP_LABEL, LINK, NOTICE_BAR, OUTLINE_BUTTON, PRIMARY_BUTTON, REF } from "./bits.tsx";
+import { AgentTag, ALERT, CHIP, GROUP_LABEL, LINK, NOTICE_BAR, OUTLINE_BUTTON, PRIMARY_BUTTON, TONE } from "./bits.tsx";
 import { ModalDialog } from "./kit.tsx";
 import {
   messageOf,
@@ -208,7 +208,7 @@ export function ReleaseDialog({
           <ul className="divide-y divide-hairline">
             {groups.map((group) => (
               <li key={group.pr} className="flex items-baseline gap-3 px-4 py-2.5 text-sm">
-                <span className={`${REF} shrink-0`}>#{group.pr}</span>
+                <span className={`${CHIP} ${TONE.neutral} shrink-0 font-mono`}>#{group.pr}</span>
                 <ul className="min-w-0 flex-1 space-y-1.5">
                   {group.notes.map((note, index) => (
                     <li key={index} className="leading-snug break-words text-ink-800 dark:text-ink-100">

@@ -1,11 +1,13 @@
 import { acceptCompletion, autocompletion, type Completion, type CompletionSource } from "@codemirror/autocomplete";
-import { Prec } from "@codemirror/state";
-import { keymap } from "@codemirror/view";
+import { Prec, type EditorState } from "@codemirror/state";
+import { keymap, tooltips, type EditorView } from "@codemirror/view";
 import type { QueryClient } from "@tanstack/react-query";
 
 import type { Api } from "../api/client.ts";
 import { channelCompletionName, completionAt, matchActors, matchChannels } from "../messages/mention.ts";
 import { OPEN_TASKS_FETCHED } from "../tasks/board.ts";
+import { blockAt, docBlocks } from "./docBlocks.ts";
+import { lineBreak } from "./liveDoc.ts";
 
 type Reference = { readonly ref: string; readonly title: string };
 
@@ -18,10 +20,65 @@ export function referenceOptions(items: readonly Reference[], query: string): Co
     .map(({ ref, title }) => ({ label: ref, detail: title }));
 }
 
+/** `/` alone on its line, with the letters after it. A Chinese input method types `、` or `／` with the same key. */
+const SLASH = /^[/／、]([a-z ]*)$/i;
+
+/** The Task views `/` offers: a `pier-view` block, which `pier doc show` lists too. `home` is the Doc's channel. */
+export function taskViewChoices(typed: string, home: string | undefined): { readonly label: string; readonly filter: string }[] {
+  const all = [
+    { label: "Waiting on you", filter: "waiting-on-me" },
+    ...(home?.startsWith("#") ? [{ label: `Open in ${home}`, filter: `home=${home}` }] : []),
+  ];
+  // From the beginning of one of its words, so that a path or a comment typed there closes the list.
+  return all.filter(({ label }) => ` ${label.toLowerCase()}`.includes(` ${typed.toLowerCase()}`));
+}
+
+/** Puts the block in place of the line, with an empty line on both sides, and the caret on a line after it. */
+export function insertTaskView(state: EditorState, at: number, filter: string) {
+  const { doc } = state;
+  const line = doc.lineAt(at);
+  const end = lineBreak(doc, at);
+  const blank = (number: number) => number < 1 || number > doc.lines || doc.line(number).text.trim() === "";
+  const block = ["```pier-view", `filter: ${filter}`, "layout: list", "show: assignee", "```", "", ""].join(end);
+  const insert = `${blank(line.number - 1) ? "" : end}${block}`;
+  return {
+    changes: { from: line.from, to: line.from + line.text.trimEnd().length, insert: `${insert}${blank(line.number + 1) ? "" : end}` },
+    selection: { anchor: line.from + insert.length },
+    // A step of its own to undo, and the block is drawn at once.
+    userEvent: "input.split",
+    scrollIntoView: true,
+  };
+}
+
+function taskViews(state: EditorState, pos: number, home: string | undefined): { from: number; options: Completion[]; filter: false } | null {
+  const line = state.doc.lineAt(pos);
+  const typed = SLASH.exec(line.text.slice(0, pos - line.from))?.[1];
+  if (typed === undefined || line.text.slice(pos - line.from).trim() !== "") return null;
+  // Not in code, a list or a quote, where the block would be text or break them up.
+  if (blockAt(docBlocks(state.doc.toString()), pos)?.type !== "paragraph") return null;
+  const options = taskViewChoices(typed, home).map(({ label, filter }) => ({
+    label,
+    detail: "Tasks",
+    apply: (view: EditorView) => view.dispatch(insertTaskView(view.state, view.state.selection.main.head, filter)),
+  }));
+  return options.length === 0 ? null : { from: line.from, options, filter: false };
+}
+
+/** The Save bar would cover a list that opens over it, so a list near it opens above its line. */
+const clearOfSaveBar = tooltips({
+  tooltipSpace: ({ dom }) => {
+    const { clientWidth: right, clientHeight } = dom.ownerDocument.documentElement;
+    const bar = dom.closest(".doc-reader")?.querySelector("[data-save-bar]")?.getBoundingClientRect();
+    return { top: 0, left: 0, right, bottom: Math.min(clientHeight, bar?.top ?? clientHeight) };
+  },
+});
+
 /** Match only the line up to the caret. A picked suggestion is ordinary Markdown. */
-export function docCompletion(api: Api, queries: QueryClient) {
+export function docCompletion(api: Api, queries: QueryClient, home: () => string | undefined) {
   const complete: CompletionSource = async ({ state, pos }) => {
     if (state.readOnly || !state.selection.main.empty) return null;
+    const views = taskViews(state, pos, home());
+    if (views !== null) return views;
     const line = state.doc.lineAt(pos);
     const prefix = line.text.slice(0, pos - line.from);
     const token = completionAt(prefix, prefix.length);
@@ -55,6 +112,7 @@ export function docCompletion(api: Api, queries: QueryClient) {
   };
   return [
     autocompletion({ override: [complete], icons: false, interactionDelay: 0, tooltipClass: () => "doc-completion" }),
+    clearOfSaveBar,
     Prec.high(keymap.of([{ key: "Tab", run: acceptCompletion }])),
   ];
 }

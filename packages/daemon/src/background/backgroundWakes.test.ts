@@ -91,7 +91,8 @@ describe("a process started with a wake", () => {
     expect(processes.owed()).toEqual([]);
 
     // Takes the signal badly, so that what is on disk while it is being stopped can be read: the wake is off it already.
-    const stubborn = await startIn(processes, pierHome, "trap 'echo asked' TERM; while :; do sleep 0.05; done", "x", "stubborn");
+    const stubborn = await startIn(processes, pierHome, "trap 'echo asked' TERM; echo up; while :; do sleep 0.05; done", "x", "stubborn");
+    await eventually(async () => (await readFile(stubborn.log_path, "utf8")).includes("up"));
     const stopping = processes.stop(stubborn.id);
     await eventually(async () => (await readFile(stubborn.log_path, "utf8")).includes("asked"));
     const left = (await onDisk(pierHome)).find((entry) => entry.id === stubborn.id);
@@ -99,6 +100,9 @@ describe("a process started with a wake", () => {
     expect(left).not.toHaveProperty("wake");
     await stopping;
     expect(processes.owed()).toEqual([]);
+    // Killed at its deadline, it is not waited for, and once its exit is heard the list is written again: `close` waits
+    // for that write only when it has begun, and the folder is deleted after it.
+    await eventually(() => !alive(stubborn.pid));
   });
 
   it.each([

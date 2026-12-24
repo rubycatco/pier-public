@@ -1,4 +1,4 @@
-import { Children, isValidElement, useContext, type CSSProperties, type ReactNode } from "react";
+import { Children, createContext, isValidElement, useContext, type CSSProperties, type ReactNode } from "react";
 import type { Components } from "react-markdown";
 
 import { isLongHash } from "../messages/codeBlock.ts";
@@ -6,6 +6,24 @@ import type { MarkdownNode } from "../messages/diagram.ts";
 import { DocReadingContext, MarkdownPreBlock } from "../messages/Markdown.tsx";
 import { CHIP_BUTTON, Icon, ICON_BUTTON_SM } from "./bits.tsx";
 import { DocFold } from "./DocFolds.tsx";
+import { Under } from "./DocUnder.tsx";
+import { Tip } from "./kit.tsx";
+
+const SHOW_ONLY = "Show only this section";
+
+/** The places marked in a Doc's text for a moment: a section whose link was copied, what a jump landed on. */
+export interface DocMarks {
+  readonly copiedSlug?: string | undefined;
+  readonly blockId?: string | undefined;
+  readonly row?: { readonly from: number; readonly to: number } | undefined;
+  readonly headingSlug?: string | undefined;
+}
+
+/** Given around `Markdown`, which is not drawn again when they change: only the blocks that read them are. */
+export const DocMarksContext = createContext<DocMarks>({});
+
+const useMarked = (block: { readonly blockId: string } | undefined): boolean =>
+  useContext(DocMarksContext).blockId === block?.blockId && block !== undefined;
 
 function InlineCommentBadges({
   numbers,
@@ -41,7 +59,7 @@ function DocPreBlock({ node, children }: { readonly node?: MarkdownNode | undefi
   const docReading = useContext(DocReadingContext);
   const rendered = <MarkdownPreBlock node={node} deferMedia={false}>{children}</MarkdownPreBlock>;
   const block = docReading?.scope.blockFor(node);
-  const highlighted = block !== undefined && docReading?.highlightedBlockId === block.blockId;
+  const highlighted = useMarked(block);
   const badges =
     docReading !== undefined && block !== undefined && block.commentNumbers.length > 0 ? (
       <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
@@ -60,7 +78,6 @@ function DocPreBlock({ node, children }: { readonly node?: MarkdownNode | undefi
 }
 
 function appendBeforeNestedList(children: ReactNode, badge: ReactNode): ReactNode {
-  if (badge === null) return children;
   const items = Children.toArray(children);
   const listIndex = items.findIndex(
     (item) => isValidElement(item) && (item.type === "ul" || item.type === "ol"),
@@ -92,61 +109,83 @@ function DocHeadingBlock({
   readonly children: ReactNode;
 }) {
   const docReading = useContext(DocReadingContext);
+  const marks = useContext(DocMarksContext);
   if (docReading === undefined) return <Tag>{children}</Tag>;
   const heading = docReading.scope.headingFor(node);
   const block = docReading.scope.blockFor(node);
   const highlighted =
-    (block !== undefined && docReading.highlightedBlockId === block.blockId) ||
-    (heading !== undefined && docReading.highlightedHeadingSlug === heading.slug);
-  const copied = heading !== undefined && docReading.copiedSlug === heading.slug;
+    (block !== undefined && marks.blockId === block.blockId) ||
+    (heading !== undefined && marks.headingSlug === heading.slug);
+  const copied = heading !== undefined && marks.copiedSlug === heading.slug;
   const badges =
     block !== undefined && block.commentNumbers.length > 0 ? (
       <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
     ) : null;
 
   return (
-    <Tag
-      id={heading?.domId}
-      data-doc-heading={heading?.slug}
-      data-doc-block={block?.blockId}
-      data-doc-highlighted={highlighted ? "true" : undefined}
-      className="group/heading scroll-mt-14 md:scroll-mt-5"
-    >
-      {children}
-      {heading && <DocFold label={heading.text} scope={docReading.scope} />}
-      {badges}
-      {heading !== undefined && heading.depth <= 3 && heading.slug !== docReading.omittedLeadingH1Slug && (
-        <span className={copied ? "ml-1.5" : "ml-1.5 opacity-0 group-hover/heading:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-70"}>
-          <button
-            type="button"
-            aria-label={copied ? `Copied link to ${heading.text}` : `Copy link to ${heading.text}`}
-            title={copied ? "Copied link" : "Copy link to section"}
-            onClick={() => docReading.onCopySectionLink(heading)}
-            className={ICON_BUTTON_SM}
-          >
-            {copied ? "✓" : "#"}
-          </button>
-        </span>
-      )}
-    </Tag>
+    <>
+      <Tag
+        id={heading?.domId}
+        data-doc-heading={heading?.slug}
+        data-doc-block={block?.blockId}
+        data-doc-highlighted={highlighted ? "true" : undefined}
+        className="group/heading scroll-mt-14 md:scroll-mt-5"
+      >
+        {children}
+        {heading && <DocFold label={heading.text} scope={docReading.scope} />}
+        {badges}
+        {heading !== undefined && heading.depth <= 3 && heading.slug !== docReading.omittedLeadingH1Slug && (
+          // Kept on one line: under a long heading on a phone it takes a line of its own.
+          <span className={`ml-1.5 whitespace-nowrap ${copied ? "" : "opacity-0 group-hover/heading:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100"}`}>
+            <button
+              type="button"
+              aria-label={copied ? `Copied link to ${heading.text}` : `Copy link to ${heading.text}`}
+              title={copied ? "Copied link" : "Copy link to section"}
+              onClick={() => docReading.onCopySectionLink(heading)}
+              className={ICON_BUTTON_SM}
+            >
+              {copied ? "✓" : "#"}
+            </button>
+            {docReading.onlySlug !== heading.slug && (
+              <Tip label={SHOW_ONLY}>
+                <button
+                  type="button"
+                  aria-label={`${SHOW_ONLY}: ${heading.text}`}
+                  onClick={() => docReading.onShowOnly(heading)}
+                  className={`${ICON_BUTTON_SM} pointer-coarse:-my-2 pointer-coarse:h-9 pointer-coarse:w-auto print:hidden`}
+                >
+                  <Icon name="frame" className="size-3.5 pointer-coarse:hidden" />
+                  {/* A finger has no hover to say what the icon does. */}
+                  <span className="hidden px-1.5 font-sans text-xs font-normal pointer-coarse:inline">Only this section</span>
+                </button>
+              </Tip>
+            )}
+          </span>
+        )}
+      </Tag>
+      <Under node={node} />
+    </>
   );
 }
 
 function DocParagraph({ node, children }: { readonly node?: object | undefined; readonly children?: ReactNode }) {
   const docReading = useContext(DocReadingContext);
   const block = docReading?.scope.blockFor(node);
-  const highlighted = block !== undefined && docReading?.highlightedBlockId === block.blockId;
+  const highlighted = useMarked(block);
   return (
-    <p
-      data-doc-block={block?.blockId}
-      data-doc-highlighted={highlighted ? "true" : undefined}
-      className="scroll-mt-14 md:scroll-mt-5"
-    >
-      {children}
-      {docReading !== undefined && block !== undefined && block.commentNumbers.length > 0 && (
-        <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
-      )}
-    </p>
+    <>
+      <p
+        data-doc-block={block?.blockId}
+        data-doc-highlighted={highlighted ? "true" : undefined}
+        className="scroll-mt-14 md:scroll-mt-5"
+      >
+        {children}
+        {docReading !== undefined && block !== undefined && block.commentNumbers.length > 0 && (
+          <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
+        )}
+      </p>
+      <Under node={node} />
+    </>
   );
 }
 
@@ -161,7 +200,7 @@ function DocListItem({
 }) {
   const docReading = useContext(DocReadingContext);
   const block = docReading?.scope.blockFor(node);
-  const highlighted = block !== undefined && docReading?.highlightedBlockId === block.blockId;
+  const highlighted = useMarked(block);
   const badge =
     docReading !== undefined && block !== undefined && block.commentNumbers.length > 0 ? (
       <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
@@ -172,7 +211,7 @@ function DocListItem({
       data-doc-highlighted={highlighted ? "true" : undefined}
       className={["scroll-mt-14 md:scroll-mt-5", className].filter(Boolean).join(" ")}
     >
-      {appendBeforeNestedList(children, badge)}
+      {appendBeforeNestedList(children, <>{badge}<Under node={node} /></>)}
       {docReading && block && <DocFold label="list" scope={docReading.scope} />}
     </li>
   );
@@ -181,7 +220,7 @@ function DocListItem({
 function DocBlockquote({ node, children }: { readonly node?: object | undefined; readonly children?: ReactNode }) {
   const docReading = useContext(DocReadingContext);
   const block = docReading?.scope.blockFor(node);
-  const highlighted = block !== undefined && docReading?.highlightedBlockId === block.blockId;
+  const highlighted = useMarked(block);
   return (
     <blockquote
       data-doc-block={block?.blockId}
@@ -204,8 +243,8 @@ function DocCell({ Tag, node, children, style }: {
 }) {
   const docReading = useContext(DocReadingContext);
   const block = docReading?.scope.blockFor(node);
-  const row = docReading?.highlightedRow;
-  const highlighted = block && (docReading?.highlightedBlockId === block.blockId || (row && block.start >= row.from && block.end <= row.to));
+  const { blockId, row } = useContext(DocMarksContext);
+  const highlighted = block && (blockId === block.blockId || (row && block.start >= row.from && block.end <= row.to));
   return (
     <Tag
       style={style}
@@ -218,6 +257,15 @@ function DocCell({ Tag, node, children, style }: {
         <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
       )}
     </Tag>
+  );
+}
+
+function DocRow({ node, children }: { readonly node?: object | undefined; readonly children?: ReactNode }) {
+  return (
+    <>
+      <tr>{children}</tr>
+      <Under node={node} cells={Children.toArray(children).filter(isValidElement).length} />
+    </>
   );
 }
 
@@ -234,6 +282,7 @@ export const docComponents: Components = {
   p: DocParagraph,
   li: DocListItem,
   blockquote: DocBlockquote,
+  tr: DocRow,
   td: (props) => <DocCell Tag="td" {...props} />,
   th: (props) => <DocCell Tag="th" {...props} />,
 };

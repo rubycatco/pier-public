@@ -7,10 +7,16 @@ import { useLayoutEffect, type RefObject } from "react";
 
 const SEND_ROW = "[data-question-actions]:has([data-question-send])";
 
+/** What `from` scrolls in: itself, or the nearest around it. */
+export function scrollerOf(from: HTMLElement | null | undefined): HTMLElement | null {
+  let scroller = from ?? null;
+  while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  return scroller;
+}
+
 /** The keyboard can resize a reply's scroll area without changing the visual viewport relative to the window. */
 export function observeReplyLayout(card: HTMLElement | null, fit: (card: HTMLElement, view: HTMLElement) => void) {
-  let scroller = card?.parentElement;
-  while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  const scroller = scrollerOf(card?.parentElement);
   if (!card || !scroller) return;
   const view = scroller;
   const measure = () => fit(card, view);
@@ -24,8 +30,9 @@ export function observeReplyLayout(card: HTMLElement | null, fit: (card: HTMLEle
 /** Brings the field being written in into view, and with it the row that sends where both fit. */
 function showReply(view: HTMLElement) {
   const field = document.activeElement;
-  if (!(field instanceof HTMLInputElement) || !field.closest("[data-question-card]") || !view.contains(field)) return;
-  const row = view.querySelector<HTMLElement>(SEND_ROW);
+  const card = field instanceof HTMLInputElement ? field.closest("[data-question-card]") : null;
+  if (!field || !card || !view.contains(field)) return;
+  const row = card.querySelector<HTMLElement>(SEND_ROW);
   if (row && !row.hasAttribute("data-in-view")) {
     const room = view.clientHeight - (parseFloat(view.style.scrollPaddingTop) || 0);
     if (row.getBoundingClientRect().bottom - field.getBoundingClientRect().top + 8 <= room) row.scrollIntoView({ block: "nearest" });
@@ -69,35 +76,41 @@ export function fitQuestions(card: HTMLElement, view: HTMLElement) {
 /** The heading `usePinnedRequest` keeps in view. Give it the padding of what scrolls as its own, and `data-in-view:-top-…` the same. */
 export const PINNED_HEADING = "z-1 bg-inherit data-in-view:sticky";
 
+const tallest = (elements: Iterable<HTMLElement>): number => Math.max(0, ...Array.from(elements, (each) => each.offsetHeight));
+
 /**
  * Keeps a request's heading and the buttons that answer it (`data-request-actions`) in view while its text scrolls. The
  * buttons come first: the heading stays only while both leave half of the view. A new `request` is measured afresh.
+ * Several requests can scroll in one view (T-1155): each heading and row of buttons sticks only within its own card, so
+ * each has that half to itself. A heading above them all, the Task's title on its page, goes with the tallest row.
  */
 export function usePinnedRequest(heading: RefObject<HTMLElement | null>, enabled: boolean, request: string | null) {
   useLayoutEffect(() => {
     if (!enabled) return;
     const head = heading.current;
-    let buttons: HTMLElement | null = null;
+    const card = head?.closest<HTMLElement>("[data-request-card]");
+    let rows: HTMLElement[] = [];
     let scroller: HTMLElement | undefined;
     const stop = observeReplyLayout(head, (top, view) => {
       scroller = view;
       const half = view.scrollHeight > view.clientHeight ? view.clientHeight / 2 : 0;
-      buttons = view.querySelector<HTMLElement>("[data-request-actions]");
-      const answering = buttons?.offsetHeight ?? 0;
-      buttons?.toggleAttribute("data-in-view", answering <= half);
-      let below = answering;
-      for (const each of view.querySelectorAll<HTMLElement>(`${SEND_ROW}, [data-answers-under-details][data-in-view]`)) below += each.offsetHeight;
-      const pinned = top.offsetHeight + below <= half;
-      top.toggleAttribute("data-in-view", pinned);
+      const about = card ?? view;
+      rows = [...about.querySelectorAll<HTMLElement>("[data-request-actions]")];
+      for (const row of rows) row.toggleAttribute("data-in-view", row.offsetHeight <= half);
+      let below = tallest(rows);
+      for (const each of about.querySelectorAll<HTMLElement>(`${SEND_ROW}, [data-answers-under-details][data-in-view]`)) below += each.offsetHeight;
+      top.toggleAttribute("data-in-view", top.offsetHeight + below <= half);
       // What is brought into view stops beside what sticks.
-      view.style.scrollPaddingTop = pinned ? `${top.offsetHeight}px` : "";
-      view.style.scrollPaddingBottom = buttons && answering <= half ? `${answering + 20}px` : "";
+      const above = tallest(view.querySelectorAll<HTMLElement>("[data-request-heading][data-in-view]"));
+      const under = tallest(view.querySelectorAll<HTMLElement>("[data-request-actions][data-in-view]"));
+      view.style.scrollPaddingTop = above > 0 ? `${above}px` : "";
+      view.style.scrollPaddingBottom = under > 0 ? `${under + 20}px` : "";
       showReply(view);
     });
     return () => {
       stop?.();
       head?.removeAttribute("data-in-view");
-      buttons?.removeAttribute("data-in-view");
+      for (const row of rows) row.removeAttribute("data-in-view");
       scroller?.style.removeProperty("scroll-padding-top");
       scroller?.style.removeProperty("scroll-padding-bottom");
     };

@@ -22,6 +22,7 @@ import {
   matchesBoardFilters,
   mergeTasksById,
   OPEN_TASKS_FETCHED,
+  asksOfMe,
   waitsOnMe,
   type AssigneeFilterValue,
   type BoardFocus,
@@ -34,7 +35,8 @@ import { boardBackground } from "../tasks/boardBackground.ts";
 import { boardHome } from "../tasks/newTask.ts";
 import { outcomeOptionLabel, outcomeOptions } from "../tasks/outcome.ts";
 import { ALERT, ReturningBackLink, Icon, PAGE_TITLE, PRIMARY_BUTTON, QUIET_BUTTON, QUIET_SELECT } from "./bits.tsx";
-import { reportFailure, Select, type SelectOption } from "./kit.tsx";
+import { reportFailure } from "./kit.tsx";
+import { Select, type SelectOption } from "./kitSelect.tsx";
 import {
   messageOf,
   NewTaskContext,
@@ -51,10 +53,12 @@ import {
 import { usePane } from "./PaneContext.ts";
 import { TaskSidebarContext } from "./TaskLink.tsx";
 import { BoardBookmarkStrip, focusBookmark, useBoardBookmarks } from "./BoardBookmarks.tsx";
-import { BoardHeaderActions } from "./BoardHeaderActions.tsx";
+import { BoardHeaderActions, BoardViews } from "./BoardHeaderActions.tsx";
+import { useAllClearReady } from "./DecisionsSky.tsx";
+import { PageSky } from "./PageSky.tsx";
 import { BoardMetrics, useBoardMetrics } from "./BoardMetrics.tsx";
 import { waitingFigure } from "../tasks/boardMetrics.ts";
-import { ChannelViewHeading, ChannelViewPhoneLine } from "./ChannelViewHeading.tsx";
+import { CHANNEL_STRIP, ChannelViewHeading, ChannelViewPhoneLine } from "./ChannelViewHeading.tsx";
 import { BoardDesk } from "./BoardDesk.tsx";
 import { decisionsWaitingNow } from "../messages/ownerRequests.ts";
 import { describeTaskActivity, doingNow } from "../runs/activity.ts";
@@ -68,7 +72,7 @@ import { usePageIntent } from "./pageIntents.ts";
 import { isArchived } from "../agents/archived.ts";
 import "./boardDesktop.css";
 import "./boardViews.css";
-import { besideCursor, boardDecisions, decisionCursor, type DecisionCursor } from "../tasks/boardDecisions.ts";
+import { besideCursor, boardDecisions, decisionCursor, decisionPlace, somedayDecisions, type DecisionCursor } from "../tasks/boardDecisions.ts";
 import { newestCopy, pickedTask, pickInView, withPicked, type PickedDecision } from "../tasks/pickedDecision.ts";
 import { boardOverview } from "../tasks/boardOverview.ts";
 import { boardReview } from "../tasks/boardReview.ts";
@@ -144,9 +148,11 @@ export function Board({
     const tasks = waiting.data?.tasks ?? [];
     return home === undefined ? tasks : tasks.filter((task) => task.home?.target === home);
   }, [waiting.data, home]);
+  // Each thing they ask the reader waits, and counts, on its own.
+  const asksOfReader = useMemo(() => waitingOnMe.flatMap((task) => asksOfMe(task, me.handle)), [waitingOnMe, me.handle]);
   const { messages: waitingRequests, count: waitingCount } = useMemo(
-    () => decisionsWaitingNow(waitingOnMe, home === undefined ? inbox?.requests : undefined),
-    [waitingOnMe, home, inbox?.requests],
+    () => decisionsWaitingNow(asksOfReader, home === undefined ? inbox?.requests : undefined),
+    [asksOfReader, home, inbox?.requests],
   );
   const undeployed = useTasksUndeployed();
   const releaseTracked = undeployed.data?.release_tracked === true;
@@ -329,25 +335,27 @@ export function Board({
     const arranged = arrangeDesk(columns, ballFor, outcome !== undefined || onlyNotInBuild ? [] : waitingRequests);
     const work = tabbed && byWork ? groupByWork(arranged, columns, workRows(allCards(columns), { now, zone: displayTimeZone }).rows, ballFor, out.has("backlog")) : undefined;
     const overview = tabbed ? boardOverview(arranged, columns.find(({ id }) => id === "todo")?.cards ?? [],
-      home === undefined ? inbox : undefined, ballFor, { now, zone: displayTimeZone, runOf: (card) => describeTaskActivity(card.task, runs, now), byWork }) : undefined;
+      home === undefined ? inbox : undefined, ballFor, { now, zone: displayTimeZone, runOf: (card) => describeTaskActivity(card.task, runs, now), byWork, byHome: phone }) : undefined;
     const review = onlyReview ? boardReview(arranged, columns, ballFor, { now, me: me.handle, closedCapped: closedTruncated ? CLOSED_TASKS_FETCHED : undefined }) : undefined;
-    return { desk: arranged, ballFor, pulledOut, folded, work, overview, review };
-  }, [columns, now, runs, displayTimeZone, out, wide, tabbed, byWork, onlyMine, onlyNotInBuild, onlyReview, closedTruncated, me.handle, waitingRequests, outcome, inbox, home]);
+    const someday = onlyMine ? somedayDecisions(arranged.later, home === undefined ? inbox?.requests : undefined) : [];
+    return { desk: arranged, ballFor, pulledOut, folded, work, overview, review, someday };
+  }, [columns, now, runs, displayTimeZone, out, wide, phone, tabbed, byWork, onlyMine, onlyNotInBuild, onlyReview, closedTruncated, me.handle, waitingRequests, outcome, inbox, home]);
   const items = useMemo(() => desk ? boardDecisions(desk.desk) : [], [desk]);
   // What they chose no longer waits. Say so in its place until they go on, rather than open another request there.
-  const left = picked && desk && !items.some(({ id }) => id === picked.decision.id) ? picked.decision : undefined;
+  const left = picked && desk && decisionPlace(items, last) < 0 ? picked.decision : undefined;
   const cursor = left ? last : decisionCursor(items, last);
   if (onlyMine && desk && cursor !== last) setLast(cursor);
   const step = useCallback((id: string) => {
     setPick(undefined);
     setLast(decisionCursor(items, cursor, id));
   }, [items, cursor]);
+  /** `id` is of one request, or of a Task, for the first it asks. */
   const select = (id: string) => {
-    const decision = items.find((item) => item.id === id);
-    step(id);
+    const decision = items.find((item) => item.id === id || item.ref === id);
+    if (decision) step(decision.id);
     if (decision) {
       ownReplies.forgetSent(decision.request);
-      setPick({ decision, place: "card" in decision ? (desk?.desk.requests.indexOf(decision.card) ?? 0) : 0 });
+      setPick({ decision, place: "card" in decision ? (desk?.desk.requests.findIndex(({ task }) => task.id === decision.card.task.id) ?? 0) : 0 });
     }
     if (!onlyMine) changeFocus("waiting_on_me");
   };
@@ -536,6 +544,12 @@ export function Board({
     incomplete: inboxError || waiting.isError || open.isError || open.data?.truncated === true || waiting.data?.truncated === true,
     waitingCount,
   });
+  // Decisions is then one picture, and its header stands on the sky of it (T-1750).
+  const allClear = onlyMine && desk !== undefined && closed.data !== undefined && requestNote === undefined && items.length === 0 && left === undefined;
+  useAllClearReady(onlyMine && waitingCount === 1);
+  // A channel's own Board has the channel's calm sky, but for what waits.
+  const time = allClear ? undefined : onlyMine ? "sunset" : home !== undefined ? "calm" : onlyReview ? "night" : "morning";
+  const boats = desk?.overview?.find(({ id }) => id === "running")?.rows.length ?? 0;
   const closedNote = onlyNotInBuild
     ? undeployed.data?.truncated === true ? `Only the ${OPEN_TASKS_FETCHED} newest matching Tasks are shown.` : undefined
     : outcome !== undefined ? undefined
@@ -548,6 +562,17 @@ export function Board({
       : onlyNotInBuild ? "No Task closed here is known not to be live."
       : hasDropdownFilters ? "No Task matches these filters."
       : home !== undefined ? `No Task has ${home} as its Home.` : "No Tasks yet.";
+  /** On a wide screen a channel's Board has the channel's strip on top, so what the Board shows goes on its own row below. */
+  const ownRow = home !== undefined && !phone;
+  const homeChannel = home === undefined ? undefined : channels.find((channel) => channel.target === home);
+  const views = {
+    phone,
+    focus: effectiveFocus,
+    waitingCount,
+    undeployedCount: undeployedTasks.length > 0 ? `${undeployedTasks.length}${undeployed.data?.truncated === true ? "+" : ""}` : "",
+    releaseTracked,
+    onFocus: changeFocus,
+  };
   const strip = layout !== undefined && layout.bookmarks.length > 0 && (
     <BoardBookmarkStrip bookmarks={layout.bookmarks} out={out} closedNote={closedNote} onToggle={bookmarks.toggle} />
   );
@@ -555,32 +580,30 @@ export function Board({
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <div ref={primaryPaneRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-paper dark:bg-ink-900">
-          <header className="shrink-0 bg-paper dark:bg-ink-950">
-            <div className="flex min-h-11 flex-wrap items-center gap-x-2 px-3 max-[360px]:gap-x-1 max-[360px]:px-2 sm:min-h-13 sm:py-1 @min-[40rem]:px-5">
-              <ReturningBackLink {...(onlyMine ? { href: overviewHref, label: "Back to Overview" } : {})}><Icon name="back" className="size-4.5" /></ReturningBackLink>
-              {home === undefined ? <h1 className={`${PAGE_TITLE} ${phone ? "flex-1" : "mr-2 shrink-0"}`}>Board</h1> : <ChannelViewHeading channel={home} current="board" allHref={allChannelsHref} />}
-              <BoardHeaderActions
-                focus={effectiveFocus}
-                phone={phone}
-                onFilters={filtersOn ? undefined : () => setRevealFilters((current) => !current)}
-                filtersOpen={showFilters}
-                waitingCount={waitingCount}
-                undeployedCount={
-                  undeployedTasks.length > 0 ? `${undeployedTasks.length}${undeployed.data?.truncated === true ? "+" : ""}` : ""
-                }
-                releaseTracked={releaseTracked}
-                hasUnreadTasks={hasUnreadTasks}
-                markingAllRead={markingAllRead}
-                onMarkAllRead={() => void markAllTasksRead()}
-                onFocus={changeFocus}
-                onNewTask={startTask}
-                newTaskButtonRef={newTaskButtonRef}
-              />
+        <div data-decisions={allClear ? "clear" : undefined} className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-paper dark:bg-ink-900">
+          <header data-scheme={allClear ? "dark" : undefined} className="shrink-0 bg-paper dark:bg-ink-950">
+            <div className={home === undefined ? "relative isolate" : "channel-top"}>
+              <div className={home !== undefined ? CHANNEL_STRIP : "flex min-h-11 flex-wrap items-center gap-x-2 px-3 max-[360px]:gap-x-1 max-[360px]:px-2 sm:min-h-13 sm:py-1 @min-[40rem]:px-5"}>
+                <ReturningBackLink {...(onlyMine ? { href: overviewHref, label: "Back to Overview" } : {})}><Icon name="back" className="size-4.5" /></ReturningBackLink>
+                {home === undefined ? <h1 className={`${PAGE_TITLE} ${phone ? "flex-1" : "mr-2 shrink-0"}`}>Board</h1> : <ChannelViewHeading channel={home} current="board" info={homeChannel} allHref={allChannelsHref} />}
+                <BoardHeaderActions
+                  {...views}
+                  viewsBelow={ownRow}
+                  onFilters={filtersOn || allClear ? undefined : () => setRevealFilters((current) => !current)}
+                  filtersOpen={showFilters}
+                  hasUnreadTasks={hasUnreadTasks}
+                  markingAllRead={markingAllRead}
+                  onMarkAllRead={() => void markAllTasksRead()}
+                  onNewTask={startTask}
+                  newTaskButtonRef={newTaskButtonRef}
+                />
+              </div>
+              {home !== undefined && <ChannelViewPhoneLine channel={home} current="board" allHref={allChannelsHref} />}
+              {time !== undefined && <PageSky time={time} count={time === "sunset" ? waitingCount : boats} />}
             </div>
-            {home !== undefined && <ChannelViewPhoneLine channel={home} current="board" allHref={allChannelsHref} inHeader />}
-            <div id="board-filters" className={`${showFilters ? "" : "hidden"} px-3 max-sm:pb-2 sm:border-y sm:border-ink-100 sm:py-1 dark:sm:border-ink-800 @min-[40rem]:px-5`}>
+            <div id="board-filters" className={`${showFilters && !allClear ? "" : "hidden"} px-3 ${home === undefined ? "" : "max-sm:pt-2"} max-sm:pb-2 sm:border-hairline sm:py-1 ${ownRow ? "border-b" : "sm:border-y"} @min-[40rem]:px-5`}>
               <div className="mx-auto flex max-w-[82rem] flex-wrap items-center gap-1.5">
+                {ownRow && <BoardViews {...views} />}
                 <div className="flex min-w-0 items-center gap-1.5 max-sm:flex-1 sm:max-w-full">
                   {outcomeChoices.length > 1 && (
                     <Select
@@ -648,11 +671,11 @@ export function Board({
           {desk !== undefined && closed.data !== undefined ? (
             <TaskSidebarContext value={openCardFromClick}>
               <BoardDesk
-                metrics={figures && <BoardMetrics figures={figures} onShowClosed={showClosed} />}
-                oldest={figures && waitingFigure(waitingOnMe, waitingRequests, now)}
+                metrics={figures && <BoardMetrics figures={figures} phone={phone} onShowClosed={showClosed} />}
+                oldest={figures && waitingFigure(asksOfReader, waitingRequests, now)}
                 overview={desk.overview}
                 review={desk.review}
-                decisions={{ items, cursor, left: left && { decision: left, sending: reply === "sending" }, select, step }}
+                decisions={{ items, cursor, left: left && { decision: left, sending: reply === "sending" }, select, step, someday: desk.someday }}
                 background={background}
                 phone={phone}
                 requestNote={requestNote}

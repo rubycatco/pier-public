@@ -250,8 +250,21 @@ onThisPlatform("a Run the server starts", () => {
     runtime.finishTurn();
     await untilSent("run:turn_end");
 
-    // A delivery that shows nothing says nothing.
+    // A delivery without a number that shows nothing says nothing.
     expect(sentOf("run:received")).toEqual([{ type: "run:received", run_id: RUN_ID, message_ids: shown, delivery_seq: 3 }]);
+  });
+
+  it("tells the server that the runtime took a numbered delivery which only pointed to a message too long to show (T-1799)", async () => {
+    const runtime = heldTurns();
+    await daemon(runtime.driver);
+    start();
+    deliverNumbered(3, "1 more message in @alice, from [3] on, did not fit here");
+    await runtime.untilTurn(1);
+    await untilSent("run:received");
+    expect(sentOf("run:received")).toEqual([{ type: "run:received", run_id: RUN_ID, message_ids: [], delivery_seq: 3 }]);
+    expect(parseWith(daemonFrameSchema, sentOf("run:received")[0]).ok).toBe(true);
+    runtime.finishTurn();
+    await untilSent("run:turn_end");
   });
 
   it("tells the server when it gives the Run a turn of its own, before it reports how that turn ended", async () => {
@@ -575,7 +588,7 @@ onThisPlatform("stopping", () => {
 
     await running.close();
     await server.until(() => server.connections[0]?.socket.readyState === 3);
-    expect(server.frames().slice(1).map((frame) => frame.type)).toEqual(["run:turn_start", "run:event", "runner:draining"]);
+    expect(server.frames().slice(1).map((frame) => frame.type)).toEqual(["run:received", "run:event", "run:turn_start", "runner:draining"]);
     expect(running.connected).toBe(false);
 
     const next = await daemon(runtime.driver);
@@ -833,6 +846,9 @@ onThisPlatform("after a lost connection", () => {
   });
 });
 
+/** How many times a Run was reported as at rest. */
+const reports = () => sentOf("run:event").filter((frame) => frame.summary === undefined).length;
+
 onThisPlatform("signs of life", () => {
   it("come at every interval for a Run that waits between turns", async () => {
     const runtime = heldTurns();
@@ -842,6 +858,49 @@ onThisPlatform("signs of life", () => {
     await untilSent("run:event", 3);
 
     expect(sentOf("run:event")[0]).toEqual({ type: "run:event", run_id: RUN_ID });
+  });
+
+  it("come from a Run between turns as rarely as the server asks, but soon after each turn and each new connection", async () => {
+    const runtime = heldTurns();
+    await daemon(runtime.driver, { runHeartbeatMs: 100 });
+    const settled = async (count: number) => {
+      await server.until(() => reports() >= count);
+      await sleep(250);
+      return reports();
+    };
+    const welcome = (idle?: number) =>
+      server.send({ type: "runner:welcome", live_run_ids: [RUN_ID], ...(idle === undefined ? {} : { idle_report_ms: idle }) });
+    start();
+    welcome(60_000);
+    const first = await settled(1);
+    // One heartbeat may have come before the welcome.
+    expect(first).toBeLessThanOrEqual(2);
+
+    deliver("work");
+    await runtime.untilTurn(1);
+    runtime.finishTurn();
+    await untilSent("run:turn_end");
+    expect(await settled(first + 1)).toBe(first + 1);
+    // Also after one so short that nothing was reported of it, with the next summary held back by the throttle.
+    deliver("more");
+    await runtime.untilTurn(2);
+    runtime.finishTurn();
+    await untilSent("run:turn_end", 2);
+    expect(await settled(first + 2)).toBe(first + 2);
+
+    // Connected anew, to a server that asks for no less than every heartbeat, as one put back to an older version.
+    server.drop();
+    await untilSent("runner:ready", 2);
+    await server.until(() => reports() >= first + 5);
+    welcome();
+    await server.until(() => reports() >= first + 7);
+    // And to one that asks for less again.
+    server.drop();
+    await untilSent("runner:ready", 3);
+    welcome(60_000);
+    const atReturn = reports();
+    const after = await settled(atReturn + 1);
+    expect(after - atReturn).toBeLessThanOrEqual(2);
   });
 
   it("come from a Run at work only while its runtime does something", async () => {

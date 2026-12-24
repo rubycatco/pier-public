@@ -306,6 +306,23 @@ describe("a failed turn given what asked a question again (T-1136:71)", () => {
     expect(await retryOf(runId)).toBeNull();
   });
 
+  it("holds up nothing new there once the question is settled, also before the next look for unanswered ones drops it (T-1748)", async () => {
+    const { task, seq, asRun, workroomId } = await reminded();
+    const runId = await turn(workroomId, seq, await remindNow(workroomId));
+    const now = new Date();
+    expect(await fail(runId, now)).toBe(true);
+    const place = { agentId: world.agentId, conversationId: workroomId };
+    const waitThere = async () => (await waitsAfterFailures(database.db, now, DEFAULT_WAKE_DEPTH_LIMIT))(place);
+    expect(await waitThere()).toEqual(new Date(now.getTime() + 15_000));
+
+    expect((await api.updateTask(asRun, task.ref, { status: "in_progress" })).status).toBe(200);
+    expect(await retryOf(runId)).not.toBeNull();
+    expect(await waitThere()).toBeUndefined();
+    const said = (await api.send(world.owner, task.ref, { content: `@${world.agent.handle} something else`, force: true })).body.message;
+    expect((await needsOf(world.agentId)).map((need) => [need.retry, need.causes.map((cause) => cause.convSeq)])).toEqual([[undefined, [said.conv_seq]]]);
+    expect(await waitThere()).toBeUndefined();
+  });
+
   it("is not brought back once what was settled is forgotten (2)", async () => {
     const { task, seq, asRun, workroomId } = await reminded();
     const reminder = await remindNow(workroomId);
@@ -372,7 +389,7 @@ describe("a failed turn given what asked a question again (T-1136:71)", () => {
     // No pass in between: the failure itself drops what only asked again.
     const now = new Date(start + 130_000 * 4);
     expect(await fail(await turn(workroomId, reminder.convSeq, question), now)).toBe(true);
-    expect((await waitsAfterFailures(database.db, now))({ agentId: world.agentId, conversationId: workroomId })).toEqual(new Date(now.getTime() + 15_000));
+    expect((await waitsAfterFailures(database.db, now, DEFAULT_WAKE_DEPTH_LIMIT))({ agentId: world.agentId, conversationId: workroomId })).toEqual(new Date(now.getTime() + 15_000));
     const said = await database.db.select({ content: messages.content }).from(messages).where(eq(messages.conversationId, workroomId));
     expect(said.filter(({ content }) => content.startsWith("Run failed")).map(({ content }) => content)).toEqual([
       "Run failed (it broke). Pier will try again in 15 s.",

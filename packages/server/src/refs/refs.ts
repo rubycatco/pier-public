@@ -45,6 +45,7 @@ import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { selectMessages, toMessageDto } from "../messages/queries.ts";
 import { findTasks } from "../tasks/taskView.ts";
 import { markdownRefs } from "./markdownRefs.ts";
+import { passageText } from "./passage.ts";
 
 /** `GET /api/refs?ref=<reference>[&group=place][&place=<conversation>][&offset=<n>][&limit=<n>]`. */
 export const refsQuerySchema = z.strictObject({
@@ -92,32 +93,39 @@ export function unspelled(text: string): string {
 export const containsAny = (column: SQL, forms: ReadonlySet<string>): SQL => sql`pier_ref_plain(${column}) ~ ${loosePattern(forms)}`;
 
 /**
- * The GIN index stores reference-shaped substrings of chat messages, each as long as its number and replies go, so
- * one key equal to a form's (`T-1`, not `T-12` or `T-1:5`) is where the text holds it as itself. DM keys begin at the
- * plus so overlapping strings can be indexed in one pass. Recheck the whole form before the limit, including the
- * first DM handle and any former channel names. (Migration 0041 looked keys up by prefix to admit what `strpos` did;
- * those longer numbers then filled the limit, T-412.)
+ * Uses the `pier_ref_keys` GIN expression index on `column` (`messages.content` or `doc_versions.content`), where
+ * each reference-shaped substring is stored as long as its number and replies go so one key equal to a form's
+ * (`T-1`, not `T-12` or `T-1:5`) finds texts holding it as itself. DM keys begin at the plus so overlapping strings
+ * can be indexed in one pass. Recheck the whole form with `containsAny` before any limit, including the first DM
+ * handle and any former channel names (T-412, T-1741).
  */
-export function messageContainsAny(forms: ReadonlySet<string>): SQL {
-  const content = sql`${messages.content}`;
+function indexedContainsAny(column: SQL, forms: ReadonlySet<string>): SQL {
   const keys = [...forms].map((form) => {
     const key = form.startsWith("dm:") ? form.slice(form.indexOf("+")) : form;
-    return sql`pier_ref_keys(${content}) @@ quote_literal(${key}::text)::tsquery`;
+    return sql`pier_ref_keys(${column}) @@ quote_literal(${key}::text)::tsquery`;
   });
-  return and(or(...keys), containsAny(content, forms)) as SQL;
+  return and(or(...keys), containsAny(column, forms)) as SQL;
+}
+
+export function messageContainsAny(forms: ReadonlySet<string>): SQL {
+  return indexedContainsAny(sql`${messages.content}`, forms);
 }
 
 export async function findRefs(db: DbPool, reader: Actor, query: RefsQuery): Promise<RefsResponse> {
   const named = await resolve(db, reader, query.ref);
   const forms = await writtenForms(db, reader, named);
-  const found = await sourcesOf(db, reader, forms, named.message?.id);
+  const found = await foundSources(db, reader, forms, named.message?.id);
   const inPlace = query.place === undefined ? found : found.filter((source) => source.conversation_target === query.place);
   const sources = query.group === REFS_GROUP_PLACE ? byPlace(inPlace) : inPlace;
   return {
     ref: named.ref,
     conversation: conversationDto(named.conversation),
     ...(named.message === undefined ? {} : { message: named.message }),
-    sources: sources.slice(query.offset, query.offset + query.limit),
+    // Only the rows of this page are read with the text around them.
+    sources: sources.slice(query.offset, query.offset + query.limit).map((source) => {
+      const passage = source.passageOf?.();
+      return { ...dtoOf(source), ...(passage === undefined ? {} : { passage }) };
+    }),
     total: sources.length,
     offset: query.offset,
   };
@@ -232,7 +240,11 @@ async function namesOf(db: DbPool, actorId: string): Promise<Set<string>> {
 interface Source extends RefSourceDto {
   /** For ordering: newest first, then the later message, then a Doc's earlier line (its key is minus the line). */
   readonly sortKey: readonly [number, number, number];
+  /** For a Doc's line: the text around it, cut out of the Doc when asked. */
+  readonly passageOf?: (() => string | undefined) | undefined;
 }
+
+const dtoOf = ({ sortKey: _sortKey, passageOf: _passageOf, ...source }: Source): RefSourceDto => source;
 
 /**
  * Every reference the reader may see, newest first: messages and Docs' lines naming one of `forms`, Tasks made from
@@ -246,6 +258,16 @@ export async function sourcesOf(
   messageId: string | undefined,
   since?: string,
 ): Promise<RefSourceDto[]> {
+  return (await foundSources(db, reader, forms, messageId, since)).map(dtoOf);
+}
+
+async function foundSources(
+  db: DbPool,
+  reader: Actor,
+  forms: ReadonlySet<string>,
+  messageId: string | undefined,
+  since?: string,
+): Promise<Source[]> {
   const written = forms.size === 0;
   const from = (column: SQL): SQL | undefined => (since === undefined ? undefined : sql`${column} >= ${since}::timestamptz`);
   const [found, foundDocs, made] = await Promise.all([
@@ -254,16 +276,15 @@ export async function sourcesOf(
     messageId === undefined ? [] : tasksMadeFrom(db, reader, and(eq(tasks.originMessageId, messageId), from(sql`${tasks.createdAt}`)) as SQL),
   ]);
   return [...found, ...foundDocs, ...made]
-    .toSorted((a, b) => b.sortKey[0] - a.sortKey[0] || b.sortKey[1] - a.sortKey[1] || b.sortKey[2] - a.sortKey[2])
-    .map(({ sortKey: _sortKey, ...source }) => source);
+    .toSorted((a, b) => b.sortKey[0] - a.sortKey[0] || b.sortKey[1] - a.sortKey[1] || b.sortKey[2] - a.sortKey[2]);
 }
 
 /**
  * `sources` (newest first) one row per place, as its newest reference with how many the place holds, in the
  * order of their newest: a place's row comes where its first reference would.
  */
-export function byPlace(sources: readonly RefSourceDto[]): RefSourceDto[] {
-  const places = new Map<string, { first: RefSourceDto; count: number; madeFrom: boolean }>();
+export function byPlace<T extends RefSourceDto>(sources: readonly T[]): T[] {
+  const places = new Map<string, { first: T; count: number; madeFrom: boolean }>();
   for (const source of sources) {
     const place = places.get(source.conversation_target);
     if (place === undefined) places.set(source.conversation_target, { first: source, count: 1, madeFrom: source.kind === "task" });
@@ -345,10 +366,10 @@ async function messageSources(db: DbPool, reader: Actor, forms: ReadonlySet<stri
   return sources.flat();
 }
 
-/** True when the latest version of the Doc in scope as `docs` contains one of `forms`. */
+/** True when the latest version of the Doc in scope as `docs` contains one of `forms` (uses `idx_doc_versions_ref_keys`). */
 const latestTextContains = (forms: ReadonlySet<string>, since: string | undefined): SQL => sql`EXISTS (SELECT 1 FROM ${docVersions}
   WHERE ${docVersions.docId} = ${docs.id} AND ${docVersions.version} = ${docs.currentVersion}
-    AND ${containsAny(sql`${docVersions.content}`, forms)}${since === undefined ? sql`` : sql` AND ${docVersions.createdAt} >= ${since}::timestamptz`})`;
+    AND ${indexedContainsAny(sql`${docVersions.content}`, forms)}${since === undefined ? sql`` : sql` AND ${docVersions.createdAt} >= ${since}::timestamptz`})`;
 
 async function docSources(db: DbPool, reader: Actor, forms: ReadonlySet<string>, since: string | undefined): Promise<Source[]> {
   const matched = await findDocs(db, reader.id, latestTextContains(forms, since), MAX_CANDIDATES);
@@ -363,7 +384,8 @@ async function docSources(db: DbPool, reader: Actor, forms: ReadonlySet<string>,
     const updated = new Date(doc.updated_at);
     const had = before.get(doc.id);
     // A Doc changes as a whole: its lines come in the order of its text.
-    const lines = linesReferring(textOf.get(doc.id) ?? "", forms).filter(({ whole }) => had?.has(whole) !== true);
+    const content = textOf.get(doc.id) ?? "";
+    const lines = linesReferring(content, forms).filter(({ whole }) => had?.has(whole) !== true);
     return lines.map(({ line, text }) => ({
       ref: doc.ref,
       kind: "doc" as const,
@@ -373,6 +395,7 @@ async function docSources(db: DbPool, reader: Actor, forms: ReadonlySet<string>,
       excerpt: text,
       at: updated.toISOString(),
       sortKey: [updated.getTime(), 0, -line] as const,
+      passageOf: () => passageAt(content, line, forms),
     }));
   });
   return sources.flat();
@@ -413,6 +436,12 @@ export function linesReferring(
     const whole = (lines[each.line - 1] ?? "").trim();
     return [{ line: each.line, text: excerpt(whole, each.text), whole }];
   });
+}
+
+/** The text around what `linesReferring` found on `line`, from the same parse. */
+function passageAt(content: string, line: number, forms: ReadonlySet<string>): string | undefined {
+  const range = markdownRefs(content).find((each) => each.line === line && forms.has(each.text))?.passage;
+  return range === undefined ? undefined : passageText(content, range);
 }
 
 /** The first line of `content` that refers to one of `forms`, as `linesReferring` writes it. */

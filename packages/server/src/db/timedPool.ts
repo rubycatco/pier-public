@@ -26,7 +26,7 @@ type Callback = (err: Error | undefined, result: pg.QueryResult) => void;
 
 // The two client calls made by this private pool: Drizzle awaits queries on a checked-out
 // transaction client, and pg-pool supplies a callback for ordinary pool.query calls.
-interface DrizzleClient {
+export interface DrizzleClient {
   query(query: Query, values: unknown[], callback?: Callback): Promise<pg.QueryResult> | void;
 }
 

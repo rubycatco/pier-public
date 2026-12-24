@@ -18,7 +18,10 @@ const WEB_SRC = join(ROOT, "packages/web/src");
 const HELD_BACK: Readonly<Record<string, string>> = {
   "packages/web/src/ui/ActivityRequestRow.tsx": "every request waiting on the reader, one row each",
   "packages/web/src/ui/BoardCard.tsx": "a Board card's request, in a list of cards",
+  "packages/web/src/ui/CardAsks.tsx": "each request of a Board card whose Task asks several things",
   "packages/web/src/ui/MessageList.tsx": "a request card in a conversation, beside the messages that draw everything",
+  "packages/web/src/ui/RefSection.tsx": "the beginning of a section, in the small card over a reference to it",
+  "packages/web/src/ui/References.tsx": "the paragraph around each mention, one row each",
 };
 
 /**
@@ -29,12 +32,17 @@ const HTML_PAGES: Readonly<Record<string, string>> = {
   "packages/web/src/ui/DecisionContextCards.tsx": "a section of a Doc a request cites",
   "packages/web/src/ui/DocPage.tsx": "a Doc's own page",
   "packages/web/src/ui/QuestionCardForm.tsx": "a question's detail on the card that answers it (T-1268)",
+  "packages/web/src/ui/RefSection.tsx": "a section of a Doc, behind a button in the card over a reference to it",
+  "packages/web/src/ui/UnderSection.tsx": "a section of a Doc, opened under the line that names it",
 };
 
 /** The lists that show attached pictures as links, each with its reason. Opening a row shows them. */
 const MEDIA_HELD_BACK: Readonly<Record<string, string>> = {
   "packages/web/src/ui/ActivityRequestRow.tsx": "every request waiting on the reader, one row each",
   "packages/web/src/ui/BoardCard.tsx": "a Board card's request, in a list of cards",
+  "packages/web/src/ui/CardAsks.tsx": "each request of a Board card whose Task asks several things",
+  "packages/web/src/ui/RefSection.tsx": "a card that shows on hover, over many references on a page",
+  "packages/web/src/ui/References.tsx": "the paragraph around each mention, one row each",
 };
 
 function sources(dir: string): string[] {

@@ -33,6 +33,9 @@ const UI_PACKAGES: ReadonlySet<string> = new Set([
   "tabbable",
 ]);
 
+/** What only the Kit's `Select` and `SuggestInput` need of Base UI (`ui/kitSelect.tsx`): no first screen shows either. */
+const LATER_UI_PARTS = /\/@base-ui\/react\/(?:autocomplete|combobox|select)\//;
+
 const QUERY_PACKAGES: ReadonlySet<string> = new Set([
   "@tanstack/react-query",
   "@tanstack/query-core",
@@ -136,17 +139,16 @@ export function packageNameFromModuleId(moduleId: string): string | null {
 const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   // Keep shared panel constants out of a separate chunk too small for gzip.
   "packages/shared/src/protocol/panels.ts",
-  "packages/web/src/activityReturn.ts",
   "packages/web/src/agents/agentUsage.ts",
   "packages/web/src/api/signIn.ts",
   "packages/web/src/appearance.ts",
   "packages/web/src/channels/channelAddress.ts",
   "packages/web/src/channels/channelDetails.ts",
+  "packages/web/src/docs/docChangeLine.ts",
   "packages/web/src/docs/docCommentDrafts.ts",
   "packages/web/src/docs/docDraftStore.ts",
   "packages/web/src/draftStorage.ts",
   "packages/web/src/fileSize.ts",
-  "packages/web/src/harbourWatch.ts",
   "packages/web/src/manage/cliInstall.ts",
   "packages/web/src/messages/docReview.ts",
   "packages/web/src/messages/draftFiles.ts",
@@ -157,6 +159,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/messages/messageRef.ts",
   "packages/web/src/messages/ownerRequests.ts",
   "packages/web/src/messages/paintGroups.ts",
+  "packages/web/src/messages/receiptWaits.ts",
   "packages/web/src/messages/refExcerpt.ts",
   "packages/web/src/messages/repoPullLine.ts",
   "packages/web/src/messages/sendAttempt.ts",
@@ -176,44 +179,48 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/recentPlaces.ts",
   "packages/web/src/saved/saved.ts",
   "packages/web/src/sidePane.ts",
+  "packages/web/src/tasks/approval.ts",
   "packages/web/src/tasks/ball.ts",
   "packages/web/src/tasks/shortLine.ts",
   "packages/web/src/tasks/taskFormDrafts.ts",
   "packages/web/src/tasks/taskLine.ts",
   "packages/web/src/tasks/waitingOptions.ts",
-  "packages/web/src/twoFactor.ts",
   "packages/web/src/usage/conversationUsage.ts",
   "packages/web/src/ui/AboveComposer.tsx",
-  "packages/web/src/ui/AuthCard.tsx",
+  "packages/web/src/ui/BusyWaitNote.tsx",
   "packages/web/src/ui/ChannelViewSwitch.tsx",
   "packages/web/src/ui/Composer.tsx",
   "packages/web/src/ui/ConversationUsage.tsx",
   "packages/web/src/ui/DiscussionDocLink.tsx",
+  "packages/web/src/ui/DocChangeLines.tsx",
   "packages/web/src/ui/DraftFiles.tsx",
   "packages/web/src/ui/decisionContextOpen.tsx",
   "packages/web/src/ui/FollowUpRow.tsx",
   "packages/web/src/ui/ImagePreview.tsx",
-  "packages/web/src/ui/LazyLater.tsx",
   "packages/web/src/ui/LazyPanels.tsx",
   "packages/web/src/ui/LazySlot.tsx",
+  "packages/web/src/ui/listRows.ts",
   "packages/web/src/ui/longReplyPaint.ts",
   "packages/web/src/ui/Mentions.tsx",
   "packages/web/src/ui/MessageBody.tsx",
   "packages/web/src/ui/MessageList.tsx",
+  "packages/web/src/ui/PageSky.tsx",
   "packages/web/src/ui/PaneContext.ts",
   "packages/web/src/ui/PanelRow.tsx",
   "packages/web/src/ui/ReceiptAvatars.tsx",
+  "packages/web/src/ui/RefStub.tsx",
   "packages/web/src/ui/References.tsx",
   "packages/web/src/ui/ReleaseRows.tsx",
   "packages/web/src/ui/RequestCard.tsx",
   "packages/web/src/ui/ResizeHandle.tsx",
   "packages/web/src/ui/ReplyBar.tsx",
-  "packages/web/src/ui/SecondFactorInput.tsx",
-  "packages/web/src/ui/Segmented.tsx",
+  "packages/web/src/ui/rowThread.ts",
+  "packages/web/src/ui/sameValue.ts",
   "packages/web/src/ui/ShortTaskLines.tsx",
   "packages/web/src/ui/SidePane.tsx",
   "packages/web/src/ui/SidebarOrder.tsx",
   "packages/web/src/ui/SidebarSection.tsx",
+  "packages/web/src/ui/SkyStrip.tsx",
   "packages/web/src/ui/StopButton.tsx",
   "packages/web/src/ui/TaskLink.tsx",
   "packages/web/src/ui/TaskReports.tsx",
@@ -222,18 +229,21 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/WaitingOptions.tsx",
   "packages/web/src/ui/Wakes.tsx",
   "packages/web/src/ui/Who.tsx",
-  "packages/web/src/ui/WorkingAgents.tsx",
   "packages/web/src/ui/announce.ts",
+  "packages/web/src/ui/askDraft.ts",
   "packages/web/src/ui/focusMessage.ts",
   "packages/web/src/ui/kit.tsx",
   "packages/web/src/ui/pageIntents.ts",
+  "packages/web/src/ui/requestGuard.ts",
   "packages/web/src/ui/savedActions.ts",
   "packages/web/src/ui/stayAtEnd.ts",
   "packages/web/src/ui/useImageZoom.ts",
   "packages/web/src/ui/useKeepScroll.ts",
   "packages/web/src/ui/useLiveWork.ts",
+  "packages/web/src/ui/useRepaint.ts",
   "packages/web/src/ui/useSortableList.ts",
   "packages/web/src/ui/useThreadPreviews.ts",
+  "packages/web/src/windowSky.ts",
 ]);
 
 /**
@@ -245,7 +255,7 @@ export function vendorChunkName(moduleId: string): string | null {
   const pkg = packageNameFromModuleId(moduleId);
   if (pkg === null) return null;
   if (REACT_PACKAGES.has(pkg)) return "vendor-react";
-  if (UI_PACKAGES.has(pkg)) return "vendor-ui";
+  if (UI_PACKAGES.has(pkg)) return LATER_UI_PARTS.test(moduleId.replaceAll("\\", "/")) ? "vendor-select" : "vendor-ui";
   if (QUERY_PACKAGES.has(pkg)) return "vendor-query";
   if (MARKDOWN_EXACT_PACKAGES.has(pkg) || MARKDOWN_PREFIXES.some((prefix) => pkg.startsWith(prefix))) {
     return "vendor-markdown";

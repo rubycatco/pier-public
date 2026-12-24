@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { InboxRequest, TaskDto, TaskTrendsResponse, UsageSummaryDto, WorkspaceUsageResponse } from "@pier/shared/protocol";
 
-import { countText, dayFigures, usdText, waitingFigure, waitText } from "./boardMetrics.ts";
+import { countText, dayFigures, todayWords, usdText, waitingFigure, waitText } from "./boardMetrics.ts";
 
 const NOW = Date.parse("2026-12-18T18:00:00Z");
 const task = (ref: string, fields: Partial<TaskDto>) => ({ ref, status: "waiting", waiting_since: null, waiting_later_until: null, ...fields }) as TaskDto;
@@ -90,6 +90,30 @@ describe("dayFigures", () => {
     expect(figures.waitMs).toEqual({ today: null, before: null });
     expect(figures.asks).toEqual({ today: 0, before: 0 });
     expect(figures.done).toEqual({ today: 1, before: 1 });
+  });
+});
+
+describe("todayWords", () => {
+  const nothing = { today: null, before: null };
+  const unread = { done: nothing, merged: nothing, asks: nothing, waitMs: nothing, usd: nothing, tokens: nothing, costPartial: false };
+
+  it("shows no dash for what was not read", () => {
+    expect(todayWords(unread)).toEqual({ short: [], full: [] });
+    const { short, full } = todayWords({ ...unread, done: { today: 1, before: null }, merged: { today: 0, before: 2 }, asks: { today: 0, before: 3 }, tokens: { today: 700, before: null } });
+    expect(short.map(({ value, label }) => `${value} ${label}`)).toEqual(["1 done", "0 PRs"]);
+    expect(full.map(({ value, label, usually }) => `${value} ${label}, ${usually}`)).toEqual(["1 Task done, undefined", "0 PRs merged, 2", "0 asked of you, 3", "700 tokens, undefined"]);
+    expect(JSON.stringify(full)).not.toContain("—");
+  });
+
+  it("puts every figure beside what is usual", () => {
+    const { short, full } = todayWords({
+      done: { today: 31, before: 24 }, merged: { today: 1, before: 14 }, asks: { today: 6, before: 9 }, waitMs: { today: 720_000, before: 2_460_000 },
+      usd: { today: 120, before: 100 }, tokens: { today: 90_000_000, before: 80_000_000 }, costPartial: true,
+    });
+    expect(short.map(({ value, label }) => `${value} ${label}`)).toEqual(["31 done", "1 PR"]);
+    expect(full.map(({ value, label, more, usually }) => [value, label, more, usually].filter(Boolean).join(" · "))).toEqual([
+      "31 · Tasks done · 24", "1 · PR merged · 14", "6 · asked of you · 9", "12m · average wait · 41m", "$120+ · spent · 90M tokens · $100",
+    ]);
   });
 });
 

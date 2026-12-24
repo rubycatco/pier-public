@@ -114,6 +114,16 @@ export interface PendingDelivery {
    * so, or by a steer into the turn in flight (runs/namedSteer.ts), which only that steer's settling acknowledges.
    */
   readonly named?: readonly NamedListing[];
+  /**
+   * Deliveries handed into the turn after it began, each of the messages after `after`, that the daemon has not said the
+   * runtime took (`run:received`): stopped before it does, the turn leaves them owed (T-1799, runs/stopRun.ts).
+   */
+  readonly untaken?: readonly UntakenDelivery[];
+}
+
+export interface UntakenDelivery {
+  readonly delivery: number;
+  readonly after: number;
 }
 
 /** One message naming the Task, listed by a numbered delivery or by a steer (`steer_id`, T-1462). */
@@ -308,6 +318,7 @@ export const conversations = pgTable(
     index("idx_open_channel_former_names")
       .using("gin", table.formerNames)
       .where(sql`${table.kind} IN ('channel', 'private') AND ${table.archivedAt} IS NULL`),
+    index("idx_conversations_parent_kind").on(table.parentConversationId, table.kind),
   ],
 );
 
@@ -398,6 +409,7 @@ export const readStates = pgTable(
       sql`(${table.laterUntil} IS NULL) = (${table.laterSeq} IS NULL) AND (${table.laterUntil} IS NULL OR ${table.targetKind} = 'conv')`,
     ),
     index("idx_read_states_later_due").on(table.laterUntil).where(sql`${table.laterUntil} IS NOT NULL`),
+    index("idx_read_states_target").on(table.targetKind, table.targetId),
   ],
 );
 
@@ -434,6 +446,8 @@ export const messages = pgTable(
     index("idx_messages_chat_ref_keys").using("gin", sql`pier_ref_keys(${table.content})`).where(sql`${table.kind} = 'chat'`),
     // T-1027: the few messages that ask the owner, of which those still waiting are read for the inbox (messages/requestStanding.ts).
     index("idx_messages_requests").on(table.createdAt).where(sql`${table.kind} = 'chat' AND ${table.metadata} ? 'waiting_action'`),
+    index("idx_messages_pr_result").on(table.conversationId, table.convSeq).where(sql`${table.kind} = 'event' AND ${table.metadata} ? 'pr_result'`),
+    index("idx_messages_non_pr_event_created_at").on(table.createdAt).where(sql`${table.kind} = 'event' AND NOT (${table.metadata} ? 'pr_result')`),
     uniqueIndex("uq_messages_idempotency")
       .on(table.senderId, table.conversationId, table.idempotencyKey)
       .where(sql`${table.idempotencyKey} IS NOT NULL`),
@@ -518,7 +532,8 @@ export const runs = pgTable(
     /**
      * What the turn now in flight was given, by conversation id. A turn that
      * ends well moves the agent's `read_states` over it; one that fails keeps
-     * it in `retry_through`, and the turn is done again.
+     * it in `retry_through`, and the turn is done again. Of a turn that failed only
+     * what it was shown and had answered before stays here (`keepForRetry`).
      */
     pendingDeliveries: jsonb("pending_deliveries").$type<Record<string, PendingDelivery>>().notNull().default({}),
     /** `wake_depth` of the message this Run last acted on; what the Run sends is one deeper (docs/DESIGN.md §4.5). */
@@ -592,6 +607,7 @@ export const runs = pgTable(
     index("idx_runs_agent_conv_recent").on(table.agentId, table.targetConversationId, table.endedAt.desc()),
     // Finds what a Task's Runs did, such as the Docs they changed (docs/docChanges.ts).
     index("idx_runs_task").on(table.taskId).where(sql`${table.taskId} IS NOT NULL`),
+    index("idx_runs_target_conversation").on(table.targetConversationId),
     // Finds the turns still to be done again.
     index("idx_runs_retry").on(table.agentId).where(sql`${table.retryThrough} IS NOT NULL`),
   ],
@@ -686,6 +702,10 @@ export const tasks = pgTable(
     title: text("title").notNull(),
     /** Intent only. "Held up by a dependency" is worked out from `task_dependencies`. */
     status: text("status", { enum: TASK_STATUSES }).notNull().default("todo"),
+    /**
+     * These four say what it waits for. Of several things asked at once they name the foremost only, the newest that asks
+     * a person, else the newest: the rest are the open `answer` rows of `obligations` (tasks/asks.ts).
+     */
     waitingOn: text("waiting_on", { enum: TASK_WAITING_ON }),
     waitingNote: text("waiting_note"),
     /** Whom a Task waiting for an answer or approval waits for: a person, or, for an answer, an agent. */
@@ -718,6 +738,7 @@ export const tasks = pgTable(
     // The default list pages through open Tasks in task-number order.
     index("idx_tasks_open_number").on(table.taskNumber).where(isOneOf(table.status, OPEN_TASK_STATUSES)),
     index("tasks_waiting_for_idx").on(table.waitingForId).where(sql`${table.waitingForId} IS NOT NULL`),
+    index("idx_tasks_origin_message").on(table.originMessageId).where(sql`${table.originMessageId} IS NOT NULL`),
     check(
       "tasks_held_by_assignee_check",
       sql`NOT ${isOneOf(table.status, HELD_TASK_STATUSES)} OR ${table.assigneeId} IS NOT NULL`,
@@ -956,15 +977,21 @@ export const obligations = pgTable(
     causeSeq: bigint("cause_seq", { mode: "number" }).notNull(),
     kind: text("kind", { enum: OBLIGATION_KINDS }).notNull(),
     reason: text("reason", { enum: OBLIGATION_REASONS }).notNull(),
-    /** The cause's `wake_depth`: how many hops of agents waking agents lie between it and a person's message. */
+    /**
+     * How many hops of agents waking agents lie between a person's message and what is owed: the cause's `wake_depth`,
+     * or more once an agent handed on a Task its turn was given this in (obligations/settle.ts `handOn`).
+     */
     depth: integer("depth").notNull(),
     createdAt: createdAt(),
-    /** For a question: when a turn of the debtor's was first given it, and which Run's; for a turn, when a Run read it (`markRead`), and which. */
+    /**
+     * For a question: when a turn of the debtor's was first given it, and which Run's; for a turn, when a Run read it
+     * (`markRead`), and which. The Run alone: it had been given it when the debtor got the Task (settle.ts `handOn`).
+     */
     givenAt: timestamp("given_at", { withTimezone: true }),
     givenRunId: uuid("given_run_id"),
     settledAt: timestamp("settled_at", { withTimezone: true }),
     settledHow: text("settled_how", { enum: OBLIGATION_SETTLEMENTS }),
-    /** The Run whose turn or answer settled it, when one did. */
+    /** The Run whose turn or answer settled it, when one did, or was done with it after its question ended (`markDoneWith`). */
     settledRunId: uuid("settled_run_id"),
   },
   (table) => [
@@ -1104,6 +1131,7 @@ export const docVersions = pgTable(
     primaryKey({ columns: [table.docId, table.version] }),
     index("idx_doc_versions_run").on(table.runId).where(sql`${table.runId} IS NOT NULL`),
     index("idx_doc_versions_reply").on(table.replyId).where(sql`${table.replyId} IS NOT NULL`),
+    index("idx_doc_versions_ref_keys").using("gin", sql`pier_ref_keys(${table.content})`),
   ],
 );
 
@@ -1350,6 +1378,7 @@ export const panels = pgTable(
       .on(table.deadlineAt)
       .where(sql`${table.status} = 'running'`),
     index("idx_panels_task_settled").on(table.taskId, table.settledAt),
+    index("idx_panels_conversation").on(table.conversationId),
   ],
 );
 

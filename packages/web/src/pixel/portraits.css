@@ -1,4 +1,4 @@
-/* Keep all portraits in the cached stylesheet so offline views can draw them too. */
+/* A stylesheet of its own, loaded beside the first one (portraitSheet.ts). The drawings are inside it, so that one cached file gives views without a connection every portrait. */
 [data-portrait="pier:blue-cap"] { background-image: url("./portraits/blue-cap.svg?inline"); }
 [data-portrait="pier:yellow-hat"] { background-image: url("./portraits/yellow-hat.svg?inline"); }
 [data-portrait="pier:red-knit"] { background-image: url("./portraits/red-knit.svg?inline"); }

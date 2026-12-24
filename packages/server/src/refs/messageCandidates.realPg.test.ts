@@ -2,9 +2,11 @@ import { and, desc, eq, or, sql, type SQL } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Database } from "../db/client.ts";
-import { messages } from "../db/schema.ts";
-import { createRealPgDatabase, seedWorkspace, type RealPgDatabase } from "../db/testing.ts";
-import { containsAny, messageContainsAny, unspelled } from "./refs.ts";
+import { docs, docVersions, messages } from "../db/schema.ts";
+import { createRealPgDatabase, seedWorkspace, type RealPgDatabase, type Workspace } from "../db/testing.ts";
+import { createApp } from "../http/app.ts";
+import { apiClient, type ApiClient } from "../http/testing.ts";
+import { containsAny, messageContainsAny, sourcesOf, unspelled } from "./refs.ts";
 
 /**
  * Freeze the pre-index SQL independently so a change to the normalization or index cannot change the oracle. It
@@ -37,12 +39,15 @@ function holds(content: string, forms: readonly string[]): boolean {
 describe("indexed back-reference candidates against the original substring query", () => {
   let server: RealPgDatabase;
   let database: Database;
+  let fixture: Workspace;
+  let api: ApiClient;
   let channelId: string;
   let senderId: string;
   beforeAll(async () => {
     server = await createRealPgDatabase();
     database = server.connect();
-    const fixture = await database.db.transaction(seedWorkspace);
+    fixture = await database.db.transaction(seedWorkspace);
+    api = apiClient(createApp({ db: database.db, isDraining: () => false }));
     channelId = fixture.channelId;
     senderId = fixture.ownerId;
   });
@@ -108,5 +113,70 @@ describe("indexed back-reference candidates against the original substring query
     const selective = candidates(messageContainsAny(new Set(["T-919"])));
     const plan = await database.db.execute(sql`EXPLAIN ${selective}`) as { rows: { "QUERY PLAN": string }[] };
     expect(plan.rows.map((row) => row["QUERY PLAN"]).join("\n")).toContain("Bitmap Index Scan on idx_messages_chat_ref_keys");
+  });
+
+  it("uses idx_doc_versions_ref_keys for Docs while ignoring old-only versions and unchanged lines across since (T-1741)", async () => {
+    const ownerActor = { id: fixture.owner.id, handle: fixture.owner.handle, kind: "human" as const, role: "owner" as const };
+    const targetTask = (await api.createTask(fixture.owner, { title: "Doc ref target" })).body.task.ref;
+    const taskNum = targetTask.slice(2);
+
+    // 1. Old-version-only reference: v1 cites the Task, v2 removes it -> current version must NOT match.
+    const removedDoc = (await api.createDoc(fixture.owner, { title: "Removed ref", content: `# Old\n\nMentions ${targetTask}.\n` })).body.doc;
+    expect((await api.editDoc(fixture.owner, removedDoc.ref, { edits: [{ old_text: `Mentions ${targetTask}.`, new_text: "No longer mentioned." }] })).status).toBe(200);
+
+    // 2. Escapes and character entities in current Doc version still match through the GIN index + regex recheck.
+    const escapedDoc = (await api.createDoc(fixture.owner, {
+      title: "Escaped refs",
+      content: `# Escaped\n\nSlash T\\-${taskNum}\nEntity T&#45;${taskNum}\nLook-alike ${targetTask}0 and ${targetTask}:5\n`,
+    })).body.doc;
+
+    // 3. `since` with the exact same referring line before and after `since`: editing another line does not make it new.
+    const sinceDoc = (await api.createDoc(fixture.owner, {
+      title: "Since check",
+      content: `# Spec\n\nKeep ${targetTask} unchanged.\n\nFooter v1.\n`,
+    })).body.doc;
+    const sinceRow = (await database.db.execute(sql`SELECT (now() + interval '5 milliseconds')::text AS ts`)) as { rows: { ts: string }[] };
+    const sinceTs = sinceRow.rows[0]!.ts;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await api.editDoc(fixture.owner, sinceDoc.ref, { edits: [{ old_text: "Footer v1.", new_text: "Footer v2." }] })).status).toBe(200);
+
+    const allFound = await sourcesOf(database.db, ownerActor, new Set([targetTask]), undefined);
+    expect(allFound.filter((s) => s.kind === "doc").map((s) => [s.ref, s.excerpt])).toEqual([
+      [sinceDoc.ref, `Keep ${targetTask} unchanged.`],
+      [escapedDoc.ref, `Slash T\\-${taskNum}`],
+      [escapedDoc.ref, `Entity T&#45;${taskNum}`],
+    ]);
+    // Same line before and after `since` returns nothing new.
+    expect(await sourcesOf(database.db, ownerActor, new Set([targetTask]), undefined, sinceTs)).toEqual([]);
+
+    // Adding a genuinely new referring line after `since` returns only that new line.
+    expect((await api.editDoc(fixture.owner, sinceDoc.ref, { edits: [{ old_text: "Footer v2.", new_text: `Added ${targetTask} now.` }] })).status).toBe(200);
+    const newFound = await sourcesOf(database.db, ownerActor, new Set([targetTask]), undefined, sinceTs);
+    expect(newFound.map((s) => [s.ref, s.excerpt])).toEqual([[sinceDoc.ref, `Added ${targetTask} now.`]]);
+
+    // Bulk noise Docs so PostgreSQL selects idx_doc_versions_ref_keys under default planner settings.
+    await database.db.execute(sql`
+      WITH made AS (
+        INSERT INTO conversations (kind, parent_conversation_id)
+        SELECT 'doc', ${channelId}::uuid FROM generate_series(1, 1500) RETURNING id
+      ), numbered AS (
+        INSERT INTO docs (conversation_id, title, created_by)
+        SELECT id, 'Noise', ${senderId}::uuid FROM made RETURNING id, doc_number
+      )
+      INSERT INTO doc_versions (doc_id, version, author_id, content, block_blame, event_seq)
+      SELECT id, 1, ${senderId}::uuid, 'Unrelated doc body referencing T-' || (10000 + doc_number)::text, '[]'::jsonb, 1
+      FROM numbered`);
+    await database.db.execute(sql`VACUUM ANALYZE docs, doc_versions`);
+
+    const docPlan = await database.db.execute(sql`
+      EXPLAIN SELECT ${docs.id} FROM ${docs}
+      WHERE EXISTS (
+        SELECT 1 FROM ${docVersions}
+        WHERE ${docVersions.docId} = ${docs.id}
+          AND ${docVersions.version} = ${docs.currentVersion}
+          AND pier_ref_keys(${docVersions.content}) @@ quote_literal(${"T-919"}::text)::tsquery
+          AND pier_ref_plain(${docVersions.content}) ~ '(?:T-919)(?![0-9]|:[0-9])'
+      )`) as { rows: { "QUERY PLAN": string }[] };
+    expect(docPlan.rows.map((row) => row["QUERY PLAN"]).join("\n")).toContain("Bitmap Index Scan on idx_doc_versions_ref_keys");
   });
 });

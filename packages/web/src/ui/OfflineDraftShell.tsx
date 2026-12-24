@@ -10,7 +10,8 @@ import { isCoarsePointer } from "../pwa/viewport.ts";
 import { hashForTarget, navigateHash, targetFromHash } from "../routes.ts";
 import { loadSessionKey, type SessionActorHint } from "../session.ts";
 import { useSessionDeadline } from "./useSessionDeadline.ts";
-import { Icon, Avatar, FIELD, HEADER, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, Wordmark } from "./bits.tsx";
+import { Icon, Avatar, FIELD, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, Wordmark } from "./bits.tsx";
+import { PageHeader } from "./PageSky.tsx";
 
 export interface OfflineDraftShellProps {
   readonly actor: SessionActorHint;
@@ -124,7 +125,7 @@ export function OfflineDraftShell({
 
   return (
     <div className="flex h-full flex-col bg-ink-50 pt-[var(--safe-top)] pb-[var(--safe-bottom)] dark:bg-ink-900">
-      <header className={`${HEADER} flex-nowrap`}>
+      <PageHeader className="flex-nowrap">
         <Wordmark />
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <Avatar handle={actor.handle} agent={actor.kind === "agent"} size="small" seed={actor.avatar_seed} />
@@ -136,7 +137,7 @@ export function OfflineDraftShell({
             Sign out
           </button>
         </div>
-      </header>
+      </PageHeader>
       <p
         role="status"
         className="bg-amber-100 px-4 py-2 text-center text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"

@@ -90,6 +90,8 @@ export const DOC_HELP = `Usage: pier doc <command> [options]
   resolve <D-n> <number>         Resolve a comment's thread; --reopen opens it again
   settle <D-n>                   Mark the Doc agreed on at its current version
   reopen <D-n>                   Put a settled Doc back to working
+  rename <D-n> <new title...>    Give a Doc another title, in lists and links. Its text stays as written, a
+                                 heading at its top included (change that with edit); no new version
   mv <D-n...> <folder>           Move Docs to a folder: no new version, and nobody is told
       --root                       out of any folder instead of into one
   archive <D-n...>               Archive Docs: kept, out of pier doc list and the page's Active list
@@ -225,6 +227,16 @@ async function move(context: DocContext, args: string[]): Promise<number> {
   const references = docsNamed(values.root ? positionals : positionals.slice(0, -1), usage);
   if (folder !== null && DOC_REF_PATTERN.test(folder)) throw new UsageError(`${usage} ${folder} is a Doc, not a folder.`);
   return eachDoc(context, references, { folder }, (doc) => `${doc.ref}  → ${doc.folder == null ? "(no folder)" : `${doc.folder}/`}  ${doc.title}`);
+}
+
+async function rename({ client, show }: DocContext, args: string[]): Promise<number> {
+  const { positionals } = parseArgs({ args, allowPositionals: true });
+  const path = docPath(positionals[0]);
+  const title = positionals.slice(1).join(" ").trim();
+  if (title === "") throw new UsageError("Give the Doc its new title: pier doc rename D-<n> <new title...>.");
+  const body: UpdateDocBody = { title };
+  show(await client.patch<DocResponse>(path, body), ({ doc }) => `${doc.ref} is called ${doc.title}. Its text is as it was.`);
+  return EXIT.done;
 }
 
 function setArchived(archived: boolean) {
@@ -491,6 +503,7 @@ const COMMANDS: Record<PierVerb<"doc">, (context: DocContext, args: string[]) =>
   resolve: resolveComment,
   settle: setStatus("settled"),
   reopen: setStatus("working"),
+  rename,
   mv: move,
   archive: setArchived(true),
   unarchive: setArchived(false),

@@ -156,10 +156,9 @@ export async function setWatching(
   await assertNotArchived(tx, conversation, conversation.target);
   if (options.on) await follow(tx, [subject.id], conversation.id);
   else {
-    // Owed rows before the read state, the order a turn's acknowledgement takes them in (runs/runLifecycle.ts), so the
-    // two never wait on each other (Codex on PR #600).
-    await withdrawAttention(tx, subject.id, conversation.id, "follower");
+    // The read state before the owed rows, as a turn's end takes them (obligations/settle.ts).
     await unfollow(tx, subject.id, conversation.id);
+    await withdrawAttention(tx, subject.id, conversation.id, "follower");
   }
   const [state] = await tx
     .select({ following: readStates.following })

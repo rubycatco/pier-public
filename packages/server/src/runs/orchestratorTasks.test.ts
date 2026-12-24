@@ -1,12 +1,12 @@
 // Runs for Tasks, the session they continue and the workspace they are given. See orchestrator.test.ts.
 
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { FRESH_SESSION_FEATURE, RUN_ID_HEADER, type TaskDto } from "@pier/shared/protocol";
+import { FRESH_SESSION_FEATURE, RUN_ID_HEADER, SEEN_UP_TO_SEQ_HEADER, type TaskDto } from "@pier/shared/protocol";
 
-import { runners, runs, wakes } from "../db/schema.ts";
-import { createActor, createConversation, seedWorkspace } from "../db/testing.ts";
+import { obligations, runners, runs, wakes } from "../db/schema.ts";
+import { createActor, createConversation, messagesOf, seedWorkspace } from "../db/testing.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import {
   advance,
@@ -299,6 +299,38 @@ describe("a Task an agent has", () => {
     // Whatever the old Run still tries is refused.
     expect((await api.updateTask(asRunOf(run?.id ?? ""), task.ref, { status: "done" })).error?.code).toBe("LEASE_FENCED");
     expect((await api.send(asRunOf(run?.id ?? ""), task.ref, { content: "almost done", force: true })).error?.code).toBe("LEASE_FENCED");
+  });
+
+  it.each([
+    { status: "todo", owes: "nothing any more" },
+    { status: "in_progress", owes: "nothing any more" },
+    { status: "in_progress", owes: "what woke it" },
+  ])("given to another agent by its own Run, $status and with that Run owing $owes, wakes the other once, with what was said before (T-1770)", async ({ status, owes }) => {
+    const other = await anotherAgent();
+    const task = await give();
+    const run = await runFor(task);
+    const own = asRunOf(run?.id ?? "");
+    if (status === "in_progress") await changeTask(own, task, { status });
+    // Said having seen all there is, as a session does, the note answers what woke the Run: nothing is left to hand on.
+    const last = (await messagesOf(database.db, task.workroom_conversation_id)).at(-1)?.seq ?? 0;
+    const seen = owes === "nothing any more" ? last : 0;
+    const note = await api.send(own, task.ref, { content: "The fixture is the cause: start in src/clock.ts.", force: true }, { [SEEN_UP_TO_SEQ_HEADER]: String(seen) });
+    expect(note.status).toBe(201);
+    const owed = await database.db.select().from(obligations).where(and(eq(obligations.debtorId, workspace.agentId), isNull(obligations.settledAt)));
+    expect(owed.length > 0).toBe(owes === "what woke it");
+    forgetSent();
+    advance(1_000);
+
+    await changeTask(own, task, { assignee: other.handle });
+    await orchestrator.reconcile();
+
+    const [old, next, ...more] = await runsFor(task);
+    expect(more).toEqual([]);
+    expect([old?.id, old?.status]).toEqual([run?.id, "fenced"]);
+    expect(next).toMatchObject({ agentId: other.id, status: "starting" });
+    expect(deliveries().map((frame) => frame.run_id)).toEqual([next?.id]);
+    expect(deliveries()[0]?.text).toContain("  │ The fixture is the cause: start in src/clock.ts.");
+    expect(deliveries()[0]?.text).toContain(`  │ gave it to @${other.handle}`);
   });
 
   it("loses its Run when someone else closes the Task or puts it away, and keeps it when the Task stays its to work on", async () => {
@@ -832,8 +864,8 @@ describe("the workspace of a Task", () => {
   });
 
   it("is named to the daemon by the Task's repo label, as the label stands when each Run starts (T-583)", async () => {
-    const task = await give({ labels: { repo: "voyager", area: "ci" } });
-    expect(starts()).toEqual([expect.objectContaining({ task_ref: task.ref, repo: "voyager" })]);
+    const task = await give({ labels: { repo: "webapp", area: "ci" } });
+    expect(starts()).toEqual([expect.objectContaining({ task_ref: task.ref, repo: "webapp" })]);
 
     const unlabelled = await give({ assignee: undefined });
     await changeTask(workspace.owner, unlabelled, { assignee: agentHandle() });

@@ -1,8 +1,8 @@
 /**
  * The repositories this machine's owner lets a Task's session start in (T-583).
  *
- * A Task names one with its `repo` label, such as `repo=voyager`. Only a name the owner listed in
- * `<pierHome>/task-repos.json` counts: `{ "voyager": "/Users/me/space/voyager" }`. A session that starts in a
+ * A Task names one with its `repo` label, such as `repo=webapp`. Only a name the owner listed in
+ * `<pierHome>/task-repos.json` counts: `{ "webapp": "/Users/me/space/webapp" }`. A session that starts in a
  * repository loads that repository's own instructions and hooks with no one there to look at them first, so a
  * repository that merely is on the machine, such as a clone of someone else's, is never one by default.
  */

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 
 import { MAX_TASK_NOTE_LENGTH, MAX_TASK_RESULT_LENGTH, type TaskDto } from "@pier/shared/protocol";
 
@@ -20,10 +20,11 @@ import {
   QUESTION_BOX,
   QUIET_BUTTON,
 } from "./bits.tsx";
+import { mayReply, useAskActions } from "./askActions.ts";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { QuestionCardForm, QuestionTitle } from "./QuestionCardForm.tsx";
 import { ReferencesChip } from "./References.tsx";
-import { useRequestGuard } from "./requestGuard.ts";
+import { useRequestGuard, useRequestListGuard } from "./requestGuard.ts";
 import { observeReplyLayout, PINNED_HEADING, usePinnedRequest } from "./requestLayout.ts";
 import { AllContextButton } from "./decisionContextOpen.tsx";
 import { DecisionDiscuss, useDiscussElsewhere } from "./DiscussRequest.tsx";
@@ -145,38 +146,47 @@ function TaskDecisionForm({
   );
 }
 
+/** How the one thing `task` asks (`asksOf`) begins, in two lines. */
+export function FoldedRequest({ task }: { readonly task: TaskDto }) {
+  const { me } = useSession();
+  const yours = waitsOnMeNow(task, me.handle);
+  const text = task.waiting_note?.trim() ?? "";
+  const [question, ...more] = task.waiting_on === "answer" ? (task.waiting_questions ?? []) : [];
+  const only = more.length === 0 ? question : undefined;
+  if (!only && text === "") return null;
+  return (
+    <div className="request-prose mt-1 line-clamp-2">
+      {only ? <QuestionTitle question={only} yours={yours} /> : <Markdown text={text} requestLead youDot={yours} />}
+    </div>
+  );
+}
+
+type Variant = "banner" | "card" | "under" | "phone" | "dock" | "board";
+
+/** One thing a Task asks (`asksOf`), with what answers it. */
 export function TaskWaitingBox({
   task,
-  mayDecide,
-  answerable,
-  deciding,
-  note,
-  busy,
-  setDeciding,
-  setNote,
-  onSubmitDecision,
   variant,
+  stacked,
 }: {
   readonly task: TaskDto;
-  readonly mayDecide: boolean;
-  readonly answerable: boolean;
-  readonly deciding: TaskReplyChoice | undefined;
-  readonly note: string;
-  readonly busy: boolean;
-  setDeciding(choice: TaskReplyChoice | undefined): void;
-  setNote(note: string): void;
-  onSubmitDecision(choice: TaskReplyChoice): void;
-  /** Both the Board and the "All context" dock show the request above these controls. */
-  readonly variant: "banner" | "card" | "phone" | "dock" | "board";
+  /** Both the Board and the "All context" dock show the request above these controls. `under` has its frame around it. */
+  readonly variant: Variant;
+  /** Among others the Task asks, which scroll together: only the first says the Task's title, and none is pinned while a reply is written. */
+  readonly stacked?: { readonly first: boolean; readonly writing: boolean } | undefined;
 }) {
+  const { busy, mayDecide, answerable, deciding, note, setDeciding, setNote, send } = useAskActions(task);
+  const onSubmitDecision = (choice: TaskReplyChoice): void => void send(choice);
   const request = requestKeyForTask(task);
   const { me, taskDrafts } = useSession();
   // A phone's folded card opens where a reply was already begun on it: a reply box opened from elsewhere, or answers
   // picked on its questions (after a reload too). Only a folding card reads this; any other is open on a phone.
   const [toggledFor, setToggledFor] = useState<string | null>(() =>
-    variant === "phone" && request !== null && (deciding !== undefined || taskDrafts.get(task.ref).picks?.request === request) ? request : null,
+    variant === "phone" && request !== null && ((deciding !== undefined && !stacked) || taskDrafts.get(task.ref, request).picks !== undefined) ? request : null,
   );
   const [seenDeciding, setSeenDeciding] = useState(deciding);
+  // A reply begun beside other requests stays open as it is once this is the only one left.
+  const [begunBeside, setBegunBeside] = useState(deciding !== undefined && stacked !== undefined);
   const hasDecisionControls = mayDecide || answerable;
   // The answer controls stay after Later, and on an approval asked of someone else. The red dot does not.
   const waitsNow = waitsOnMeNow(task, me.handle);
@@ -194,14 +204,17 @@ export function TaskWaitingBox({
   // Long as written, even where ready answers have it shown whole.
   const long = useMemo(() => splitWaitingPrompt(task.waiting_note, { whole: false }).hasMore, [task.waiting_note]);
   const folds = phone && hasDecisionControls && foldsOnPhone({ long, questions: questions.length, options });
-  // Choosing a reply opens a folded card; "Show less" folds it again, the reply kept, until it is opened again.
+  // Choosing a reply opens a folded card; "Show less" folds it again, the reply kept, until it is opened again. Beside
+  // others it folds the card instead: how the request begins stays in sight above the reply and the keyboard.
   if (deciding !== seenDeciding) {
     setSeenDeciding(deciding);
-    if (folds && deciding !== undefined) setToggledFor(request);
+    setBegunBeside(deciding !== undefined && stacked !== undefined);
+    if (folds && deciding !== undefined) setToggledFor(stacked ? null : request);
   }
   const expanded = folds ? toggled : hasDecisionControls ? !toggled : toggled;
   const folded = folds && !expanded;
-  const guard = useRequestGuard(JSON.stringify([task.ref, request, folded, deciding]));
+  const writingFolded = folded && deciding !== undefined && (stacked !== undefined || begunBeside);
+  const guard = useRequestGuard(JSON.stringify([task.ref, request, folded, deciding]), request);
   const heading = waitingHeading(task);
   const shownText = expanded ? prompt.full : prompt.headline;
   const board = variant === "board";
@@ -209,17 +222,18 @@ export function TaskWaitingBox({
   const isBanner = variant === "banner" || phone;
   // While a reply is written its field and its button take the room of the heading.
   const headRef = useRef<HTMLDivElement>(null);
-  usePinnedRequest(headRef, isBanner && deciding === undefined, request);
+  usePinnedRequest(headRef, isBanner && deciding === undefined && stacked?.writing !== true, request);
   const setPinned = useContext(SetPinnedRequest);
   useLayoutEffect(() => {
     if (!setPinned || controlsOnly || !hasDecisionControls || folded || !task.waiting_event_id ||
         !shownText || shownText !== prompt.full) return;
-    setPinned({ id: task.waiting_event_id, text: shownText });
-    return () => setPinned(undefined);
+    const id = task.waiting_event_id;
+    setPinned(id, shownText);
+    return () => setPinned(id, undefined);
   }, [setPinned, controlsOnly, hasDecisionControls, folded, task.waiting_event_id, shownText, prompt.full]);
   // On the Task's page the message box below already asks a follow-up; taking the request to its Home is one tap here.
   const elsewhere = useDiscussElsewhere(task);
-  const discussHere = (variant === "card" || isBanner) && hasDecisionControls && elsewhere !== undefined;
+  const discussHere = (variant === "card" || variant === "under" || isBanner) && hasDecisionControls && elsewhere !== undefined;
   const discussButton = discussHere && (
     <button
       type="button"
@@ -263,7 +277,7 @@ export function TaskWaitingBox({
 
   const head = (
     <>
-      {isBanner && hasDecisionControls && (
+      {isBanner && hasDecisionControls && stacked?.first !== false && (
         <div className={`mb-1.5 flex gap-2 ${phone ? "items-center" : "items-start"}`}>
           <h2
             title={phone ? task.title : undefined}
@@ -287,8 +301,8 @@ export function TaskWaitingBox({
           )}
         </p>
         <span className="ml-auto" />
-        {task.waiting_note !== null && <AllContextButton taskRef={task.ref} className="-my-1 last:-mr-2" />}
-        {(folds ? expanded : prompt.hasMore && (deciding !== undefined || hasDecisionControls)) && (
+        {task.waiting_note !== null && <AllContextButton task={task} className="-my-1 last:-mr-2" />}
+        {(folds ? expanded || writingFolded : prompt.hasMore && (deciding !== undefined || hasDecisionControls)) && (
           <button
             type="button"
             aria-expanded={expanded}
@@ -303,20 +317,32 @@ export function TaskWaitingBox({
     </>
   );
 
+  const form = deciding !== undefined && (
+    <div className="mt-2.5">
+      <TaskDecisionForm
+        deciding={deciding}
+        note={note}
+        busy={busy}
+        eitherDecision={mayDecide && options.length > 0}
+        onChangeNote={setNote}
+        onSubmit={onSubmitDecision}
+        onCancel={cancelDecision}
+      />
+    </div>
+  );
+
   const body = folded ? (
     <>
       {/* Fold visually so links and references still belong to the complete Markdown document. */}
-      {(question || prompt.full) && (
-        <div className="request-prose mt-1 line-clamp-2">
-          {question ? <QuestionTitle question={question} yours={waitsNow} /> : <Markdown text={prompt.full ?? ""} requestLead youDot={waitsNow} />}
+      <FoldedRequest task={task} />
+      {writingFolded ? form : (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button type="button" className={ANSWER_BUTTON} disabled={busy} onClick={openFolded}>
+            {asksQuestions ? answerButtonLabel(questions.length) : mayDecide ? "Decide…" : "Answer…"}
+          </button>
+          {discussButton}
         </div>
       )}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <button type="button" className={ANSWER_BUTTON} disabled={busy} onClick={openFolded}>
-          {asksQuestions ? answerButtonLabel(questions.length) : mayDecide ? "Decide…" : "Answer…"}
-        </button>
-        {discussButton}
-      </div>
     </>
   ) : (
     <>
@@ -332,19 +358,7 @@ export function TaskWaitingBox({
       {asksQuestions && deciding === undefined && (
         <QuestionCardForm task={task} questions={questions} answerable={answerable} disabled={busy} onAnswerInWords={() => setDeciding("answer")} />
       )}
-      {deciding !== undefined ? (
-        <div className="mt-2.5">
-          <TaskDecisionForm
-            deciding={deciding}
-            note={note}
-            busy={busy}
-            eitherDecision={mayDecide && options.length > 0}
-            onChangeNote={setNote}
-            onSubmit={onSubmitDecision}
-            onCancel={cancelDecision}
-          />
-        </div>
-      ) : (
+      {form || (
         (mayDecide || (prompt.hasMore && !hasDecisionControls) || (answerable && !asksQuestions) || discussHere) && (
           <div data-request-actions={controlsOnly || asksQuestions ? undefined : ""} className={`${board ? "" : "mt-2.5"} flex flex-wrap items-center gap-2`}>
             {options.length > 0 && (
@@ -444,22 +458,48 @@ export function TaskWaitingBox({
       key={request}
       {...guard}
       data-task-waiting={task.ref}
+      data-request-card={request ?? ""}
       data-folded={folds ? String(folded) : undefined}
       className={
-        board
+        board || variant === "under"
           ? "text-sm"
           : variant === "dock"
           ? // Under All context, whose height follows what it holds on a wide screen: a share of the window, not of the view.
-            `max-h-[calc(var(--app-height,100dvh)*0.45)] shrink-0 overflow-y-auto px-4 py-3 ${pinned}`
+            // The dialog is its frame, so it has the dark line on its open side only.
+            "max-h-[calc(var(--app-height,100dvh)*0.45)] shrink-0 overflow-y-auto border-t-2 border-line px-4 py-3 text-sm"
           : isBanner
           ? // As tall as what it says: the column it stands in keeps some of the messages in view, and it scrolls only past that.
-            `${hasDecisionControls ? "" : "max-h-[calc(var(--app-height,100dvh)*0.46)]"} min-h-0 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-3 sm:px-4 ${pinned}`
+            // Beside others, that column scrolls them together.
+            `${hasDecisionControls || stacked ? "" : "max-h-[calc(var(--app-height,100dvh)*0.46)]"} ${stacked ? "shrink-0" : "min-h-0 overflow-y-auto overscroll-contain"} px-3 pt-2.5 pb-3 sm:px-4 ${pinned}`
           : `mt-3 ${hasDecisionControls ? QUESTION_BOX.yours : QUESTION_BOX.others}`
       }
     >
-      {isBanner ? <div ref={headRef} className={`-mt-2.5 pt-2.5 ${PINNED_HEADING} data-in-view:-top-2.5`}>{head}</div> : head}
+      {isBanner ? <div ref={headRef} data-request-heading className={`-mt-2.5 pt-2.5 ${PINNED_HEADING} data-in-view:-top-2.5`}>{head}</div> : head}
       {body}
       {variant === "dock" && <DecisionDiscuss key={request} task={task} />}
+    </div>
+  );
+}
+
+/**
+ * What a Task asks, a card for each, the oldest first: those the reader can answer, then the rest. Each is answered on
+ * its own and stays as it is while another is. One alone looks as it always has.
+ */
+export function TaskRequests({ asks, variant }: { readonly asks: readonly TaskDto[]; readonly variant: Extract<Variant, "banner" | "card" | "phone"> }) {
+  const { me, taskDrafts } = useSession();
+  const list = useRef<HTMLDivElement>(null);
+  const guard = useRequestListGuard(list);
+  const ref = asks[0]?.ref ?? "";
+  const subscribe = useCallback((notify: () => void) => taskDrafts.subscribe(ref, notify), [taskDrafts, ref]);
+  const writing = useSyncExternalStore(subscribe, () => asks.some((ask) => taskDrafts.get(ref, requestKeyForTask(ask)).decision !== undefined));
+  const several = asks.length > 1;
+  const ordered = [...asks.filter((ask) => mayReply(ask, me.handle)), ...asks.filter((ask) => !mayReply(ask, me.handle))];
+  const pinned = variant !== "card";
+  return (
+    <div ref={list} {...guard} data-task-requests={asks.length} className={pinned ? `flex min-h-0 flex-col ${several ? "gap-2 overflow-y-auto overscroll-contain" : ""}` : undefined}>
+      {ordered.map((ask, index) => (
+        <TaskWaitingBox key={requestKeyForTask(ask)} task={ask} variant={variant} stacked={several ? { first: index === 0, writing } : undefined} />
+      ))}
     </div>
   );
 }

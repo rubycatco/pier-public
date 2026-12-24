@@ -27,7 +27,7 @@ export function stepAgentDetailTab(
   return undefined;
 }
 
-export type AgentHealthTone = "neutral" | "sea" | "amber" | "emerald";
+export type AgentHealthTone = "neutral" | "active" | "amber" | "emerald";
 export type AgentRunnerState = "online" | "paused" | "offline" | "incompatible" | "draining";
 
 export interface AgentHealthSummary {
@@ -110,7 +110,7 @@ export function describeAgentHealth({
   let working = false;
   if (atWorkCount > 0) {
     label = atWorkCount === 1 ? "Working" : `${atWorkCount} working`;
-    tone = "sea";
+    tone = "active";
     working = true;
   } else if (setupNotice !== null) {
     label = "Setup needed";

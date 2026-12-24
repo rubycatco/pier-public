@@ -6,17 +6,21 @@
  */
 
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { createContext, useContext, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 
 import type { ConversationDto, MessageDto, RefSourceDto } from "@pier/shared/protocol";
 
 import type { RefsView } from "../api/client.ts";
+import { Markdown } from "../messages/Markdown.tsx";
 import { hashForRefSource, messageRefFor, nextRefsOffset } from "../messages/messageRef.ts";
 import { excerptPieces } from "../messages/refExcerpt.ts";
 import { formatCompactSidebarTime, formatFullDateTime } from "../time.ts";
-import { ALERT, COUNT_BUTTON, Icon, ICON_LABEL_BUTTON, LINK, OUTLINE_BUTTON } from "./bits.tsx";
+import { ALERT, COUNT_BUTTON, Icon, ICON_LABEL_BUTTON, OUTLINE_BUTTON } from "./bits.tsx";
+import { FoldToggle } from "./FoldToggle.tsx";
 import { type MenuAction, ModalDialog, Tip } from "./kit.tsx";
 import { messageOf, NewTaskContext, useDisplayTimeZone, useSession } from "./session.ts";
+import { RefStub } from "./RefStub.tsx";
 
 /** How many rows one page lists. */
 export const REFS_PAGE_SIZE = 10;
@@ -40,6 +44,9 @@ function useRefs(ref: string, enabled = true, place?: string) {
   return { query, sources, total };
 }
 
+/** A number such as `T-1180:12` stays on one line, in a narrow column of a table too. */
+const isShort = (text: string): boolean => text.length <= 12;
+
 /** The excerpt as read: code spans as code, the reference asked about marked (T-575). */
 function Excerpt({ excerpt, refText }: { readonly excerpt: string; readonly refText: string }) {
   const pieces = useMemo(() => excerptPieces(excerpt, refText), [excerpt, refText]);
@@ -49,12 +56,12 @@ function Excerpt({ excerpt, refText }: { readonly excerpt: string; readonly refT
         piece.code === true ? (
           <code
             key={at}
-            className="rounded bg-ink-100 px-1 py-px font-mono text-[0.85em] text-ink-800 ring-1 ring-ink-200/80 ring-inset dark:bg-ink-900 dark:text-ink-100 dark:ring-ink-700/70"
+            className="rounded bg-ink-100 px-1 py-px font-mono text-[0.85em] text-ink-800 ring-1 ring-hairline ring-inset dark:bg-ink-900 dark:text-ink-100"
           >
             {piece.text}
           </code>
         ) : piece.hit === true ? (
-          <mark key={at} className="rounded bg-amber-100 px-px font-medium text-amber-950 dark:bg-amber-400/20 dark:text-amber-100">
+          <mark key={at} className={`rounded bg-amber-100 px-px font-medium text-amber-950 dark:bg-amber-400/20 dark:text-amber-100 ${isShort(piece.text) ? "whitespace-nowrap" : ""}`}>
             {piece.text}
           </mark>
         ) : (
@@ -62,6 +69,94 @@ function Excerpt({ excerpt, refText }: { readonly excerpt: string; readonly refT
         ),
       )}
     </p>
+  );
+}
+
+/** How many lines of a long passage show at first. One with only a line or two more shows whole. */
+const PASSAGE_LINES = 5;
+
+/** Where the lines around the reference start in a long passage, and how high they are; undefined to show all of it. */
+function linesAround(passage: HTMLElement): { readonly top: number; readonly height: number } | undefined {
+  const link = passage.querySelector("[data-ref-hit]");
+  const hit = link?.getClientRects()[0];
+  if (!link?.parentElement || hit === undefined) return undefined;
+  const line = parseFloat(getComputedStyle(link.parentElement).lineHeight);
+  const height = PASSAGE_LINES * line;
+  if (passage.offsetHeight < height + 2 * line) return undefined;
+  const middle = (hit.top + hit.bottom) / 2 - passage.getBoundingClientRect().top;
+  // A table keeps its header, so it folds only when the reference is right below it.
+  if (passage.querySelector("table") !== null) return middle > height - line ? undefined : { top: 0, height };
+  return { top: Math.round(Math.min(Math.max(0, middle - height / 2), passage.offsetHeight - height)), height };
+}
+
+const hitTop = (passage: HTMLElement): number => passage.querySelector("[data-ref-hit]")?.getBoundingClientRect().top ?? 0;
+
+/**
+ * What a Doc says around the reference (T-1724), as the Doc shows it, a long one folded to the lines around the
+ * reference. The row's link is stretched over it: links stay above, and so does a table, which may scroll, and where
+ * a click opens the row all the same.
+ */
+function Passage({ passage, refText, onOpen }: { readonly passage: string; readonly refText: string; onOpen(): void }) {
+  const box = useRef<HTMLDivElement | null>(null);
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [lines, setLines] = useState<ReturnType<typeof linesAround>>(undefined);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const element = ref.current!;
+    const sync = () => {
+      for (const each of element.querySelectorAll<HTMLElement>("[data-pier-ref], code")) {
+        const named = each.dataset.pierRef;
+        each.toggleAttribute("data-ref-hit", named === refText || named?.startsWith(`${refText} §`) === true);
+        each.classList.toggle("whitespace-nowrap", isShort(each.textContent ?? ""));
+      }
+      const next = linesAround(element);
+      setLines((now) => (now?.top === next?.top && now?.height === next?.height ? now : next));
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [passage, refText]);
+  const folded = open ? undefined : lines;
+  useLayoutEffect(() => {
+    if (folded !== undefined) box.current!.scrollTop = folded.top;
+  }, [folded]);
+  /** Opens or folds it with the reference where it is on the screen, so reading goes on from there both ways. */
+  const toggle = () => {
+    const before = hitTop(ref.current!);
+    flushSync(() => setOpen(!open));
+    for (let node = box.current!.parentElement; node !== null; node = node.parentElement) {
+      const from = node.scrollTop;
+      node.scrollTop += hitTop(ref.current!) - before;
+      if (node.scrollTop !== from) break;
+    }
+    // One read to its end may leave nothing of the folded row in view.
+    if (open) box.current!.scrollIntoView({ block: "nearest" });
+  };
+  const below = folded !== undefined && folded.top + folded.height < (ref.current?.offsetHeight ?? 0);
+  // Only how opaque a mask's color is counts.
+  const mask = folded && `linear-gradient(to bottom, ${folded.top > 0 ? "transparent" : "currentColor"}, currentColor 1rem, currentColor calc(100% - 1rem), ${below ? "transparent" : "currentColor"})`;
+  return (
+    <>
+      <div
+        ref={box}
+        data-ref-passage={folded === undefined ? "" : "folded"}
+        onClick={(event) => {
+          if ((event.target as Element).closest("a, button") === null) onOpen();
+        }}
+        style={folded && { maxHeight: folded.height, maskImage: mask, WebkitMaskImage: mask }}
+        className={`mt-1 text-sm leading-relaxed text-ink-700 dark:text-ink-200 [&_:is(a,button,table)]:relative [&_:is(h1,h2)]:text-base [&_[data-ref-hit]]:bg-amber-100 dark:[&_[data-ref-hit]]:bg-amber-400/20 [&_table]:cursor-pointer [&_td]:align-top ${folded ? "overflow-hidden" : ""}`}
+      >
+        <div ref={ref} className="flow-root">
+          <Markdown breaks={false} deferMedia deferBlocks text={passage} />
+        </div>
+      </div>
+      {lines !== undefined && (
+        <div className="relative w-fit">
+          <FoldToggle expanded={open} expandLabel="Show more" onClick={toggle} />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -80,6 +175,7 @@ function SourceRow({
   const { me } = useSession();
   const { effective: displayTimeZone } = useDisplayTimeZone();
   const [opened, setOpened] = useState(false);
+  const linkRef = useRef<HTMLAnchorElement | null>(null);
   const who =
     source.kind === "task"
       ? "Made from this message"
@@ -102,11 +198,12 @@ function SourceRow({
     >
       <p className="flex min-w-0 items-baseline gap-2 text-sm">
         <a
+          ref={linkRef}
           href={hashForRefSource(source, me.handle)}
           onClick={onFollow}
-          className="shrink-0 font-mono text-[12.5px] font-medium text-ink-600 outline-none after:absolute after:inset-0 hover:text-ink-900 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus focus-visible:after:outline-solid dark:text-ink-300 dark:hover:text-ink-50"
+          className="shrink-0 outline-none after:absolute after:inset-0 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus focus-visible:after:outline-solid"
         >
-          {source.ref}
+          <RefStub text={source.ref} live />
         </a>
         {who !== undefined && <span className="min-w-0 truncate font-medium text-ink-900 dark:text-ink-50">{who}</span>}
         <span className="flex-1" />
@@ -118,7 +215,7 @@ function SourceRow({
           {formatCompactSidebarTime(source.at, undefined, displayTimeZone)}
         </time>
       </p>
-      <Excerpt excerpt={source.excerpt} refText={refText} />
+      {source.passage === undefined ? <Excerpt excerpt={source.excerpt} refText={refText} /> : <Passage passage={source.passage} refText={refText} onOpen={() => linkRef.current?.click()} />}
       {(count > 1 || madeFrom) && (
         <p className="relative mt-1.5 flex w-fit flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-ink-500 dark:text-ink-400">
           {count > 1 && (
@@ -134,8 +231,8 @@ function SourceRow({
           )}
           {madeFrom && (
             <span>
-              <a href={hashForRefSource({ ref: place, kind: "task", conversation_target: place }, me.handle)} onClick={onFollow} className={`font-mono ${LINK}`}>
-                {place}
+              <a href={hashForRefSource({ ref: place, kind: "task", conversation_target: place }, me.handle)} onClick={onFollow}>
+                <RefStub text={place} live />
               </a>{" "}
               was made from this message
             </span>

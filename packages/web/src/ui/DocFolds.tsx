@@ -11,6 +11,28 @@ export function revealFold(element: Element) {
   }
 }
 
+/** Hides `targets`, until the function returned is called or one of them has to be seen, which also calls `onReveal`. */
+export function foldAway(targets: readonly HTMLElement[], onReveal: () => void): () => void {
+  const release = () => {
+    for (const el of targets) {
+      const set = owners.get(el);
+      set?.delete(reveal);
+      if (!set?.size) delete el.dataset.docFolded;
+    }
+  };
+  const reveal = () => {
+    release();
+    onReveal();
+  };
+  for (const el of targets) {
+    const set = owners.get(el) ?? new Set();
+    set.add(reveal);
+    owners.set(el, set);
+    el.dataset.docFolded = "";
+  }
+  return release;
+}
+
 function targetsOf(anchor: HTMLElement): HTMLElement[] {
   const list = anchor.tagName === "LI";
   if (list && anchor.parentElement?.querySelector(":scope > li[data-doc-block]") !== anchor) return [];
@@ -34,28 +56,10 @@ export function DocFold({ label, scope }: { readonly label: string; readonly sco
     setAvailable(targets.length > 0);
     if (!targets.length) return;
     anchor.dataset.docFold = "";
-    const open = () => {
-      clear();
-      setClosed(false);
-    };
-    function clear() {
-      for (const el of targets) {
-        const set = owners.get(el);
-        set?.delete(open);
-        if (!set?.size) delete el.dataset.docFolded;
-      }
-    }
-    if (closed) {
-      for (const el of targets) {
-        const set = owners.get(el) ?? new Set();
-        set.add(open);
-        owners.set(el, set);
-        el.dataset.docFolded = "";
-      }
-    }
+    const release = closed ? foldAway(targets, () => setClosed(false)) : undefined;
     return () => {
       delete anchor.dataset.docFold;
-      if (closed) clear();
+      release?.();
     };
   }, [scope, closed]);
   const title = `${closed ? "Expand" : "Collapse"} ${label}`;

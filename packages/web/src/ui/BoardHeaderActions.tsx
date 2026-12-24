@@ -12,8 +12,80 @@ import { useMediaQuery } from "./useMediaQuery.ts";
 const TAP_AREA = "relative max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-2.5";
 const PHONE_TARGET = `max-[360px]:gap-1 max-[360px]:px-1.5 ${TAP_AREA}`;
 
+/** What the Board shows: everything, the reader's decisions, the review, or what is merged and not live yet. */
+export function BoardViews({
+  phone,
+  focus,
+  waitingCount,
+  undeployedCount,
+  releaseTracked,
+  onFocus,
+  className = "",
+}: {
+  readonly phone: boolean;
+  readonly focus: BoardFocus;
+  readonly waitingCount: number;
+  /** The badge for Not live yet, such as "12+"; empty for none. */
+  readonly undeployedCount: string;
+  readonly releaseTracked: boolean;
+  onFocus(next: BoardFocus): void;
+  readonly className?: string;
+}) {
+  const onlyMine = focus === "waiting_on_me";
+  const onlyNotInBuild = focus === "not_in_build";
+  const reviewing = focus === "review";
+  const badge = decisionBadge(waitingCount);
+  const count = `${badge.count}${badge.capped ? "+" : ""}`;
+  const { showReview, showDecisions } = useShownViews(phone, focus);
+  return (
+    <>
+      {!(phone && onlyNotInBuild) && (
+        <div className={`${SEGMENT_GROUP} decision-switch shrink-0 ${className}`} role="group" aria-label="Board view">
+          <button type="button" className={`${segmentClass(focus === "all")} ${PHONE_TARGET} max-sm:min-h-6.5`} aria-pressed={focus === "all"} onClick={() => onFocus("all")}>
+            Overview
+          </button>
+          {showDecisions && <button type="button" className={`${segmentClass(onlyMine)} ${PHONE_TARGET} max-sm:min-h-6.5`} aria-pressed={onlyMine} onClick={() => onFocus("waiting_on_me")}>
+            Decisions
+            {waitingCount > 0 && <span className="font-semibold text-you tabular-nums">{count}</span>}
+          </button>}
+          {showReview && <button type="button" title="GTD's weekly review: what is stuck, what waits long, what closed, and the Backlog" className={`${segmentClass(reviewing)} ${TAP_AREA} max-sm:min-h-6.5`} aria-pressed={reviewing} onClick={() => onFocus("review")}>
+            Review
+          </button>}
+        </div>
+      )}
+      {releaseTracked && (!phone || onlyNotInBuild) && (
+        <button
+          type="button"
+          aria-pressed={onlyNotInBuild}
+          title="Done Tasks with merged pull requests that are not live yet"
+          onClick={() => onFocus(onlyNotInBuild ? "all" : "not_in_build")}
+          className={`${onlyNotInBuild ? PRESSED_BUTTON : `${QUIET_BUTTON} max-sm:hidden`} ${PHONE_TARGET}`}
+        >
+          {phone ? "Not live" : (
+            <>
+              <Icon name="merge" className="size-3.5" />
+              <span className="@max-[44rem]:sr-only">Merged, not live yet</span>
+            </>
+          )}
+          {undeployedCount !== "" && (
+            <span className="font-semibold tabular-nums">{undeployedCount}</span>
+          )}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** On a phone the ones that do not fit are in the More menu. */
+function useShownViews(phone: boolean, focus: BoardFocus) {
+  const narrow = useMediaQuery("(width < 27rem)");
+  const reviewing = focus === "review";
+  return { narrow, showReview: !narrow || reviewing, showDecisions: !(phone && focus === "not_in_build") && !(narrow && reviewing) };
+}
+
 export function BoardHeaderActions({
   phone,
+  viewsBelow = false,
   onFilters,
   filtersOpen,
   focus,
@@ -28,6 +100,8 @@ export function BoardHeaderActions({
   newTaskButtonRef,
 }: {
   readonly phone: boolean;
+  /** The page has its `BoardViews` somewhere else. */
+  readonly viewsBelow?: boolean;
   readonly onFilters: (() => void) | undefined;
   readonly filtersOpen: boolean;
   readonly focus: BoardFocus;
@@ -42,15 +116,11 @@ export function BoardHeaderActions({
   onNewTask(): void;
   readonly newTaskButtonRef: RefObject<HTMLButtonElement | null>;
 }) {
-  const onlyMine = focus === "waiting_on_me";
   const onlyNotInBuild = focus === "not_in_build";
-  const reviewing = focus === "review";
   const badge = decisionBadge(waitingCount);
   const count = `${badge.count}${badge.capped ? "+" : ""}`;
   const menu: MenuAction[] = [];
-  const narrow = useMediaQuery("(width < 27rem)");
-  const showReview = !narrow || reviewing;
-  const showDecisions = !(phone && onlyNotInBuild) && !(narrow && reviewing);
+  const { narrow, showReview, showDecisions } = useShownViews(phone, focus);
   const lastInMenu = !narrow && !(phone && (onlyNotInBuild || releaseTracked));
   if (hasUnreadTasks && !markingAllRead) {
     menu.push({
@@ -75,40 +145,8 @@ export function BoardHeaderActions({
   }
 
   return (
-    <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5 max-sm:gap-0.5 max-[21rem]:gap-0 max-sm:min-h-11 max-sm:flex-nowrap @min-[50rem]:flex-1">
-      {!(phone && onlyNotInBuild) && (
-        <div className={`${SEGMENT_GROUP} decision-switch shrink-0 @min-[50rem]:mr-auto`} role="group" aria-label="Board view">
-          <button type="button" className={`${segmentClass(focus === "all")} ${PHONE_TARGET} max-sm:min-h-6.5`} aria-pressed={focus === "all"} onClick={() => onFocus("all")}>
-            Overview
-          </button>
-          {showDecisions && <button type="button" className={`${segmentClass(onlyMine)} ${PHONE_TARGET} max-sm:min-h-6.5`} aria-pressed={onlyMine} onClick={() => onFocus("waiting_on_me")}>
-            Decisions
-            {waitingCount > 0 && <span className="font-semibold text-you tabular-nums">{count}</span>}
-          </button>}
-          {showReview && <button type="button" title="GTD's weekly review: what is stuck, what waits long, what closed, and the Backlog" className={`${segmentClass(reviewing)} ${TAP_AREA} max-sm:min-h-6.5`} aria-pressed={reviewing} onClick={() => onFocus("review")}>
-            Review
-          </button>}
-        </div>
-      )}
-      {releaseTracked && (!phone || onlyNotInBuild) && (
-        <button
-          type="button"
-          aria-pressed={onlyNotInBuild}
-          title="Done Tasks with merged pull requests that are not live yet"
-          onClick={() => onFocus(onlyNotInBuild ? "all" : "not_in_build")}
-          className={`${onlyNotInBuild ? PRESSED_BUTTON : `${QUIET_BUTTON} max-sm:hidden`} ${PHONE_TARGET}`}
-        >
-          {phone ? "Not live" : (
-            <>
-              <Icon name="merge" className="size-3.5" />
-              Merged, not live yet
-            </>
-          )}
-          {undeployedCount !== "" && (
-            <span className="font-semibold tabular-nums">{undeployedCount}</span>
-          )}
-        </button>
-      )}
+    <div className={`${viewsBelow ? "" : "ml-auto"} flex flex-wrap items-center justify-end gap-1.5 max-sm:gap-0.5 max-[21rem]:gap-0 max-sm:min-h-11 max-sm:flex-nowrap ${viewsBelow ? "" : "@min-[50rem]:flex-1"}`}>
+      {!viewsBelow && <BoardViews phone={phone} focus={focus} waitingCount={waitingCount} undeployedCount={undeployedCount} releaseTracked={releaseTracked} onFocus={onFocus} className="@min-[50rem]:mr-auto" />}
       {phone && onFilters && (
         <button
           type="button"

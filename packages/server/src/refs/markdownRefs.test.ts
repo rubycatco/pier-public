@@ -63,7 +63,7 @@ describe("reusing the references parsed from a text", () => {
       "Other text: T-624, D-91, and [a link](https://example.com/T-5) after D-82.",
     ];
     for (const [index, text] of texts.entries()) {
-      const fresh = refsInMarkdown(markdown.parseMarkdown(text));
+      const fresh = refsInMarkdown(markdown.parseMarkdown(text), text);
       const forms = new Set(fresh.map(({ text: form }) => form));
       const lines = [...new Set(fresh.map(({ line }) => line))];
       const expectedNames = [...new Set(fresh.map(({ text: form }) => form))].map((form) => ({ text: form, ref: parseRef(form) }));

@@ -518,7 +518,7 @@ function LiveWorkRunCard({
     <li className={`${PANEL} px-3 py-3`}>
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm break-words">
         {entry.status === "running" && <Working label={`@${handle} is working`} />}
-        <span className={`${CHIP} ${TONE.sea}`}>
+        <span className={`${CHIP} ${TONE.active}`}>
           {entry.status === "running" ? "working" : "starting"}
         </span>
         <span className={`${CHIP} ${TONE.neutral}`}>{entry.forTask ? "Task" : "Conversation"}</span>

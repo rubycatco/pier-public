@@ -17,11 +17,12 @@
 import { and, eq, isNotNull, isNull, lt, sql, type SQL } from "drizzle-orm";
 
 import type { DbPool, DbTx } from "../db/client.ts";
-import { actors, messages, obligations, tasks } from "../db/schema.ts";
+import { messages, obligations, tasks } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { dropSpentRetries } from "../runs/failures.ts";
 import { WAKES_ASSIGNEE } from "../runs/wake.ts";
+import { asksSql, openAsksOf } from "../tasks/asks.ts";
 import { ASKS_KEY, REMINDS_KEY, UNANSWERED_KEY } from "./owedBy.ts";
 
 /** The mark migration 0059 leaves on `obligations.given_run_id` until the first server of its release takes over. */
@@ -73,15 +74,13 @@ export async function recallUnanswered(db: DbPool, now: Date, wakeDepthLimit: nu
         isNull(obligations.settledAt),
         isNotNull(obligations.givenRunId),
         lt(obligations.givenAt, new Date(now.getTime() - RECALL_AFTER_MS)),
-        eq(tasks.status, "waiting"),
-        eq(tasks.waitingForId, obligations.debtorId),
-        sql`${tasks.waitingEventId} = ${questionOf()}`,
+        asksSql(tasks, { whom: obligations.debtorId, event: questionOf() }),
         // Each is said once: the reminder for the question, then what tells whoever has the Task.
         sql`(${messages.id} <> ${questionOf()} OR NOT ${cites(REMINDS_KEY)})`,
         sql`NOT ${cites(UNANSWERED_KEY)}`,
       ),
     )
-    .orderBy(obligations.givenAt);
+    .orderBy(obligations.givenAt, messages.convSeq);
   const saidIn: string[] = [];
   for (const each of due) {
     const workroomId = await db.transaction((tx) => callAgain(tx, each));
@@ -100,7 +99,9 @@ async function callAgain(
   const [row] = await tx.select().from(obligations).where(and(eq(obligations.id, due.rowId), isNull(obligations.settledAt)));
   const [question] = await tx.select().from(messages).where(eq(messages.id, due.questionId));
   if (task === undefined || row === undefined || question === undefined) return undefined;
-  if (task.status !== "waiting" || task.waitingEventId !== question.id || task.waitingForId !== row.debtorId) return undefined;
+  const asked = ((await openAsksOf(tx, [task.id])).get(task.id) ?? []).filter((each) => each.askedId === row.debtorId);
+  const ask = asked.find((each) => each.eventId === question.id);
+  if (ask === undefined) return undefined;
   const key = due.reminder ? UNANSWERED_KEY : REMINDS_KEY;
   const [already] = await tx
     .select({ id: messages.id })
@@ -112,8 +113,7 @@ async function callAgain(
   // Whoever has the Task now; with nobody, nobody is told, not the owner either (T-1136:65).
   const assigneeId = task.assigneeId;
   if (due.reminder && assigneeId === null) return undefined;
-  const [asked] = await tx.select({ handle: actors.handle }).from(actors).where(eq(actors.id, row.debtorId));
-  const askedName = asked === undefined ? "the agent asked" : `@${asked.handle}`;
+  const askedName = ask.askedHandle === null ? "the agent asked" : `@${ask.askedHandle}`;
   const ref = `T-${task.taskNumber}`;
   const label = `[${question.convSeq}]`;
   const said =
@@ -129,7 +129,7 @@ async function callAgain(
     : {
         senderId: question.senderId,
         // The question itself, where a new session can read it, and how to answer it: what is answered is that question.
-        content: `${askedName}, ${ref} still waits for your answer to ${label}${task.waitingNote === null ? "" : `: ${task.waitingNote}`}. Read it with pier read ${ref} --after ${question.convSeq - 1} --limit 1, and answer it with pier task answer ${ref}.`,
+        content: `${askedName}, ${ref} still waits for your answer to ${label}${ask.note === null ? "" : `: ${ask.note}`}. Read it with pier read ${ref} --after ${question.convSeq - 1} --limit 1, and answer it with pier task answer ${ref}${asked.length > 1 ? `:${question.convSeq}` : ""}.`,
         metadata: { ...BY_SERVER, [ASKS_KEY]: row.debtorId, [REMINDS_KEY]: question.id },
         mentions: [row.debtorId],
         countsUnread: false,

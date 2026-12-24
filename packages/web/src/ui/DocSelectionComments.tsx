@@ -6,10 +6,11 @@ import { docSelectionOffer, placeBesideAnchor, placeBlockComment, type Box, type
 import { checkQuote, type QuoteCheck } from "../docs/docPage.ts";
 import type { DocOutline } from "../docs/toc.ts";
 import type { DocPassage } from "../tasks/docTaskSource.ts";
-import { DANGER_BUTTON, Icon, ICON_BUTTON_SM, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { DANGER_BUTTON, Icon, ICON_BUTTON_SM, NOTICE, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { DocBlockActions, type BlockControls } from "./DocBlockActions.tsx";
 import { DocCommentComposer } from "./DocCommentComposer.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
+import { BOTTOM_SHEET, SURFACE } from "./kit.tsx";
 import type { DocCommentDraftState } from "./useDocCommentDraft.ts";
 
 interface DocSelectionCommentsProps extends BlockControls {
@@ -39,9 +40,7 @@ interface Anchor {
 
 const HIGHLIGHT = "doc-pending-quote";
 const POPUP_WIDTH = "w-[min(22rem,calc(100vw-2rem))]";
-const BAR = "pointer-events-auto flex max-w-full items-center gap-2 rounded-lg border border-ink-200 bg-white/95 py-1 pr-1 pl-2.5 text-xs shadow-md backdrop-blur-xs dark:border-ink-700 dark:bg-ink-900/95";
-const DARK_BUTTON =
-  "inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-ink-900 px-2.5 text-xs font-medium text-white transition-colors hover:bg-ink-700 dark:bg-ink-100 dark:text-ink-900 dark:hover:bg-white";
+const BAR = `${SURFACE} pointer-events-auto flex max-w-full items-center gap-2 py-1 pr-1 pl-2.5 text-xs`;
 
 /**
  * Comments on a selected passage written where it is read: a button beside the selection, a popup beside the
@@ -188,7 +187,7 @@ export function DocSelectionComments({
         type="button"
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => onTask({ ...passage, code: selectionInCode() })}
-        className={`${OUTLINE_BUTTON} h-6 shrink-0 px-2 py-0 text-xs`}
+        className={`${OUTLINE_BUTTON} shrink-0`}
       >
         Task
       </button>
@@ -198,7 +197,7 @@ export function DocSelectionComments({
     if (shownOffer === undefined || selection === undefined) return null;
     if (shownOffer.kind === "invalid") {
       return (
-        <div className="pointer-events-auto flex max-w-md items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50/95 px-2.5 py-1.5 text-xs text-amber-950 shadow-sm backdrop-blur-xs dark:border-amber-500/40 dark:bg-amber-950/95 dark:text-amber-100">
+        <div className={`${NOTICE} pointer-events-auto flex max-w-md items-center gap-1.5 px-2.5 py-1.5 text-xs shadow-sheet-sm`}>
           <span className="min-w-0 flex-1 break-words">{shownOffer.reason}</span>
           {taskButton(selection.ok ? undefined : selection.passage)}
           <button
@@ -229,7 +228,7 @@ export function DocSelectionComments({
           type="button"
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => startOn(shownOffer.quote, start)}
-          className={DARK_BUTTON}
+          className={PRIMARY_BUTTON}
         >
           {shownOffer.kind === "move" ? "Move comment here" : "Comment"}
         </button>
@@ -242,12 +241,12 @@ export function DocSelectionComments({
   const keptBar = open === undefined && offer === undefined && !paneVisible && hasDocCommentText(kept) ? (
     <div role="status" data-doc-unsent-comment className={BAR}>
       <span className="max-w-44 truncate text-ink-600 sm:max-w-72 dark:text-ink-300">Unsent comment on {quoteLabel(kept.quote)}</span>
-      <button type="button" className={`${OUTLINE_BUTTON} h-6 px-2 py-0 text-xs`} onClick={resume}>
+      <button type="button" className={OUTLINE_BUTTON} onClick={resume}>
         Continue
       </button>
       <button
         type="button"
-        className={`${confirmDiscard ? DANGER_BUTTON : QUIET_BUTTON} h-6 px-2 py-0 text-xs`}
+        className={confirmDiscard ? DANGER_BUTTON : QUIET_BUTTON}
         onClick={() => {
           if (!confirmDiscard) setConfirmDiscard(true);
           else {
@@ -271,8 +270,8 @@ export function DocSelectionComments({
       data-doc-comment-popup={phone ? "sheet" : "beside"}
       className={
         phone
-          ? "pointer-events-auto flex max-h-full w-full flex-col rounded-t-xl border-t border-ink-200 bg-paper px-3 pt-3 pb-[max(0.75rem,var(--safe-bottom))] shadow-[0_-4px_18px_#24102214] dark:border-ink-700 dark:bg-ink-900"
-          : `fixed z-40 flex max-h-[calc(100dvh-1rem)] flex-col ${POPUP_WIDTH} rounded-lg border border-ink-200 bg-paper p-2.5 shadow-lg dark:border-ink-700 dark:bg-ink-900`
+          ? `${BOTTOM_SHEET} pointer-events-auto flex max-h-full w-full flex-col px-3 pt-3 pb-[max(0.75rem,var(--safe-bottom))]`
+          : `${SURFACE} fixed z-40 flex max-h-[calc(100dvh-1rem)] flex-col ${POPUP_WIDTH} p-2.5`
       }
       style={phone ? undefined : placed(popupPlacement)}
     >

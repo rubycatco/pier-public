@@ -150,30 +150,36 @@ describeWeb("blocks of code in WebKit (T-267)", () => {
     }
   });
 
-  it("stays uncoloured, without reloading the page, when the grammars cannot be fetched", { timeout: 90_000 }, async ({ web: { browser, server, signIn, workspace } }) => {
+  it("stays uncoloured, without reloading the page, when the grammars cannot be fetched", { timeout: 90_000 }, async ({ web: { browser, signIn, workspace } }) => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
     const page = await context.newPage();
-    let fetches = 0;
-    await page.route("**/assets/highlight-*.js", (route) => {
-      fetches += 1;
-      return route.abort();
+    // A fetch counts once the page has its failure: until then, a block shown again joins it instead of starting another.
+    let failed = 0;
+    page.on("requestfailed", (request) => {
+      if (/\/assets\/highlight-[^/]*\.js$/.test(request.url())) failed += 1;
     });
+    await page.route("**/assets/highlight-*.js", (route) => route.abort());
     try {
       await signIn(page);
       const channel = `#/c/${encodeURIComponent(workspace.channelName)}`;
-      await page.goto(`${server.url}/${channel}`, { waitUntil: "networkidle" });
+      const block = page.locator(".code-block").first();
+      // Each step waits for what it needs. A quiet network does not say that a busy page has drawn the block (T-1788).
+      await page.evaluate(`location.hash = ${JSON.stringify(channel)}`);
+      await block.waitFor();
+      await expect.poll(() => failed).toBeGreaterThan(0);
       // A reload would forget this; the app reloads at most once per address after a failed chunk, so forget that too.
       await page.evaluate("sessionStorage.clear(); window.stayed = true;");
       // Showing the block again asks for the grammars again, and that fetch fails too.
+      // Wait for the Board itself: while a page's code is on its way, the app does not reload for any failed chunk.
       await page.evaluate('location.hash = "#/board"');
-      await page.waitForURL("**/#/board");
+      await page.locator("[data-board-desk]").waitFor();
+      const before = failed;
       await page.evaluate(`location.hash = ${JSON.stringify(channel)}`);
-      const block = page.locator(".code-block").first();
       await block.waitFor();
-      await page.waitForLoadState("networkidle");
+      await expect.poll(() => failed).toBeGreaterThan(before);
+      // Nothing marks a reload that does not come, so give it the time to.
       await page.waitForTimeout(1_500);
       expect(await page.evaluate("window.stayed")).toBe(true);
-      expect(fetches).toBeGreaterThan(1);
       expect(await block.locator(".hljs-keyword").count()).toBe(0);
       expect(await block.locator("code").textContent()).toBe(SOURCE);
       expect(await block.locator(".code-block-tools").getAttribute("data-lang")).toBe("ts");

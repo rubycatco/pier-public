@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { inboxAttentionCount, SESSION_KEY_HEADER, type AskOwnerResponse, type InboxResponse, type LaterResponse, type PierPush } from "@pier/shared/protocol";
+import { inboxAttentionCount, SESSION_KEY_HEADER, SOMEDAY, type AskOwnerResponse, type InboxResponse, type LaterResponse, type PierPush } from "@pier/shared/protocol";
 import { createActor, createConversation, createRealPgDatabase, seedWorkspace, type RealPgDatabase } from "../db/testing.ts";
 import type { DbPool } from "../db/client.ts";
 import { conversationMembers, messages, pushDeliveries, readStates } from "../db/schema.ts";
@@ -9,6 +9,7 @@ import { createApp } from "../http/app.ts";
 import { apiClient, type WebSessionCaller } from "../http/testing.ts";
 import { deliverNextPush } from "../push/delivery.ts";
 import { openRecord, signedInDevices } from "../push/testing.ts";
+import { composeTaskBlock } from "../runs/taskBlock.ts";
 import { returnDueLater } from "./later.ts";
 
 let server: RealPgDatabase;
@@ -26,17 +27,18 @@ beforeAll(async () => { server = await createRealPgDatabase(); });
 afterAll(async () => { await server?.drop(); });
 
 /**
- * A person signed in on the web with one device, and an agent that asks them things. Each check reads what the inbox,
+ * A person signed in on the web with push devices, and an agent that asks them things. Each check reads what the inbox,
  * the Task and the device say, which must agree (docs/DESIGN.md §4.7 item 8).
  */
-async function fixture() {
+async function fixture(deviceCount = 1) {
   const { db } = server.connect();
   const ws = await db.transaction(seedWorkspace);
   const api = apiClient(createApp({ db, isDraining: () => false }));
   const web = await api.webLogin(ws.owner);
-  const [device] = await signedInDevices(db, ws.owner.id, 1);
+  const devices = await signedInDevices(db, ws.owner.id, deviceCount);
   const received: PierPush[] = [];
-  const transport: typeof fetch = async (_url, init) => {
+  const transport: typeof fetch = async (url, init) => {
+    const device = devices.find((each) => each.endpoint === String(url));
     received.push(openRecord(Buffer.from(init!.body as Uint8Array), device!.curve, device!.auth));
     return new Response(null, { status: 201 });
   };
@@ -47,15 +49,28 @@ async function fixture() {
     while (await deliverNextPush(db, transport)) { /* drain */ }
     return received.slice(before);
   };
+  /** Fail the first attempt at the transport, leaving a real retry in the queue. */
+  const queueRetry = async (eventId: string) => {
+    await db.update(pushDeliveries).set({ dueAt: sql`now()` }).where(eq(pushDeliveries.eventId, eventId));
+    let sent = false;
+    await deliverNextPush(db, async () => {
+      sent = true;
+      return new Response(null, { status: 503 });
+    });
+    expect(sent).toBe(true);
+    expect(await db.select().from(pushDeliveries).where(eq(pushDeliveries.eventId, eventId))).toMatchObject([{ attempts: 1 }]);
+  };
   const later = (conversationId: string, body: object, caller: WebSessionCaller | { token: string } = web) =>
     "cookie" in caller
       ? api.call<LaterResponse>(undefined, "PUT", `/api/inbox/later/${conversationId}`, { body, headers: headersOf(caller) })
       : api.call<LaterResponse>(caller.token, "PUT", `/api/inbox/later/${conversationId}`, { body });
   const bringBack = (conversationId: string) =>
     api.call<LaterResponse>(undefined, "DELETE", `/api/inbox/later/${conversationId}`, { headers: headersOf(web) });
-  /** Makes everything put off come due now, and brings it back as the push loop does. */
+  /** Make this reader's timed choices due, then run the push loop. */
   const comeDue = async () => {
-    await db.update(readStates).set({ laterUntil: sql`now() - interval '1 second'` }).where(sql`${readStates.laterUntil} IS NOT NULL`);
+    await db.update(readStates).set({ laterUntil: sql`now() - interval '1 second'` }).where(and(
+      eq(readStates.actorId, ws.owner.id), sql`${readStates.laterUntil} < ${SOMEDAY}::timestamptz`,
+    ));
     return returnDueLater(db);
   };
   const inbox = async (query = "?include_read=true") => (await api.inbox(ws.owner, query)).body as InboxResponse;
@@ -72,16 +87,117 @@ async function fixture() {
     ));
     return row;
   };
+  const startedTask = async () => {
+    const task = (await api.createTask(ws.owner, { title: "Ship the build", assignee: ws.agent.handle })).body.task;
+    const started = await api.updateTask(ws.agent, task.ref, { status: "in_progress" });
+    expect(started.status).toBe(200);
+    return started.body.task;
+  };
   /** A Task the agent has, waiting on the owner's approval. */
   const askedTask = async () => {
-    const task = (await api.createTask(ws.owner, { title: "Ship the build", assignee: ws.agent.handle })).body.task;
-    expect((await api.updateTask(ws.agent, task.ref, { status: "in_progress" })).status).toBe(200);
+    const task = await startedTask();
     const asked = await api.updateTask(ws.agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_for: ws.owner.handle, waiting_note: "Ship it?" });
     expect(asked.status).toBe(200);
     return asked.body.task;
   };
-  return { db, ws, api, web, deliver, later, bringBack, comeDue, inbox, entryOf, agentSays, stateOf, askedTask };
+  return { db, ws, api, web, deliver, later, bringBack, comeDue, inbox, entryOf, agentSays, stateOf, startedTask, askedTask, queueRetry };
 }
+
+it("cancels a retry after a 503 before Bring back, leaving other conversations alone", async () => {
+  const { ws, askedTask, queueRetry, agentSays, later, bringBack, deliver } = await fixture();
+  const task = await askedTask();
+  const room = task.workroom_conversation_id;
+  await queueRetry(task.waiting_event_id!);
+  const unrelated = await agentSays(`@${ws.owner.handle}`, "A different conversation");
+  expect((await later(room, { for: "someday", waiting_event_id: task.waiting_event_id })).status).toBe(200);
+  expect((await bringBack(room)).status).toBe(200);
+  expect((await deliver()).map((push) => push.open)).toEqual([
+    { kind: "message", conversation: unrelated.conversation_id, seq: unrelated.conv_seq },
+  ]);
+});
+
+it("cancels a mention retry after a 503 so it cannot ring for a newer mention when the question is withdrawn", async () => {
+  const { ws, api, startedTask, queueRetry, agentSays, later, deliver, inbox, entryOf } = await fixture();
+  const task = await startedTask();
+  const room = task.workroom_conversation_id;
+  const first = await agentSays(task.ref, `@${ws.owner.handle} can you take a look?`);
+  await queueRetry(first.id);
+  const asked = await api.updateTask(ws.agent, task.ref, {
+    status: "waiting", waiting_on: "approval", waiting_for: ws.owner.handle, waiting_note: "Ship it?",
+  });
+  expect(asked.status).toBe(200);
+  expect((await later(room, { for: "someday", waiting_event_id: asked.body.task.waiting_event_id })).status).toBe(200);
+  const latest = await agentSays(task.ref, `@${ws.owner.handle} this is the latest build`);
+  expect(inboxAttentionCount(await inbox())).toBe(0);
+  expect((await api.updateTask(ws.agent, task.ref, { status: "in_progress" })).status).toBe(200);
+  expect((await entryOf(room))?.needs_me_message?.seq).toBe(latest.conv_seq);
+  expect(inboxAttentionCount(await inbox())).toBe(1);
+  expect(await deliver()).toEqual([]);
+});
+
+it("accepts whole hours, days and weeks up to 365 days and refuses malformed and oversized durations", async () => {
+  const { ws, later, agentSays, deliver } = await fixture();
+  const message = await agentSays(`@${ws.owner.handle}`, "Choose a time.");
+  const putOff = (value: unknown) => later(message.conversation_id, { for: value, seq: message.conv_seq });
+  for (const value of ["2.5h", "-1w", "01d", "2h3d", "1m", "2h\n", "2 H", "1e2h", "8761h", "366d", "53w", "999999999999999999h", 2, null]) {
+    expect((await putOff(value)).status, String(value)).toBe(400);
+  }
+  for (const [value, hours] of [["2h", 2], ["3d", 72], ["2w", 336], ["8760h", 8760], ["365d", 8760], ["52w", 8736]] as const) {
+    const before = Date.now();
+    const response = await putOff(value);
+    expect(response.status, value).toBe(200);
+    const start = Date.parse(response.body.later_until!) - hours * 3_600_000;
+    expect(start).toBeGreaterThanOrEqual(before - 1_000);
+    expect(start).toBeLessThanOrEqual(Date.now() + 1_000);
+  }
+  expect(await deliver()).toEqual([]);
+});
+
+it("replaces a timed reminder on both devices with Someday and releases an unread mention when the question is withdrawn", async () => {
+  const { db, ws, api, later, bringBack, askedTask, stateOf, agentSays, inbox, entryOf, deliver } = await fixture(2);
+  const task = await askedTask();
+  const room = task.workroom_conversation_id;
+  const waiting_event_id = task.waiting_event_id;
+  expect(await db.select().from(pushDeliveries)).toHaveLength(2);
+  expect((await later(room, { for: "3h", waiting_event_id })).status).toBe(200);
+  // The original reminder is due by the next pass, but a second web session replaces it before that pass.
+  await db.update(readStates).set({ laterUntil: sql`now() - interval '1 second'` }).where(and(
+    eq(readStates.actorId, ws.owner.id), eq(readStates.targetId, room),
+  ));
+  const set = await later(room, { for: "someday", waiting_event_id }, await api.webLogin(ws.owner));
+  expect(set.body).toEqual({ conversation_id: room, later_until: SOMEDAY });
+  expect(await returnDueLater(db)).toEqual([]);
+  expect((await entryOf(room))?.later_until).toBe(SOMEDAY);
+  expect((await api.task(ws.agent, task.ref)).body.task.waiting_later_until).toBe(SOMEDAY);
+  const block = await composeTaskBlock(db, ws.agent, room);
+  expect(block?.text).toContain("chose Someday with no reminder");
+  expect(block?.text).not.toContain("9999-01-01");
+  expect(inboxAttentionCount(await inbox())).toBe(0);
+  expect((await bringBack(room)).body.later_until).toBeNull();
+  expect(inboxAttentionCount(await inbox())).toBe(1);
+  expect((await later(room, { for: "someday", waiting_event_id })).status).toBe(200);
+  await agentSays(task.ref, `@${ws.owner.handle} while you decide`);
+  expect((await stateOf(room))?.laterUntil?.toISOString()).toBe(SOMEDAY);
+  expect(inboxAttentionCount(await inbox())).toBe(0);
+  expect((await api.updateTask(ws.agent, task.ref, { status: "in_progress" })).status).toBe(200);
+  expect(await stateOf(room)).toMatchObject({ laterUntil: null, laterSeq: null });
+  expect((await entryOf(room))?.needs_me).toBe(true);
+  expect(inboxAttentionCount(await inbox())).toBe(1);
+  expect(await deliver()).toEqual([]);
+});
+
+it("brings a new question back without a device and refuses a stale choice", async () => {
+  const { ws, api, later, askedTask, stateOf, inbox } = await fixture(0);
+  const task = await askedTask();
+  const room = task.workroom_conversation_id;
+  const seen = { waiting_event_id: task.waiting_event_id };
+  expect((await later(room, { ...seen, for: "someday" })).status).toBe(200);
+  const again = await api.updateTask(ws.agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: ws.owner.handle, waiting_note: "Which build?" });
+  expect(again.status).toBe(200);
+  expect((await stateOf(room))?.laterUntil).toBeNull();
+  for (const value of ["someday", "2w"]) expect((await later(room, { ...seen, for: value })).status).toBe(400);
+  expect(inboxAttentionCount(await inbox())).toBe(1);
+});
 
 it("puts off an approval, keeps the Task waiting, and brings it back with one push", async () => {
   const { db, ws, api, deliver, later, comeDue, inbox, entryOf, askedTask } = await fixture();
@@ -92,7 +208,7 @@ it("puts off an approval, keeps the Task waiting, and brings it back with one pu
   // Only the person, from the web app: not an agent, not their API token. A stale card is refused.
   expect((await later(room, { for: "1h", waiting_event_id: task.waiting_event_id }, ws.agent)).status).toBe(403);
   expect((await later(room, { for: "1h", waiting_event_id: task.waiting_event_id }, ws.owner)).status).toBe(403);
-  expect((await later(room, { for: "2h", waiting_event_id: task.waiting_event_id })).status).toBe(400);
+  expect((await later(room, { for: "0h", waiting_event_id: task.waiting_event_id })).status).toBe(400);
   expect((await later(room, { for: "1h", waiting_event_id: crypto.randomUUID() })).status).toBe(400);
 
   const set = await later(room, { for: "1h", waiting_event_id: task.waiting_event_id });
@@ -188,6 +304,43 @@ it("puts off a request in a message, read or not, and rings for it once when due
   expect(inboxAttentionCount(await inbox(""))).toBe(0);
 });
 
+it("keeps read approvals in Someday through the first decision and releases the conversation on the last", async () => {
+  const { db, ws, api, later, inbox, agentSays, stateOf, deliver } = await fixture();
+  const topic = await agentSays(`#${ws.channelName}`, "Two requests");
+  const thread = `#${ws.channelName}:${topic.conv_seq}`;
+  const ask = async () => {
+    const admin = await adminIn(db, ws);
+    await api.read(admin, thread);
+    const asked = await api.call<AskOwnerResponse>(admin.token, "POST", `/api/conversations/${encodeURIComponent(thread)}/requests`, {
+      body: { action: { kind: "create_agent", runtime: "claude", runner: `laptop-${ws.owner.handle}`, handle: `keel-${admin.handle}` } },
+    });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+    return asked.body.message;
+  };
+  const first = await ask();
+  const room = first.conversation_id;
+  const putOff = (seq: number) => later(room, { for: "someday", seq });
+  expect((await putOff(first.conv_seq)).status).toBe(200);
+  const second = await ask();
+  expect((await stateOf(room))?.laterUntil).toBeNull();
+  expect((await putOff(first.conv_seq)).status).toBe(400);
+  expect((await putOff(second.conv_seq)).status).toBe(200);
+  await api.markRead(ws.owner, thread, { up_to_seq: second.conv_seq });
+  expect((await inbox("")).requests?.map((item) => item.later_until)).toEqual([SOMEDAY, SOMEDAY]);
+  expect(await deliver()).toEqual([]);
+  const mention = await agentSays(thread, `@${ws.owner.handle} please check`);
+  expect((await stateOf(room))?.laterUntil).toBeNull();
+  expect((await putOff(second.conv_seq)).status).toBe(400);
+  expect((await putOff(mention.conv_seq)).status).toBe(200);
+  const decline = (id: string) => api.call(ws.owner.token, "POST", `/api/messages/${id}/decline`, { body: {} });
+  expect((await decline(first.id)).status).toBe(200);
+  expect((await inbox("")).requests?.map((item) => item.later_until)).toEqual([SOMEDAY]);
+  expect((await decline(second.id)).status).toBe(200);
+  expect(await stateOf(room)).toMatchObject({ laterUntil: null, laterSeq: null });
+  expect(inboxAttentionCount(await inbox(""))).toBe(1);
+  expect(await deliver()).toEqual([]);
+});
+
 it("puts off a direct message as seen, and brings it back with a push when due", async () => {
   const { db, ws, deliver, later, comeDue, inbox, entryOf, agentSays, stateOf } = await fixture();
   const first = await agentSays(`@${ws.owner.handle}`, "Can you check the invoice?");
@@ -195,6 +348,7 @@ it("puts off a direct message as seen, and brings it back with a push when due",
   await db.delete(readStates).where(and(eq(readStates.actorId, ws.owner.id), eq(readStates.targetId, dm)));
   const second = await agentSays(`@${ws.owner.handle}`, "The one from Friday.");
   // The card showed the first message only: the second is newer and is not hidden by it.
+  expect((await later(dm, { for: "someday", seq: second.conv_seq })).status).toBe(400);
   expect((await later(dm, { for: "1h", seq: first.conv_seq })).status).toBe(400);
   expect((await later(dm, { for: "1h", seq: second.conv_seq })).status).toBe(200);
 

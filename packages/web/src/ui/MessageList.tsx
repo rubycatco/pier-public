@@ -1,5 +1,6 @@
 import {
   Fragment,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -12,7 +13,7 @@ import {
   type RefObject,
 } from "react";
 
-import type { ActorDto, ConversationDto, InboxEntry, MessageDto, ReceiptDto, TaskDto, TaskReportDto } from "@pier/shared/protocol";
+import type { ActorDto, ConversationDto, MessageDto, ReceiptDto, TaskDto, TaskReportDto } from "@pier/shared/protocol";
 
 import { fingerTriggerTitle } from "../agents/fingerCard.ts";
 import { isUnauthenticatedError } from "../api/client.ts";
@@ -35,14 +36,13 @@ import {
   initialTargetLineTop,
   isShown,
   trackPlace,
-  type RowBox,
   type ScrollAnchorSnapshot,
 } from "../messages/listEnd.ts";
 import { messageText } from "../messages/docReview.ts";
 import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
 import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
 import { PaintGroupsContext } from "../messages/paintGroups.ts";
-import { formatFullDateTime } from "../time.ts";
+import { calendarDayKey, formatFullDateTime } from "../time.ts";
 import {
   buildReceiptDetails,
   latestOwnReceiptMessageId,
@@ -51,12 +51,10 @@ import {
   unansweredBroadcast,
 } from "../messages/receipts.ts";
 import { repoPullLine } from "../messages/repoPullLine.ts";
-import { withoutReopened } from "../messages/threadPreviews.ts";
 import {
   describeThreadLink,
   threadWorkNotOnAvatars,
   type ThreadLinkPresentation,
-  type ThreadReplyCounts,
   type ThreadWorkingSummary,
 } from "../messages/threadSignals.ts";
 import {
@@ -100,7 +98,7 @@ import { Who, WhoText } from "./Who.tsx";
 import { type MenuAction, ModalDialog, MoreMenu, reportFailure, Tip, toasts } from "./kit.tsx";
 import { MemberFingerPopover } from "./MemberFingerCard.tsx";
 import { MessageRefsProvider, useReferenceActions } from "./References.tsx";
-import { useSaveActions } from "./savedActions.ts";
+import { SavedIdsContext, useSavedIds, useSaveActions } from "./savedActions.ts";
 import {
   messageOf,
   useCoarsePointer,
@@ -112,6 +110,7 @@ import {
   useTimelineTasks,
 } from "./session.ts";
 import { keepLongRepliesPainted } from "./longReplyPaint.ts";
+import { measureRenderedRows, measureRowsInView, measureScrollBox } from "./listRows.ts";
 import { ImageSizesContext } from "./Attachments.tsx";
 import { UnsentDraft } from "./Composer.tsx";
 import { CollapsibleMessageBody, MessageTime, RowTime } from "./MessageBody.tsx";
@@ -122,42 +121,25 @@ import { ActivitySummary, flashRow, JumpDown, RevealSeqContext, TaskUpdate, Task
 import { ReleaseGroup, ReleaseRow } from "./ReleaseRows.tsx";
 import type { PrState } from "../messages/prEvents.ts";
 import { usePaneCovered } from "./PaneContext.ts";
-import { ReceiptAvatars, useUnwokenMessage } from "./ReceiptAvatars.tsx";
-import { ReplyBar, type ThreadSummary } from "./ReplyBar.tsx";
+import { ReceiptAvatars, ReceiptWaitLine, useUnwokenMessage } from "./ReceiptAvatars.tsx";
+import { ReplyBar } from "./ReplyBar.tsx";
+import { useRequestListGuard } from "./requestGuard.ts";
+import { rowThread, sameRow, TimelineTasksContext, type RowThread, type ThreadControls } from "./rowThread.ts";
 import { ShortTaskLines } from "./ShortTaskLines.tsx";
 import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
 import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { AllContextButton } from "./decisionContextOpen.tsx";
+import { DocChangeLines, DocChangeResizeContext } from "./DocChangeLines.tsx";
 import { PanelRow } from "./PanelRow.tsx";
 
 function isInteractiveRowTarget(target: EventTarget | null, row: HTMLElement): boolean {
   if (!(target instanceof Element)) return false;
   const hit = target.closest(
-    'a, button, input, textarea, select, summary, label, iframe, [role="button"], [role="menuitem"]',
+    'a, button, input, textarea, select, summary, label, iframe, [role="button"], [role="menuitem"], [data-doc-change-lines]',
   );
   return hit !== null && hit !== row;
-}
-
-/** Threads under the messages of a channel: reply counts, unread signals, active Runs, and how to open one. */
-export interface ThreadControls {
-  readonly reportRefs: readonly string[];
-  /** An open channel or DM may also have drafts saved under its name by the offline page. */
-  readonly draftParent?: string | undefined;
-  counts(message: MessageDto): ThreadReplyCounts;
-  inbox?(seq: number): InboxEntry | undefined;
-  working?(seq: number): ThreadWorkingSummary | undefined;
-  /** The thread's newest repliers and last reply time, when `/threads` says. */
-  summary?(seq: number): ThreadSummary | undefined;
-  /** The `conv_seq` of the message whose thread is open beside the list, if any. */
-  readonly open: number | undefined;
-  /** When true (archived channel), existing threads remain readable while starting new threads is suppressed. */
-  readonly readOnly?: boolean | undefined;
-  /** The fragment URL that opens the thread under `seq`, or undefined when none exists in read-only history. */
-  href(seq: number): string | undefined;
-  /** Optional shareable fragment URL for "Copy thread link" (immutable `<dmId>:<seq>` for DMs); defaults to `href(seq)`. */
-  copyHref?(seq: number): string | undefined;
 }
 
 export type MoreMenuVariant = "row" | "toolbar" | "quietTouch" | "touchBar" | "compact";
@@ -275,16 +257,14 @@ const THREAD_CHIP = `${CHIP} max-w-full min-w-0 gap-1 no-underline transition-co
 function ThreadLink({
   seq,
   presentation,
-  threads,
+  thread: { open, href },
   starterPlacement = "toolbar",
 }: {
   readonly seq: number;
   readonly presentation: ThreadLinkPresentation;
-  readonly threads: ThreadControls;
+  readonly thread: Pick<RowThread, "open" | "href">;
   readonly starterPlacement?: "toolbar" | "touchBar";
 }) {
-  const open = threads.open === seq;
-  const href = threads.href(seq);
   if (href === undefined) return null;
   return (
     <a
@@ -296,7 +276,7 @@ function ThreadLink({
       aria-current={open ? "true" : undefined}
       className={
         starterPlacement === "touchBar"
-          ? `${THREAD_CHIP} bg-paper text-ink-700 shadow-2xs ring-ink-300/80 active:bg-ink-100 dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-700`
+          ? `${THREAD_CHIP} bg-paper text-ink-700 ring-line active:bg-ink-100 dark:text-ink-200 dark:active:bg-ink-800`
           : "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-ink-600 no-underline transition-colors hover:bg-ink-100 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-700/70 dark:hover:text-ink-100"
       }
     >
@@ -307,14 +287,7 @@ function ThreadLink({
 }
 
 /** Pulsing beacon beside `ThreadLink` when one or more agents are actively working inside `#channel:seq`. */
-function ThreadWorkingIndicator({
-  working,
-  threads,
-}: {
-  readonly working: ThreadWorkingSummary;
-  readonly threads: ThreadControls;
-}) {
-  const href = threads.href(working.seq);
+function ThreadWorkingIndicator({ working, href }: { readonly working: ThreadWorkingSummary; readonly href: string | undefined }) {
   if (href === undefined) return null;
   return (
     <a
@@ -342,7 +315,7 @@ function EventThreadLink({ message, threads }: { readonly message: MessageDto; r
     hasOriginTasks: false,
     hasWorkingRun: threads.working?.(seq) !== undefined,
   });
-  return <ThreadLink seq={seq} presentation={presentation} threads={threads} />;
+  return <ThreadLink seq={seq} presentation={presentation} thread={{ open: threads.open === seq, href: threads.href(seq) }} />;
 }
 
 function EventRow({
@@ -430,46 +403,49 @@ function EventRow({
             )}
           </span>
           {/* One run of text, with its time inside it. On one line, the time and a thread's link stand after it. */}
-          <div className={`${MESSAGE_ROW.words} break-words whitespace-pre-line @line/messages:flex @line/messages:items-baseline @line/messages:gap-2`}>
-            <span className="@line/messages:min-w-0">
-            {/* What the server recorded on its own is its own line, not the actor it is stored under. */}
-            <span className={serverLine ? "sr-only" : "font-medium text-ink-500 dark:text-ink-400"}>
-              {message.by_server === true ? "Pier server" : <Who handle={message.sender_handle} />}
-            </span>{" "}
-            {pull ? (
-              <>
-                {pull.action} <a className={LINK} href={pull.url} target="_blank" rel="noreferrer">#{pull.number}</a>{pull.rest}
-              </>
-            ) : serverLine ? (
-              // GitHub titles and logins are plain text. A handle in one names nobody in Pier.
-              message.content
-            ) : failure !== undefined ? (
-              <>
-                <strong className={failure === "stopped" ? ALERT_TEXT : ""}>Run failed</strong>
-                {message.content.slice("Run failed".length)}
-              </>
-            ) : join === undefined ? (
-              <WhoText text={entry.said ?? message.content} />
-            ) : (
-              <>
-                added{" "}
-                {join.handles.map((handle, index) => (
-                  <Fragment key={handle}>
-                    {index > 0 && ", "}
-                    <Who handle={handle} className="font-medium text-ink-600 dark:text-ink-300" />
-                  </Fragment>
-                ))}{" "}
-                to <span className="font-medium text-ink-500 dark:text-ink-400">#{join.channel}</span>
-              </>
-            )}
-            </span>{" "}
-            <span className="@line/messages:contents"><span className="@line/messages:hidden">· </span><RowTime at={message.created_at} /></span>
-            {message.thread_deleted ? (
-              <>
-                <UnsentDraft draftKey={`${message.conversation_id}:${message.conv_seq}`} deleted />
-                {threads?.draftParent && <UnsentDraft draftKey={`${threads.draftParent}:${message.conv_seq}`} legacy deleted />}
-              </>
-            ) : threads && <EventThreadLink message={message} threads={threads} />}
+          <div className={MESSAGE_ROW.words}>
+            <div className="break-words whitespace-pre-line @line/messages:flex @line/messages:items-baseline @line/messages:gap-2">
+              <span className="@line/messages:min-w-0">
+              {/* What the server recorded on its own is its own line, not the actor it is stored under. */}
+              <span className={serverLine ? "sr-only" : "font-medium text-ink-500 dark:text-ink-400"}>
+                {message.by_server === true ? "Pier server" : <Who handle={message.sender_handle} />}
+              </span>{" "}
+              {pull ? (
+                <>
+                  {pull.action} <a className={LINK} href={pull.url} target="_blank" rel="noreferrer">#{pull.number}</a>{pull.rest}
+                </>
+              ) : serverLine ? (
+                // GitHub titles and logins are plain text. A handle in one names nobody in Pier.
+                message.content
+              ) : failure !== undefined ? (
+                <>
+                  <strong className={failure === "stopped" ? ALERT_TEXT : ""}>Run failed</strong>
+                  {message.content.slice("Run failed".length)}
+                </>
+              ) : join === undefined ? (
+                <WhoText text={entry.said ?? message.content} />
+              ) : (
+                <>
+                  added{" "}
+                  {join.handles.map((handle, index) => (
+                    <Fragment key={handle}>
+                      {index > 0 && ", "}
+                      <Who handle={handle} className="font-medium text-ink-600 dark:text-ink-300" />
+                    </Fragment>
+                  ))}{" "}
+                  to <span className="font-medium text-ink-500 dark:text-ink-400">#{join.channel}</span>
+                </>
+              )}
+              </span>{" "}
+              <span className="@line/messages:contents"><span className="@line/messages:hidden">· </span><RowTime at={message.created_at} /></span>
+              {message.thread_deleted ? (
+                <>
+                  <UnsentDraft draftKey={`${message.conversation_id}:${message.conv_seq}`} deleted />
+                  {threads?.draftParent && <UnsentDraft draftKey={`${threads.draftParent}:${message.conv_seq}`} legacy deleted />}
+                </>
+              ) : threads && <EventThreadLink message={message} threads={threads} />}
+            </div>
+            <DocChangeLines changes={message.doc_changes} label="Docs changed for this message" />
           </div>
         </>
       )}
@@ -526,6 +502,7 @@ function ProjectionRow({
         data-conv-seq={message.conv_seq}
         ref={anchor}
         data-projection-waiting={liveTask.ref}
+        data-request-card={request ?? ""}
         onClick={
           coarsePointer && onTouchSelect !== undefined
             ? (event) => {
@@ -544,14 +521,14 @@ function ProjectionRow({
         <div
           className={`min-w-0 flex-1 ${actionable ? QUESTION_BOX.yours : QUESTION_BOX.others}`}
         >
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:flex-nowrap">
-            <span className="min-w-0 flex-1 break-words sm:max-w-[55%] sm:flex-none">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs @2xl/messages:flex-nowrap">
+            <span className="min-w-0 flex-1 break-words @2xl/messages:max-w-[55%] @2xl/messages:flex-none">
               <span className={`mr-1.5 font-semibold ${actionable ? "text-you" : "text-ink-800 dark:text-ink-200"}`}>
                 <WhoText text={heading} />
               </span>
               <MessageTime at={message.created_at} />
             </span>
-            <span className="order-last basis-full truncate text-ink-600 sm:order-none sm:flex-1 dark:text-ink-300">
+            <span className="order-last basis-full truncate text-ink-600 @2xl/messages:order-none @2xl/messages:flex-1 dark:text-ink-300">
               {liveTask.title}
             </span>
             <TaskLink taskRef={liveTask.ref} data-pier-ref={liveTask.ref} title={liveTask.title} className={`${OUTLINE_BUTTON} shrink-0 gap-1 px-2`}>
@@ -604,7 +581,7 @@ function ProjectionRow({
                   </button>
                 </>
               )}
-              <AllContextButton taskRef={liveTask.ref} className="ml-auto" />
+              <AllContextButton task={liveTask} className="ml-auto" />
               {activePrompt.hasMore && (
                 <button
                   type="button"
@@ -789,15 +766,17 @@ interface ChatRowProps {
   readonly phoneChannel: boolean;
   /** Shown without its sender's name, under the message before it. */
   readonly continued: boolean;
-  readonly unread: ReactNode;
+  /** Set on the first unread message: where its "New" is. */
+  readonly newLine: RefObject<HTMLSpanElement | null> | undefined;
+  /** The reader's time zone and today's date, by which the row writes its times. */
+  readonly day: string;
   readonly mentionsMe: boolean;
   readonly myId: string;
   readonly isLatestOwnReceiptMessage: boolean;
   readonly unwokenMessageId: string | undefined;
   readonly originTasks: readonly TaskDto[] | undefined;
   readonly tasksFresh: boolean;
-  readonly tasksByRef: ReadonlyMap<string, TaskDto>;
-  readonly threads?: ThreadControls | undefined;
+  readonly thread: RowThread | undefined;
   /** Optional fragment link for copying a link to the enclosing thread when inside `Thread.tsx`. */
   readonly enclosingThreadHash?: string | undefined;
   readonly located: boolean;
@@ -809,7 +788,11 @@ interface ChatRowProps {
   readonly onUserBodyResize?: (() => void) | undefined;
 }
 
-function ChatRow({
+function NewMark({ at }: { readonly at: RefObject<HTMLSpanElement | null> }) {
+  return <span ref={at} data-new-divider className={MESSAGE_ROW.unread}>New</span>;
+}
+
+const ChatRow = memo(function ChatRow({
   message,
   sender,
   actors,
@@ -817,15 +800,14 @@ function ChatRow({
   channel,
   phoneChannel,
   continued,
-  unread,
+  newLine,
   mentionsMe,
   myId,
   isLatestOwnReceiptMessage,
   unwokenMessageId,
   originTasks,
   tasksFresh,
-  tasksByRef,
-  threads,
+  thread,
   enclosingThreadHash,
   located,
   receiptsOpen,
@@ -851,7 +833,7 @@ function ChatRow({
         : { actors: mentionedActors ?? new Map(), myHandle: me.handle, onCopySelf: copySelfMentionHandle, everyone },
     [mentionedActors, everyone, me.handle],
   );
-  const threadOpen = threads?.open === message.conv_seq;
+  const threadOpen = thread?.open === true;
   const ownReceipts = useMemo(() => ownMessageReceipts(message, myId), [message, myId]);
   const inlineReceipts = isLatestOwnReceiptMessage ? ownReceipts : undefined;
   const showHint = message.id === unwokenMessageId;
@@ -864,31 +846,29 @@ function ChatRow({
         ? "bg-ink-100/70 dark:bg-ink-800/45"
         : "hover:bg-ink-100/60 dark:hover:bg-ink-800/35";
   const hasOriginTasks = originTasks !== undefined && originTasks.length > 0;
-  const threadWorkingAll = threads?.working?.(message.conv_seq);
+  const threadWorkingAll = thread?.working;
   // The owner sees a called agent at work in this thread as a thinking receipt avatar, so not again beside it (T-948).
   const { me: viewer } = useSession();
   const avatarsShowWork = inlineReceipts !== undefined && viewer.kind === "human" && viewer.role === "owner";
   const threadWorking = avatarsShowWork
     ? threadWorkNotOnAvatars(threadWorkingAll, new Set(thinkingInThread(inlineReceipts, threadWorkingAll?.runIds).keys()))
     : threadWorkingAll;
-  const listedSummary = threads?.summary?.(message.conv_seq);
-  const threadSummary = listedSummary && { ...listedSummary, preview: withoutReopened(listedSummary.preview, tasksByRef) };
   const threadPresentation =
-    threads === undefined
+    thread === undefined
       ? undefined
       : describeThreadLink({
-          counts: threads.counts(message),
-          inbox: threads.inbox?.(message.conv_seq),
+          counts: thread.counts,
+          inbox: thread.inbox,
           open: threadOpen,
           hasOriginTasks,
           hasWorkingRun: threadWorkingAll !== undefined,
-          hasReport: threadSummary?.preview?.report !== undefined,
+          hasReport: thread.summary?.preview?.report !== undefined,
         });
-  const isStarterThread = threads !== undefined && threads.readOnly !== true && threadPresentation?.tone === "starter";
-  const threadHref = threads?.href(message.conv_seq);
+  const isStarterThread = thread?.readOnly === false && threadPresentation?.tone === "starter";
+  const threadHref = thread?.href;
   const hasPersistentThreadLink =
-    threads !== undefined && threadHref !== undefined && threadPresentation !== undefined && threadPresentation.tone !== "starter";
-  const threadCopyHref = threads?.copyHref !== undefined ? threads.copyHref(message.conv_seq) : threadHref;
+    threadHref !== undefined && threadPresentation !== undefined && threadPresentation.tone !== "starter";
+  const threadCopyHref = thread?.copyHref;
   const copyLink =
     threadCopyHref !== undefined
       ? { hash: threadCopyHref, label: "Copy thread link" }
@@ -912,22 +892,22 @@ function ChatRow({
           else onTouchSelect?.(message.conv_seq);
         }
       : undefined;
-  const hasOtherChips = (threads !== undefined && threadWorking !== undefined) || hasOriginTasks || (!channel && inlineReceipts !== undefined);
+  const hasOtherChips = threadWorking !== undefined || hasOriginTasks || (!channel && inlineReceipts !== undefined);
   const receipts = inlineReceipts !== undefined && (
     <ReceiptAvatars message={message} receipts={inlineReceipts} threadRunIds={threadWorkingAll?.runIds} thinkingOnly={unwokenMessageId !== undefined}
       onDetails={channel && rowOnReceipts ? (opener) => rowOnReceipts(message, opener) : undefined} />
   );
 
   /** The timestamp remains a link even when the byline is shared with the preceding message. */
-  const when = (time: ReactNode) => threads !== undefined && threadHref !== undefined ? (
+  const when = (time: ReactNode) => thread !== undefined && threadHref !== undefined ? (
     <a
       href={threadHref}
       data-seq-anchor={message.conv_seq}
-      title={`${threads.readOnly === true ? "Open thread" : "Reply in thread"} (#${message.conv_seq}) · ${formatFullDateTime(message.created_at)}`}
+      title={`${thread.readOnly ? "Open thread" : "Reply in thread"} (#${message.conv_seq}) · ${formatFullDateTime(message.created_at)}`}
       data-pane-link="thread"
       className="inline-flex rounded no-underline hover:underline focus-visible:underline"
     >
-      <span className="sr-only">{threads.readOnly === true ? "Open thread" : "Reply in thread"} #{message.conv_seq} · </span>
+      <span className="sr-only">{thread.readOnly ? "Open thread" : "Reply in thread"} #{message.conv_seq} · </span>
       {time}
     </a>
   ) : time;
@@ -953,7 +933,7 @@ function ChatRow({
   /** The row under the text and the reply bar. `reports` are the Task reports that bar shows. */
   const otherChips = (reports?: readonly TaskReportDto[], shared = false) => {
     if (!hasOtherChips) return null;
-    const working = threads && threadWorking && <ThreadWorkingIndicator working={threadWorking} threads={threads} />;
+    const working = threadWorking && <ThreadWorkingIndicator working={threadWorking} href={threadHref} />;
     const seen = !channel && receipts;
     const lines = hasOriginTasks && !shared
       ? <ShortTaskLines tasks={originTasks} tasksFresh={tasksFresh} reports={reports} branched={branched} after={seen} />
@@ -984,10 +964,10 @@ function ChatRow({
           : "opacity-0 group-hover:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100"
       }`}
     >
-      {isStarterThread && threadPresentation !== undefined && threads !== undefined && (
-        <ThreadLink seq={message.conv_seq} presentation={threadPresentation} threads={threads} starterPlacement="toolbar" />
+      {isStarterThread && threadPresentation !== undefined && (
+        <ThreadLink seq={message.conv_seq} presentation={threadPresentation} thread={thread} starterPlacement="toolbar" />
       )}
-      {hasPersistentThreadLink && threadHref !== undefined && threadPresentation !== undefined && threads !== undefined && (
+      {hasPersistentThreadLink && threadHref !== undefined && threadPresentation !== undefined && (
         <Tip label={threadOpen ? `Thread #${message.conv_seq} is open` : `Open thread (#${message.conv_seq} · ${threadPresentation.label})`}>
           <a
             href={threadHref}
@@ -1033,7 +1013,7 @@ function ChatRow({
             <time
               dateTime={message.created_at}
               title={
-                threads === undefined
+                thread === undefined
                   ? formatFullDateTime(message.created_at)
                   : `#${message.conv_seq} · ${formatFullDateTime(message.created_at)}`
               }
@@ -1063,7 +1043,7 @@ function ChatRow({
             </MemberFingerPopover>
             {agent && <span className="sr-only">Agent</span>}
             {when(<MessageTime at={message.created_at} linked={threadHref !== undefined} mentionsMe={mentionsMe} />)}
-            {unread}
+            {newLine && <NewMark at={newLine} />}
             {channel && receipts}
             {toolbar}
             {coarsePointer && (
@@ -1074,15 +1054,16 @@ function ChatRow({
           </div>
         )}
         <div onClick={coarsePointer ? takeTap : undefined}>
-          {channel && continued && receipts && <span className="float-right ml-2 max-w-[45%]">{receipts}</span>}
+          {channel && continued && receipts && <span className="float-right ml-2 max-w-[60%]">{receipts}</span>}
           <CollapsibleMessageBody
             text={text}
             mentions={markdownMentions}
-            collapsible={threads !== undefined}
+            collapsible={thread !== undefined}
             located={located}
             rowRef={rowRef}
             onUserResize={onUserBodyResize}
           />
+          <DocChangeLines changes={message.doc_changes} label="Docs changed for this message" />
           {review?.comments && (
             <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs">
               {review.comments.map((number) => <DiscussionDocLink key={number} docRef={review.ref} comment={number} />)}
@@ -1096,17 +1077,16 @@ function ChatRow({
           )}
         </div>
         <div className={branched ? MESSAGE_ROW.branches : undefined}>
-          {hasPersistentThreadLink && threads !== undefined && threadHref !== undefined && threadPresentation !== undefined ? (
+          {hasPersistentThreadLink && thread !== undefined && threadHref !== undefined && threadPresentation !== undefined ? (
             <ReplyBar
               framed={channel}
               className={branched ? "pb-1" : "mt-1"}
               seq={message.conv_seq}
               href={threadHref}
               presentation={threadPresentation}
-              summary={threadSummary}
-              singleTask={branched && tasksFresh && originTasks.length === 1 && threads.counts(message).chatReplies === 1 ? originTasks[0] : undefined}
-              tasks={tasksByRef}
-              inbox={threads.inbox?.(message.conv_seq)}
+              summary={thread.summary}
+              singleTask={branched && tasksFresh && originTasks.length === 1 && thread.counts.chatReplies === 1 ? originTasks[0] : undefined}
+              inbox={thread.inbox}
               actors={actors}
               open={threadOpen}
               after={coarsePointer && continued ? (
@@ -1125,11 +1105,11 @@ function ChatRow({
         </div>
         {showTouchActionRow && (
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            {isStarterThread && threadPresentation !== undefined && threads !== undefined && (
+            {isStarterThread && threadPresentation !== undefined && (
               <ThreadLink
                 seq={message.conv_seq}
                 presentation={threadPresentation}
-                threads={threads}
+                thread={thread}
                 starterPlacement="touchBar"
               />
             )}
@@ -1150,14 +1130,14 @@ function ChatRow({
       {continued && toolbar}
     </li>
   );
-}
+}, sameRow);
 
 function receiptStatusTone(state: ReceiptDto["state"]): keyof typeof TONE {
   switch (state) {
     case "read":
       return "emerald";
     case "received":
-      return "sea";
+      return "active";
     case "pending":
       return "neutral";
   }
@@ -1230,6 +1210,7 @@ export function MessageReceiptsDialog({
                     <span className="text-xs text-ink-400 tabular-nums dark:text-ink-500">{entry.timeLabel}</span>
                   )}
                 </div>
+                {shown && <ReceiptWaitLine receipt={entry} conversationId={shown.conversation_id} onFollow={onClose} />}
               </li>
             );
           })}
@@ -1237,34 +1218,6 @@ export function MessageReceiptsDialog({
       )}
     </ModalDialog>
   );
-}
-
-function measureScrollBox(scroller: HTMLElement): {
-  readonly scrollHeight: number;
-  readonly scrollTop: number;
-  readonly clientHeight: number;
-  readonly boxTop: number;
-} {
-  return {
-    scrollHeight: scroller.scrollHeight,
-    scrollTop: scroller.scrollTop,
-    clientHeight: scroller.clientHeight,
-    boxTop: Math.round(scroller.getBoundingClientRect().top),
-  };
-}
-
-function measureRenderedRows(listElement: HTMLOListElement | null): RowBox[] {
-  if (listElement === null) return [];
-  const rows: RowBox[] = [];
-  for (const child of listElement.children) {
-    if (!(child instanceof HTMLElement)) continue;
-    const raw = child.dataset.convSeq;
-    if (raw === undefined) continue;
-    const seq = Number(raw);
-    if (!Number.isFinite(seq)) continue;
-    rows.push({ seq, offsetTop: child.offsetTop, offsetHeight: child.offsetHeight });
-  }
-  return rows;
 }
 
 export interface LocateMessageRequest {
@@ -1323,6 +1276,7 @@ export function MessageList({
   top,
 }: MessageListProps) {
   const { me } = useSession();
+  const savedIds = useSavedIds();
   // A row's own jump to another message (a Task's ask to how it ended) that may sit folded in a group of updates: it
   // counts until the conversation asks to locate something else. Its nonces are negative, apart from the caller's.
   const [ownLocate, setOwnLocate] = useState<{ readonly request: LocateMessageRequest; readonly over: LocateMessageRequest | undefined }>();
@@ -1371,6 +1325,7 @@ export function MessageList({
   const preambleRef = useRef<HTMLDivElement>(null);
   const newLine = useRef<HTMLSpanElement>(null);
   const list = useRef<HTMLOListElement>(null);
+  const requestGuard = useRequestListGuard(list, { timeline: true });
   useEffect(() => {
     if (!paintLongMessages || box.current === null || list.current === null) return;
     return keepLongRepliesPainted(box.current, list.current);
@@ -1440,6 +1395,7 @@ export function MessageList({
       }),
     [timeline.messages, readThrough, newFrom, channel, me.handle, tasksByRef, displayTimeZone],
   );
+  const day = `${displayTimeZone} ${calendarDayKey(new Date().toISOString(), displayTimeZone)}`;
   const firstItemStartsNew = items[0]?.startsNew === true;
 
   const livePreferredSeq = threads?.open;
@@ -1468,7 +1424,8 @@ export function MessageList({
   const captureAnchor = useCallback((): void => {
     const scroller = box.current;
     if (scroller === null || !isShown(scroller)) return;
-    anchorSnapshot.current = captureScrollAnchor(measureScrollBox(scroller), measureRenderedRows(list.current));
+    const seen = measureScrollBox(scroller);
+    anchorSnapshot.current = captureScrollAnchor(seen, measureRowsInView(list.current, seen));
   }, []);
 
   const onUserBodyResize = useCallback((): void => {
@@ -1574,10 +1531,11 @@ export function MessageList({
     syncStayAtEnd,
   ]);
 
-  // Synchronously place on mount and compensate before paint whenever opening or closing a docked SidePane changes width.
+  // Place on mount, and keep the place as a docked SidePane opens or closes. Any other change of size, and hiding the
+  // list or showing it again, is seen by the observer below, also before it is painted.
   useLayoutEffect(() => {
     syncBoxLayout();
-  });
+  }, [syncBoxLayout, covered]);
 
   // Earlier messages were added above: stay on the message that was at the top (unless jumping to the unread divider).
   useLayoutEffect(() => {
@@ -1747,6 +1705,7 @@ export function MessageList({
   return (
     <MessageRefsProvider target={timeline.conversation?.target} taskHome={taskHome}>
     <RevealSeqContext.Provider value={revealSeq}>
+    <SavedIdsContext value={savedIds}>
     <div className={`flex flex-1 flex-col overflow-hidden ${keepsRoom ? "min-h-[calc(var(--app-height,100dvh)*0.2-4rem)]" : "min-h-0"}`}>
       {earlierUnread && (
         <div
@@ -1787,6 +1746,7 @@ export function MessageList({
       )}
       <div className={`relative min-h-0 flex-1 overflow-hidden ${compact ? "" : "@container/messages"}`}>
         <div ref={box} onScroll={onScroll} data-message-scroller className={`relative h-full overflow-y-auto overscroll-contain pb-2 ${fullWidth ? "chat-stream" : ""}`}>
+          <DocChangeResizeContext value={onUserBodyResize}>
           {top}
           {head}
           {/* A very old deleted root sits above Load earlier until its own page arrives. Keep the loaded range contiguous. */}
@@ -1825,7 +1785,8 @@ export function MessageList({
           <ImageSizesContext value={timeline.image_sizes}>
           <LiveRequestsContext value={liveRequestStates}>
           <PaintGroupsContext value={coarsePointer}>
-          <ol ref={list} className={`message-list ${fullWidth ? "" : "mx-auto max-w-5xl"}`} aria-label={`Messages in ${title}`}>
+          <TimelineTasksContext value={tasksByRef}>
+          <ol ref={list} {...requestGuard} className={`message-list ${fullWidth ? "" : "mx-auto max-w-5xl"}`} aria-label={`Messages in ${title}`}>
             {items.flatMap((item, index) => {
               const itemSeq =
                 item.kind === "chat"
@@ -1833,7 +1794,6 @@ export function MessageList({
                   : item.kind === "activity"
                     ? item.entry.message.conv_seq
                     : (item.entries[0]?.message.conv_seq ?? 0);
-              const unread = item.startsNew && <span ref={newLine} data-new-divider className={MESSAGE_ROW.unread}>New</span>;
               const row =
                 item.kind === "chat" ? (
                   <ChatRow
@@ -1845,15 +1805,15 @@ export function MessageList({
                     channel={channel}
                     phoneChannel={phoneChannel}
                     continued={item.continued}
-                    unread={unread}
+                    newLine={item.startsNew ? newLine : undefined}
+                    day={day}
                     mentionsMe={item.message.mentions.includes(myId)}
                     myId={myId}
                     isLatestOwnReceiptMessage={item.message.id === latestReceiptMsgId}
                     unwokenMessageId={unwokenMessageId}
                     originTasks={visibleOriginTasks(tasksByOrigin.get(item.message.id), items[index + 1])}
                     tasksFresh={tasksFresh}
-                    tasksByRef={tasksByRef}
-                    threads={threads}
+                    thread={rowThread(threads, item.message, tasksByRef)}
                     enclosingThreadHash={enclosingThreadHash}
                     located={locatedSeq === item.message.conv_seq}
                     receiptsOpen={activeReceiptsMessage?.id === item.message.id}
@@ -1904,14 +1864,16 @@ export function MessageList({
                   </li>,
                 );
               }
-              if (unread && item.kind !== "chat") out.push(<li key="new" className="px-4 pt-2">{unread}</li>);
+              if (item.startsNew && item.kind !== "chat") out.push(<li key="new" className="px-4 pt-2"><NewMark at={newLine} /></li>);
               out.push(row);
               return out;
             })}
           </ol>
+          </TimelineTasksContext>
           </PaintGroupsContext>
           </LiveRequestsContext>
           </ImageSizesContext>
+          </DocChangeResizeContext>
         </div>
         {!atBottom && (
           <button
@@ -1932,6 +1894,7 @@ export function MessageList({
         onClose={closeReceiptsDialog}
       />
     </div>
+    </SavedIdsContext>
     </RevealSeqContext.Provider>
     </MessageRefsProvider>
   );

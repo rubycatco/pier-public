@@ -27,6 +27,8 @@ export interface DocEditorProps extends LiveDocProps {
   onChange(text: string): void;
   onSave(): void;
   readonly label: string;
+  /** Where the Doc is kept, such as `#dev`. */
+  readonly home: string | undefined;
   onFiles(files: File[]): void;
   readonly inserter: MutableRefObject<((text: string) => void) | undefined>;
   readonly readOnly?: boolean;
@@ -110,7 +112,7 @@ export function DocEditor(props: DocEditorProps) {
       extensions: [
         EditorState.lineSeparator.of("\n"),
         liveSpan,
-        docCompletion(api, queries),
+        docCompletion(api, queries, () => latest.current.home),
         outlineKeys,
         liveKeys,
         // CodeMirror otherwise sees the entire collapsed suffix as one cursor stop
@@ -185,6 +187,8 @@ export function DocEditor(props: DocEditorProps) {
     // Capture even during composition, when CodeMirror deliberately ignores key bindings.
     const shortcut = (event: KeyboardEvent) => {
       if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "s") return;
+      // What is open under a line is saved from there.
+      if (event.target instanceof Element && event.target.closest("[data-doc-under]")) return;
       event.preventDefault();
       if (!event.repeat && !ime.isComposingKey(event) && !editor.composing) latest.current.onSave();
     };

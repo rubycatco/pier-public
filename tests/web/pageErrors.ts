@@ -1,7 +1,7 @@
 // Errors a page threw and nobody caught, which fail the test they came up in (T-1604). A test looks at what the page
 // shows, and a page that threw may still show it.
 
-import type { Browser } from "playwright";
+import type { Browser, BrowserContext } from "playwright";
 
 /**
  * What WebKit tells as an error and is none of the page's:
@@ -20,14 +20,17 @@ export class PageErrors {
   #expected: RegExp[] = [];
 
   constructor(browser: Pick<Browser, "on">) {
-    browser.on("context", (context) => {
-      context.on("weberror", (thrown) => {
-        const error = thrown.error();
-        const text = error.message.trim();
-        if (NOT_THROWN.some((pattern) => pattern.test(text))) return;
-        // A rejection has no stack; where there is one, it begins with the words.
-        this.#thrown.push(`${error.stack || `${error.name}: ${text}`}\n  on ${thrown.page()?.url() ?? "a closed page"}`);
-      });
+    browser.on("context", (context) => this.watch(context));
+  }
+
+  /** Listens to a context that is none of the browser's, such as one on disk. */
+  watch(context: Pick<BrowserContext, "on">): void {
+    context.on("weberror", (thrown) => {
+      const error = thrown.error();
+      const text = error.message.trim();
+      if (NOT_THROWN.some((pattern) => pattern.test(text))) return;
+      // A rejection has no stack; where there is one, it begins with the words.
+      this.#thrown.push(`${error.stack || `${error.name}: ${text}`}\n  on ${thrown.page()?.url() ?? "a closed page"}`);
     });
   }
 

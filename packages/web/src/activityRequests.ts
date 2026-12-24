@@ -23,6 +23,7 @@ function requestAge(task: TaskDto, now: number) {
   return `${age} ${String(minutes).padStart(2, "0")}m`;
 }
 
+/** One thing the reader is asked: `task` is one of `asksOf`. */
 export function describeRequest(task: TaskDto, me: string, now: number) {
   const note = task.waiting_note?.trim() ?? "";
   const pr = pullRequest(note);
@@ -41,6 +42,7 @@ export function describeRequest(task: TaskDto, me: string, now: number) {
     options.reduce((sum, option) => sum + textWidth(option.text), 0) <= 40
     ? { task, options } : undefined;
   return {
+    task,
     note,
     since: task.waiting_since,
     age: requestAge(task, now),
@@ -51,3 +53,23 @@ export function describeRequest(task: TaskDto, me: string, now: number) {
 }
 
 export type ActivityRequest = ReturnType<typeof describeRequest>;
+
+/**
+ * A key for the row of each request, by the event that asked it. A row lasts as long as its request, whatever else the
+ * Task asks. A question put in place of the only one keeps its row too: what is open there stays open, and the server
+ * refuses what was chosen for the one before.
+ */
+export function createRequestKeys() {
+  let shown = new Map<string, ReadonlyMap<string | null, string>>();
+  return (tasks: readonly TaskDto[]): ReadonlyMap<TaskDto, string> => {
+    const before = shown;
+    const keys = new Map<TaskDto, string>();
+    shown = new Map([...Map.groupBy(tasks, ({ ref }) => ref)].map(([ref, asks]) => {
+      const was = before.get(ref);
+      const [only] = was?.size === 1 && asks.length === 1 ? was.values() : [];
+      for (const ask of asks) keys.set(ask, was?.get(ask.waiting_event_id) ?? only ?? `${ref}:${ask.waiting_event_id}`);
+      return [ref, new Map(asks.map((ask) => [ask.waiting_event_id, keys.get(ask)!]))];
+    }));
+    return keys;
+  };
+}

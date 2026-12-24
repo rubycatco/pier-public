@@ -76,7 +76,7 @@ export interface MessageDto {
    */
   readonly thread_deleted?: true | undefined;
   /**
-   * With `include_previews=true`, on what an agent's Run said in the conversation it works in: the Docs it changed since
+   * With `include_previews=true`, and always for a browser sign-in, on what an agent's Run said in the conversation it works in: the Docs it changed since
    * it last spoke there, each once (T-1722). Only those the caller may see now; absent when there are none.
    */
   readonly doc_changes?: readonly DocChangeDto[] | undefined;

@@ -29,6 +29,7 @@ import * as schema from "../packages/server/src/db/schema.ts";
 import { createActor, startRun, type TestActor } from "../packages/server/src/db/testing.ts";
 import type { RuntimeRelease } from "../packages/server/src/release.ts";
 import { injectBuildMeta } from "../packages/web/src/pwa/viewSourceBanner.ts";
+import { shouldPrecacheShellPath } from "../packages/web/src/pwa/webBundle.ts";
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
 
 import { describeWeb, webTests } from "./web/harness.ts";
@@ -1193,10 +1194,10 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
   }, 45_000);
 
   it("upgrades cleanly across two real builds (preserving lazy DocEditor chunks on an open old tab) and boots offline with unsent drafts intact", async ({ web }) => {
-    const { browser, server, webRoot, workspace } = web;
+    const { newContextOnDisk, server, webRoot, workspace } = web;
     await replaceDirectoryContents(webRoot, inject("webBuild"));
 
-    const context = await browser.newContext({
+    const context = await newContextOnDisk({
       viewport: { width: 390, height: 844 },
       isMobile: true,
       hasTouch: true,
@@ -1242,6 +1243,12 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       expect(upgradedCaches).toContain(cacheOne);
       const cacheTwo = upgradedCaches.find((key) => key !== cacheOne);
       expect(cacheTwo).toBeDefined();
+      // All of build 2 is there: offline, build 1's copy of a missing file would stand in for it unseen.
+      const kept = (await page.evaluate(
+        `caches.open(${JSON.stringify(cacheTwo)}).then((cache) => cache.keys()).then((all) => all.map((request) => new URL(request.url).pathname))`,
+      )) as readonly string[];
+      const built = (await readdir(inject("webUpgradeBuild"), { recursive: true })).map((file) => `/${file}`).filter(shouldPrecacheShellPath);
+      expect(built.filter((path) => !kept.includes(path))).toEqual([]);
 
       // On the still-open build-1 page, navigate to the Doc and open lazy-loaded CodeMirror DocEditor:
       // build-2's Service Worker serves build-1's DocEditor chunk from the retained prior shell cache without 404 or reload loop.
@@ -1270,6 +1277,8 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       expect(await offlineTextarea.inputValue()).toBe("Draft surviving build-1 to build-2 rollout and offline restart");
       expect(await offlinePage.getByRole("button", { name: "Offline" }).isDisabled()).toBe(true);
       expect(markReadRequests).toBe(0);
+      // The reader's portrait is drawn from the stylesheet the worker kept (T-1744).
+      await expect.poll(() => offlinePage.evaluate('getComputedStyle(document.querySelector("[data-portrait]")).backgroundImage.startsWith("url(")')).toBe(true);
 
       // Come back online: `/api/me` verifies automatically and mounts the live build-2 workspace with the draft intact.
       await context.setOffline(false);
@@ -1311,7 +1320,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       const target = `${server.url}/${hashForTarget(channel)}`;
       await reopened.goto(target, { waitUntil: "networkidle" });
       expect(await builtFrom(reopened)).toBe(COMMIT_A);
-      const banner = reopened.locator('main [role="status"]', { hasText: "Server updated to Pier 0.0.0-b" });
+      const banner = reopened.getByRole("status").filter({ hasText: "Server updated to Pier 0.0.0-b" });
       await banner.waitFor();
 
       // A plain reload would get the same cached page; the banner's Reload asks the network.
