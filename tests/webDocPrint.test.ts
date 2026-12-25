@@ -182,7 +182,8 @@ describeWeb("A Doc's @media print RFC-memo paper styles in WebKit", () => {
       });
 
       expect(docPrintMetrics.sidebar).toBe("none");
-      expect(docPrintMetrics.mobileNav).toBe("none");
+      // Desktop does not mount the mobile bottom bar at all (T-1747); verify print hides it on a phone viewport below.
+      expect(docPrintMetrics.mobileNav).toBeNull();
       expect(docPrintMetrics.toolbar).toBe("none");
       expect(docPrintMetrics.tocTop).toBe("none");
       expect(docPrintMetrics.tocSide).toBe("none");
@@ -205,6 +206,18 @@ describeWeb("A Doc's @media print RFC-memo paper styles in WebKit", () => {
       expect(docPrintMetrics.tableBreakInside).toBe("avoid");
       expect(docPrintMetrics.colophonDisplay).toBe("block");
       expect(docPrintMetrics.colophonText).toBe(`${docRef} · v2 · settled · ${expectedDate}`);
+
+      // On a phone viewport, MobileBottomNav mounts and `@media print` still hides it.
+      await page.setViewportSize({ width: 375, height: 812 });
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const { document, getComputedStyle } = globalThis as unknown as BrowserGlobals;
+            const el = document.querySelector("[data-mobile-bottom-nav]");
+            return el === null ? null : getComputedStyle(el).display;
+          }),
+        )
+        .toBe("none");
     } finally {
       await desktop.close();
     }

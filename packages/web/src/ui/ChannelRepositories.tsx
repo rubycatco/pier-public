@@ -1,9 +1,9 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
 import { CHANNEL_REPOS_MAX } from "@pier/shared/protocol";
 
 import { changeChannelRepo, type RepoChange } from "../channels/channelRepos.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { ALERT, Disclosure, FIELD, FIELD_HELP, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { messageOf, useSession } from "./session.ts";
 
@@ -11,9 +11,8 @@ export function ChannelRepositories({ channelId, repos }: {
   readonly channelId: string;
   readonly repos: readonly string[];
 }) {
-  const { api, me } = useSession();
+  const { api, me, refreshAfterMutation } = useSession();
   const owner = me.kind === "human" && me.role === "owner";
-  const queries = useQueryClient();
   const audience = useId();
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -30,7 +29,7 @@ export function ChannelRepositories({ channelId, repos }: {
     } catch (cause) {
       setError(messageOf(cause));
     } finally {
-      await queries.invalidateQueries({ queryKey: ["channels"] });
+      await refreshAfterMutation(queryPrefix("channels"));
       setBusy(false);
     }
   }

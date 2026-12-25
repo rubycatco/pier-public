@@ -224,8 +224,9 @@ describeWeb("The request chosen in Overview (T-1711)", () => {
   }) => {
     const { ask, now, cancelAll } = asker(api, agent, owner);
     const taker = await database.db.transaction((tx) => createActor(tx, "agent", { defaultRunnerId: runnerId, runtime: "claude" }));
-    const other = await ask("answer", "Build the other release");
-    const chosen = await ask("approval", "Ship the chosen release");
+    const other = await ask("approval", "Build the other release");
+    // A question: a request for approval ends when its Task changes hands.
+    const chosen = await ask("answer", "Ship the chosen release");
     const context = await browser.newContext({ serviceWorkers: "block", ...DESKTOP });
     try {
       const page = await context.newPage();
@@ -237,7 +238,7 @@ describeWeb("The request chosen in Overview (T-1711)", () => {
       await page.goto(`${server.url}/#/board`);
       await filter(new RegExp(`^@${agent.handle}`));
       await pick(page, chosen.ref);
-      const send = requests(page).locator(`[data-decision="${chosen.ref}"]`).getByRole("button", { name: SEND.approval });
+      const send = requests(page).locator(`[data-decision="${chosen.ref}"]`).getByRole("button", { name: SEND.answer });
       await send.waitFor();
 
       await api("PATCH", `/api/tasks/${chosen.ref}`, { assignee: taker.handle });
@@ -250,7 +251,7 @@ describeWeb("The request chosen in Overview (T-1711)", () => {
       await filter("All assignees");
       await send.waitFor();
       await filter(new RegExp(`^@${agent.handle}`));
-      await requests(page).locator(`[data-decision="${other.ref}"]`).getByRole("button", { name: SEND.answer }).waitFor();
+      await requests(page).locator(`[data-decision="${other.ref}"]`).getByRole("button", { name: SEND.approval }).waitFor();
       expect(await requests(page).getByText("Ship the chosen release").count()).toBe(0);
     } finally {
       await context.close();

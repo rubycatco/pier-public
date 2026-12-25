@@ -35,6 +35,7 @@ import {
   needingMessageSql,
   needsMeMessageSql,
   taskAsksSql,
+  taskNeedsSql,
   unreadTaskReportsSql,
   type NeedingMessageRow,
 } from "./needsMe.ts";
@@ -524,8 +525,9 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
     sql`EXISTS (SELECT 1 FROM ${messages} WHERE ${needsMe})`,
   );
 
+  // Each Task counts at least one, so as many Tasks as the display tells apart are enough to count.
   const boardNeedsPromise = db
-    .select({ id: tasks.id })
+    .select({ needs: taskNeedsSql(actor.id) })
     .from(tasks)
     .innerJoin(conversations, eq(conversations.id, tasks.workroomConversationId))
     .innerJoin(root, isRootOfConversation)
@@ -594,7 +596,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
     ]);
     return {
       entries: activityPage.entries,
-      board: toSummary(boardNeedsRows.length, boardHasUnread),
+      board: toSummary(boardNeedsRows.reduce((sum, { needs }) => sum + needs, 0), boardHasUnread),
       docs: toSummary(docsNeedsRows.length, docsHasUnread),
       threads: threadsSummary,
       next_before: activityPage.nextBefore,
@@ -782,7 +784,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
         ...(doc === undefined ? {} : { doc }),
       };
     }),
-    board: toSummary(boardNeedsRows.length, boardHasUnread),
+    board: toSummary(boardNeedsRows.reduce((sum, { needs }) => sum + needs, 0), boardHasUnread),
     docs: toSummary(docsNeedsRows.length, docsHasUnread),
     threads: threadsSummary,
     requests,

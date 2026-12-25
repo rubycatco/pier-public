@@ -15,10 +15,12 @@ import type { RefsView } from "../api/client.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { hashForRefSource, messageRefFor, nextRefsOffset } from "../messages/messageRef.ts";
 import { excerptPieces } from "../messages/refExcerpt.ts";
+import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import { formatCompactSidebarTime, formatFullDateTime } from "../time.ts";
 import { ALERT, COUNT_BUTTON, Icon, ICON_LABEL_BUTTON, OUTLINE_BUTTON } from "./bits.tsx";
 import { FoldToggle } from "./FoldToggle.tsx";
 import { type MenuAction, ModalDialog, Tip } from "./kit.tsx";
+import { scrollItself, showItself } from "./pageScroll.ts";
 import { messageOf, NewTaskContext, useDisplayTimeZone, useSession } from "./session.ts";
 import { RefStub } from "./RefStub.tsx";
 
@@ -38,6 +40,7 @@ function useRefs(ref: string, enabled = true, place?: string) {
     queryFn: ({ pageParam }) => api.refs(ref, pageParam, REFS_PAGE_SIZE, viewOf(place)),
     getNextPageParam: nextRefsOffset,
     enabled,
+    staleTime: LIVE_QUERY_STALE_TIME,
   });
   const sources = useMemo(() => query.data?.pages.flatMap((page) => page.sources) ?? [], [query.data]);
   const total = query.data?.pages.at(-1)?.total;
@@ -127,11 +130,11 @@ function Passage({ passage, refText, onOpen }: { readonly passage: string; reado
     flushSync(() => setOpen(!open));
     for (let node = box.current!.parentElement; node !== null; node = node.parentElement) {
       const from = node.scrollTop;
-      node.scrollTop += hitTop(ref.current!) - before;
+      scrollItself(node, node.scrollTop + hitTop(ref.current!) - before);
       if (node.scrollTop !== from) break;
     }
     // One read to its end may leave nothing of the folded row in view.
-    if (open) box.current!.scrollIntoView({ block: "nearest" });
+    if (open) showItself(box.current);
   };
   const below = folded !== undefined && folded.top + folded.height < (ref.current?.offsetHeight ?? 0);
   // Only how opaque a mask's color is counts.

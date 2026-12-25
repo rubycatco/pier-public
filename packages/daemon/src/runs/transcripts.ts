@@ -14,10 +14,12 @@
  * `answerBytes` (about 400 KB) of entries.
  */
 
-import { appendFile, mkdir, open, readdir, readFile, rm, stat } from "node:fs/promises";
+import { appendFile, mkdir, open, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { RUN_LOG_LIMITS, UUID_PATTERN, type RunLogEntry, type RunLogsFrame } from "@pier/shared/protocol";
+
+import { bytesOf, entryOn, rememberTranscripts, type TranscriptMemory } from "./transcriptPlaces.ts";
 
 export const TRANSCRIPT_DAYS = 30;
 /** The last entry of a transcript that reached `RUN_LOG_LIMITS.transcriptBytes`. */
@@ -81,34 +83,41 @@ export async function openTranscript(pierHome: string, runId: string): Promise<T
 
 /**
  * The entries from number `after` on, or without it the newest ones: as many as fit `RUN_LOG_LIMITS.answerBytes`.
- * A Run this machine kept no transcript of has none.
+ * A Run this machine kept no transcript of has none. With the same `memory`, asking again reads only what is new.
  */
-export async function readTranscript(pierHome: string, runId: string, after: number | undefined): Promise<Omit<RunLogsFrame, "type" | "request_id">> {
-  const text = await readFile(transcriptFile(pierHome, runId), "utf8").catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
-    throw error;
-  });
+export async function readTranscript(
+  pierHome: string,
+  runId: string,
+  after: number | undefined,
+  memory: TranscriptMemory = rememberTranscripts(),
+): Promise<Omit<RunLogsFrame, "type" | "request_id">> {
+  const file = transcriptFile(pierHome, runId);
   // A line cut short by a daemon that died while writing it is no entry, and is not counted: entry numbers are
   // the cursor `--after` pages by.
-  const lines = text.split("\n").flatMap((line): { entry: RunLogEntry; size: number }[] => {
-    if (line === "") return [];
-    try {
-      return [{ entry: JSON.parse(line) as RunLogEntry, size: Buffer.byteLength(line) + 1 }];
-    } catch {
-      return [];
-    }
-  });
-  const sizes = lines.map((line) => line.size);
+  const { starts, sizes } = (await memory.placesIn(file)) ?? { starts: [], sizes: [] };
   let [from, to] = [0, 0];
   let budget = RUN_LOG_LIMITS.answerBytes;
   if (after === undefined) {
     // Back from the end. At least one entry, so that a long one is not stuck behind the limit.
-    for (to = lines.length, from = to; from > 0 && (from === to || (sizes[from - 1] ?? 0) <= budget); from -= 1) budget -= sizes[from - 1] ?? 0;
+    for (to = sizes.length, from = to; from > 0 && (from === to || (sizes[from - 1] ?? 0) <= budget); from -= 1) budget -= sizes[from - 1] ?? 0;
   } else {
-    for (from = Math.min(after, lines.length), to = from; to < lines.length && (to === from || (sizes[to] ?? 0) <= budget); to += 1) budget -= sizes[to] ?? 0;
+    for (from = Math.min(after, sizes.length), to = from; to < sizes.length && (to === from || (sizes[to] ?? 0) <= budget); to += 1) budget -= sizes[to] ?? 0;
   }
-  const entries = lines.slice(from, to).map((line) => line.entry);
-  return { first: from, entries, total: lines.length };
+  return { first: from, entries: from === to ? [] : await entriesIn(file, starts[from] ?? 0, (starts[to - 1] ?? 0) + (sizes[to - 1] ?? 0)), total: sizes.length };
+}
+
+/** The entries in this part of the file, which begins and ends with one. */
+async function entriesIn(file: string, start: number, end: number): Promise<RunLogEntry[]> {
+  const handle = await open(file, "r");
+  try {
+    const lines = (await bytesOf(handle, start, end)).toString("utf8").split("\n");
+    return lines.flatMap((line) => {
+      const entry = entryOn(line);
+      return entry === undefined ? [] : [entry];
+    });
+  } finally {
+    await handle.close();
+  }
 }
 
 /** Deletes the transcripts last written more than `TRANSCRIPT_DAYS` ago. */

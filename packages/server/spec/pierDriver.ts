@@ -20,7 +20,7 @@ import { promisify } from "node:util";
 import { eq, inArray, sql } from "drizzle-orm";
 
 import { ACTIVE_RUN_STATUSES, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER } from "@pier/shared/protocol";
-import type { AgentMemoryFileResponse, AgentMemoryLogResponse, AgentMemoryResponse, DeliveredMessages, MessageDto, ReadMessagesResponse, RunDeliverFrame, RunStartFrame, ServerFrame, TokenUsage, UnseenMessagesResponse } from "@pier/shared/protocol";
+import type { AgentMemoryFileResponse, AgentMemoryLogResponse, AgentMemoryResponse, DeliveredMessages, MessageDto, ReadMessagesResponse, RunDeliverFrame, RunStartFrame, ServerFrame, TaskDto, TokenUsage, UnseenMessagesResponse } from "@pier/shared/protocol";
 
 import { gitMemory, type AgentMemory } from "../../daemon/src/memory/agentMemory.ts";
 import { SeenCursors } from "../../daemon/src/proxy/seenCursors.ts";
@@ -103,6 +103,8 @@ const done = <T>(result: ApiResult<T>): T => {
   if (result.status >= 300) throw new Error(said);
   return result.body;
 };
+/** Of all a Task asks, what it asked last. */
+const askedLast = (task: TaskDto) => task.asks?.at(-1)?.waiting_event_id;
 const notWoken = (body: { readonly not_woken?: { readonly handles: readonly string[] } | undefined }) => ({ not_woken: [...(body.not_woken?.handles ?? [])] });
 
 const memoryFile = (request: Request): string => (request.file === "main" ? "MEMORY.md" : text(request.file));
@@ -350,12 +352,12 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
       const ref = await refOf(text(request.task));
       await startWork(request, ref);
       const body = done(await api.updateTask(callerOf(request), ref, { status: "waiting", waiting_on: "answer", waiting_for: request.of, waiting_note: request.text }));
-      return { id: body.task.waiting_event_id, ...notWoken(body) };
+      return { id: askedLast(body.task), ...notWoken(body) };
     },
     async request(request) {
       const ref = await refOf(text(request.task));
       await startWork(request, ref);
-      return { id: done(await api.updateTask(callerOf(request), ref, { status: "waiting", waiting_on: "approval", waiting_note: request.text })).task.waiting_event_id };
+      return { id: askedLast(done(await api.updateTask(callerOf(request), ref, { status: "waiting", waiting_on: "approval", waiting_note: request.text })).task) };
     },
     async decide(request) {
       const body = { waiting_event_id: request.request, ...(request.text === undefined ? {} : { note: request.text }) };

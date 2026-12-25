@@ -265,6 +265,8 @@ function DirectMessageSidebarItem({
 }
 
 export interface AccountMenuItemsProps {
+  /** Whether the containing menu is open (disables live undeployed refetches while closing). */
+  readonly open: boolean;
   /** The phone's More menu lists the workspace destinations first; the desktop sidebar shows them on the rail. */
   readonly footerPlaces?: readonly SidebarFooterPlaceItem[] | undefined;
   onWillOpenDialog(): void;
@@ -274,6 +276,7 @@ export interface AccountMenuItemsProps {
 
 /** Account actions in the desktop sidebar's account menu and the phone's `More` menu, after `footerPlaces` if any. */
 export function AccountMenuItems({
+  open,
   footerPlaces = [],
   onWillOpenDialog,
   onOpenReleaseFromMenu,
@@ -281,7 +284,7 @@ export function AccountMenuItems({
 }: AccountMenuItemsProps) {
   const { api, signOut } = useSession();
   const showShortcuts = useShowShortcuts();
-  const { versionLabel, buildSummary, undeployedSummary } = useReleaseState();
+  const { versionLabel, buildSummary, undeployedSummary } = useReleaseState({ includeUndeployed: open });
   const releaseAriaLabel = `${versionLabel}${buildSummary === undefined ? "" : `, ${buildSummary}`}${
     undeployedSummary === null ? "" : `, ${undeployedSummary.sentence}`
   } — Changelog`;
@@ -431,6 +434,7 @@ export function Sidebar({
   const { effectiveChannels, effectiveOthers, pinnedDocRefSet, isPinned, isDmPinned, togglePin } = sections;
   const { pinnedEntries, unpinnedChannels, unpinnedOthers } = sections;
   const navRef = useRef<HTMLElement>(null);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const handingFocusToDialogRef = useRef(false);
   const pendingFocusPinRef = useRef<{ readonly id: string; readonly kind: "channel" | "doc" | "dm" } | undefined>(undefined);
 
@@ -613,8 +617,10 @@ export function Sidebar({
           </ul>
           <SidebarWharf places={footerPlaces} />
           <Menu.Root
+            open={accountMenuOpen}
             onOpenChange={(open) => {
               if (open) handingFocusToDialogRef.current = false;
+              setAccountMenuOpen(open);
             }}
           >
             <Menu.Trigger
@@ -633,6 +639,7 @@ export function Sidebar({
                   className={`${SURFACE} ${POP} max-h-[calc(var(--available-height)-var(--safe-top))] w-[var(--anchor-width)] min-w-52 max-w-[calc(100vw-0.75rem-var(--safe-left)-var(--safe-right))] overflow-y-auto overscroll-contain p-1`}
                 >
                   <AccountMenuItems
+                    open={accountMenuOpen}
                     onWillOpenDialog={() => {
                       handingFocusToDialogRef.current = true;
                     }}

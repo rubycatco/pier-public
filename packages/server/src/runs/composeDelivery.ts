@@ -33,6 +33,7 @@ import { actors, conversationMembers, conversations, messages, readStates, tasks
 import { getInbox } from "../inbox/getInbox.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { callsOn, firstOwedIn, hopFor, isNoSpentRecall, isOwedTo, owesInSql, questionsOwedIn, taskWorkable } from "../obligations/owed.ts";
+import { isPrResultEvent } from "../tasks/prWatch.ts";
 import { ownWakesStillToCome } from "../wakes/wakes.ts";
 import { composeDocBlock } from "./docBlock.ts";
 import { namedElsewhere } from "./namedElsewhere.ts";
@@ -131,11 +132,12 @@ interface Row {
   readonly needs: boolean;
   /** The message names the agent. */
   readonly mentioned: boolean;
+  /** What became of the Task's pull request (tasks/prWatch.ts). */
+  readonly pullRequest: boolean;
   /** The event of a wake the agent set for itself. */
   readonly ownWake: boolean;
-  /** Of those, the end of a process it started with `pier bg --wake`. */
+  /** Of those, the end of a process it started with `pier bg --wake`, and the return of one with a rule (`--every`). */
   readonly backgroundEnd: boolean;
-  /** The return of a wake the agent set for itself with a rule (`pier wake --every`). */
   readonly everyWake: boolean;
   /** A person's new message in a channel the agent watches. */
   readonly watchedTopic: boolean;
@@ -193,6 +195,7 @@ function selectRowsFor(db: DbPool, agentId: string, needs: SQL) {
       needs: sql<boolean>`${needs}`,
       mentioned: sql<boolean>`${agentId} = ANY(${messages.mentions})`,
       ownWake: sql<boolean>`${isOwnWake(agentId)}`,
+      pullRequest: sql<boolean>`${isPrResultEvent}`,
       backgroundEnd: sql<boolean>`${messages.metadata} ? ${sql.raw(`'${BACKGROUND_END_KEY}'`)}`,
       everyWake: sql<boolean>`${isOwnEveryWake(agentId)}`,
       watchedTopic: sql<boolean>`${isWatchedTopic(agentId)}`,
@@ -502,11 +505,10 @@ function wokenBy(
   wakeDepthLimit: number,
 ): string {
   const rule = (row: Row): string =>
-    row.ownWake
-      ? // What became of the Task's pull request comes back as the agent's own wake does (tasks/prWatch.ts).
-        row.byServer
-        ? "your Task's pull request"
-        : row.backgroundEnd ? "the end of your background process" : "your own pier wake"
+    row.pullRequest && conversation.ownTask
+      ? "your Task's pull request"
+      : row.ownWake
+        ? row.backgroundEnd ? "the end of your background process" : "your own pier wake"
       : row.passedReply !== null
         ? "a person's reply where your Task reports"
         : conversation.ownTask

@@ -6,12 +6,12 @@
  */
 
 import { Popover } from "@base-ui/react/popover";
-import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 
 import type { TaskDto, UpdateTaskBody } from "@pier/shared/protocol";
 
 import { panelRequestKey } from "../panels/livePanels.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import {
   eachPrLabels,
   mayStartReview,
@@ -85,8 +85,7 @@ function ReviewForm({
   change(body: UpdateTaskBody): Promise<boolean>;
   onStarted(): void;
 }) {
-  const { api } = useSession();
-  const queries = useQueryClient();
+  const { api, refreshAfterMutation } = useSession();
   const prs = openPrs(task);
   const repos = taskRepos(task);
   // Code and pull requests are read from the Task's worktrees: with none yet, only a plan can be reviewed.
@@ -124,7 +123,7 @@ function ReviewForm({
     api
       .reviewTask(task.ref, body)
       .then(() => {
-        void queries.invalidateQueries({ queryKey: ["tasks"] });
+        void refreshAfterMutation(queryPrefix("tasks"));
         onStarted();
       })
       .catch((failure: unknown) => {

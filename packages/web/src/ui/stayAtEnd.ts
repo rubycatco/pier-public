@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, type RefObject } from "react";
 
 import { isShown } from "../messages/listEnd.ts";
 import { keepEnd, type EndKeeper } from "../messages/stayAtEnd.ts";
+import { scrollItself } from "./pageScroll.ts";
 
 /**
  * Keeps the end of a scrolling list before a reader who was there while what
@@ -40,7 +41,7 @@ export function useStayAtEnd(
     };
     // Called after the new height is laid out and before it is painted: the reader never sees the gap.
     const observer = new ResizeObserver(() => {
-      if (end.resized(list.offsetHeight, box.clientHeight) && isShown(box)) box.scrollTop = box.scrollHeight;
+      if (end.resized(list.offsetHeight, box.clientHeight) && isShown(box)) scrollItself(box, box.scrollHeight);
     });
     box.addEventListener("scroll", onScroll, { passive: true });
     observer.observe(list);

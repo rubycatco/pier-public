@@ -9,6 +9,7 @@ import { open } from "node:fs/promises";
 
 import { RUN_CONTEXT_LIMITS, type ContextInputPart, type RunContextPartsDto, type RunLogEntry } from "@pier/shared/protocol";
 
+import { rememberPerFile, type PerFile } from "./perFile.ts";
 import { transcriptFile } from "./transcripts.ts";
 
 /** Pier's blocks at the top level of an input, by the part they count in. Anything else is `other`. */
@@ -138,18 +139,28 @@ export async function readTranscriptStart(file: string, bytes: number = RUN_CONT
   }
 }
 
-/** The parts of each Run this machine kept a transcript of, one transcript at a time. */
+const partsOf = (file: string, remembered: PerFile<RunContextPartsDto | undefined>): Promise<RunContextPartsDto | undefined> =>
+  remembered.of(file, async () => {
+    const read = await readTranscriptStart(file);
+    return read === undefined ? undefined : addUp(read.entries, read.partial);
+  });
+
+/**
+ * The parts of each Run this machine kept a transcript of, one transcript at a time. With the same `remembered`,
+ * a transcript that did not change since is not read again.
+ */
 export async function contextOfRuns(
   pierHome: string,
   runIds: readonly string[],
+  remembered: PerFile<RunContextPartsDto | undefined> = rememberPerFile(),
 ): Promise<{ readonly run_id: string; readonly parts: RunContextPartsDto }[]> {
   const found: { run_id: string; parts: RunContextPartsDto }[] = [];
   for (const runId of runIds.slice(0, RUN_CONTEXT_LIMITS.runs)) {
-    const read = await readTranscriptStart(transcriptFile(pierHome, runId)).catch((error: unknown) => {
+    const parts = await partsOf(transcriptFile(pierHome, runId), remembered).catch((error: unknown) => {
       console.error(`Reading the transcript of Run ${runId} failed:`, error);
       return undefined;
     });
-    if (read !== undefined) found.push({ run_id: runId, parts: addUp(read.entries, read.partial) });
+    if (parts !== undefined) found.push({ run_id: runId, parts });
   }
   return found;
 }

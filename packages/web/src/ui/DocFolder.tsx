@@ -17,6 +17,7 @@ import type { DocDto } from "@pier/shared/protocol";
 import {
   checkDocFolderInput,
   docFolderCrumbs,
+  knownDocFolders,
   openDocFolders,
   type DocFolderNode,
   type DocFolderSelection,
@@ -26,7 +27,7 @@ import { hashForDocs, type DocsStatusTab } from "../routes.ts";
 import { ALERT, ALERT_TEXT, FIELD, Icon, PRIMARY_BUTTON, QUIET_BUTTON, GROUP_LABEL } from "./bits.tsx";
 import { ModalDialog } from "./kit.tsx";
 import { SuggestInput } from "./kitSelect.tsx";
-import { messageOf } from "./session.ts";
+import { messageOf, useDocs } from "./session.ts";
 
 const CRUMB_LINK =
   "min-w-0 truncate rounded-sm text-ink-600 transition-colors hover:text-ink-950 hover:underline dark:text-ink-300 dark:hover:text-white";
@@ -157,17 +158,17 @@ export function DocFolderField({
 /** Open the move form from anywhere in a long Doc without scrolling away from the current paragraph. */
 export function MoveDocDialog({
   info,
-  folders,
   opener,
   onClose,
   onMove,
 }: {
   readonly info: DocDto;
-  readonly folders: readonly string[];
   readonly opener: RefObject<HTMLButtonElement | null>;
   onClose(): void;
   onMove(folder: string | null): Promise<void>;
 }) {
+  const docs = useDocs().data?.docs;
+  const folders = useMemo(() => knownDocFolders(docs ?? []), [docs]);
   const folder = info.folder ?? null;
   const [draft, setDraft] = useState(folder ?? "");
   const [busy, setBusy] = useState(false);

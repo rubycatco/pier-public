@@ -21,6 +21,7 @@ import {
   type RunActivityReport,
   type RunDeliverFrame,
   type RunEventFrame,
+  type RunContextPartsDto,
   type RunContextRequestFrame,
   type RunMcpRequestFrame,
   type RunLogsRequestFrame,
@@ -52,6 +53,8 @@ import { runInThisProcess } from "./runs/host/launchRunProcess.ts";
 import { startRunProcesses, type RunProcessesOptions } from "./runs/host/runProcesses.ts";
 import { contextOfRuns } from "./runs/contextParts.ts";
 import { createMcpReader } from "./runs/mcpCalls.ts";
+import { rememberPerFile } from "./runs/perFile.ts";
+import { rememberTranscripts } from "./runs/transcriptPlaces.ts";
 import { readTranscript } from "./runs/transcripts.ts";
 import { createMachineReader, type MachineReading } from "./machine/machineReading.ts";
 import { DRAIN_STATUS_EVERY_MS, drainReport, removeDrainStatus, writeDrainStatus, type DrainReported } from "./service/drainStatus.ts";
@@ -599,8 +602,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   }
 
   /** Answers with what this machine kept of the Run, and how full its context is (T-1174); an unreadable transcript as empty, so no one waits. */
+  const transcripts = rememberTranscripts();
   async function sendLogs(frame: RunLogsRequestFrame): Promise<void> {
-    const found = await readTranscript(options.pierHome, frame.run_id, frame.after).catch((error: unknown) => {
+    const found = await readTranscript(options.pierHome, frame.run_id, frame.after, transcripts).catch((error: unknown) => {
       console.error(`Reading the transcript of Run ${frame.run_id} failed:`, error);
       return { first: 0, entries: [], total: 0 };
     });
@@ -608,8 +612,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   }
 
   /** What the Runs' transcripts record, by part (T-586); one this machine cannot read is left out, so no one waits. */
+  const contexts = rememberPerFile<RunContextPartsDto | undefined>();
   async function sendContext(frame: RunContextRequestFrame): Promise<void> {
-    const runs = await contextOfRuns(options.pierHome, frame.run_ids).catch((error: unknown) => {
+    const runs = await contextOfRuns(options.pierHome, frame.run_ids, contexts).catch((error: unknown) => {
       console.error("Adding up transcripts failed:", error);
       return [];
     });

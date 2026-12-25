@@ -262,6 +262,8 @@ describeWeb("Task approval (T-1375)", () => {
         const [box, note, button] = await Promise.all([card.boundingBox(), field.boundingBox(), send.boundingBox()]);
         return !!box && !!note && !!button && note.y >= box.y && button.y + button.height <= box.y + box.height;
       }).toBe(true);
+      // It has just moved.
+      await page.waitForTimeout(600);
       await send.tap();
       await card.waitFor({ state: "detached" });
       await copy.waitFor();

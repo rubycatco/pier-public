@@ -43,12 +43,13 @@ export async function createPgliteDatabase(): Promise<Database> {
 const NO_SWITCH_TO_MAKE = [`COMMENT ON TABLE "obligations" IS NULL`, `COMMENT ON COLUMN "obligations"."given_run_id" IS NULL`];
 
 /**
- * Empties every table. For a test file whose tests each need a world of their
- * own and cannot afford a database each: one that looks at every Run or every agent.
+ * Empties every table but the two that hold what a server makes for itself (`push_identity`, `github_webhook_secret`).
+ * For a test file whose tests each need a world of their own and cannot afford a database each: one that looks at every
+ * Run or every agent.
  */
 export async function emptyDatabase(db: DbPool): Promise<void> {
-  // Everything else hangs from these three by foreign keys.
-  await db.execute(sql`TRUNCATE ${schema.actors}, ${schema.runners}, ${schema.conversations} CASCADE`);
+  // Everything else hangs from the first three by foreign keys.
+  await db.execute(sql`TRUNCATE ${schema.actors}, ${schema.runners}, ${schema.conversations}, ${schema.releaseAnnouncements} CASCADE`);
 }
 
 export interface RealPgDatabase {

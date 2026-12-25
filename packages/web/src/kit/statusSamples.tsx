@@ -110,12 +110,15 @@ function RouteSample() {
     <div className={`${TASK_ROUTE.frame} w-full`}>
       <div className={TASK_ROUTE.strip}>
         <div className={TASK_ROUTE.chain}>
-          <span className={TASK_ROUTE.stop}><RouteStub icon="settled" name="T-41" /></span>
-          <span className={TASK_ROUTE.stop}>{line}<RouteStub icon="waiting" name="T-42" underWay /></span>
-          <span className={TASK_ROUTE.stop}>{line}<RouteStub icon="todo" name="T-43" /></span>
-          <span className={TASK_ROUTE.stop}><RouteStub icon="todo" name="T-44" /></span>
+          <span className={TASK_ROUTE.step}><span className={TASK_ROUTE.stop}><RouteStub icon="settled" name="T-41" /></span></span>
+          <span className={TASK_ROUTE.step}>{line}<span className={TASK_ROUTE.stop}><RouteStub icon="waiting" name="T-42" underWay /></span></span>
+          <span className={TASK_ROUTE.step}>
+            {line}
+            <span className={TASK_ROUTE.stop}><RouteStub icon="todo" name="T-43" /></span>
+            <span className={TASK_ROUTE.stop}><RouteStub icon="todo" name="T-44" /></span>
+          </span>
         </div>
-        <span className={TASK_ROUTE.stop}><button type="button" className={CHIP_BUTTON}>+3 later</button></span>
+        <span className={TASK_ROUTE.step}><button type="button" className={CHIP_BUTTON}>+3 later</button></span>
       </div>
     </div>
   );
@@ -505,8 +508,8 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       {
         name: "TASK_ROUTE",
         from: "ui/bits.tsx",
-        use: "A Doc's Tasks in the order they are done. A `chain` holds Tasks that depend on each other, with a `line` only before one that needs what is on its left. Tasks with no order between them are chains of their own. In a list, `drop` leads down to the next row.",
-        code: '<div className={TASK_ROUTE.chain}><span className={TASK_ROUTE.stop}>…</span><span className={TASK_ROUTE.stop}><span className={TASK_ROUTE.line} />…</span></div>',
+        use: "A Doc's Tasks in the order they are done. A `chain` holds Tasks that depend on each other. Those that can be done at the same time touch in one `step`, with a `line` only before a step that needs the one on its left. Tasks with no order between them are chains of their own. In a list, `inList` lets the stubs of a step touch and `drop` leads down to the next row.",
+        code: '<div className={TASK_ROUTE.chain}><span className={TASK_ROUTE.step}><span className={TASK_ROUTE.line} /><span className={TASK_ROUTE.stop}>…</span><span className={TASK_ROUTE.stop}>…</span></span></div>',
         sample: <RouteSample />,
       },
       {

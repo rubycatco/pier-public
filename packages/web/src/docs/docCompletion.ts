@@ -5,6 +5,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import type { Api } from "../api/client.ts";
 import { channelCompletionName, completionAt, matchActors, matchChannels } from "../messages/mention.ts";
+import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import { OPEN_TASKS_FETCHED } from "../tasks/board.ts";
 import { blockAt, docBlocks } from "./docBlocks.ts";
 import { lineBreak } from "./liveDoc.ts";
@@ -85,14 +86,15 @@ export function docCompletion(api: Api, queries: QueryClient, home: () => string
     const ref = /(?<![A-Za-z0-9_-])([DT])-([\p{L}\p{N}_-]{0,64})$/u.exec(prefix);
     if (!ref && !token) return null;
     const from = line.from + (token?.start ?? ref!.index);
-    const staleTime = 30_000;
+    const staleTime = LIVE_QUERY_STALE_TIME;
     let options: Completion[];
     try {
       if (token?.kind === "mention") {
         const { actors } = await queries.fetchQuery({ queryKey: ["actors"], queryFn: () => api.actors(), staleTime });
         options = matchActors(actors, token.query, 12).map((actor) => ({ label: "@" + actor.handle, detail: actor.display_name }));
       } else if (token?.kind === "channel") {
-        const { channels } = await queries.fetchQuery({ queryKey: ["channels"], queryFn: () => api.channels(), staleTime });
+        // Channel creation does not emit `channels:updated`, so inherit `PAGE_QUERY_DEFAULTS`'s bounded staleTime.
+        const { channels } = await queries.fetchQuery({ queryKey: ["channels"], queryFn: () => api.channels() });
         options = matchChannels(channels, token.query, 12).map((channel) => ({ label: "#" + channelCompletionName(channel) }));
       } else if (ref?.[1] === "D") {
         const { docs } = await queries.fetchQuery({ queryKey: ["docs", "list"], queryFn: () => api.docs(), staleTime });

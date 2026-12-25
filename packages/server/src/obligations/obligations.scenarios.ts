@@ -202,7 +202,7 @@ export function describeObligations(where: string, open: () => Promise<{ readonl
       expect(await handed()).toEqual([expect.objectContaining({ agentId: world.agentId, conversationId: task.workroom_conversation_id, taskId: task.id })]);
     });
 
-    it("lets go of a question asked anew of someone else, and of what was said there for the one no longer asked", async () => {
+    it("lets go of a question that one to someone else takes the place of, and of what was said there for the one no longer asked", async () => {
       const { task, run } = await taskFor(world.agent);
       await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: second.handle, waiting_note: "Which schema?" });
       const [question] = await owing(second.id);
@@ -210,16 +210,16 @@ export function describeObligations(where: string, open: () => Promise<{ readonl
       expect((await owing(second.id)).map((row) => row.reason)).toEqual(["question", "asked_chat"]);
       expect((await handed()).filter((need) => need.agentId === second.id).map((need) => need.causes)).toEqual([[question?.causeId, said.id]]);
 
-      await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: world.owner.handle, waiting_note: "OK to drop v1?" });
+      await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: world.owner.handle, waiting_note: "OK to drop v1?", waiting_replaces: question?.causeId });
       expect(await owing(second.id)).toEqual([]);
       expect(await settlementOf(second.id, question?.causeId ?? "")).toBe("replaced");
       expect(await owing(world.ownerId)).toEqual([expect.objectContaining({ reason: "question", kind: "answer" })]);
       expect((await handed()).filter((need) => need.agentId === second.id)).toEqual([]);
     });
 
-    it("keeps what names the agent asked when the question is asked of someone else, and hands it as a mention (T-1779)", async () => {
+    it("keeps what names the agent asked when a question to someone else takes the place of its own, and hands it as a mention (T-1779)", async () => {
       const { task, run } = await taskFor(world.agent);
-      const ask = (whom: string) => api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: whom, waiting_note: "Which schema?" });
+      const ask = (whom: string, instead?: string) => api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: whom, waiting_note: "Which schema?", waiting_replaces: instead });
       await ask(second.handle);
       const [question] = await owing(second.id);
       const plain = (await api.send(world.owner, task.ref, "The v1 schema is gone.")).body.message;
@@ -231,7 +231,7 @@ export function describeObligations(where: string, open: () => Promise<{ readonl
       expect(asked?.causesHere).toEqual([question?.causeId, plain.id, named.id]);
       expect(asked?.text).toContain("Woken by: a Task that waits for your answer.");
 
-      await ask(world.owner.handle);
+      await ask(world.owner.handle, question?.causeId);
       expect(await settlementOf(second.id, plain.id)).toBe("replaced");
       expect(await owing(second.id)).toEqual([expect.objectContaining({ reason: "mention", causeId: named.id })]);
       expect((await handed()).filter((need) => need.agentId === second.id).map((need) => need.causes)).toEqual([[named.id]]);

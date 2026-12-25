@@ -128,6 +128,8 @@ export const updateTaskBodySchema: z.ZodType<UpdateTaskBody> = z.strictObject({
   waiting_options: waitingOptions.optional(),
   waiting_questions: waitingQuestions.optional(),
   waiting_action: waitingAction.optional(),
+  waiting_also: z.boolean().optional(),
+  waiting_replaces: z.string().regex(UUID_PATTERN, "waiting_replaces is a message id").optional(),
   result: z.string().trim().min(1).max(MAX_TASK_RESULT_LENGTH).optional(),
   assignee: z.string().min(1).max(40).nullable().optional(),
   add_dependencies: taskReferences.optional(),

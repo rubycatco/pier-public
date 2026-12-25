@@ -353,6 +353,21 @@ describe("a request about Tasks", () => {
       body: JSON.stringify({ status: "done", result: "Fixed." }),
     });
   });
+
+  it("requests pinned-only Docs with pinned=true and omits it otherwise", async () => {
+    const fetchMock = answering(200, { docs: [] });
+    const api = createApi("t", { fetch: fetchMock });
+
+    await api.docs();
+    await api.docs({ pinned: true });
+    await api.docs({ pinned: false, status: "active" });
+
+    expect([0, 1, 2].map((call) => [requestOf(fetchMock, call).method, requestOf(fetchMock, call).path])).toEqual([
+      ["GET", "/api/docs"],
+      ["GET", "/api/docs?pinned=true"],
+      ["GET", "/api/docs?status=active"],
+    ]);
+  });
 });
 
 describe("a request that fails", () => {

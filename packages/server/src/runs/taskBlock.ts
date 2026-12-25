@@ -160,8 +160,8 @@ export async function composeTaskBlock(
 
 /**
  * A line for whoever has the Task, when what it is given now holds a message the person its question waits on
- * wrote after asking (T-397): a plain message does not end the wait, and while it waits the pull request's
- * results do not wake the agent, so it is the one to say whether the message lets it go on. With every
+ * wrote after asking (T-397): a plain message does not end the wait, so the agent is the one to say whether it
+ * lets it go on. With every
  * delivery, not only a Run's first: the person often answers while the Run that asked is still going. "After"
  * is by the workroom's own order (`conv_seq`) from the event that began the wait, not by the clock, so a
  * message to an earlier question does not count. Approvals are not taken from a message: they have their buttons. Of
@@ -188,8 +188,7 @@ export async function answeredInPassing(
   if (asked === undefined || said === undefined) return "";
   const ref = taskRef(task.number);
   return (
-    `@${asked.askedHandle} wrote [${said.convSeq}] after ${ref} asked them. A message is not an answer: ${ref} still shows as waiting on them, ` +
-    `and its pull request's checks and reviews are recorded but wake you only once it is back in progress. ` +
+    `@${asked.askedHandle} wrote [${said.convSeq}] after ${ref} asked them. A message is not an answer: ${ref} still shows as waiting on them. ` +
     `If what they wrote lets you go on, run pier task update ${ref} --status in_progress before you go on${open.length > 1 ? `, which ends everything it asks (${openAsksText(open)})` : ""}; ` +
     `if it asks you something, reply and leave it waiting.`
   );

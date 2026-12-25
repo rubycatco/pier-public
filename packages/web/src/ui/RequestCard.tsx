@@ -1,9 +1,9 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useState } from "react";
 
 import type { MessageDto, MessageRequestDto } from "@pier/shared/protocol";
 
 import { mayDecideRequest, requestStandingText } from "../messages/ownerRequests.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { ANSWER_BUTTON, DECLINE_BUTTON, INSET, QUESTION_BOX, YouDot } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { messageOf, useInbox, useSession } from "./session.ts";
@@ -16,8 +16,7 @@ export const LiveRequestsContext = createContext<ReadonlyMap<string, MessageRequ
  * again since, the server refuses it, and nothing is decided on a request not seen.
  */
 export function RequestButtons({ messageId, request }: { readonly messageId: string; readonly request: MessageRequestDto }) {
-  const { api } = useSession();
-  const queries = useQueryClient();
+  const { api, refreshAfterMutation } = useSession();
   const [sending, setSending] = useState<string | undefined>(undefined);
   const [decided, setDecided] = useState<string>();
   const decide = async (verb: "approve" | "decline", text: string): Promise<void> => {
@@ -28,7 +27,7 @@ export function RequestButtons({ messageId, request }: { readonly messageId: str
     } catch (error) {
       reportFailure("The request was not decided", messageOf(error));
     }
-    void queries.invalidateQueries({ queryKey: ["inbox"] });
+    void refreshAfterMutation(queryPrefix("inbox"));
     setSending(undefined);
   };
   return (

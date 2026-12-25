@@ -135,34 +135,39 @@ const LETTER = 6.6;
 const STUB_FRAME = 35;
 const LINE = 24;
 const GAP = 4;
+/** The stubs of one stage share an edge. */
+const SHARED_EDGE = -1;
 const CHAIN_GAP = 12;
 /** `12 done` and `+11 later`, in an 11px chip. */
 const FOLD = 66;
 const MAX_ROWS = 2;
 
-/** How many rows the pieces take: each stays whole on a row where it can, and wraps by itself where it is too wide. */
-function rowsTaken(pieceWidths: readonly (readonly number[])[], width: number): number {
+/** It stays whole on a row where it can. Where it is too wide, it wraps between its `parts`, on rows of its own. */
+interface Block {
+  readonly width: number;
+  readonly gap: number;
+  readonly parts: readonly Block[];
+}
+
+const stubWidth = ({ task }: OutcomeRow): number => STUB_FRAME + LETTER * task.ref.length;
+const single = (width: number): Block => ({ width, gap: 0, parts: [] });
+const block = (parts: readonly Block[], gap: number): Block => ({ width: parts.reduce((sum, each) => sum + each.width, gap * (parts.length - 1)), gap, parts });
+
+/** How many rows the parts of a block take, as `flex-wrap` lays them out. */
+function rowsTaken({ parts, gap }: Block, width: number): number {
   let rows = 1;
   let x = 0;
-  for (const piece of pieceWidths) {
-    const whole = piece.reduce((sum, each) => sum + each, GAP * (piece.length - 1));
-    if (x > 0 && x + CHAIN_GAP + whole > width) {
+  for (const part of parts) {
+    if (x > 0 && x + gap + part.width > width) {
       rows += 1;
       x = 0;
     }
-    if (x > 0) x += CHAIN_GAP;
-    if (whole <= width) {
-      x += whole;
-      continue;
+    if (part.width <= width || part.parts.length === 0) {
+      x += (x > 0 ? gap : 0) + part.width;
+    } else {
+      rows += rowsTaken(part, width) - 1;
+      x = width;
     }
-    for (const [index, each] of piece.entries()) {
-      if (index > 0 && x + GAP + each > width) {
-        rows += 1;
-        x = 0;
-      }
-      x += (x > 0 ? GAP : 0) + each;
-    }
-    x = width;
   }
   return rows;
 }
@@ -180,15 +185,17 @@ export function routeView(route: OutcomeRoute, width: number): RouteView {
   };
   const fits = (seen: RouteView): boolean => {
     const drawn = seen.chains.map((chain) =>
-      chain.flatMap((stage, index) =>
-        stage.map(({ task }, at) => STUB_FRAME + LETTER * task.ref.length + (at === 0 && (index > 0 || seen.doneLeads) ? LINE + GAP : 0)),
+      chain.map((stage, index) =>
+        block(stage.map((row, at) => single(stubWidth(row) + (at === 0 && (index > 0 || seen.doneLeads) ? LINE + GAP : 0))), SHARED_EDGE),
       ),
     );
-    if (seen.hiddenJoined) drawn[0]!.push(LINE + GAP + FOLD);
-    else if (seen.hidden > 0) drawn.push([FOLD]);
-    if (seen.doneLeads) drawn[0]!.unshift(FOLD);
-    else if (route.done.length > 0) drawn.unshift([FOLD]);
-    return rowsTaken(drawn, width) <= MAX_ROWS;
+    if (seen.hiddenJoined) drawn[0]!.push(single(LINE + GAP + FOLD));
+    else if (seen.hidden > 0) drawn.push([single(FOLD)]);
+    // One Task done keeps its stub. More of them fold.
+    const done = single(route.done.length === 1 ? stubWidth(route.done[0]!) : FOLD);
+    if (seen.doneLeads) drawn[0]!.unshift(done);
+    else if (route.done.length > 0) drawn.unshift([done]);
+    return rowsTaken(block(drawn.map((chain) => block(chain, GAP)), CHAIN_GAP), width) <= MAX_ROWS;
   };
 
   const whole = view(route.chains);

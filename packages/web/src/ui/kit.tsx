@@ -303,7 +303,10 @@ export function ModalDialog({
   );
 }
 
-/** Toasts, from anywhere, at the top right, clear of the composer: what an action did elsewhere on the page, or why it did not. */
+/**
+ * Toasts, from anywhere, at the top right, clear of the composer: what an action did elsewhere on the page, or why it did
+ * not. One that leaves takes half a second, so that a tap meant for it does not reach a button under it (`tasks/approval.ts`).
+ */
 export const toasts = Toast.createToastManager();
 
 /** An action failed where there is no form to say so beside it. */
@@ -320,7 +323,7 @@ function Toasts() {
           <Toast.Root
             key={toast.id}
             toast={toast}
-            className={`${SURFACE} relative flex items-start gap-3 py-2.5 pr-2 pl-3.5 transition-[opacity,translate] duration-200 ease-out data-ending-style:-translate-y-2 data-ending-style:opacity-0 data-starting-style:-translate-y-2 data-starting-style:opacity-0`}
+            className={`${SURFACE} relative flex items-start gap-3 py-2.5 pr-2 pl-3.5 transition-[opacity,translate] duration-200 ease-out data-ending-style:-translate-y-2 data-ending-style:opacity-0 data-ending-style:duration-500 data-starting-style:-translate-y-2 data-starting-style:opacity-0`}
           >
             <span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${toast.type === "error" ? "bg-amber-500" : "bg-ink-900 dark:bg-ink-50"}`} />
             <div className="min-w-0 flex-1">

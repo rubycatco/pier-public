@@ -9,6 +9,7 @@ import type { Timeline } from "../messages/timeline.ts";
 import { timelineKey } from "../messages/timelineStore.ts";
 import { randomKey } from "../messages/sendAttempt.ts";
 import { hashForTarget } from "../routes.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { newTaskAssigneeOptions, newTaskHomeOptions, resolveNewTaskChoice, resolveNewTaskHome } from "../tasks/board.ts";
 import { channelOnScreen, creationBody, creationContext, draftFor, newDraft, resolveStart, type CreationDraft, type TaskStart } from "../tasks/newTask.ts";
 import { ALERT, CHIP, FIELD, FIELD_HELP, FIELD_LABEL, Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, LINK, PRIMARY_BUTTON, TONE } from "./bits.tsx";
@@ -65,8 +66,7 @@ function NewTaskForm({
   readonly finalFocus?: Dialog.Popup.Props["finalFocus"];
   readonly start: TaskStart;
 }) {
-  const { api, taskDrafts: { creating: newTaskDrafts } } = useSession();
-  const queries = useQueryClient();
+  const { api, taskDrafts: { creating: newTaskDrafts }, refreshAfterMutation } = useSession();
   const actors = useActors().data?.actors;
   const channels = useChannels().data?.channels;
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -122,8 +122,10 @@ function NewTaskForm({
       showCreated(result);
       onCreated?.(result.task.ref);
       onClose();
-      void queries.invalidateQueries({ queryKey: ["tasks"] });
-      if (source !== undefined) void queries.invalidateQueries({ queryKey: ["docs", "one", source.doc] });
+      void refreshAfterMutation(
+        queryPrefix("tasks"),
+        ...(source === undefined ? [] : [queryPrefix("docs", "one", source.doc)]),
+      );
     } catch (error) {
       pendingRefocusTitleRef.current = true;
       const refused = error instanceof ApiError && error.status >= 400 && error.status < 500;

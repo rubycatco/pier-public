@@ -437,6 +437,13 @@ export interface UpdateTaskBody {
    * it waits for the owner.
    */
   readonly waiting_action?: TaskWaitingActionRequest | undefined;
+  /**
+   * What is asked now stands beside what the Task asks the same one already. By default it takes the place of that; what
+   * the Task asks others stays either way.
+   */
+  readonly waiting_also?: boolean | undefined;
+  /** The open question (`TaskAskDto.waiting_event_id`) that what is asked now takes the place of. Refused once it is open no more. */
+  readonly waiting_replaces?: string | undefined;
   /** Summary of the conclusion; only with status `done` or `canceled`. */
   readonly result?: string | undefined;
   /** A handle, or null to leave the Task to nobody. */
@@ -496,6 +503,8 @@ export interface TaskResponse {
   readonly not_woken?: NotWoken | undefined;
   /** Archived agents it would have woken, by handle (`SendMessageResponse.not_woken_archived`). */
   readonly not_woken_archived?: readonly string[] | undefined;
+  /** The number in the workroom of the open question that what was asked now took the place of (`TaskAskDto.waiting_seq`). */
+  readonly replaced_seq?: number | undefined;
 }
 
 /**

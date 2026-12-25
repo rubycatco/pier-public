@@ -483,7 +483,7 @@ async function threadCenter(db: DbPool, reader: Actor, text: string): Promise<{ 
       }
     }
     // Named in a brief: the root, or one of its replies.
-    const rootForms = await writtenForms(db, reader, { ref: rootRef, conversation: parent, seq: target.seq });
+    const rootForms = await writtenForms(db, { ref: rootRef, conversation: parent, seq: target.seq });
     const forms = new Map<string, string>();
     for (const form of rootForms) {
       forms.set(form, id);

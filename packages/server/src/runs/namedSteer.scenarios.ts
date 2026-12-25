@@ -10,9 +10,10 @@ import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
+import { PR_RESULT_KEY } from "../tasks/prWatch.ts";
 import { createOrchestrator, type Orchestrator } from "./orchestrator.ts";
 import { createWaitingWakesRegistry } from "./waitingWakes.ts";
-import { SELF_WAKE, WAKES_ASSIGNEE } from "./wake.ts";
+import { WAKES_ASSIGNEE } from "./wake.ts";
 
 const NO_USAGE: TokenUsage = { input_new: 0, cache_read: 0, cache_write: 0, output: 0 };
 const LISTED = "A person named";
@@ -87,7 +88,7 @@ export function describeNamedSteer(where: string, open: () => Promise<{ readonly
         senderId: world.agentId,
         kind: "event",
         content: "check: passed",
-        metadata: { ...BY_SERVER, ...WAKES_ASSIGNEE, ...SELF_WAKE },
+        metadata: { ...BY_SERVER, ...WAKES_ASSIGNEE, [PR_RESULT_KEY]: {} },
         countsUnread: false,
         breaksFreshness: false,
       }),

@@ -56,5 +56,3 @@ export function hasActivityAttention(
     }) === true
   );
 }
-
-export { inboxAttentionCount as titleAttentionCount } from "@pier/shared/protocol";

@@ -139,7 +139,8 @@ What the runner sees to:
 
 - **Nobody sits there.** The program must never wait for someone to confirm a step: start it so that it does not ask, or that asking fails at once. What it has of its own for asking a person or for coming back later is switched off, or the agent is told not to use it.
 - **A command knows its turn.** The environment carries a key, by which the server knows which turn is speaking. It is good for that turn alone. Once the turn has ended it is good for nothing, except as 10 leaves open for one that ended well. If you keep a program running between turns, how the key changes is yours to decide. The runner's own key MUST NOT be in the agent's environment.
-- **Asking ends the turn.** An agent that has asked a question or for an approval has to be told to end its turn: the answer comes with a new one (PROMPTS 1). If it waits in a loop instead, it holds its place, and the answer waits for the turn to end.
+- **Answers come in new turns.** An agent that has asked all it needs, questions or an approval, has to be told to end its turn then (PROMPTS 1). If it waits in a loop instead, it holds its place, and the answer waits for the turn to end.
+- **Unfinished work stays apart.** Two Tasks that change the same repository SHOULD each have a copy of it until they are finished, such as a git worktree. Otherwise one commits what the other has half done, or changes the branch under it. That happens with one turn at a time too: a Task that waits for an answer leaves its changes lying there, and the next Task begins. Whether the runner makes the copy or the agent does is yours to decide. If the agent does, it has to be told to. The session itself can still begin in the agent's own directory, where its memory is (9).
 - **What it started can be found again.** The runner notes with each turn which process belongs to it, best as a group, so that it can end all of it, after its own restart too.
 - **The instructions stay.** Some programs drop them when they shorten a long session. Then they have to be given with every turn.
 - Everything else in your system SHOULD be the same whichever program it is. What is special about one stands in one place.
@@ -180,4 +181,4 @@ Nothing about memory makes a turn fail. When it cannot be stored just now, what 
 - Whether an agent is asked to tidy its memory when nobody waits for it. Pier does so once a week, when something has changed, and when the main file has outgrown what is shown.
 - Which model an agent uses, and with which settings.
 
-Not here: keeping servers and long commands running after a turn, separate working copies of a repository for each Task, accounts and switching between them, moving an agent to another machine.
+Not here: keeping servers and long commands running after a turn, how the working copies of a repository (8) are made and cleared away, accounts and switching between them, moving an agent to another machine.

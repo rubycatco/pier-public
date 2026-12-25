@@ -1,12 +1,11 @@
 /**
- * Single-settlement state machine, unified lock ordering (`tasks` -> `panels` -> `conversations`), hop-limit gating
- * ahead of `SELF_WAKE`, archive checks, and late token accounting for `review` panels (T-1229).
+ * Single-settlement state machine, unified lock ordering (`tasks` -> `panels` -> `conversations`), hop-limit
+ * gating, archive checks, and late token accounting for `review` panels (T-1229).
  */
 
-import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 
 import {
-  hopLimitReason,
   taskRef,
   type ModelUsageDto,
   type NotWoken,
@@ -18,7 +17,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { humanOwnerRows } from "../auth/permissions.ts";
-import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
+import { isRootOfConversation, root } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import {
@@ -40,8 +39,7 @@ import {
   type LimitPolicy,
 } from "../runs/credentialLimits.ts";
 import { sayWhoWasNotWoken } from "../runs/notWoken.ts";
-import { SELF_WAKE, taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
-import { writeTraces } from "../runs/wakeTraces.ts";
+import { taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
 import { evaluateReviewRound, loadCarriedFindings } from "./findings.ts";
 import { PANEL_CONCLUSION_KEY, renderPanelCardMarkdown } from "./materials.ts";
 
@@ -535,7 +533,7 @@ export async function trySettlePanel(
 
     const markdown = renderPanelCardMarkdown(conclusion, taskRef(task.number));
 
-    // `review`: check current Task assignee under the `tasks` lock and check hop limit BEFORE attaching `SELF_WAKE`.
+    // `review`: check current Task assignee under the `tasks` lock and the hop limit.
     const [assignee] =
       task?.assigneeId === null || task?.assigneeId === undefined
         ? []
@@ -556,8 +554,6 @@ export async function trySettlePanel(
     let notWoken: NotWoken | undefined;
 
     if (assignee !== undefined && assignee.kind === "agent") {
-      // Hop limit (`mayWake`) MUST be checked ahead of the `waiting_on = 'external'` `SELF_WAKE` exception (`wake.ts:219`).
-      const wakeExternalNow = mayWake && task!.status === "waiting" && task!.waitingOn === "external";
       const msg = await appendMessage(tx, {
         conversationId: panel.conversationId,
         senderId: assignee.id,
@@ -567,7 +563,6 @@ export async function trySettlePanel(
           ...BY_SERVER,
           [PANEL_CONCLUSION_KEY]: conclusion,
           ...WAKES_ASSIGNEE,
-          ...(wakeExternalNow ? SELF_WAKE : {}),
         },
         wakeDepth: panel.wakeDepth,
         countsUnread: false,
@@ -579,57 +574,6 @@ export async function trySettlePanel(
       } else {
         notWoken = await sayWhoWasNotWoken(tx, [msg.id], options.wakeDepthLimit, options.now);
         if (notWoken !== undefined) traced = true;
-
-        // While `task.status === 'waiting'` and `waiting_on === 'external'`, a change to the Task calls on nobody, and
-        // `SELF_WAKE` was withheld solely due to `panel.wakeDepth >= taskLimit`. Emit the same `not_woken` notice & trace.
-        if (
-          notWoken === undefined &&
-          task!.status === "waiting" &&
-          task!.waitingOn === "external" &&
-          assignee.archivedAt === null
-        ) {
-          const [seesRoom] = await tx
-            .select({ one: sql<number>`1` })
-            .from(conversations)
-            .innerJoin(root, isRootOfConversation)
-            .where(and(eq(conversations.id, panel.conversationId), isNull(conversations.archivedAt), isNull(root.archivedAt), visibleTo(assignee.id)));
-          if (seesRoom !== undefined) {
-            await writeTraces(
-              tx,
-              [
-                {
-                  step: "not_woken",
-                  reason: "hop_limit",
-                  agentId: assignee.id,
-                  conversationId: panel.conversationId,
-                  sources: [msg.id],
-                  detail: { hop: panel.wakeDepth, limit: taskLimit, task_limit: taskLimit },
-                  dedupeKey: `not_woken ${msg.id} ${assignee.id}`,
-                },
-              ],
-              options.now,
-            );
-            await appendMessage(tx, {
-              conversationId: panel.conversationId,
-              senderId: assignee.id,
-              kind: "event",
-              content:
-                `did not wake @${assignee.handle} with [${msg.convSeq}]: it is hop ${panel.wakeDepth} since a person's message, ` +
-                `and ${hopLimitReason(taskLimit, taskLimit)}. A person's message starts the count over.`,
-              metadata: { not_woken: true },
-              wakeDepth: panel.wakeDepth,
-              countsUnread: false,
-              breaksFreshness: false,
-            });
-            notWoken = {
-              handles: [assignee.handle],
-              hop: panel.wakeDepth,
-              limit: taskLimit,
-              task_limit: taskLimit,
-            };
-            traced = true;
-          }
-        }
       }
 
       await tx

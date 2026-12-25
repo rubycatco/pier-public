@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { ActorDto, MessageDto, TaskDto } from "@pier/shared/protocol";
+import type { ActorDto, InboxResponse, MessageDto, TaskDto } from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
 import { fingerTriggerTitle } from "../agents/fingerCard.ts";
@@ -21,6 +21,7 @@ import {
   resolveEffectiveThreadCounts,
   type ThreadReplyCounts,
 } from "../messages/threadSignals.ts";
+import type { Timeline } from "../messages/timeline.ts";
 import {
   addSent,
   catchUp,
@@ -34,6 +35,7 @@ import {
 import { withMessage } from "../routeHash.ts";
 import { isPlainLeftClick, navigateHash, threadTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
+import { LIVE_QUERY_STALE_TIME, patchQueryData, queryPrefix } from "../sync/queryRefresh.ts";
 import { threadsKey } from "./useThreadPreviews.ts";
 import {
   ALERT,
@@ -197,7 +199,7 @@ export function Thread({
   onToggleMaximize,
   onClose,
 }: ThreadProps) {
-  const { api, me } = useSession();
+  const { api, me, refreshAfterMutation } = useSession();
   const queries = useQueryClient();
   const actorList = useActors().data?.actors;
   const actors = useMemo(() => new Map(actorList?.map((actor) => [actor.id, actor])), [actorList]);
@@ -213,6 +215,7 @@ export function Thread({
     queryKey: threadRootKey(rootChannelTarget, seq),
     queryFn: () => openThreadRoot(api, queries, rootChannelTarget, seq),
     enabled: channelId !== undefined,
+    staleTime: LIVE_QUERY_STALE_TIME,
   });
   const timeline = useQuery({
     queryKey: timelineKey(queryTarget),
@@ -274,6 +277,7 @@ export function Thread({
   const working = runs.filter((run) => run.status !== "idle" && threadId !== undefined && run.conversation?.id === threadId);
 
   const readAtOpen = timeline.data?.readSeqAtOpen ?? 0;
+  const latestLoadedSeq = timeline.data?.messages.at(-1)?.conv_seq;
   const markedSeq = useRef(0);
   const onSeen = useCallback(
     (seen: number): Promise<void> => {
@@ -282,8 +286,15 @@ export function Thread({
       if (seen <= before) return Promise.resolve();
       markedSeq.current = seen;
       return api.markRead(addresses.actionTarget, seen).then(
-        () => {
-          void queries.invalidateQueries({ queryKey: ["inbox"] });
+        ({ last_read_seq }) => {
+          const latest = queries.getQueryData<Timeline>(timelineKey(queryTarget))?.messages.at(-1)?.conv_seq ?? latestLoadedSeq;
+          if (threadId !== undefined && latest !== undefined && last_read_seq >= latest) {
+            patchQueryData<InboxResponse>(queries, ["inbox", "threads"], (current) => {
+              if (current === undefined || !current.entries.some((entry) => entry.conversation.id === threadId)) return current;
+              return { ...current, entries: current.entries.filter((entry) => entry.conversation.id !== threadId) };
+            });
+          }
+          void refreshAfterMutation(queryPrefix("inbox"));
         },
         (error: unknown) => {
           if (markedSeq.current === seen) markedSeq.current = before;
@@ -292,7 +303,7 @@ export function Thread({
         },
       );
     },
-    [api, queries, addresses.actionTarget, readOnly, readAtOpen],
+    [api, queries, queryTarget, threadId, latestLoadedSeq, refreshAfterMutation, addresses.actionTarget, readOnly, readAtOpen],
   );
 
   // `?m=<seq>` (T-212): once the replies are loaded, bring that one into view.
@@ -319,9 +330,8 @@ export function Thread({
   const onSend = async (content: string, idempotencyKey: string): Promise<void> => {
     try {
       const { message, joined } = await api.send(addresses.actionTarget, content, idempotencyKey);
-      void addSent(api, queries, queryTarget, message, joined).catch(report);
-      void queries.invalidateQueries({ queryKey: ["inbox"] });
-      void queries.invalidateQueries({ queryKey: threadsKey(addresses.channelAddress) });
+      void addSent(api, queries, queryTarget, message, joined, { refresh: refreshAfterMutation }).catch(report);
+      void refreshAfterMutation(queryPrefix("inbox"), { queryKey: threadsKey(addresses.channelAddress) });
     } catch (error) {
       if (error instanceof ApiError && error.status === 404 && channelId !== undefined) {
         await syncDeletedThread(api, queries, channelId, seq).catch(report);

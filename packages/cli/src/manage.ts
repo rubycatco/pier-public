@@ -28,6 +28,7 @@ import { ApiError, UsageError, type Client } from "./api.ts";
 import { parseArgs } from "./arguments.ts";
 import { formatTask, withNotWoken } from "./format.ts";
 import { formatRunnersUsage, readRunnersUsage } from "./runtimeUsage.ts";
+import { withReplaced } from "./task.ts";
 
 interface ManageContext {
   readonly client: Client;
@@ -289,8 +290,8 @@ async function ask(
     show(await client.patch<TaskResponse>(`/api/tasks/${task}`, body), (response) =>
       withNotWoken(
         `Asked; once an owner approves, the server does it and says so in ${task}.\n` +
-          `${task} waits for this request alone: asking again in it before the owner has decided replaces this one, which is then never done. ` +
-          `Ask the next once this one is decided (that wakes you), or in another Task.\n${formatTask(response.task)}`,
+          `Asking the owner anything else in ${task} before they have decided replaces this request, which is then never done, unless you ask it with pier task block ${task} --also. ` +
+          `Ask for the next change once this one is decided (that wakes you), or in another Task.\n${withReplaced(formatTask(response.task), response)}`,
         response,
       ),
     );

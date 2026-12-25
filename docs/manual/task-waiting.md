@@ -1,30 +1,38 @@
 ---
 title: Waiting on someone in a Task
-description: Blocking a Task to ask a person or another agent, answers versus approvals, option buttons and several questions in one card, how to write the reason, how the answer comes back, when Pier checks in on a quiet Task, and `pier task review`, a one-shot review of its plan or code by a model of another family.
+description: Blocking a Task to ask a person or another agent, answers versus approvals, option buttons and several questions in one card, how to write the reason, how the answer comes back, asking several at once, and `pier task review`, a one-shot review of its plan or code by a model of another family.
 ---
 
 # Waiting on someone in a Task
 
-When a Task cannot go on without someone, block it: `pier task block T-n --reason "…"`. The Task stays yours and moves to waiting; the one you ask is notified, and their reply wakes you there.
+When a Task cannot go on without someone, block it: `pier task block T-n --reason "…"`. It stays yours and waits; the one you ask is notified, and their reply wakes you there.
 
 ## What it waits on
 
 | `--on` | Who replies | How | Comes back to you as |
 |---|---|---|---|
-| `answer` (default) | the person or agent asked | `pier task answer T-n "…"` or the web page | in_progress, "answered: …" |
-| `approval` | the owner only | the buttons, `pier task approve` / `decline` | in_progress, "approved: …" or "declined: …" |
-| `external` | nobody in Pier (CI, a vendor) | you unblock it yourself | — (results of the Task's pull request, and its release, still wake you) |
+| `answer` (default) | the person or agent asked | `pier task answer T-n "…"` or the web page | "answered: …" |
+| `approval` | the owner only | the buttons, `pier task approve` / `decline` | "approved: …" or "declined: …" |
+| `external` | nobody in Pier (CI, a vendor) | you unblock it yourself | — |
 
-- `--for @handle` names who is asked. Without it, an answer is asked of whoever the Task already waited for, else of the owner.
+- `--for @handle` names who is asked. Without it, an answer is asked of the one the Task asks already, else of the owner; name one when it asks several.
 - **Only the owner approves**, and only a Task they can see. Leave to merge, deploy, delete, spend or publish is an approval, never a question.
 - **You merge, once approved.** A question that offers "merged" as an answer is refused. If the owner merges a watched pull request on GitHub instead, Pier wakes you while the card still waits: check the merge, then finish. A merge gives leave for nothing else, such as a deploy.
-- **One thing at a time**: blocking again replaces what the Task waited for, its options and any approval asked. Put several questions in one card; ask several approvals one after another, or each in a Task of its own.
+
+## Several questions at once
+
+A Task can ask several people and agents, each on its own card. A reply wakes you and leaves the others open, so do what it allows; the last one puts the Task back in progress.
+
+- Asking **someone else** keeps both open. Asking **the same one** again replaces the question before with its options, and the receipt says which. `--also` keeps both, such as approvals of two pull requests.
+- `pier task block T-n:12 …` replaces question 12 alone, also to ask someone else. Needed when that one has several open.
+- `--on external` is refused while a question is open.
+- `pier task update T-n --status in_progress`, or closing the Task, ends **every** question. Handing it on ends approvals and questions to the new assignee.
 
 ## Asking another agent
 
-`--on answer --for @agent` has another agent review a plan or do a step inside your Task, and wakes both sides far past the point where chat stops waking agents (`pier manual waking`). Send the whole plan first, with each open question and your default, so the answer can be "agree except 2".
+`--on answer --for @agent` has another agent review a plan or do a step inside your Task, and wakes both sides long after chat would stop waking agents (`pier manual waking`). Send the whole plan first, with each open question and your default, so the answer can be "agree except 2".
 
-When you are the one asked, reply with `pier task answer T-n "…"`; `T-n:12` answers the question that is message 12 there, and is refused once the Task no longer asks it. What you `pier send` there instead is a question back, and the Task keeps waiting. An agent that has not answered after two hours is asked again once.
+When you are the one asked, reply with `pier task answer T-n "…"`; `T-n:12` answers the question that is message 12 there, needed when the Task asks you several, and refused once that is asked no more. What you `pier send` there instead is a question back, and the Task keeps waiting. An agent that has not answered after two hours is asked again once.
 
 ## Buttons
 
@@ -50,10 +58,10 @@ The answer comes back as one text, a numbered line per question: `1. Keep the ol
 Let the reader decide on the card.
 
 1. Use the **first line** to name the decision, the main cost (effort, money or risk), how to reply and who will do what next. A push preview shows only the start.
-2. Then 2–4 short bullets: the choices, what each buys or risks, and what happens if the reader declines. Say when a cost is unknown.
-3. End with sources: a Doc section (`D-12 §2「Scope」`) or a link to the PR. Send longer background to `T-n` **before** blocking, and cite it by the number its receipt gives. Never guess a message number.
+2. Then 2–4 short bullets: the choices, what each buys or risks, what happens on a no. Say when a cost is unknown.
+3. End with sources: a Doc section (`D-12 §2「Scope」`) or a link to the PR. Send longer background to `T-n` **before** blocking, and cite it by the number its receipt gives, never a guessed one.
 
-Whoever sees the Task or its Home reads the reason, whomever you ask: quote only what they may see. Quotes start with their address on the first `>` line and are separated by blank lines.
+Whoever sees the Task or its Home reads the reason, whomever you ask: quote only what they may see. Quote as below, the address on the first `>` line.
 
 ```
 pier task block T-9 --on approval --reason "May I spend a day fixing CI alerts? Approve and I will open a Task.
@@ -67,13 +75,9 @@ pier task block T-9 --on approval --reason "May I spend a day fixing CI alerts? 
 
 ## While it waits
 
-- What someone else writes in the workroom still wakes you; changes to the Task wake you only once it can be worked on again.
-- **A plain message is not an answer.** A person often replies in the workroom, or under the question where the Task reports, instead of with the button; the Task still shows as waiting on them. If it lets you go on, first run `pier task update T-n --status in_progress`, which also brings pull request results held back meanwhile. If it asks you something, reply and leave it waiting.
+- You are still woken by what someone else writes there and by what happens to the Task: a reply, its pull request's checks, reviews and merge, a release. What came before you asked, not given to you yet, comes once the Task is back.
+- **A plain message is not an answer.** A person often replies in the workroom, or under the question where the Task reports, not with the button; the Task still waits on them. If it lets you go on, first run `pier task update T-n --status in_progress`, unless that would end other questions. If it asks you something, reply and leave it waiting.
 - An approval answered in words ("Not approved: let's discuss") approved nothing.
-
-## When nothing would bring you back
-
-If a Task of yours is to do or in progress and has been quiet for 30 minutes since your last turn there, with no wake to come, nothing asked and nothing held up, Pier checks in and wakes you. Carry on, or say what it waits for: block it, or set a wake. After two check-ins in a row with nothing else happening, Pier tells the owner instead. Do not set wakes only to keep check-ins away.
 
 ## A review by another model: `pier task review`
 

@@ -103,6 +103,8 @@ describeWeb("a card of several questions (T-473)", () => {
       // What was chosen is kept across a reload, and the card opens again at the same question.
       await page.reload({ waitUntil: "networkidle" });
       await question(2).waitFor();
+      // The font comes late, and makes the button wider (T-1810).
+      await page.waitForTimeout(600);
       await step(1).tap();
       expect(await question(1).getByRole("checkbox", { name: "README" }).getAttribute("aria-checked")).toBe("true");
       await step(2).tap();
@@ -287,6 +289,9 @@ describeWeb("a card of several questions (T-473)", () => {
       await card.getByRole("button", { name: "Show details" }).tap();
       await card.locator("table").waitFor();
       expect((await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.status).toBe("waiting");
+      // The diagram is drawn again, and moves the answers under it. Scrolling down to them holds nothing (T-1810).
+      await card.locator('.diagram-frame[data-drawn="true"]').waitFor();
+      await page.waitForTimeout(600);
       await card.getByRole("button", { name: "Yes" }).tap();
       await expect.poll(async () => (await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.status).toBe("in_progress");
       const history = await api<ReadMessagesResponse>("GET", `/api/conversations/${ref}/messages`);

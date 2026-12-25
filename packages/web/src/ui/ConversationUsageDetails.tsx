@@ -13,6 +13,7 @@ import type { ActorDto, ConversationContextResponse, ConversationPeersResponse, 
 
 import { exactCount, lasted } from "../agents/agentDetails.ts";
 import { estimateNote, formatTokenValue, tokensInFull } from "../agents/agentUsage.ts";
+import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import {
   contextRows,
   conversationUsageKey,
@@ -171,7 +172,11 @@ const VIEWS: readonly { readonly view: View; readonly label: string }[] = [
 
 export function ConversationUsageDetails({ conversationId }: { readonly conversationId: string }) {
   const { api } = useSession();
-  const usage = useQuery({ queryKey: [...conversationUsageKey(conversationId), "details"], queryFn: () => api.conversationUsage(conversationId) });
+  const usage = useQuery({
+    queryKey: [...conversationUsageKey(conversationId), "details"],
+    queryFn: () => api.conversationUsage(conversationId),
+    staleTime: LIVE_QUERY_STALE_TIME,
+  });
   const context = useQuery({
     // Not under `conversation-usage`, which each change of Runs refreshes: this asks the computers to read transcripts.
     queryKey: ["conversation-context", conversationId],

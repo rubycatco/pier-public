@@ -15,7 +15,6 @@ import { alias } from "drizzle-orm/pg-core";
 
 import {
   DOC_COMMENT_CONTEXT_LENGTH,
-  MAX_MESSAGE_CONTENT_LENGTH,
   type CreateDocCommentBody,
   type DocCommentChangeResponse,
   type DocCommentDto,
@@ -36,13 +35,14 @@ import { actors, conversations, docComments, docs, docVersions, messages, readSt
 import { DocCommentNotFoundError, DocNotFoundError, ForbiddenError, InvalidRequestError, UnreadDocCommentsError } from "../errors.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { notWrittenBy } from "../messages/byServer.ts";
+import { mentionedHandles } from "../messages/mentions.ts";
 import { toMessageDto } from "../messages/queries.ts";
 import { mentionedActorIds } from "../messages/sendMessage.ts";
 import { enqueueMessagePush } from "../push/queue.ts";
 import { splitBlocks } from "./blocks.ts";
 import { changedPassage } from "./changedPassage.ts";
 import { changedDoc, lockDoc, type ChangedDoc, type LockedDoc } from "./docLock.ts";
-import { reviewFooter, shortReviewFooter } from "./review.ts";
+import { reviewText, whoAnswers, type Asked, type Notified } from "./review.ts";
 import { getDoc } from "./docView.ts";
 import { matchBlocks } from "./merge.ts";
 
@@ -611,14 +611,17 @@ async function publish(tx: DbTx, writer: Actor, doc: LockedDoc, ids: readonly st
     await tx.update(docComments).set({ resolvedAt: null, resolvedBy: null }).where(inArray(docComments.id, answered));
   }
 
-  const { notified, directFor, directComment } = await whoToNotify(tx, writer, doc, drafts, answered);
-  const handles =
-    notified.length === 0 ? [] : await tx.select({ handle: actors.handle }).from(actors).where(inArray(actors.id, notified));
+  const { notified, directFor, directComment, asked } = await whoToNotify(tx, writer, doc, drafts, answered);
+  const those: Notified[] =
+    notified.length === 0
+      ? []
+      : await tx.select({ id: actors.id, handle: actors.handle, kind: actors.kind, archivedAt: actors.archivedAt }).from(actors).where(inArray(actors.id, notified));
+  const answering = whoAnswers(writer.kind === "human" ? asked : [], those);
   const message = await appendMessage(tx, {
     conversationId: doc.conversationId,
     senderId: writer.id,
     kind: "chat",
-    content: reviewText(doc, drafts, handles.map((row) => row.handle).toSorted()),
+    content: reviewText(doc, drafts.map((comment) => comment.dto), those.map((actor) => actor.handle).toSorted(), answering),
     mentions: notified,
     metadata: { doc_review: doc.ref, [DOC_REVIEW_DIRECT_FOR_KEY]: directFor, [DOC_REVIEW_DIRECT_COMMENT_KEY]: directComment },
     wakeDepth: doc.wakeDepth,
@@ -650,6 +653,8 @@ async function publish(tx: DbTx, writer: Actor, doc: LockedDoc, ids: readonly st
  *   in a comment body or whose specific comment was directly replied to.
  * - `directComment`: for each of `directFor`, the number of the first comment that is for it, which its notification
  *   opens. Numbers, not where a reply is filed: publishing files a reply under its thread's first comment.
+ * - `asked`: for each new comment on a passage that is still there, whom it names and who wrote that passage, which say
+ *   who answers it (`whoAnswers`).
  */
 async function whoToNotify(
   tx: DbTx,
@@ -657,11 +662,12 @@ async function whoToNotify(
   doc: LockedDoc,
   comments: readonly Comment[],
   answeredThreads: readonly string[],
-): Promise<{ readonly notified: string[]; readonly directFor: string[]; readonly directComment: Record<string, number> }> {
+): Promise<{ readonly notified: string[]; readonly directFor: string[]; readonly directComment: Record<string, number>; readonly asked: Asked[] }> {
   const blocks = splitBlocks(doc.content);
   const candidates = new Set<string>();
   // Those it is directly for, each with the first comment for them.
   const firstFor = new Map<string, number>();
+  const asked = new Map<number, Asked>();
   const direct = (id: string, number: number) => firstFor.set(id, Math.min(number, firstFor.get(id) ?? number));
   for (const comment of comments) {
     if (comment.directReplyAuthorId !== null) {
@@ -670,11 +676,13 @@ async function whoToNotify(
     }
     if (comment.rootId !== comment.id) continue;
     const anchor = comment.dto.anchor;
-    blocks.forEach((block, index) => {
+    const quoted = blocks.flatMap((block, index) => {
       const authorId = doc.blame[index]?.author_id;
-      const quoted = anchor === null || (anchor.start !== null && block.start < anchor.end && anchor.start < block.end);
-      if (authorId !== undefined && quoted) candidates.add(authorId);
+      const inIt = anchor === null || (anchor.start !== null && block.start < anchor.end && anchor.start < block.end);
+      return authorId !== undefined && inIt ? [authorId] : [];
     });
+    for (const id of quoted) candidates.add(id);
+    if (anchor !== null && anchor.start !== null) asked.set(comment.dto.number, { number: comment.dto.number, names: mentionedHandles(comment.dto.body).length, named: [], quoted });
   }
   if (answeredThreads.length > 0) {
     const writers = await tx
@@ -696,6 +704,7 @@ async function whoToNotify(
     for (const id of await mentionedActorIds(tx, conversation?.rootId ?? doc.conversationId, comment.dto.body)) {
       candidates.add(id);
       direct(id, comment.dto.number);
+      asked.get(comment.dto.number)?.named.push(id);
     }
   }
   candidates.delete(writer.id);
@@ -706,20 +715,8 @@ async function whoToNotify(
     notified: [...seeing].toSorted(),
     directFor,
     directComment: Object.fromEntries(directFor.map((id) => [id, firstFor.get(id)!])),
+    asked: [...asked.values()],
   };
-}
-
-function reviewText(doc: LockedDoc, comments: readonly Comment[], handles: readonly string[]): string {
-  const lines = [`${comments.length === 1 ? "A comment" : `${comments.length} comments`} on ${doc.ref} (version ${doc.version})${
-    handles.length === 0 ? "" : ` for ${handles.map((handle) => `@${handle}`).join(", ")}`
-  }:`];
-  for (const { dto } of comments) {
-    const on =
-      dto.reply_to !== null ? `in reply to [${dto.reply_to}]` : dto.anchor === null ? "on the whole Doc" : `on "${dto.anchor.quote}"`;
-    lines.push("", `[${dto.number}] ${on}:`, dto.body);
-  }
-  const text = lines.join("\n") + reviewFooter(doc.ref);
-  return text.length <= MAX_MESSAGE_CONTENT_LENGTH ? text : text.slice(0, MAX_MESSAGE_CONTENT_LENGTH - 200) + shortReviewFooter(doc.ref);
 }
 
 /** Resolves a thread, or opens it again. Naming a reply means its thread. */

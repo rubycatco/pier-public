@@ -1,10 +1,10 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState, useSyncExternalStore, type MouseEvent } from "react";
 
 import { MAX_TASK_RESULT_LENGTH } from "@pier/shared/protocol";
 
 import { hashForTarget } from "../routeHash.ts";
 import { isPlainLeftClick } from "../routes.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import type { Review, ReviewAction, ReviewRow, ReviewSection } from "../tasks/boardReview.ts";
 import { DANGER_BUTTON, FIELD, GROUP_HEADING, GROUP_ROWS, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
@@ -31,8 +31,7 @@ function openFromCell(event: MouseEvent<HTMLDivElement>) {
 }
 
 function ReviewLine({ row, settings }: { readonly row: ReviewRow; readonly settings: ReviewSettings }) {
-  const { api, drafts, taskDrafts } = useSession();
-  const queries = useQueryClient();
+  const { api, drafts, taskDrafts, refreshAfterMutation } = useSession();
   const [busy, setBusy] = useState(false);
   const { card, status, since, sinceTitle, nudge, actions } = row;
   const { task } = card;
@@ -53,7 +52,7 @@ function ReviewLine({ row, settings }: { readonly row: ReviewRow; readonly setti
     try {
       await api.updateTask(ref, body);
       if (body.status === "canceled") taskDrafts.clearClosing(ref);
-      await Promise.all([queries.invalidateQueries({ queryKey: ["tasks"] }), queries.invalidateQueries({ queryKey: ["inbox"] })]);
+      await refreshAfterMutation(queryPrefix("tasks"), queryPrefix("inbox"));
     } catch (error) {
       // What was being written stays, to be tried again.
       reportFailure(`${ref} was not changed`, messageOf(error));

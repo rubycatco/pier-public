@@ -1,5 +1,5 @@
 import { markdown } from "@codemirror/lang-markdown";
-import { Compartment, EditorSelection, EditorState, Text } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, Text, Transaction } from "@codemirror/state";
 import { EditorView, minimalSetup } from "codemirror";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
@@ -7,11 +7,16 @@ import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, ty
 import { caretAt, renderedBlock, type EditPoint, type Span } from "../docs/docBlocks.ts";
 import { docCompletion } from "../docs/docCompletion.ts";
 import { outlineKeys } from "../docs/docOutlineEdit.ts";
-import { currentOffset, liveKeys, liveSpan } from "../docs/liveDoc.ts";
+import { currentOffset, liveKeys, liveSpan, type LiveSpan } from "../docs/liveDoc.ts";
+import { layIn } from "../docs/theirChanges.ts";
 import type { DocReadingScope } from "../docs/toc.ts";
+import { undoSteps } from "../docs/undoSteps.ts";
 import { revealFold } from "./DocFolds.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
+import { scrollItself } from "./pageScroll.ts";
+import { scrollerOf } from "./requestLayout.ts";
 import { useSession } from "./session.ts";
+import { BeforePlaced, holdBlocks, keepBlocks } from "./stillText.ts";
 
 export interface LiveDocProps {
   readonly prose: RefObject<HTMLDivElement | null>;
@@ -22,9 +27,22 @@ export interface LiveDocProps {
   onSelection(from: number, to: number): void;
 }
 
+/** What the page does in the text being written, beside the writer. */
+export interface EditorHands {
+  /**
+   * Fits what others saved into the text, which lies on `base`; undefined while that has to wait, as when an input
+   * method is composing. `lay` puts it in: no step of the writer's to undo, no focus taken, and nothing on screen moves.
+   */
+  fit(base: string, theirs: string): { readonly from: string; readonly next: string; lay(): void } | undefined;
+}
+
 export interface DocEditorProps extends LiveDocProps {
   readonly initial: string;
+  /** The writer changed the text. */
   onChange(text: string): void;
+  /** The cursor went to another block, or an input method is done: what had to wait for that may come in now. */
+  onSettled(): void;
+  readonly hands: MutableRefObject<EditorHands | undefined>;
   onSave(): void;
   readonly label: string;
   /** Where the Doc is kept, such as `#dev`. */
@@ -33,6 +51,8 @@ export interface DocEditorProps extends LiveDocProps {
   readonly inserter: MutableRefObject<((text: string) => void) | undefined>;
   readonly readOnly?: boolean;
 }
+
+type LiveSpanPreview = LiveSpan["preview"];
 
 /** Put the same view into the exact space taken by the selected paragraph, list item or row. */
 function place(prose: HTMLElement, scope: DocReadingScope, span: Span, host: HTMLElement) {
@@ -89,20 +109,44 @@ function place(prose: HTMLElement, scope: DocReadingScope, span: Span, host: HTM
 }
 
 export function DocEditor(props: DocEditorProps) {
-  const { initial, label, inserter, readOnly = false, scope, move, prose, point } = props;
+  const { initial, label, inserter, hands, readOnly = false, scope, move, prose, point } = props;
   const { api } = useSession();
   const queries = useQueryClient();
   const view = useRef<EditorView>(undefined);
   const locking = useRef(new Compartment());
   const [host] = useState(() => document.createElement("div"));
-  const [preview, setPreview] = useState<Span>();
+  const [preview, setPreview] = useState<LiveSpanPreview>();
   const latest = useRef(props);
   latest.current = props;
   const desiredTop = useRef(point.top);
   const ime = useCompositionTracker();
-  const lastPlacement = useRef<Span | undefined>(undefined);
+  const lastPlacement = useRef<LiveSpanPreview | undefined>(undefined);
+  /** Puts what is on screen back where it was, once others' changes are drawn. */
+  const settle = useRef<(() => void) | undefined>(undefined);
+  /** The same for a block placed again with nothing new in the text, as when a comment comes or just before a change does. */
+  const same = useRef<(() => void) | undefined>(undefined);
+
+  /** Holds the cursor's line while it is on screen, else what the reader has scrolled to. */
+  function hold(source: EditorView, before = latest.current.scope): () => void {
+    const scroller = scrollerOf(prose.current);
+    const topOf = () => source.coordsAtPos(source.state.selection.main.head)?.top;
+    const top = topOf();
+    const box = scroller?.getBoundingClientRect();
+    const bottom = scroller?.querySelector("[data-save-bar]")?.getBoundingClientRect().top ?? box?.bottom ?? 0;
+    if (scroller !== null && box !== undefined && top !== undefined && top >= box.top && top < bottom) {
+      return () => {
+        const by = (topOf() ?? top) - top;
+        // Less is rounding. Set even to where it is, it could end a scroll of the reader's that still runs on.
+        if (Math.abs(by) >= 1) scrollItself(scroller, scroller.scrollTop + by);
+      };
+    }
+    const drawn = (drawnScope: DocReadingScope) => ({ prose, scope: drawnScope, content: source.state.field(liveSpan).preview.text });
+    const held = holdBlocks(drawn(before));
+    return () => { if (held !== undefined) keepBlocks(held, drawn(latest.current.scope)); };
+  }
 
   useLayoutEffect(() => {
+    let composed: ReturnType<typeof setTimeout> | undefined;
     host.className = "doc-editor";
     prose.current?.append(host);
     const editor = new EditorView({
@@ -141,7 +185,8 @@ export function DocEditor(props: DocEditorProps) {
         locking.current.of(EditorState.readOnly.of(readOnly)),
         EditorView.contentAttributes.of({ "aria-label": label }),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) latest.current.onChange(update.state.doc.toString());
+          const theirs = update.transactions.some((tr) => tr.annotation(Transaction.remote) === true);
+          if (update.docChanged && !theirs) latest.current.onChange(update.state.doc.toString());
           if (update.selectionSet) {
             const { from, to } = update.state.selection.main;
             latest.current.onSelection(from, to);
@@ -150,11 +195,20 @@ export function DocEditor(props: DocEditorProps) {
           if (now !== update.startState.field(liveSpan).preview) {
             latest.current.onPreview(now.text);
             setPreview(now);
+            if (!theirs) latest.current.onSettled();
           }
         }),
         EditorView.domEventHandlers({
           compositionstart: ime.onCompositionStart,
-          compositionend: ime.onCompositionEnd,
+          compositionend: () => {
+            ime.onCompositionEnd();
+            // CodeMirror takes the composed words in up to 50 ms later.
+            clearTimeout(composed);
+            composed = setTimeout(() => {
+              composed = undefined;
+              latest.current.onSettled();
+            }, 80);
+          },
           keyup: ime.onKeyUp,
           blur: ime.onBlur,
           paste: (event) => taken(event.clipboardData?.files),
@@ -174,6 +228,27 @@ export function DocEditor(props: DocEditorProps) {
       desiredTop.current = top;
       editor.dispatch({ selection: { anchor: extend ? editor.state.selection.main.anchor : head, head }, userEvent: "select.pointer" });
       editor.focus();
+    };
+    hands.current = {
+      fit(base, theirs) {
+        if (editor.compositionStarted || composed !== undefined) return undefined;
+        const { state } = editor;
+        const { anchor, head, from, to } = state.selection.main;
+        const text = state.doc.toString();
+        const laid = layIn(base, theirs, text, { from, to }, undoSteps(state));
+        return laid && {
+          from: text,
+          next: laid.text,
+          lay() {
+            settle.current = hold(editor);
+            editor.dispatch({
+              changes: [...laid.changes],
+              selection: { anchor: anchor + laid.shift, head: head + laid.shift },
+              annotations: [Transaction.addToHistory.of(false), Transaction.remote.of(true)],
+            });
+          },
+        };
+      },
     };
     inserter.current = (text) => {
       if (editor.state.readOnly) return;
@@ -197,7 +272,9 @@ export function DocEditor(props: DocEditorProps) {
     view.current = editor;
     setPreview(editor.state.field(liveSpan).preview);
     return () => {
+      clearTimeout(composed);
       move.current = undefined;
+      hands.current = undefined;
       inserter.current = undefined;
       view.current = undefined;
       reader.removeEventListener("keydown", shortcut, true);
@@ -214,8 +291,24 @@ export function DocEditor(props: DocEditorProps) {
     const scroll = root.closest("article")!;
     const scroller = getComputedStyle(scroll).overflowY === "auto" ? scroll : scroll.closest(".doc-reader")!;
     editor.requestMeasure();
-    if (lastPlacement.current === preview) return restore;
+    const unmoved = same.current;
+    same.current = undefined;
+    if (lastPlacement.current === preview) {
+      // Safari on a phone scrolls by the line's own height as it is taken out and put back (T-1828).
+      unmoved?.();
+      return restore;
+    }
     lastPlacement.current = preview;
+    const still = settle.current;
+    settle.current = undefined;
+    if (still !== undefined) {
+      still();
+      const again = requestAnimationFrame(still);
+      return () => {
+        cancelAnimationFrame(again);
+        restore();
+      };
+    }
     editor.focus();
     const adjust = (top?: number) => {
       const cursor = editor.coordsAtPos(editor.state.selection.main.head);
@@ -224,7 +317,7 @@ export function DocEditor(props: DocEditorProps) {
       const bar = scroller.querySelector("[data-save-bar]")?.getBoundingClientRect();
       const bottom = Math.min(bounds.bottom, bar?.top ?? bounds.bottom);
       const desired = Math.max(bounds.top + 2, Math.min(top ?? cursor.top, bottom - (cursor.bottom - cursor.top) - 6));
-      scroller.scrollTop += cursor.top - desired;
+      scrollItself(scroller, scroller.scrollTop + cursor.top - desired);
     };
     const top = desiredTop.current;
     desiredTop.current = undefined;
@@ -240,5 +333,12 @@ export function DocEditor(props: DocEditorProps) {
     view.current?.dispatch({ effects: locking.current.reconfigure(EditorState.readOnly.of(readOnly)) });
   }, [readOnly]);
 
-  return null;
+  return (
+    <BeforePlaced
+      scope={scope}
+      tell={(before) => {
+        if (view.current && lastPlacement.current === preview) same.current = hold(view.current, before);
+      }}
+    />
+  );
 }

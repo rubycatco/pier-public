@@ -2,10 +2,13 @@ import { useRef, type FormEvent, type ReactNode, type RefObject } from "react";
 
 import { MAX_DOC_COMMENT_LENGTH } from "@pier/shared/protocol";
 
+import { commentReaches } from "../docs/commentReach.ts";
 import { isCommentSubmitChord } from "../docs/docPage.ts";
 import type { DocOutline } from "../docs/toc.ts";
+import { notifiesLine } from "../messages/sendPreview.ts";
 import { ALERT, FIELD, Icon, ICON_BUTTON_SM, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, INSET, NOTICE } from "./bits.tsx";
 import { useMentions } from "./Mentions.tsx";
+import { useActorsIn, useDoc, useSession } from "./session.ts";
 import type { DocCommentDraftState } from "./useDocCommentDraft.ts";
 
 interface DocCommentComposerProps {
@@ -31,6 +34,17 @@ export function DocCommentComposer({ docRef, outline, state, variant, fieldRef, 
   const setBody = (text: string): void => state.update({ body: text });
   const mentions = useMentions(docRef, field, body, setBody, busy);
   const popup = variant === "popup";
+
+  // Said before it is posted, as in a conversation, of the text as it is sent: trimmed, a first line is no longer code. A draft notifies nobody until the review, and a lost quote is not posted.
+  const { me } = useSession();
+  const blocks = useDoc(docRef, false).data?.blocks;
+  const actors = useActorsIn(docRef, draft !== undefined && !asDraft).data?.actors;
+  const recipients = (() => {
+    if (blocks === undefined || actors === undefined || draft === undefined || asDraft || quote?.ok === false) return undefined;
+    const quoted = quote === undefined ? undefined : { start: quote.start, end: quote.start + quote.quote.length };
+    const handles = commentReaches({ quoted, body: body.trim() }, blocks, actors, me.id);
+    return handles.length === 0 && body.trim() === "" ? undefined : notifiesLine(handles);
+  })();
 
   const submit = (): void => {
     if (!canSubmit) return;
@@ -140,7 +154,18 @@ export function DocCommentComposer({ docRef, outline, state, variant, fieldRef, 
             {asDraft ? "Save draft" : "Comment"}
           </button>
         )}
-        <span className="flex items-center gap-2">
+        {/* In the row of the button, two lines at most: on a phone with the keyboard up there is no height for a row of its own. */}
+        <span
+          role="status"
+          title={recipients?.text}
+          data-comment-reach={recipients?.tone}
+          className={`line-clamp-2 min-w-0 flex-1 text-xs leading-4 break-words ${
+            recipients?.tone === "amber" ? "text-amber-800 dark:text-amber-300" : "text-ink-500 dark:text-ink-400"
+          }`}
+        >
+          {recipients?.text}
+        </span>
+        <span className="flex shrink-0 items-center gap-2">
           <span aria-hidden="true" className="font-mono text-[11px] text-ink-400 max-sm:hidden dark:text-ink-500">
             ⌘↵
           </span>

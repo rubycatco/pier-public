@@ -478,6 +478,46 @@ describe("comments", () => {
     expect((await api.publishReview(owner, doc.ref)).error?.code).toBe("INVALID_REQUEST");
   });
 
+  it("name one agent to answer a person's question about a passage in the text, comment by comment (T-1726)", async () => {
+    const { owner, agent } = await seed();
+    const [other, person] = await inTx(async (tx) => [await createActor(tx, "agent"), await createActor(tx, "human")] as const);
+    const doc = await make(agent, { content: "Ship on Monday.\n\nTell support first.\n\nThen rest." });
+    await api.editDoc(other, doc.ref, { edits: [{ old_text: "Tell support first.", new_text: "Tell support on Friday." }] });
+    const ask = async (body: string, quote?: string) =>
+      (await api.comment(owner, doc.ref, { body, draft: true, ...(quote === undefined ? {} : { quote }) })).body.comment.number;
+    const asked = [
+      [await ask("Why Monday?", "Ship on Monday."), agent.handle],
+      // Named, the one who wrote it hears of it too, and leaves it to the other.
+      [await ask(`@${agent.handle} is that enough?`, "Tell support on Friday."), agent.handle],
+      [await ask(`Like \`@${agent.handle}\` said?`, "Tell support on Friday."), other.handle],
+      // Several, a person, a name that is nobody's, or no passage: no one is named.
+      [await ask("@wronghandle can you check?", "Ship on Monday."), undefined],
+      [await ask(`@${agent.handle} @${other.handle} agreed?`, "Ship on Monday."), undefined],
+      [await ask("And the order?", "Ship on Monday.\n\nTell support on Friday."), undefined],
+      [await ask(`@${person.handle} what do you say?`, "Then rest."), undefined],
+      [await ask("All good?"), undefined],
+    ] as const;
+    announced.length = 0;
+    await api.publishReview(owner, doc.ref);
+
+    const review = announced[0]!;
+    expect(review.mentions.toSorted()).toEqual([agent.id, other.id, person.id].toSorted());
+    const said = new Map(Array.from(review.content.matchAll(/^\[(\d+)\] (?:on "[^"]*"|on the whole Doc)(?:, for (\S+) to answer)?:$/gm), (match) => [Number(match[1]), match[2]]));
+    expect(said).toEqual(new Map(asked));
+    expect(review.content).toContain("is for that agent, and only it may edit the Doc for it.");
+    // The page leaves the instructions out.
+    const web = await api.webLogin(owner);
+    const shown = (await api.read(web, doc.ref, "?peek=true")).body.messages.at(-1)!;
+    expect(shown.content.slice(0, shown.doc_review?.end).endsWith("on the whole Doc:\nAll good?")).toBe(true);
+
+    // An agent's comment, and an answer in a thread, are talked about beside the text as before.
+    const last = async () => (await api.read(agent, doc.ref, "?peek=true")).body.messages.at(-1)!.content;
+    await api.comment(other, doc.ref, { quote: "Then rest.", body: "How long?" });
+    expect(await last()).toMatch(/on "Then rest\.":\nHow long\?[^]*with the text\. Answer with pier doc comment D-\d+ --reply <number> "\.\.\."\.$/);
+    await api.comment(owner, doc.ref, { reply_to: asked[0][0], body: "I mean the hour." });
+    expect(await last()).toMatch(/in reply to \[\d+\]:\nI mean the hour\.[^]*with the text\. Answer with /);
+  });
+
   it("hold back an agent's change to text they are on until it has seen them; elsewhere, and for people, nothing waits", async () => {
     const { owner, agent } = await seed();
     const doc = await make(agent, { content });

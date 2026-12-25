@@ -21,6 +21,7 @@ import { PREVIEW_QUERY, PREVIEW_SETTLE_MS, previewKey, recipientsLine } from "..
 import type { HeldPreview } from "../messages/sendPreviewQuery.ts";
 import { computeComposerMaxHeightPx } from "../pwa/viewport.ts";
 import { hashForTarget } from "../routeHash.ts";
+import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import { AttachButton } from "./Attachments.tsx";
 import { ALERT, formatTime, INSET, NOTICE, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { DraftFiles } from "./DraftFiles.tsx";
@@ -178,6 +179,7 @@ export function Composer({
         ? skipToken
         : async (): Promise<HeldPreview> => ({ key: settled.key, response: await api.previewSend(settled.target, settled.content) }),
     enabled: canSend && me.kind === "human",
+    staleTime: LIVE_QUERY_STALE_TIME,
     retry: false,
   });
   const recipients =

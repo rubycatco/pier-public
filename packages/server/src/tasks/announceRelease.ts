@@ -15,8 +15,7 @@
  *
  * Waking goes as for what became of a Task's pull request (prWatch.ts `recordPrResults`), by how the Task stands when
  * the event is written, under its row's lock: stored under the agent's name, one hop further than the Task's last Run,
- * and marked to wake whoever has the Task (`wakes_assignee`). While the Task waits for someone it comes with the Task
- * when it is back; while it waits for something outside Pier it comes at once (`self_wake`), the Task still waiting.
+ * and marked to wake whoever has the Task (`wakes_assignee`), also while the Task waits, which it goes on doing.
  * At the limit on hops for changes to Tasks it is only said. A closed Task, or a person's or nobody's, keeps the event
  * as a record.
  *
@@ -48,7 +47,7 @@ import { actors, conversations, messages, releaseAnnouncements, tasks, type Rele
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { addedPullRequests, isReleasedPr, type ReleasePullRequest, type RuntimeRelease } from "../release.ts";
-import { SELF_WAKE, WAKES_ASSIGNEE } from "../runs/wake.ts";
+import { WAKES_ASSIGNEE } from "../runs/wake.ts";
 import { lockOpenTask, mergedWhileOpen, type OpenTask } from "./prWatch.ts";
 
 /** In a message's metadata: the build that wrote it, as `<commit> <built_at>`. */
@@ -138,14 +137,13 @@ async function tellOnce(
       )
       .limit(1);
     if (told !== undefined) return { wrote: false, wakes: false };
-    const now = task !== undefined && task.mayWake && task.waitingOn === "external";
     await appendMessage(tx, {
       conversationId,
       // Under the agent's name when it wakes it: no person said it, and it is no person's word that starts the hops over.
       senderId: task?.agentId ?? message.ownerId,
       kind: "event",
       content: message.content,
-      metadata: { ...BY_SERVER, [RELEASE_BUILD_KEY]: build, ...(task === undefined ? {} : WAKES_ASSIGNEE), ...(now ? SELF_WAKE : {}) },
+      metadata: { ...BY_SERVER, [RELEASE_BUILD_KEY]: build, ...(task === undefined ? {} : WAKES_ASSIGNEE) },
       // Of a record: no one's turn led to it.
       wakeDepth: task?.wakeDepth ?? 0,
       countsUnread: message.countsUnread,

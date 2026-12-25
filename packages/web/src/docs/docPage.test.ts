@@ -4,6 +4,7 @@ import type { DocCommentDto } from "@pier/shared/protocol";
 
 import { placeFromHash } from "../routes.ts";
 import {
+  applyDocReadToComments,
   checkQuote,
   createDocCommentsPaneStore,
   describeDocCommentsToggle,
@@ -74,6 +75,25 @@ describe("the Doc pages", () => {
     expect(hasPendingDocComments({ comments: [resolved, reply], unseen_comments: 1 })).toBe(true);
     expect(hasPendingDocComments({ comments: [{ ...root, state: "draft" }] })).toBe(true);
     expect(hasPendingDocComments({ comments: [resolved, { ...reply, state: "draft" }] })).toBe(true);
+  });
+
+  it("clears cached unseen_comments after POST /read only when comments were shown and last_read_seq covers comment_seq", () => {
+    const unseen = { comments: [comment(1, null)], comment_seq: 5, unseen_comments: 2 };
+    // Comments collapsed (shownCommentSeq === null): never clear unseen_comments even if lastReadSeq >= comment_seq.
+    expect(applyDocReadToComments(unseen, null, 5)).toBe(unseen);
+    expect(applyDocReadToComments(unseen, null, 99)).toBe(unseen);
+    // Newer comment arrived in cache (comment_seq 8) before old POST returned (last_read_seq 5): keep unseen count!
+    const newer = { comments: [comment(1, null), comment(2, null)], comment_seq: 8, unseen_comments: 1 };
+    expect(applyDocReadToComments(newer, 5, 5)).toBe(newer);
+    // Missing comment_seq or already zero or empty cache: no-op.
+    const noSeq = { comments: [comment(1, null)], unseen_comments: 1 };
+    expect(applyDocReadToComments(noSeq, 5, 5)).toBe(noSeq);
+    const alreadySeen = { comments: [comment(1, null)], comment_seq: 5, unseen_comments: 0 };
+    expect(applyDocReadToComments(alreadySeen, 5, 5)).toBe(alreadySeen);
+    expect(applyDocReadToComments(undefined, 5, 5)).toBeUndefined();
+    // Comments shown and server cursor covers cached comment_seq: clear unseen_comments to 0.
+    expect(applyDocReadToComments(unseen, 5, 5)).toEqual({ ...unseen, unseen_comments: 0 });
+    expect(applyDocReadToComments(unseen, 5, 7)).toEqual({ ...unseen, unseen_comments: 0 });
   });
 
   it("take a selection as a quote only when it occurs once in the text as written", () => {

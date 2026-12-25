@@ -12,11 +12,10 @@
  * turn is said once (`checksResult`), so whoever has the Task does not go on thinking they still fail.
  *
  * The event is the wake, by the rules that are there already (runs/wake.ts): it wakes whoever has the Task as any
- * change to the Task does (`wakes_assignee`), so it waits with a Task that waits or is held up, and comes with the
- * Task when it is back. The owner's words, a merge or a close while the Task waits for someone, and every result while it waits for
- * something outside Pier, come at once instead, as the agent's own wake does (`self_wake`, under the agent's name):
- * what is waited for stays as it was, and the agent decides what follows. Each result is one hop further than the
- * Task's last Run, which pushed what it is about; once that reaches the limit for changes to Tasks, it is only said.
+ * change to the Task does (`wakes_assignee`), also while the Task waits (T-1155): what is waited for stays as it was,
+ * and the agent decides what follows. It waits with a Task that is held up. Each result is one hop further than the
+ * Task's last Run, which pushed what it is about, but one commit's checks and reviews take one hop between them
+ * (`depthOf`, T-1877); once that reaches the limit for changes to Tasks, it is only said.
  *
  * Which Tasks and how often (docs/DESIGN.md §4.5, item 4): 2 minutes after the last round ended, or sooner when
  * GitHub pushes that something changed (prWatchSchedule.ts), the server sends `task:pr_watch_request` to each
@@ -31,7 +30,7 @@
  * failed, the first time and again once a pass was said after it. A pass says how many checks GitHub listed then,
  * since one not created yet is not among them (`pier manual wakes` says so once). (2) A Codex review ended, once per kind and head. (3) The pull request
  * merged or closed. (4) What the owner wrote on an open one, a comment or a review, once by GitHub's id (prFeedback.ts). Besides these, the first time an open one is seen a line says it is watched, so the agent knows
- * it need set no wake to look; that line wakes nobody, not even while the Task waits for something outside Pier. It
+ * it need set no wake to look; that line wakes nobody. It
  * is said again when one said to be closed is seen open by a later reading (`watching:<asked_at>`), and a later
  * close is said again too. The question a waiting Task asks, and its buttons, stay as they were.
  *
@@ -57,7 +56,7 @@ import { actors, conversations, messages, runs, tasks, taskWorkspaces } from "..
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { expectsToSeeLive, type LiveReleases } from "../release.ts";
-import { SELF_WAKE, taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
+import { taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
 import { agentSignatures, feedbackResults, saidFeedback } from "./prFeedback.ts";
 import { schedulePrRounds, type PrRoundSchedule } from "./prWatchSchedule.ts";
 import type { TaskPrs } from "./taskPrs.ts";
@@ -188,8 +187,6 @@ export interface OpenTask {
   readonly number: number;
   readonly agentId: string;
   readonly workroomId: string;
-  /** Set while it waits: for whom or what. */
-  readonly waitingOn: "answer" | "approval" | "external" | null;
   /** One hop further than the Task's last Run, which pushed what this is about. */
   readonly wakeDepth: number;
   /** False once that reaches the limit for changes to Tasks: then it is only said. */
@@ -206,7 +203,6 @@ export async function lockOpenTask(tx: DbTx, taskId: string, wakeDepthLimit: num
     .select({
       number: tasks.taskNumber,
       status: tasks.status,
-      waitingOn: tasks.waitingOn,
       assigneeId: tasks.assigneeId,
       workroomId: tasks.workroomConversationId,
     })
@@ -230,7 +226,6 @@ export async function lockOpenTask(tx: DbTx, taskId: string, wakeDepthLimit: num
     number: task.number,
     agentId: task.assigneeId,
     workroomId: task.workroomId,
-    waitingOn: task.status === "waiting" ? task.waitingOn : null,
     wakeDepth,
     mayWake: wakeDepth < taskWakeDepthLimit(wakeDepthLimit),
   };
@@ -415,6 +410,23 @@ function pendingPrResults(
   return pending;
 }
 
+/** Which of the three results of a head a key says: its checks, or Codex's code or security review; undefined for the rest. */
+const kindOfHead = (key: string): string | undefined => (isChecks(key) ? "checks" : /^review:[^:]+/.exec(key)?.[0]);
+
+/**
+ * How many hops from a person a result is (T-1877): `next`, one more than the Task's last Run. But one push has three
+ * results, its checks and Codex's two reviews, minutes apart, which would take three: the first of each kind on a head
+ * stays at the last Run's hop once that Run is as far as one of the head's results already said. A kind said again, as
+ * when the checks run again, and each new head take one more, so pushing again and again still ends at the limit; and a
+ * person who spoke since starts the count over. `said` is what was said of the pull request before.
+ */
+function depthOf(key: string, head: string, said: readonly (PrResultMark & { readonly depth: number })[], next: number): number {
+  const kind = kindOfHead(key);
+  const ofHead = said.filter((mark) => mark.head === head && kindOfHead(mark.key) !== undefined);
+  const first = kind !== undefined && ofHead.every((mark) => kindOfHead(mark.key) !== kind);
+  return first && ofHead.some((mark) => mark.depth < next) ? next - 1 : next;
+}
+
 /** Reads all PR result marks stored in the given workrooms in one lock-free query through `idx_messages_pr_result`. */
 async function readPrMarksByRoom(db: DbPool, roomIds: readonly string[]): Promise<Map<string, PrResultMark[]>> {
   const byRoom = new Map<string, PrResultMark[]>();
@@ -462,24 +474,22 @@ export async function recordPrResults(
 
     const said = (
       await tx
-        .select({ mark: sql<PrResultMark>`${messages.metadata} -> ${PR_RESULT_KEY}` })
+        .select({ mark: sql<PrResultMark>`${messages.metadata} -> ${PR_RESULT_KEY}`, depth: messages.wakeDepth })
         .from(messages)
         .where(and(eq(messages.conversationId, task.workroomId), isPrResultEvent))
         .orderBy(messages.convSeq)
-    ).map((row) => row.mark);
+    ).map((row) => ({ ...row.mark, depth: row.depth }));
 
-    const { mayWake } = task;
     const ref = taskRef(task.number);
     const askedAt = input.askedAt.toISOString();
     const signers = input.prs.some((pr) => (pr.feedback?.length ?? 0) > 0) ? await agentSignatures(tx) : new Set<string>();
     const pending = pendingPrResults(ref, input.prs, said, { askedAt, late: input.late, parts: input.parts, signers, live: input.live });
     let wakes = false;
     for (const { prId: id, head, result } of pending) {
-      // Whoever has the Task hears of it once the Task is theirs to work on; an end, the owner's words, or any
-      // result while the Task waits for something outside Pier, at once, without answering what the Task waits
-      // for. That it is watched wakes nobody.
-      const now = mayWake && task.waitingOn !== null && result.kind !== "said" && (result.kind === "ended" || result.kind === "person" || task.waitingOn === "external");
+      // Whoever has the Task hears of it, which answers nothing the Task waits for. That it is watched wakes nobody.
       const mark: PrResultMark = { pr: id, key: result.key, head, asked_at: askedAt, ...(result.total === undefined ? {} : { total: result.total }) };
+      const wakeDepth = depthOf(result.key, head, said.filter((each) => each.pr === id), task.wakeDepth);
+      said.push({ ...mark, depth: wakeDepth });
       await appendMessage(tx, {
         conversationId: task.workroomId,
         // Under the agent's name, as its own wake is: no person said it, and it is no person's word that starts the hops over.
@@ -490,13 +500,12 @@ export async function recordPrResults(
           ...BY_SERVER,
           [PR_RESULT_KEY]: mark,
           ...(result.kind === "said" ? {} : WAKES_ASSIGNEE),
-          ...(now ? SELF_WAKE : {}),
         },
-        wakeDepth: task.wakeDepth,
+        wakeDepth,
         countsUnread: false,
         breaksFreshness: false,
       });
-      if (result.kind !== "said" && mayWake) wakes = true;
+      if (result.kind !== "said" && wakeDepth < taskWakeDepthLimit(input.wakeDepthLimit)) wakes = true;
     }
     return pending.length > 0 ? { workroomId: task.workroomId, wakes } : undefined;
   });

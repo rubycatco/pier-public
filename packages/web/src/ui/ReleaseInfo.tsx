@@ -5,7 +5,6 @@ import { reloadFromNetwork } from "../pwa/serviceWorker.ts";
 import {
   formatBuildSummary,
   formatBuiltTimestamp,
-  formatReleaseTip,
   formatVersionLabel,
   groupChangelogEntries,
   hasReleaseBuild,
@@ -26,30 +25,41 @@ import {
   useTasksUndeployed,
 } from "./session.ts";
 
-export function useReleaseState() {
+/** Server version metadata and stale-build detection (`GET /api/version` only; never reads undeployed Tasks). */
+function useReleaseVersion() {
   const { effective: displayTimeZone } = useDisplayTimeZone();
   const versionQuery = useServerVersion();
-  const undeployedQuery = useTasksUndeployed();
   const discovery = versionQuery.data;
   const { baseline, stale } = pageReleaseTracker.observe(discovery);
   return {
     versionQuery,
-    undeployedQuery,
     discovery,
     baseline,
     stale,
     hasBuild: hasReleaseBuild(discovery),
-    releaseTracked: undeployedQuery.data?.release_tracked === true,
-    undeployedSummary: summarizeUndeployedPrs(undeployedQuery.data),
     versionLabel: formatVersionLabel(discovery),
     buildSummary: formatBuildSummary(discovery, undefined, displayTimeZone),
-    tip: formatReleaseTip(discovery, stale, undefined, displayTimeZone),
+  };
+}
+
+/** Summarizes merged Task PRs not live yet; fetches `GET /api/tasks?status=done&undeployed=true` only while `enabled`. */
+export function useUndeployedReleaseSummary(enabled = true) {
+  const undeployedQuery = useTasksUndeployed(enabled);
+  return summarizeUndeployedPrs(undeployedQuery.data);
+}
+
+export function useReleaseState({ includeUndeployed = true }: { readonly includeUndeployed?: boolean } = {}) {
+  const version = useReleaseVersion();
+  const undeployedSummary = useUndeployedReleaseSummary(includeUndeployed);
+  return {
+    ...version,
+    undeployedSummary,
   };
 }
 
 /** Shown above the active pane once a deployment swaps the running server beneath an already-open tab. */
 export function StaleReleaseBanner({ onOpenChangelog }: { onOpenChangelog(): void }) {
-  const { stale, versionLabel } = useReleaseState();
+  const { stale, versionLabel } = useReleaseVersion();
   if (!stale) return null;
 
   return (
@@ -92,7 +102,9 @@ export function ReleaseDialog({
 }) {
   const { effective: displayTimeZone } = useDisplayTimeZone();
   const { boardView } = useSession();
-  const { versionQuery, discovery, baseline, stale, hasBuild, undeployedSummary, versionLabel } = useReleaseState();
+  const { versionQuery, discovery, baseline, stale, hasBuild, undeployedSummary, versionLabel } = useReleaseState({
+    includeUndeployed: open,
+  });
   const changelog = useChangelog(discovery?.commit, open);
   const { refetch: refetchVersion } = versionQuery;
 

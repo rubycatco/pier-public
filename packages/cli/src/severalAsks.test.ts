@@ -35,9 +35,10 @@ const task = (...asks: TaskAskDto[]): TaskDto =>
 
 const no = (): never => expect.unreachable("another request");
 
-/** What a command sends to a server whose Task asks these. */
-async function sent(asks: readonly TaskAskDto[], ...args: string[]): Promise<readonly [string, unknown][]> {
+/** What a command sends to a server whose Task asks these, and what it shows of the answer. */
+async function ran(asks: readonly TaskAskDto[], args: readonly string[], replaced?: number): Promise<{ readonly requests: readonly [string, unknown][]; readonly shown: string }> {
   const requests: [string, unknown][] = [];
+  const shown: string[] = [];
   const client: Client = {
     get: async <T,>(path: string) => {
       requests.push([`GET ${path}`, undefined]);
@@ -47,14 +48,23 @@ async function sent(asks: readonly TaskAskDto[], ...args: string[]): Promise<rea
       requests.push([path, body]);
       return { task: task(...asks) } as T;
     },
-    put: no, delete: no, upload: no, download: no, patch: no,
+    patch: async <T,>(path: string, body: unknown) => {
+      requests.push([path, body]);
+      return { task: task(...asks), ...(replaced === undefined ? {} : { replaced_seq: replaced }) } as T;
+    },
+    put: no, delete: no, upload: no, download: no,
   };
-  await taskCommand({ client, env: {}, show: () => undefined }, args).catch((error: unknown) => {
+  const show = <T,>(value: T, format: (value: T) => string): void => void shown.push(format(value));
+  await taskCommand({ client, env: {}, show }, [...args]).catch((error: unknown) => {
     expect(requests.every(([path]) => path.startsWith("GET ")), "refused, and yet sent").toBe(true);
     throw error;
   });
-  return requests;
+  return { requests, shown: shown.join("\n") };
 }
+const sent = async (asks: readonly TaskAskDto[], ...args: string[]) => (await ran(asks, args)).requests;
+
+/** `pier task block` for a Task that asks two things already. */
+const block = (reference: string, ...more: string[]) => sent([merge, schema], "block", reference, "--reason", "Which index?", ...more);
 
 /** What `pier inbox` lists first for `me`, whom a Task with these waits for. */
 const listed = (me: string | undefined, ...asks: TaskAskDto[]): string | undefined =>
@@ -82,6 +92,26 @@ describe("a Task that asks several things at once, in the command line (T-1155)"
   it("does not approve by its number what the server would then do, whose values only the page shows; it declines it", async () => {
     await expect(sent([merge, pause], "approve", "T-9:16")).rejects.toThrow("approve it on the Task's page, which shows the values");
     expect((await sent([merge, pause], "decline", "T-9:16")).at(-1)).toEqual(["/api/tasks/T-9/decline", { waiting_event_id: "event-16" }]);
+  });
+
+  it("asks beside what is open, or in the place of the one named by its number", async () => {
+    const asked = { status: "waiting", waiting_on: "answer", waiting_note: "Which index?" };
+    expect(await block("T-9", "--also")).toEqual([["/api/tasks/T-9", { ...asked, waiting_also: true }]]);
+    expect(await block("T-9:14", "--for", "@ada")).toEqual([
+      ["GET /api/tasks/T-9", undefined],
+      ["/api/tasks/T-9", { ...asked, waiting_for: "@ada", waiting_replaces: "event-14" }],
+    ]);
+    // Neither said: the server tells which one it is, or asks.
+    expect(await block("T-9")).toEqual([["/api/tasks/T-9", asked]]);
+    await expect(block("T-9:13")).rejects.toThrow("T-9 does not ask [13] now.");
+    await expect(block("T-9:14", "--also")).rejects.toThrow("give one of the two");
+    await expect(block("T-9", "--also", "--on", "external")).rejects.toThrow("waited for alone");
+  });
+
+  it("says which question the new one took the place of, and how to have both", async () => {
+    const args = ["block", "T-9", "--reason", "Which index?"];
+    expect((await ran([schema], args, 14)).shown).toContain("This took the place of [14], which T-9 asks no more. To have both open, ask [14] again with pier task block T-9 --also.");
+    expect((await ran([schema], args)).shown).not.toContain("took the place");
   });
 
   it("shows each with whom it asks, its words, its options and until when it was put off", () => {

@@ -4,12 +4,16 @@
  * button that opens the portrait picker. Only the owner edits an agent; the server refuses anyone else.
  */
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import {
   AGENT_DESCRIPTION_MAX_LENGTH,
   AGENT_RUNTIMES,
+  type ActorsResponse,
+  type AgentDetailsResponse,
   type ManagedAgentDto,
+  type ManagedAgentsResponse,
   type RunnerDto,
 } from "@pier/shared/protocol";
 
@@ -17,6 +21,7 @@ import { runtimeCaveat, runtimeName } from "../agents/agentDetails.ts";
 import { effortAfterModelChange, effortChoices, modelChoices } from "../agents/modelChoices.ts";
 import { agentChange, agentSettings } from "../manage/agentSettings.ts";
 import { descriptionLength, descriptionTooLong } from "../manage/agentDescription.ts";
+import { patchQueryData } from "../sync/queryRefresh.ts";
 import { ALERT_TEXT, Icon, Avatar, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, type AvatarSize } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { Select } from "./kitSelect.tsx";
@@ -74,6 +79,7 @@ export function AgentSettingsForm({
   onCancel(): void;
 }) {
   const { api } = useSession();
+  const queries = useQueryClient();
   const refresh = useRefresh();
   const [opened] = useState(() => agentSettings(agent, descriptionNow));
   const [runtime, setRuntime] = useState(opened.runtime);
@@ -103,7 +109,49 @@ export function AgentSettingsForm({
     setBusy(true);
     api.updateAgent(agent.handle, change)
       .then(
-        () => {
+        (updated) => {
+          // Patch cached settings immediately so reopening the form before the batched refresh settles sees what was saved.
+          patchQueryData<ManagedAgentsResponse>(queries, ["manage", "agents"], () => updated);
+          const saved = updated.agents.find((each) => each.handle === agent.handle);
+          patchQueryData<AgentDetailsResponse>(queries, ["runs", "agent", agent.handle], (current) => {
+            if (current === undefined) return current;
+            return {
+              ...current,
+              agent: {
+                ...current.agent,
+                ...(saved === undefined
+                  ? {}
+                  : {
+                      runtime: saved.runtime,
+                      model: saved.model,
+                      effort: saved.effort,
+                      runner_name: saved.runner_name,
+                      ...(saved.role !== undefined ? { role: saved.role } : {}),
+                    }),
+                ...(change.description !== undefined ? { description: change.description } : {}),
+              },
+            };
+          });
+          patchQueryData<ActorsResponse>(queries, ["actors"], (current) => {
+            if (current === undefined || !current.actors.some((actor) => actor.handle === agent.handle)) return current;
+            return {
+              ...current,
+              actors: current.actors.map((actor) =>
+                actor.handle !== agent.handle
+                  ? actor
+                  : {
+                      ...actor,
+                      ...(saved === undefined
+                        ? {}
+                        : {
+                            runtime: saved.runtime,
+                            ...(saved.role !== undefined ? { role: saved.role } : {}),
+                          }),
+                      ...(change.description !== undefined ? { description: change.description } : {}),
+                    },
+              ),
+            };
+          });
           refresh();
           onSaved();
         },

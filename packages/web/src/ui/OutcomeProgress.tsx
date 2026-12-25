@@ -59,20 +59,25 @@ function StubParts({ row, me }: { readonly row: OutcomeRow; readonly me: string 
   );
 }
 
-function Stop({ row, joined, me, timeZone }: Reader & { readonly row: OutcomeRow; readonly joined: boolean }) {
+/** Tasks that can be done at the same time, side by side with no gap. `joined` leads a line to them from the step before. */
+function Step({ rows, joined, me, timeZone }: Reader & { readonly rows: readonly OutcomeRow[]; readonly joined: boolean }) {
   return (
-    <span data-route-stop={row.task.ref} className={TASK_ROUTE.stop}>
+    <span data-route-step className={TASK_ROUTE.step}>
       {joined && <span aria-hidden="true" data-route-line className={TASK_ROUTE.line} />}
-      <TaskLink taskRef={row.task.ref} title={details(row, timeZone)} className={routeStubClass(isUnderWay(row))}>
-        <StubParts row={row} me={me} />
-      </TaskLink>
+      {rows.map((row) => (
+        <span key={row.task.ref} data-route-stop={row.task.ref} className={TASK_ROUTE.stop}>
+          <TaskLink taskRef={row.task.ref} title={details(row, timeZone)} className={routeStubClass(isUnderWay(row))}>
+            <StubParts row={row} me={me} />
+          </TaskLink>
+        </span>
+      ))}
     </span>
   );
 }
 
 function Fold({ joined = false, onOpen, children }: { readonly joined?: boolean; onOpen(): void; readonly children: ReactNode }) {
   return (
-    <span data-route-fold className={TASK_ROUTE.stop}>
+    <span data-route-fold className={TASK_ROUTE.step}>
       {joined && <span aria-hidden="true" data-route-line className={TASK_ROUTE.line} />}
       <button type="button" className={`${CHIP_BUTTON} shrink-0 whitespace-nowrap`} onClick={onOpen}>{children}</button>
     </span>
@@ -80,8 +85,7 @@ function Fold({ joined = false, onOpen, children }: { readonly joined?: boolean;
 }
 
 function Strip({ route, view, onOpen, ...reader }: Reader & { readonly route: OutcomeRoute; readonly view: RouteView; onOpen(): void }) {
-  const [onlyDone] = route.done;
-  const done = route.done.length === 1 ? <Stop row={onlyDone!} joined={false} {...reader} />
+  const done = route.done.length === 1 ? <Step rows={route.done} joined={false} {...reader} />
     : route.done.length > 1 && <Fold onOpen={onOpen}><Icon name="check" monochrome className="mr-1 size-3" />{route.done.length} done</Fold>;
   const later = (joined: boolean) => <Fold joined={joined} onOpen={onOpen}>+{view.hidden} {view.hiddenLabel}</Fold>;
   return (
@@ -90,7 +94,7 @@ function Strip({ route, view, onOpen, ...reader }: Reader & { readonly route: Ou
       {view.chains.map((chain) => (
         <div key={chain[0]![0]!.task.ref} data-route-chain className={TASK_ROUTE.chain}>
           {view.doneLeads && done}
-          {chain.flatMap((stage, index) => stage.map((row, at) => <Stop key={row.task.ref} row={row} joined={at === 0 && (index > 0 || view.doneLeads)} {...reader} />))}
+          {chain.map((stage, index) => <Step key={stage[0]!.task.ref} rows={stage} joined={index > 0 || view.doneLeads} {...reader} />)}
           {view.hiddenJoined && later(true)}
         </div>
       ))}
@@ -151,37 +155,47 @@ interface ListedRow {
   readonly space: "none" | "line" | "gap";
   /** A line leads down to the next row. */
   readonly drop: boolean;
+  /** Where it is among those that can be done at the same time, whose stubs touch. */
+  readonly inStep: keyof typeof TASK_ROUTE.inList;
 }
 
 /** The whole route as rows, in the order of the strip, then what was canceled. */
 function listed(route: OutcomeRoute): ListedRow[] {
-  const groups: { rows: readonly OutcomeRow[]; space: ListedRow["space"] }[] = [];
+  const groups: { rows: readonly OutcomeRow[]; space: ListedRow["space"]; step?: true }[] = [];
   if (route.done.length > 0) groups.push({ rows: route.done, space: "none" });
   const led = route.done.length > 0 && doneLeads(route, route.chains);
   let loose = false;
   for (const chain of route.chains) {
     const alone = chain.length === 1 && chain[0]!.length === 1;
     const first = led ? "line" : groups.length === 0 || (alone && loose) ? "none" : "gap";
-    chain.forEach((rows, stage) => groups.push({ rows, space: stage === 0 ? first : "line" }));
+    chain.forEach((rows, stage) => groups.push({ rows, space: stage === 0 ? first : "line", step: true }));
     loose = alone;
   }
   if (route.canceled.length > 0) groups.push({ rows: route.canceled, space: groups.length === 0 ? "none" : "gap" });
-  return groups.flatMap(({ rows, space }, group) =>
-    rows.map((row, at): ListedRow => ({ row, space: at === 0 ? space : "none", drop: at === rows.length - 1 && groups[group + 1]?.space === "line" })),
+  return groups.flatMap(({ rows, space, step }, group) =>
+    rows.map((row, at): ListedRow => {
+      const last = at === rows.length - 1;
+      return {
+        row,
+        space: at === 0 ? space : "none",
+        drop: last && groups[group + 1]?.space === "line",
+        inStep: !step || rows.length === 1 ? "alone" : at === 0 ? "first" : last ? "last" : "middle",
+      };
+    }),
   );
 }
 
 const SPACE = { none: "", line: "mt-2", gap: "mt-3" } as const;
 
 /** The whole row opens the Task, except its pull requests. */
-function Row({ listed: { row, space, drop }, openRefs, named, me, timeZone }: Reader & { readonly listed: ListedRow; readonly openRefs: ReadonlySet<string>; readonly named: boolean }) {
+function Row({ listed: { row, space, drop, inStep }, openRefs, named, me, timeZone }: Reader & { readonly listed: ListedRow; readonly openRefs: ReadonlySet<string>; readonly named: boolean }) {
   const { task, prs } = row;
   const why = standing(row, me, openRefs);
   const closed = task.status === "done" || task.status === "canceled";
   return (
-    <li data-outcome-task={task.ref} className={`relative flex min-w-0 items-start gap-2 py-0.5 ${SPACE[space]} ${drop ? TASK_ROUTE.drop : ""}`}>
-      <span className={routeStubClass(isUnderWay(row))}><StubParts row={row} me={me} /></span>
-      <div className="flex min-w-0 flex-1 gap-x-4 @max-lg/outcome:flex-col">
+    <li data-outcome-task={task.ref} className={`relative flex min-w-0 items-start gap-2 ${SPACE[space]} ${drop ? TASK_ROUTE.drop : ""}`}>
+      <span className={`pointer-events-none ${routeStubClass(isUnderWay(row))} ${TASK_ROUTE.inList[inStep]}`}><StubParts row={row} me={me} /></span>
+      <div className="flex min-w-0 flex-1 gap-x-4 py-0.5 @max-lg/outcome:flex-col">
         <TaskLink
           taskRef={task.ref}
           title={details(row, timeZone)}

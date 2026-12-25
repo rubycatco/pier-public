@@ -56,6 +56,37 @@ async function personWrites(file: string, content?: string): Promise<void> {
   await git(clone, "push", "--quiet", "origin", "HEAD:refs/heads/main");
 }
 
+/**
+ * Notes each git that a memory opened after this runs. Returns what takes the notes made since it was last asked: the
+ * commands, in order. While there is a file `hold` in `root`, a fetch that is done does not end.
+ */
+async function notedGit(): Promise<() => Promise<string[]>> {
+  const bin = join(root, "noted-bin");
+  const notes = join(root, "git-commands.log");
+  const path = process.env.PATH ?? "";
+  await mkdir(bin);
+  await writeFile(join(bin, "git"), [
+    "#!/bin/sh",
+    'PATH="$PIER_TEST_REAL_PATH"',
+    'git "$@"',
+    "code=$?",
+    'echo "$1" >> "$PIER_TEST_GIT_NOTES"',
+    'while [ "$1" = fetch ] && [ -e "$PIER_TEST_GIT_HOLD" ]; do sleep 0.02; done',
+    "exit $code",
+    "",
+  ].join("\n"));
+  await chmod(join(bin, "git"), 0o755);
+  vi.stubEnv("PIER_TEST_GIT_NOTES", notes);
+  vi.stubEnv("PIER_TEST_GIT_HOLD", join(root, "hold"));
+  vi.stubEnv("PIER_TEST_REAL_PATH", path);
+  vi.stubEnv("PATH", `${bin}:${path}`);
+  return async () => {
+    const commands = (await readFile(notes, "utf8").catch(() => "")).split("\n").filter((line) => line !== "");
+    await rm(notes, { force: true });
+    return commands;
+  };
+}
+
 describe("an agent's memory under git", () => {
   it("records MEMORY.md, notes and skills, sends them to the server, and leaves everything else in the directory alone", async () => {
     await write("MEMORY.md", "- The owner prefers short answers.\n");
@@ -445,6 +476,48 @@ describe("an agent's memory when the server is not to be had", () => {
     expect(((await memory.updateBlockFor("session-1")).text).split("\n").slice(1, -1)).toEqual(["@@ -1 +1 @@", "-one", "+two"]);
   });
 
+  it("shows a change by others once when it can be had again, to a session that went on without it meanwhile", async () => {
+    const memory = memoryIn();
+    await write("MEMORY.md", "one\n");
+    await memory.bringUpToDate();
+    await memory.markSeen("session-1");
+
+    // A turn that changes nothing takes nothing in, nor does one the runtime begins by itself after it.
+    await personWrites("MEMORY.md", "one\nthe person's\n");
+    await memory.afterTurn("session-1");
+    await memory.afterTurn("session-1");
+    // The next turn begins while the server is away: the session is shown what is here, and counts as having seen that.
+    await rename(remote, `${remote}.away`);
+    await memory.bringUpToDate();
+    const without = await memory.updateBlockFor("session-1");
+    expect(without.text).toBe("");
+    await memory.markSeen("session-1", without.asOf);
+    await write("notes/own.md", "its own\n");
+    await memory.afterTurn("session-1");
+    await rename(`${remote}.away`, remote);
+
+    await memory.bringUpToDate();
+    const update = await memory.updateBlockFor("session-1");
+    expect(update.text).toContain("+the person's");
+    await memory.markSeen("session-1", update.asOf);
+    await memory.bringUpToDate();
+    expect((await memory.updateBlockFor("session-1")).text).toBe("");
+    expect(await filesOnServer()).toEqual(["MEMORY.md", "notes/own.md"]);
+  });
+
+  it("gives the server after a turn that changed nothing what it could not be given before", async () => {
+    const memory = memoryIn();
+    await memory.bringUpToDate();
+    await rename(remote, `${remote}.away`);
+    await write("MEMORY.md", "written while the server was away\n");
+    await memory.afterTurn("session-1");
+    await rename(`${remote}.away`, remote);
+
+    await memory.afterTurn("session-1");
+    expect(await onServer("MEMORY.md")).toBe("written while the server was away");
+    expect(logged).toEqual([expect.stringContaining("failed (git push: "), expect.stringContaining("works again")]);
+  });
+
   it("does its work one step at a time, however many sessions of the agent ask at once", async () => {
     const memory = memoryIn();
     await write("MEMORY.md", "one\n");
@@ -453,6 +526,91 @@ describe("an agent's memory when the server is not to be had", () => {
 
     expect(await git(remote, "rev-list", "--count", "main")).toBe("1");
     expect(logged).toEqual([]);
+  });
+});
+
+/** The beginning of a turn of `session-1`, as a session goes through it. */
+async function beginTurn(memory: AgentMemory): Promise<void> {
+  await memory.bringUpToDate();
+  await memory.markSeen("session-1", (await memory.updateBlockFor("session-1")).asOf);
+}
+
+describe("what a turn costs an agent's memory", () => {
+  it("is one look at the server and few runs of git when nothing changed, and no second look when the turn changed something", async () => {
+    const commands = await notedGit();
+    const memory = memoryIn();
+    await write("MEMORY.md", "one\n");
+    await beginTurn(memory);
+    await memory.afterTurn("session-1");
+    await commands();
+
+    await beginTurn(memory);
+    expect(await commands()).toEqual(["status", "fetch", "cat-file", "rev-parse"]);
+    await memory.afterTurn("session-1");
+    expect(await commands()).toEqual(["status", "cat-file"]);
+
+    await write("MEMORY.md", "one\ntwo\n");
+    await memory.afterTurn("session-1");
+    expect(await commands()).toEqual(expect.arrayContaining(["commit", "push"]));
+    expect(await onServer("MEMORY.md")).toBe("one\ntwo");
+    await write("MEMORY.md", "one\ntwo\nthree\n");
+    await memory.afterTurn("session-1");
+    expect(await commands()).not.toContain("fetch");
+    expect(logged).toEqual([]);
+  });
+
+  it("is a look at the server after a push only when the server has more, not when it refuses or does not answer", async () => {
+    const commands = await notedGit();
+    const memory = memoryIn();
+    await write("MEMORY.md", "one\n");
+    await beginTurn(memory);
+    const network = async (): Promise<string[]> => (await commands()).filter((command) => command === "fetch" || command === "push");
+
+    await personWrites("notes/theirs.md", "a person's\n");
+    await write("MEMORY.md", "one\ntwo\n");
+    await commands();
+    await memory.afterTurn("session-1");
+    expect(await network()).toEqual(["push", "fetch", "push"]);
+    expect(await filesOnServer()).toEqual(["MEMORY.md", "notes/theirs.md"]);
+
+    const hook = join(remote, "hooks", "pre-receive");
+    await mkdir(join(remote, "hooks"), { recursive: true });
+    await writeFile(hook, "#!/bin/sh\nexit 1\n");
+    await chmod(hook, 0o755);
+    await write("MEMORY.md", "one\ntwo\nthree\n");
+    await memory.afterTurn("session-1");
+    expect(await network()).toEqual(["push"]);
+    await rm(hook);
+    await memory.bringUpToDate();
+    expect(await onServer("MEMORY.md")).toBe("one\ntwo\nthree");
+
+    await rename(remote, `${remote}.away`);
+    await write("MEMORY.md", "one\n");
+    await commands();
+    await memory.afterTurn("session-1");
+    expect(await network()).toEqual(["push"]);
+  });
+
+  it("is one round for all the sessions that wait for it, and another for one that asks once it began", async () => {
+    const commands = await notedGit();
+    const memory = memoryIn();
+    await write("MEMORY.md", "one\n");
+    await memory.bringUpToDate();
+    await commands();
+
+    // The first has been at the server when the person writes; the two that ask after that are both to see it.
+    await writeFile(join(root, "hold"), "");
+    const underWay = memory.bringUpToDate();
+    await expect.poll(async () => await readFile(join(root, "git-commands.log"), "utf8").catch(() => "")).toContain("fetch");
+    await personWrites("MEMORY.md", "one\nthe person's\n");
+    const asked = [memory.bringUpToDate(), memory.bringUpToDate()];
+    await rm(join(root, "hold"));
+    await underWay;
+    expect(await read("MEMORY.md")).toBe("one\n");
+    await asked[0];
+    expect(await read("MEMORY.md")).toBe("one\nthe person's\n");
+    await asked[1];
+    expect((await commands()).filter((command) => command === "fetch")).toEqual(["fetch", "fetch"]);
   });
 });
 
@@ -483,6 +641,16 @@ describe("the note about the size of an agent's MEMORY.md", () => {
     // Kept through a restart of the daemon.
     expect(await noteFor(memoryWithoutTidy())).toBe("");
     expect(logged).toEqual([]);
+  });
+
+  it("is not given when a person shortened the file on the server meanwhile", async () => {
+    const memory = gitMemory({ directory, gitDirectory: join(root, "memory", "scout.git"), handle: "scout", remoteUrl: remote, tidyIntervalMs: 0 });
+    await write("MEMORY.md", LONG_MEMORY);
+    await memory.bringUpToDate();
+    await personWrites("MEMORY.md", "- a fact\n");
+
+    expect(await noteFor(memory)).toBe("");
+    expect(await read("MEMORY.md")).toBe("- a fact\n");
   });
 });
 
@@ -579,6 +747,18 @@ describe("the periodic tidy of an agent's memory", () => {
     const text = await noteFor(memory);
     expect(text).toContain("Your memory has changed since your last periodic tidy");
     expect(text).not.toContain("first periodic tidy");
+  });
+
+  it("is of the memory as the server has it, and not of what is only here", async () => {
+    const memory = tidyingMemory();
+    await write("MEMORY.md", LONG_MEMORY);
+    await memory.bringUpToDate();
+    await personWrites("MEMORY.md", "- a fact\n");
+
+    const text = await noteFor(memory);
+    expect(text).toContain("<memory-tidy");
+    expect(text).not.toContain("MEMORY.md is also longer");
+    expect(await read("MEMORY.md")).toBe("- a fact\n");
   });
 
   it("counts what others changed after the tidy, while its turn was recorded, as a change for the next one", async () => {

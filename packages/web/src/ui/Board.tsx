@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
   useContext,
@@ -15,6 +14,7 @@ import { outcomeLine, outcomeOf, outcomeSummary } from "@pier/shared/protocol";
 import { currentPushedFrom, openFrom } from "../backTo.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { BOARD_HASH, BY_WORK, DECISIONS_HASH, hashForBoard, hashForDoc, hashForTarget, navigateHash } from "../routes.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import {
   arrangeBoard,
   type TaskCard,
@@ -99,8 +99,11 @@ export function Board({
   readonly decisions?: boolean | undefined;
   readonly home?: `#${string}` | undefined;
 }) {
-  const { api, me, boardView, ownReplies } = useSession();
-  const queries = useQueryClient();
+  const { api, me, boardView, ownReplies, refreshAfterMutation, setBoardVisible } = useSession();
+  useEffect(() => {
+    setBoardVisible(true);
+    return () => setBoardVisible(false);
+  }, [setBoardVisible]);
   const subscribeView = useCallback((notify: () => void) => boardView.subscribe(notify), [boardView]);
   const getViewSnapshot = useCallback(() => boardView.get(), [boardView]);
   const { focus, assignee, home: homeChoice } = useSyncExternalStore(subscribeView, getViewSnapshot);
@@ -132,7 +135,7 @@ export function Board({
     setMarkingAllRead(true);
     try {
       await api.markAllRead("task");
-      await queries.invalidateQueries({ queryKey: ["inbox"] });
+      await refreshAfterMutation(queryPrefix("inbox"));
     } catch (error) {
       reportFailure("Could not mark Tasks as read", messageOf(error));
     } finally {

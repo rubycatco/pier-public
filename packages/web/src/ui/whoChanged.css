@@ -1,0 +1,30 @@
+/* A block someone else changed while the page was open (T-1726). Its mark takes no room: it may come while the reader
+   writes a line below. The name stands where a block's comment marks do, when it fits there (`useWhoChanged.ts`). */
+@media screen {
+  .doc-prose [data-changed-by],
+  .doc-prose .markdown tr[data-changed-by] > td {
+    background: light-dark(var(--color-ink-50), var(--color-ink-800));
+  }
+  /* Every other row has this fill anyway, and the head one like it: a thin ring around the row tells a changed one. */
+  .doc-prose .markdown tr[data-changed-by] {
+    outline: 1px solid light-dark(var(--color-ink-300), var(--color-ink-600));
+    outline-offset: -1px;
+  }
+  .doc-prose [data-changed-name] {
+    position: relative;
+  }
+  .doc-prose [data-changed-name]::after {
+    content: attr(data-changed-name);
+    position: absolute;
+    top: 0.35em;
+    left: calc(100% + 0.75rem);
+    white-space: nowrap;
+    font: 400 11px / 18px var(--font-sans);
+    color: light-dark(var(--color-ink-500), var(--color-ink-400));
+  }
+  @container doc-reader (min-width: 52rem) {
+    .doc-prose [data-changed-name]:has(> [data-doc-comment-badges])::after {
+      top: calc(0.35em + 1.5rem);
+    }
+  }
+}

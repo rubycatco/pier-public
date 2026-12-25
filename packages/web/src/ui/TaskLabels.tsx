@@ -14,20 +14,41 @@ import { docSuggestion, labelFromInput, outcomeFromInput, shownLabels } from "..
 import { ALERT_TEXT, FIELD, FIELD_HELP, GROUP_LABEL, Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { POP, SURFACE } from "./kit.tsx";
 import { SuggestInput } from "./kitSelect.tsx";
-import { useDocs } from "./session.ts";
+import { useCachedDocListTitle, useDoc, useDocs, usePinnedDocs } from "./session.ts";
 import { RefStub } from "./RefStub.tsx";
 
-/** The Doc's title, when the reader's Doc list has it. */
-function useDocTitle(doc: string): string | undefined {
-  return docTitleOf(useDocs().data?.docs, doc);
+/**
+ * The Doc's title from cached Doc lists (`["docs", "list", ...]`) or a cached single-Doc read.
+ * When `fetch` is true (a single open Task header) and no fresh list holds it once pinned Docs settle,
+ * reads only that Doc (`GET /api/docs/:ref`) rather than mounting the full `/api/docs` list, and prefers
+ * the newer single-Doc metadata when available.
+ */
+function useOutcomeDocTitle(doc: string, fetch: boolean): string | undefined {
+  const listEntry = useCachedDocListTitle(doc);
+  const pinnedQuery = usePinnedDocs();
+  const pinnedSettled = pinnedQuery.data !== undefined || pinnedQuery.isError;
+  const single = useDoc(doc, fetch && pinnedSettled && listEntry?.fresh !== true);
+  const singleTitle = single.data?.doc.title;
+  if (singleTitle !== undefined && (listEntry === undefined || single.dataUpdatedAt >= listEntry.updatedAt)) {
+    return singleTitle;
+  }
+  return listEntry?.title;
 }
 
 const docTitleOf = (docs: readonly { readonly ref: string; readonly title: string }[] | undefined, doc: string): string | undefined =>
   docs?.find((each) => each.ref === doc)?.title;
 
 /** `D-166` linking to the Doc, its title on hover; opens beside where the page can. */
-export function OutcomeDocLink({ doc, className }: { readonly doc: string; readonly className?: string }) {
-  const title = useDocTitle(doc);
+export function OutcomeDocLink({
+  doc,
+  className,
+  fetch = false,
+}: {
+  readonly doc: string;
+  readonly className?: string;
+  readonly fetch?: boolean | undefined;
+}) {
+  const title = useOutcomeDocTitle(doc, fetch);
   return <RefStub text={doc} href={hashForDoc(doc)} title={title === undefined ? `Part of the work of ${doc}` : `${doc} ${title}`} className={className} />;
 }
 
@@ -48,7 +69,7 @@ export function TaskLabels({
     <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1" data-task-labels={task.ref}>
       {outcome !== undefined && (
         <span className="min-w-0">
-          Part of <OutcomeDocLink doc={outcome} />
+          Part of <OutcomeDocLink doc={outcome} fetch />
         </span>
       )}
       {others.map(({ name, value }) => (

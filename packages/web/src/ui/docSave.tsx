@@ -49,6 +49,8 @@ export interface DocSaveOptions {
 export function useDocSave({ docRef, base, initial, baseline, restored, seen, publish, onSaved, onClose }: DocSaveOptions) {
   const { api, docDrafts } = useSession();
   const text = useRef(initial);
+  /** The published text this one lies on. It moves when others' changes are laid in. */
+  const on = useRef({ base, baseline });
   const held = useRef(restored);
   const mounted = useRef(true);
   const sending = useRef(false);
@@ -60,7 +62,7 @@ export function useDocSave({ docRef, base, initial, baseline, restored, seen, pu
 
   /** What is written here is neither published nor in the draft, so it goes when this closes. */
   const onlyHere = (): boolean =>
-    !over.current && (baseline === undefined || text.current !== baseline) && !docDrafts.holds(docRef, { baseVersion: base, content: text.current });
+    !over.current && text.current !== on.current.baseline && !docDrafts.holds(docRef, { baseVersion: on.current.base, content: text.current });
 
   const copy = (): void => {
     if (!navigator.clipboard?.writeText) return reportFailure("Could not copy", "Clipboard access is unavailable.");
@@ -104,11 +106,24 @@ export function useDocSave({ docRef, base, initial, baseline, restored, seen, pu
   /** Takes the whole text as it is now; true when it differs from the published one. */
   const change = (next: string): boolean => {
     text.current = next;
-    const changed = baseline === undefined || next !== baseline;
-    const draft = changed ? { baseVersion: base, content: next } : undefined;
+    const changed = next !== on.current.baseline;
+    const draft = changed ? { baseVersion: on.current.base, content: next } : undefined;
     if (docDrafts.swap(docRef, held.current, draft)) held.current = draft;
     else setRefusal({ kind: "taken" });
     return changed;
+  };
+
+  /**
+   * Puts the text on a newer version: `next` is the text `from` with what others changed laid in. False, with nothing
+   * changed, when it is not the time: while it is saved, or before a choice is made, or when the draft is not this one.
+   */
+  const rebase = ({ version, published, from, next }: { readonly version: number; readonly published: string; readonly from: string; readonly next: string }): boolean => {
+    const waits = refusal !== undefined && refusal.kind !== "other";
+    if (sending.current || over.current || waits || from !== text.current || version <= on.current.base) return false;
+    const draft = next === published ? undefined : { baseVersion: version, content: next };
+    if (!docDrafts.holds(docRef, held.current) || !docDrafts.swap(docRef, held.current, draft)) return false;
+    [text.current, held.current, on.current] = [next, draft, { base: version, baseline: published }];
+    return true;
   };
 
   /** Drops the draft, unless it is no longer this one. */
@@ -128,11 +143,11 @@ export function useDocSave({ docRef, base, initial, baseline, restored, seen, pu
     // Choices add up: a conflict settled by an earlier try is not shown again, but still needs its choice.
     const resolutions = withChoices(confirmed.current.resolutions ?? [], extra.resolutions ?? []);
     confirmed.current = { ...confirmed.current, ...extra, ...(resolutions.length === 0 ? {} : { resolutions }) };
-    const submitted: DocEditDraft = { baseVersion: base, content: text.current };
+    const submitted: DocEditDraft = { baseVersion: on.current.base, content: text.current };
     setSaving(true);
     sending.current = true;
     api
-      .submitDoc(docRef, { base_version: base, content: submitted.content, publish_drafts: withDrafts, ...confirmed.current })
+      .submitDoc(docRef, { base_version: submitted.baseVersion, content: submitted.content, publish_drafts: withDrafts, ...confirmed.current })
       .then(
         ({ doc: written }) => {
           // Only what was sent: a draft written meanwhile, here or elsewhere, stays.
@@ -169,7 +184,7 @@ export function useDocSave({ docRef, base, initial, baseline, restored, seen, pu
     setChoices((now) => now.map((old, at) => (at === index ? choice : old)));
   }, []);
 
-  return { docRef, saving, refusal, choices, change, discard, save, choose, copy, wouldLose, taken: refusal?.kind === "taken" };
+  return { docRef, saving, refusal, choices, change, rebase, discard, save, choose, copy, wouldLose, taken: refusal?.kind === "taken" };
 }
 
 export type DocSave = ReturnType<typeof useDocSave>;

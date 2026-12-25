@@ -93,8 +93,10 @@ const messagesPath = (target: string): string => `/api/conversations/${encodeURI
 async function inbox({ client, show, env }: Context, args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { all: { type: "boolean", default: false } } });
   noArguments("pier inbox", positionals);
-  const unread = await client.get<InboxResponse>(values.all ? "/api/inbox?all=true" : "/api/inbox");
-  const { tasks } = await client.get<TasksResponse>("/api/tasks?waiting_for=me");
+  const [unread, { tasks }] = await Promise.all([
+    client.get<InboxResponse>(values.all ? "/api/inbox?all=true" : "/api/inbox"),
+    client.get<TasksResponse>("/api/tasks?waiting_for=me"),
+  ]);
   // A Task that asks several things may ask someone else too: only what it asks the caller is listed.
   const me = tasks.some((task) => (task.asks ?? []).length > 1) ? (await client.get<MeResponse>("/api/me")).actor.handle : undefined;
   // An agent, as in a Run, is listed only what is unread where it owes a response (T-1262).

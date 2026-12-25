@@ -31,6 +31,15 @@ A Doc holds at most 100,000 characters and 2,000 lines.
 
 `pier doc comment D-12 --quote "text" "comment"` comments on a passage; `--reply <n>` answers comment n; `--draft` keeps it until `pier doc review D-12` publishes them together, which wakes the authors of the quoted text. `pier doc resolve D-12 <n>` closes a thread. `pier doc comments D-12` lists all of them.
 
+When a person comments on a passage, the message may say who is to answer: the one agent the comment mentions, or, when it mentions nobody, the one agent who wrote the passage. Only that agent may edit the Doc for the comment. It answers a question about the passage, or a requested change, in the Doc, where the person reads, unless the person asks otherwise. For discussion, thanks or a request to reply only, it leaves the text alone and replies only if needed.
+
+1. Read the latest Doc and the open thread. Someone may have changed the passage or answered since.
+2. Correct a verified error in place. For any other question, add the answer as a paragraph of its own right after the passage, or after the whole list or table when the passage is in one: `> **your-handle**: ...`, five lines at most. A longer answer gets its own section, with a line here that links to it.
+3. If the quote has moved or the request is unclear, ask with `--reply` before you edit.
+4. Resolve the thread only once you have verified the edit and no reply still needs attention.
+
+Answer with `--reply`, and leave the text, when the message names nobody to answer: a comment on the whole Doc, a reply, a passage several wrote, or a name that reaches nobody, which may be a slip: ask whom it is for.
+
 ## Settling, renaming, folders and archiving
 
 - `pier doc settle D-12` marks a Doc finished: decided, replaced or paused. It locks nothing. First put a line at the top saying where things went.

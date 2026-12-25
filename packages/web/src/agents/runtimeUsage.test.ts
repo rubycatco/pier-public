@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { balanceText, heldResets, percentUsed, randomUuid, readAgo, resetCount, resetNote, span, upcoming, usageLevel, usageRuntimes } from "./runtimeUsage.ts";
+import { span } from "@pier/shared/protocol";
+
+import { balanceText, heldResets, percentUsed, randomUuid, readAgo, resetCount, resetNote, upcoming, usageLevel, usageRuntimes } from "./runtimeUsage.ts";
 
 const NOW = new Date("2026-12-07T10:00:00.000Z");
 const at = (iso: string): string => `at ${iso.slice(11, 16)}`;

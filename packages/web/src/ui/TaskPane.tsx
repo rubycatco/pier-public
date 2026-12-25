@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../api/client.ts";
 import { addSent, loadEarlier, loadEarlierToUnread, openTimeline, timelineKey } from "../messages/timelineStore.ts";
 import { hashForTarget, navigateHash } from "../routes.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { asksAnAgent, statusLabel } from "../tasks/board.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
 import { mayReply } from "./askActions.ts";
@@ -50,7 +51,7 @@ export function TaskPane({
   onToggleMaximize,
   onClose,
 }: TaskPaneProps) {
-  const { api, me } = useSession();
+  const { api, me, refreshAfterMutation } = useSession();
   const queries = useQueryClient();
   const upperRef = taskRef.toUpperCase();
   const actions = useTaskActions(upperRef);
@@ -94,7 +95,7 @@ export function TaskPane({
       markedSeq.current = seen;
       return api.markRead(upperRef, seen).then(
         () => {
-          void queries.invalidateQueries({ queryKey: ["inbox"] });
+          void refreshAfterMutation(queryPrefix("inbox"));
         },
         (error: unknown) => {
           if (markedSeq.current === seen) markedSeq.current = before;
@@ -103,7 +104,7 @@ export function TaskPane({
         },
       );
     },
-    [api, queries, upperRef, readAtOpen],
+    [api, refreshAfterMutation, upperRef, readAtOpen],
   );
 
   const onLoadEarlier = useCallback(() => loadEarlier(api, queries, upperRef), [api, queries, upperRef]);
@@ -112,7 +113,7 @@ export function TaskPane({
   const onSend = async (content: string, idempotencyKey: string): Promise<void> => {
     const { message } = await api.send(upperRef, content, idempotencyKey);
     void addSent(api, queries, upperRef, message).catch(report);
-    void queries.invalidateQueries({ queryKey: ["inbox"] });
+    void refreshAfterMutation(queryPrefix("inbox"));
   };
 
   // What it asks agents is in the overview, which scrolls with the messages.

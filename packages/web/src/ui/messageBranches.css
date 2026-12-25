@@ -79,6 +79,19 @@
   border-right: 1px dashed light-dark(var(--color-ink-300), var(--color-ink-500));
 }
 
+/* A row of a list may be taller than a stub. This one reaches down to the next, its mark and number beside the first line. */
+.stub-reach {
+  align-self: stretch;
+  align-items: start;
+  height: auto;
+  margin-bottom: -1px;
+  line-height: 18px;
+  > :first-child {
+    align-items: start;
+    padding-top: 2px;
+  }
+}
+
 /* A reference in a line of text is the same stub. An inline box adds nothing to the height of its line. */
 .ref-stub {
   --tear: light-dark(var(--color-ink-300), var(--color-ink-600));

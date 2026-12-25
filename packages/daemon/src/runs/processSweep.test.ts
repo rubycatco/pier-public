@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { findRunProcesses, killRunProcesses, pidsInPsOutput } from "./processSweep.ts";
+import { findRunProcesses, killRunProcesses, nextPause, pidsInPsOutput } from "./processSweep.ts";
 
 const RUN_ID = "5e000000-0000-4000-8000-0000000000a1";
 const OTHER_RUN_ID = "5e000000-0000-4000-8000-0000000000a2";
@@ -62,6 +62,21 @@ async function untilGone(pid: number): Promise<void> {
     await sleep(20);
   }
 }
+
+describe("the pauses between looks at a Run's processes", () => {
+  it("grow to a limit, and end when SIGKILL is due", () => {
+    const looks: number[] = [];
+    let pause: number | undefined;
+    for (let at = 0; at < 2_000; at += pause) {
+      looks.push(at);
+      pause = nextPause(pause, 2_000 - at);
+    }
+    expect(looks).toEqual([0, 50, 150, 350, 550, 750, 950, 1_150, 1_350, 1_550, 1_750, 1_950]);
+    expect(nextPause(200, 50)).toBe(50);
+    // After SIGKILL they start over, with nothing left to be in time for.
+    expect(nextPause(undefined, -10)).toBe(50);
+  });
+});
 
 describe.runIf(process.platform === "linux" || process.platform === "darwin")("sweeping a Run's processes", () => {
   it("finds and kills a process that left its group and was orphaned, and leaves another Run's alone", async () => {

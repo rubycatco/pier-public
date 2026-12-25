@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { actorCalled, avatarHandleOf, firstHandles, rememberFirstHandles, subscribeFirstHandles } from "./firstHandles.ts";
+import { actorCalled, avatarHandleOf, firstHandles, hasRenamedActor, rememberFirstHandles, subscribeFirstHandles } from "./firstHandles.ts";
 
 describe("the first handles of renamed agents (T-752)", () => {
   it("draws a renamed agent from its first handle, under each of its names, and others from their own", () => {
@@ -42,5 +42,11 @@ describe("the first handles of renamed agents (T-752)", () => {
     // Renamed back: the name is its own now and was before, and the other stays its own too.
     const back = [{ id: "5", handle: "lark", former_handles: ["lark", "wren"] }];
     expect([actorCalled(back, "@lark")?.id, actorCalled(back, "@wren")?.id]).toEqual(["5", "5"]);
+  });
+
+  it("detects when an existing actor's handle changed without firing on additions or non-rename updates", () => {
+    const before = [{ id: "1", handle: "keel" }, { id: "2", handle: "ada" }];
+    expect(hasRenamedActor(before, [...before, { id: "3", handle: "wren" }])).toBe(false);
+    expect(hasRenamedActor(before, [{ id: "1", handle: "rook" }, { id: "2", handle: "ada" }])).toBe(true);
   });
 });

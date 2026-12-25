@@ -1,4 +1,4 @@
-import { QueryClientProvider, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery, useQueryClient, type QueryClient, type QueryFilters } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject } from "react";
 
 import {
@@ -6,8 +6,6 @@ import {
   inboxAttention,
   type ActorsResponse,
   type ChannelsResponse,
-  type DocContentResponse,
-  type DocsResponse,
   type MeResponse,
 } from "@pier/shared/protocol";
 
@@ -27,7 +25,8 @@ import type { RefMarks } from "../tasks/refMarks.ts";
 import { channelNamesFromList } from "../messages/pierRefs.ts";
 import type { Timeline } from "../messages/timeline.ts";
 import { refreshEverything, timelineKey } from "../messages/timelineStore.ts";
-import { createPageQueryClient } from "../sync/queryRefresh.ts";
+import { createPageQueryClient, patchQueryData, queryPrefix } from "../sync/queryRefresh.ts";
+import type { Liveness } from "../sync/eventSocket.ts";
 import {
   applyBeaconFavicon,
   deriveBeaconFaviconState,
@@ -47,6 +46,9 @@ import { asksOfMe } from "../tasks/board.ts";
 import { boardNavigation } from "../tasks/boardNavigation.ts";
 import { firstScreen } from "../firstScreen.ts";
 import { loadSessionKey, SESSION_KEY } from "../session.ts";
+import { crewOn } from "../skyCrew.ts";
+import { calendarDateParts } from "../time.ts";
+import { setCrew } from "../windowSky.ts";
 import {
   createChannelPinController,
   createSidebarCollapsedStore,
@@ -56,6 +58,7 @@ import {
   type SidebarCollapsedStore,
 } from "../sidebar.ts";
 import { withPinnedAt } from "../sidebarOrder.ts";
+import { applyDocPinSettled, getServerDocPinnedAt, PINNED_DOCS_QUERY_KEY } from "../sync/docQueries.ts";
 import { useLiveSync } from "../sync/useLiveSync.ts";
 import { createOwnReplies } from "../tasks/ownReplies.ts";
 import {
@@ -103,21 +106,22 @@ import { useSameValue } from "./sameValue.ts";
 import { Sidebar } from "./Sidebar.tsx";
 
 export interface WorkspaceProps {
-  readonly initialActor: MeResponse["actor"];
+  readonly initialMe: MeResponse;
   readonly sessionKey: string;
-  readonly sessionExpiresAt?: string | undefined;
   readonly onLeave: LeavePage;
 }
 
-const newQueryClient = (actor: MeResponse["actor"], ends: string | undefined): QueryClient => {
+const newQueryClient = (me: MeResponse): QueryClient => {
   const client = createPageQueryClient();
-  client.setQueryData<MeResponse>(["me"], { actor, session_expires_at: ends });
+  client.setQueryData<MeResponse>(["me"], me);
   return client;
 };
 
 /** Everything a signed-in user sees. */
-export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onLeave }: WorkspaceProps) {
-  const [queries] = useState(() => newQueryClient(initialActor, sessionExpiresAt));
+export function Workspace({ initialMe, sessionKey, onLeave }: WorkspaceProps) {
+  const initialActor = initialMe.actor;
+  const sessionExpiresAt = initialMe.session_expires_at;
+  const [queries] = useState(() => newQueryClient(initialMe));
   const [drafts] = useState(() => createDraftStore({ actorId: initialActor.id, sessionKey }));
   const [taskDrafts] = useState(() => createTaskFormDraftStore({ actorId: initialActor.id, sessionKey }));
   const [docDrafts] = useState(() => createDocEditDraftStore({ actorId: initialActor.id, sessionKey }));
@@ -127,125 +131,76 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onLeave 
   const apiRef = useRef<Api | undefined>(undefined);
   const connectivityRef = useRef<ConnectivityController | undefined>(undefined);
   const liveRefreshRef = useRef<(() => void) | undefined>(undefined);
+  const mutationRefreshRef = useRef<((...filters: QueryFilters[]) => Promise<void>) | undefined>(undefined);
+  const refreshAfterPin = (...filters: QueryFilters[]): void => {
+    const run = mutationRefreshRef.current;
+    if (run !== undefined) {
+      void run(...filters);
+      return;
+    }
+    const refetchType = connectivityRef.current?.getSnapshot().canSend === false ? "none" : "active";
+    for (const filter of filters) void queries.invalidateQueries({ ...filter, refetchType });
+  };
   const leftRef = useRef(false);
   // The sign-in this page runs under: a new key when the same person signs in again, here or in another tab.
   const signedInKey = useRef(sessionKey);
   const [deadline, setDeadline] = useState({ key: sessionKey, expiresAt: sessionExpiresAt });
-  const [channelPins] = useState(() =>
-    createChannelPinController({
+  const [channelPins] = useState(() => {
+    const pinKind = (target: { readonly kind?: string | undefined; readonly target: string }): "dm" | "doc" | "channel" =>
+      target.kind === "dm" || target.target.startsWith("@")
+        ? "dm"
+        : target.kind === "doc" || DOC_REF_PATTERN.test(target.target)
+          ? "doc"
+          : "channel";
+    return createChannelPinController({
       getServerPinnedAt: (id, target) => {
-        if (target.kind === "dm" || target.target.startsWith("@")) {
-          return queries
-            .getQueryData<ActorsResponse>(["actors"])
-            ?.actors.find((entry) => entry.id === id)?.pinned_at;
+        if (pinKind(target) === "dm") {
+          return queries.getQueryData<ActorsResponse>(["actors"])?.actors.find((entry) => entry.id === id)?.pinned_at;
         }
-        const channel = queries
-          .getQueryData<ChannelsResponse>(["channels"])
-          ?.channels.find((entry) => entry.id === id);
+        const channel = queries.getQueryData<ChannelsResponse>(["channels"])?.channels.find((entry) => entry.id === id);
         if (channel !== undefined) return channel.pinned_at;
-        const listedDoc = queries
-          .getQueryData<DocsResponse>(["docs", "list"])
-          ?.docs.find((entry) => entry.conversation_id === id);
-        if (listedDoc !== undefined) return listedDoc.status === "archived" ? null : listedDoc.pinned_at;
-        for (const [, cached] of queries.getQueriesData<DocContentResponse>({ queryKey: ["docs", "one"] })) {
-          if (cached?.doc.conversation_id === id) {
-            return cached.doc.status === "archived" ? null : cached.doc.pinned_at;
-          }
-        }
-        return undefined;
+        return getServerDocPinnedAt(queries, id);
       },
       sendPin: (id, pinned, target) => {
         const currentApi = apiRef.current;
         if (currentApi === undefined) throw new Error("Session API is not ready.");
-        const isDm = target.kind === "dm" || target.target.startsWith("@");
-        return currentApi.setChannelPinned(isDm ? target.target : id, { pinned });
+        return currentApi.setChannelPinned(pinKind(target) === "dm" ? target.target : id, { pinned });
       },
       onSettled: async (id, pinnedAt, target) => {
-        const isDm = target.kind === "dm" || target.target.startsWith("@");
-        if (isDm) {
-          const wasFetching = queries.isFetching({ queryKey: ["actors"] }) > 0;
-          if (wasFetching) {
-            await queries.cancelQueries({ queryKey: ["actors"] });
-          }
-          queries.setQueryData<ActorsResponse>(["actors"], (prev) =>
-            prev === undefined
-              ? prev
-              : {
-                  ...prev,
-                  actors: prev.actors.map((entry) =>
-                    entry.id === id ? withPinnedAt(entry, pinnedAt) : entry,
-                  ),
-                },
+        const kind = pinKind(target);
+        const root = kind === "dm" ? "actors" : kind === "doc" ? "docs" : "channels";
+        const wasFetching = queries.isFetching({ queryKey: [root] }) > 0;
+        if (wasFetching) await queries.cancelQueries({ queryKey: [root] });
+        if (kind === "dm") {
+          patchQueryData<ActorsResponse>(queries, ["actors"], (prev) =>
+            prev && { ...prev, actors: prev.actors.map((entry) => (entry.id === id ? withPinnedAt(entry, pinnedAt) : entry)) },
           );
-          if (wasFetching) {
-            void queries.invalidateQueries({ queryKey: ["actors"] });
-          }
-          void queries.invalidateQueries({ queryKey: ["inbox"] });
+          refreshAfterPin(...(wasFetching ? [queryPrefix("actors"), queryPrefix("inbox")] : [queryPrefix("inbox")]));
           return;
         }
-
-        const isDoc = target.kind === "doc" || DOC_REF_PATTERN.test(target.target);
-        if (isDoc) {
-          const wasFetching = queries.isFetching({ queryKey: ["docs"] }) > 0;
-          if (wasFetching) {
-            await queries.cancelQueries({ queryKey: ["docs"] });
-          }
-          queries.setQueryData<DocsResponse>(["docs", "list"], (prev) =>
-            prev === undefined
-              ? prev
-              : {
-                  ...prev,
-                  docs: prev.docs.map((entry) =>
-                    entry.conversation_id === id
-                      ? withPinnedAt(entry, entry.status === "archived" ? null : pinnedAt)
-                      : entry,
-                  ),
-                },
+        if (kind === "doc") {
+          const needsPinnedRefresh = applyDocPinSettled(queries, id, pinnedAt);
+          refreshAfterPin(
+            ...(wasFetching
+              ? [queryPrefix("docs"), queryPrefix("inbox")]
+              : needsPinnedRefresh
+                ? [{ queryKey: PINNED_DOCS_QUERY_KEY, exact: true }, queryPrefix("inbox")]
+                : [queryPrefix("inbox")]),
           );
-          for (const [key, cached] of queries.getQueriesData<DocContentResponse>({ queryKey: ["docs", "one"] })) {
-            if (cached?.doc.conversation_id === id) {
-              queries.setQueryData<DocContentResponse>(key, {
-                ...cached,
-                doc: withPinnedAt(cached.doc, cached.doc.status === "archived" ? null : pinnedAt),
-              });
-            }
-          }
-          if (wasFetching) {
-            void queries.invalidateQueries({ queryKey: ["docs"] });
-          }
-          void queries.invalidateQueries({ queryKey: ["inbox"] });
           return;
         }
-
-        const wasFetching = queries.isFetching({ queryKey: ["channels"] }) > 0;
-        if (wasFetching) {
-          await queries.cancelQueries({ queryKey: ["channels"] });
-        }
-        queries.setQueryData<ChannelsResponse>(["channels"], (prev) =>
-          prev === undefined
-            ? prev
-            : {
-                ...prev,
-                channels: prev.channels.map((entry) =>
-                  entry.id === id ? withPinnedAt(entry, pinnedAt) : entry,
-                ),
-              },
+        patchQueryData<ChannelsResponse>(queries, ["channels"], (prev) =>
+          prev && { ...prev, channels: prev.channels.map((entry) => (entry.id === id ? withPinnedAt(entry, pinnedAt) : entry)) },
         );
-        if (wasFetching) {
-          void queries.invalidateQueries({ queryKey: ["channels"] });
-        }
+        if (wasFetching) refreshAfterPin(queryPrefix("channels"));
       },
       onFailed: (target, attemptedPinned, error) => {
-        const isDm = target.kind === "dm" || target.target.startsWith("@");
-        const isDoc = !isDm && (target.kind === "doc" || DOC_REF_PATTERN.test(target.target));
-        void queries.invalidateQueries({ queryKey: isDm ? ["actors"] : isDoc ? ["docs"] : ["channels"] });
-        reportFailure(
-          attemptedPinned ? `Could not pin ${target.target}` : `Could not unpin ${target.target}`,
-          messageOf(error),
-        );
+        const kind = pinKind(target);
+        refreshAfterPin(queryPrefix(kind === "dm" ? "actors" : kind === "doc" ? "docs" : "channels"));
+        reportFailure(attemptedPinned ? `Could not pin ${target.target}` : `Could not unpin ${target.target}`, messageOf(error));
       },
-    }),
-  );
+    });
+  });
 
   const leave = useCallback(
     (reason: SignOutReason, key = signedInKey.current) => {
@@ -369,6 +324,7 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onLeave 
         channelPins={channelPins}
         connectivity={connectivity}
         liveRefreshRef={liveRefreshRef}
+        mutationRefreshRef={mutationRefreshRef}
         onRefused={refused}
         onSignOut={asked}
         onSignedInAgain={signedInAgain}
@@ -389,6 +345,7 @@ interface SignedInProps {
   readonly channelPins: ChannelPinController;
   readonly connectivity: ConnectivityController;
   readonly liveRefreshRef: MutableRefObject<(() => void) | undefined>;
+  readonly mutationRefreshRef: MutableRefObject<((...filters: QueryFilters[]) => Promise<void>) | undefined>;
   onRefused(key?: string): void;
   onSignOut(): void;
   onSignedInAgain(): void;
@@ -406,6 +363,7 @@ function SignedIn({
   channelPins,
   connectivity,
   liveRefreshRef,
+  mutationRefreshRef,
   onRefused,
   onSignOut,
   onSignedInAgain,
@@ -423,6 +381,14 @@ function SignedIn({
   const reportNetworkFailure = useCallback(() => connectivity.markServerUnreachable(), [connectivity]);
   const [ownReplies] = useState(createOwnReplies);
   const noted = useMemo(() => ownReplies.note(api), [ownReplies, api]);
+  const { liveness, initialSyncReady, invalidateAfterMutation, setBoardVisible } = useLiveSync(noted, onRefused, {
+    shouldSync: () => connectivity.getSnapshot().canSend,
+    offline,
+    refreshRef: liveRefreshRef,
+    onLivenessChange: (next) => connectivity.setLiveness(next),
+    onSyncFailed: (what, error) => reportFailure(what, messageOf(error)),
+  });
+  mutationRefreshRef.current = invalidateAfterMutation;
 
   const session = useMemo<Session | undefined>(
     () =>
@@ -441,14 +407,16 @@ function SignedIn({
             channelPins,
             canSend,
             offline,
+            refreshAfterMutation: invalidateAfterMutation,
+            setBoardVisible,
             reportNetworkFailure,
             signOut: onSignOut,
             signedInAgain: onSignedInAgain,
           },
-    [actor, noted, boardView, ownReplies, canSend, channelPins, docCommentDrafts, docDrafts, drafts, initialActor.id, offline, onSignOut, onSignedInAgain, reportNetworkFailure, sidebarCollapsed, taskDrafts],
+    [actor, noted, boardView, ownReplies, canSend, channelPins, docCommentDrafts, docDrafts, drafts, initialActor.id, invalidateAfterMutation, offline, onSignOut, onSignedInAgain, reportNetworkFailure, setBoardVisible, sidebarCollapsed, taskDrafts],
   );
 
-  if (session === undefined) {
+  if (session === undefined || !initialSyncReady) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
         {me.error === null ? (
@@ -475,32 +443,17 @@ function SignedIn({
     <SessionContext value={session}>
       <KitProvider>
         <ImagePreviewProvider>
-          <Shell connectivity={connectivity} liveRefreshRef={liveRefreshRef} onRefused={onRefused} />
+          <Shell liveness={liveness} />
         </ImagePreviewProvider>
       </KitProvider>
     </SessionContext>
   );
 }
 
-function Shell({
-  connectivity,
-  liveRefreshRef,
-  onRefused,
-}: {
-  readonly connectivity: ConnectivityController;
-  readonly liveRefreshRef: MutableRefObject<(() => void) | undefined>;
-  onRefused(key?: string): void;
-}) {
+function Shell({ liveness }: { readonly liveness: Liveness }) {
   // Subscribe at the shell root so changing the display time zone (here or in another tab) re-renders every visible timestamp.
   useDisplayTimeZone();
-  const { api, me, offline, drafts, boardView } = useSession();
-  const liveness = useLiveSync(api, onRefused, {
-    shouldSync: () => connectivity.getSnapshot().canSend,
-    offline,
-    refreshRef: liveRefreshRef,
-    onLivenessChange: (next) => connectivity.setLiveness(next),
-    onSyncFailed: (what, error) => reportFailure(what, messageOf(error)),
-  });
+  const { me, offline, drafts, boardView } = useSession();
   const rawHash = useLocationHash();
   const place = usePlace();
   const nowhere = place === undefined;
@@ -522,6 +475,11 @@ function Shell({
   // Each thing a Task asks the reader waits, counts and rings on its own.
   const waitingOnMeTasks = useMemo(() => waitingOnMeQuery.data?.tasks.flatMap((task) => asksOfMe(task, me.handle)), [waitingOnMeQuery.data, me.handle]);
   const boardLink = boardNavigation(boardView, waitingOnMeTasks, inbox);
+  const crew = offline || liveness === "offline" ? undefined : crewOn(calendarDateParts(new Date()), runsList, waitingOnMeTasks, inbox);
+  useEffect(() => {
+    setCrew(crew);
+    return () => setCrew(undefined);
+  }, [crew?.working, crew?.waiting]);
   const pageVisible = usePageVisible();
   const attention = inboxAttention(inbox);
   const deviceNotifications = useDeviceNotifications();
@@ -746,22 +704,24 @@ function Shell({
             </WorkspacePanes>
           </main>
         </div>
-        <MobileBottomNav
-          boardLink={boardLink}
-          place={place}
-          liveness={offline ? "offline" : liveness}
-          moreTriggerRef={mobileMoreTriggerRef}
-          onOpenReleaseFromMenu={() => {
-            setMenuFocusOrigin("mobile");
-            setChangelogFromMenu(true);
-            setChangelogOpen(true);
-          }}
-          onOpenShortcuts={() => {
-            setMenuFocusOrigin("mobile");
-            setShortcutsFromMenu(true);
-            setShortcutsOpen(true);
-          }}
-        />
+        {!desktopSidebar && (
+          <MobileBottomNav
+            boardLink={boardLink}
+            place={place}
+            liveness={offline ? "offline" : liveness}
+            moreTriggerRef={mobileMoreTriggerRef}
+            onOpenReleaseFromMenu={() => {
+              setMenuFocusOrigin("mobile");
+              setChangelogFromMenu(true);
+              setChangelogOpen(true);
+            }}
+            onOpenShortcuts={() => {
+              setMenuFocusOrigin("mobile");
+              setShortcutsFromMenu(true);
+              setShortcutsOpen(true);
+            }}
+          />
+        )}
         <ReleaseDialog
           open={changelogOpen}
           onClose={() => setChangelogOpen(false)}

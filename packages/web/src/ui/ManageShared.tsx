@@ -1,8 +1,9 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode } from "react";
 
 import { isImeComposing } from "../keyboard.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { CHIP, FIELD, Icon, ICON_BUTTON_SM, TONE, LIST_PANEL, FIELD_LABEL, PANEL, SECTION_TITLE } from "./bits.tsx";
+import { useSession } from "./session.ts";
 
 export const NOTE = "text-xs text-ink-500 dark:text-ink-400";
 export const LIST = `mt-2.5 ${LIST_PANEL}`;
@@ -95,10 +96,15 @@ export function FilterSearchInput({
 
 /** After a change: the lists on this page, live Runs, and the sidebar's are asked for again. */
 export function useRefresh() {
-  const queries = useQueryClient();
+  const { refreshAfterMutation } = useSession();
   return (): void => {
-    for (const queryKey of [["manage"], ["runs"], ["channels"], ["actors"], ["inbox"], ["wakes"]]) {
-      void queries.invalidateQueries({ queryKey });
-    }
+    void refreshAfterMutation(
+      queryPrefix("manage"),
+      queryPrefix("runs"),
+      queryPrefix("channels"),
+      queryPrefix("actors"),
+      queryPrefix("inbox"),
+      queryPrefix("wakes"),
+    );
   };
 }

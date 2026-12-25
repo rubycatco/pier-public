@@ -1,11 +1,11 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import type { DocContentResponse } from "@pier/shared/protocol";
 
 import type { DocEditDraft } from "../docs/docEditDrafts.ts";
 import { AttachButton, useAttach } from "./Attachments.tsx";
 import { ALERT } from "./bits.tsx";
-import type { LiveDocProps } from "./DocEditor.tsx";
+import type { EditorHands, LiveDocProps } from "./DocEditor.tsx";
 import { CancelButton, SaveButton, SaveProblem, useDocSave } from "./docSave.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { toasts } from "./kit.tsx";
@@ -20,7 +20,7 @@ interface EditingProps {
   readonly dirty: boolean;
   onDirty(dirty: boolean): void;
   readonly doc: DocContentResponse;
-  /** The version the editor started from. */
+  /** The version the text lies on. */
   readonly base: number;
   readonly initial: string;
   /** The published text of `base` when known; `undefined` when resuming an older version's draft. */
@@ -30,16 +30,33 @@ interface EditingProps {
   readonly drafts: number;
   onClose(): void;
   onSaved(version: number): Promise<void>;
+  /** What others saved as `version` is in the text now, which lies on that. */
+  onLaidOn(version: number, published: string): void;
 }
 
-/** The editor, and what came of saving: the server merges what others changed meanwhile, or says where it could not. */
-export function Editing({ live, dirty, onDirty, doc, base, initial, baseline, restoredDraft, drafts, onClose, onSaved }: EditingProps) {
+/**
+ * The editor, and what came of saving. What others save meanwhile comes into the text at once where it can (T-1726);
+ * else saving merges it, or says where it could not.
+ */
+export function Editing({ live, dirty, onDirty, doc, base, initial, baseline, restoredDraft, drafts, onClose, onSaved, onLaidOn }: EditingProps) {
   const ref = doc.doc.ref;
   const inserter = useRef<((markdown: string) => void) | undefined>(undefined);
   const files = useAttach(ref);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const save = useDocSave({ docRef: ref, base, initial, baseline, restored: restoredDraft, publish: true, onSaved, onClose });
   const { saving, refusal } = save;
+  const hands = useRef<EditorHands | undefined>(undefined);
+  const [settled, setSettled] = useState(0);
+  const { version } = doc.doc;
+
+  // Before the page is painted, so that no notice comes and goes. Tried again when `settled` moves, and with each version.
+  useLayoutEffect(() => {
+    const fitted = version > base && baseline !== undefined ? hands.current?.fit(baseline, doc.content) : undefined;
+    if (fitted === undefined || !save.rebase({ version, published: doc.content, from: fitted.from, next: fitted.next })) return;
+    fitted.lay();
+    onDirty(fitted.next !== doc.content);
+    onLaidOn(version, doc.content);
+  }, [version, doc.content, base, baseline, saving, refusal, settled]);
 
   useEscapeLayer(!dirty && !saving && !files.busy, onClose, "pane");
 
@@ -53,9 +70,9 @@ export function Editing({ live, dirty, onDirty, doc, base, initial, baseline, re
 
   return (
     <div data-save-bar className="sticky bottom-0 z-20 mt-auto flex max-h-[50%] shrink-0 flex-col overflow-auto border-t border-hairline bg-paper dark:bg-ink-900">
-      {doc.doc.version > base && (
+      {version > base && (
         <p role="status" className="bg-amber-100 px-4 py-1.5 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-          {ref} changed while you were editing (it is at version {doc.doc.version}). Saving merges your changes with those.
+          {ref} changed while you were editing (it is at version {version}). Saving merges your changes with those.
         </p>
       )}
       <LazySlot resetKey={`doc-editor:${ref}`} label="the editor" loadingLabel="Loading the editor…">
@@ -77,6 +94,10 @@ export function Editing({ live, dirty, onDirty, doc, base, initial, baseline, re
             onDirty(save.change(next));
             setConfirmingCancel(false);
           }}
+          onSettled={() => {
+            if (version > base) setSettled((times) => times + 1);
+          }}
+          hands={hands}
           onFiles={(picked) => void attach(picked)}
           inserter={inserter}
           readOnly={saving || save.taken}

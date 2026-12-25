@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { useEffect, useMemo, useRef, useState, type MouseEventHandler, type ReactNode, type Ref } from "react";
+import { useMemo, useRef, useState, type MouseEventHandler, type ReactNode, type Ref } from "react";
 
 import { sidebarActionIndicator, type SidebarActionIndicator } from "../messages/inboxSummary.ts";
 import { describeThreadUnreadMark, threadsEntryMark } from "../messages/threadInbox.ts";
@@ -20,11 +20,10 @@ import type { BoardLink } from "../tasks/boardNavigation.ts";
 import { Avatar, Icon } from "./bits.tsx";
 import { MobileCount, MobileUnreadBadge } from "./MobileCount.tsx";
 import { POP, SURFACE } from "./kit.tsx";
-import { useReleaseState } from "./ReleaseInfo.tsx";
+import { useUndeployedReleaseSummary } from "./ReleaseInfo.tsx";
 import {
   useActors,
   useChannelPins,
-  useDesktopSidebarLayout,
   useInbox,
   useRuns,
   useSession,
@@ -140,15 +139,8 @@ export function MobileBottomNav({
   onOpenShortcuts,
 }: MobileBottomNavProps) {
   const { me } = useSession();
-  const desktopSidebar = useDesktopSidebarLayout();
   const [menuOpen, setMenuOpen] = useState(false);
   const handingFocusToDialogRef = useRef(false);
-
-  useEffect(() => {
-    if (desktopSidebar && menuOpen) {
-      setMenuOpen(false);
-    }
-  }, [desktopSidebar, menuOpen]);
 
   const { effectiveChannels } = useChannelPins();
   const others = (useActors().data?.actors ?? []).filter((actor) => actor.id !== me.id && !isArchived(actor));
@@ -160,7 +152,7 @@ export function MobileBottomNav({
   const atWork = useRuns().data?.runs.filter((run) => run.status !== "idle") ?? [];
   const workingHandles = useMemo(() => new Set(atWork.map((run) => run.agent_handle)), [atWork]);
   const channelWorking = useMemo(() => buildChannelWorkingLabels(atWork), [atWork]);
-  const { undeployedSummary } = useReleaseState();
+  const undeployedSummary = useUndeployedReleaseSummary(liveness === "live" && atWork.length === 0);
 
   const openTarget = place?.kind === "conversation" ? place.target : undefined;
   const openSideTask =
@@ -302,6 +294,7 @@ export function MobileBottomNav({
                 </div>
                 <Menu.Separator className="my-1 h-px bg-ink-200 dark:bg-ink-700/80" />
                 <AccountMenuItems
+                  open={menuOpen}
                   footerPlaces={footerPlaces}
                   onWillOpenDialog={() => {
                     handingFocusToDialogRef.current = true;

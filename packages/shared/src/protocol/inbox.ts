@@ -114,7 +114,10 @@ export interface InboxEntry {
  * across all visible objects rather than limited to the 200 newest `entries`.
  */
 export interface InboxGroupSummary {
-  /** Distinct items needing the caller's action, less those put off (at most 99; `needs_me_capped` says there are more). */
+  /**
+   * What needs the caller's action, less what is put off (at most 99; `needs_me_capped` says there are more): each
+   * question or request a Task asks them, one for a Task where only something said needs them, and one for each Doc.
+   */
   readonly needs_me: number;
   readonly needs_me_capped: boolean;
   /** True when any visible, followed conversation in this group has unread activity for the caller. */
@@ -149,8 +152,8 @@ export interface InboxAttention {
 
 /**
  * What waits on the reader, each thing once, none of what they put off ("Later"), as Activity's "Waiting on you" lists it
- * and Web Push rings for it (docs/DESIGN.md §4.7): Tasks waiting on their answer or approval or with an unread mention of
- * them (`board`), Docs with a review or mention for them (`docs`), requests in messages, read or not, and every other
+ * and Web Push rings for it (docs/DESIGN.md §4.7): each answer or approval a Task waits for from them, and Tasks with only
+ * an unread mention of them (`board`), Docs with a review or mention for them (`docs`), requests in messages, read or not, and every other
  * conversation with a message that needs them, such as a direct message or a mention. Unread messages that need nobody
  * are not counted, however many (T-1186). The page title, the device badge, the favicon, the harbour chime and the
  * Activity badge read this, and so does the server for a push's badge.

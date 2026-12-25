@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { inboxAttention, type ConversationKind, type InboxEntry, type InboxGroupSummary, type InboxRequest, type InboxResponse } from "@pier/shared/protocol";
+import { inboxAttention, inboxAttentionCount, type ConversationKind, type InboxEntry, type InboxGroupSummary, type InboxRequest, type InboxResponse } from "@pier/shared/protocol";
 
-import { hasActivityAttention, hasUnreadThreads, sidebarActionIndicator, titleAttentionCount } from "./inboxSummary.ts";
+import { hasActivityAttention, hasUnreadThreads, sidebarActionIndicator } from "./inboxSummary.ts";
 
 function entry(kind: ConversationKind, target: string, unread: number, mentioned = false): InboxEntry {
   return {
@@ -45,7 +45,7 @@ function request(id: string, later_until?: string): InboxRequest {
   };
 }
 
-describe("titleAttentionCount", () => {
+describe("inboxAttentionCount", () => {
   it("counts what waits on the person, each thing once, and no unread message that needs nobody (T-1186)", () => {
     const inbox: InboxResponse = {
       entries: [
@@ -63,23 +63,23 @@ describe("titleAttentionCount", () => {
       docs: { needs_me: 1, needs_me_capped: false, has_unread: true },
       requests: [request("one"), request("two", "2026-12-20T00:00:00.000Z")],
     };
-    expect(titleAttentionCount(undefined)).toBe(0);
+    expect(inboxAttentionCount(undefined)).toBe(0);
     // The DM and the thread, Board's 2 and Docs' 1, and the request not put off.
-    expect(titleAttentionCount(inbox)).toBe(2 + 2 + 1 + 1);
+    expect(inboxAttentionCount(inbox)).toBe(2 + 2 + 1 + 1);
   });
 
   it("goes 8, then 1, then 1 once read, then 0 once decided, with the unread channel left as it is (T-1186)", () => {
     const channel = { ...entry("channel", "#general", 7) };
     const before = { entries: [channel], threads: { unread: 1, unread_capped: false, mentioned: true }, requests: [request("ask")] };
-    expect(titleAttentionCount(before)).toBe(1);
-    expect(titleAttentionCount({ ...before, threads: { ...before.threads, unread: 0 }, requests: [request("ask")] })).toBe(1);
-    expect(titleAttentionCount({ ...before, threads: { ...before.threads, unread: 0 }, requests: [] })).toBe(0);
+    expect(inboxAttentionCount(before)).toBe(1);
+    expect(inboxAttentionCount({ ...before, threads: { ...before.threads, unread: 0 }, requests: [request("ask")] })).toBe(1);
+    expect(inboxAttentionCount({ ...before, threads: { ...before.threads, unread: 0 }, requests: [] })).toBe(0);
   });
 
   it("counts a request beside a mention of the person in the same thread, each on its own", () => {
     const thread = needing("thread", "#general:3");
     const inbox: InboxResponse = { entries: [thread], requests: [{ ...request("ask"), message: { id: "ask", conversation_id: thread.conversation.id } as InboxRequest["message"] }] };
-    expect(titleAttentionCount(inbox)).toBe(2);
+    expect(inboxAttentionCount(inbox)).toBe(2);
   });
 
   it("says when a summary stopped counting at 99", () => {

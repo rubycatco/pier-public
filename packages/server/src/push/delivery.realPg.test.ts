@@ -64,7 +64,8 @@ it("delivers the current request once per eligible installation and rechecks tra
   expect(await db.select().from(pushDeliveries)).toHaveLength(2);
   await change({ waiting_note: "Updated question" });
   expect(await db.select().from(pushDeliveries)).toHaveLength(2);
-  await change({ waiting_on: "answer", waiting_for: alternate.handle });
+  const { waiting_event_id: asked } = (await api.task(ws.owner, task.ref)).body.task;
+  await change({ waiting_on: "answer", waiting_for: alternate.handle, waiting_replaces: asked });
   expect(await db.select().from(pushDeliveries)).toHaveLength(0);
   await drain();
   expect(received).toHaveLength(0);

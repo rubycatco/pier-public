@@ -1,11 +1,11 @@
-import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useInfiniteQuery, useQueries, useQuery, useQueryClient, type QueryFilters } from "@tanstack/react-query";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type {
+  ActorsResponse,
   ChannelsResponse,
   CredentialLimitDto,
   DocDto,
-  DocStatus,
   MeResponse,
   MentionableActorDto,
   MessageDto,
@@ -46,13 +46,22 @@ import {
   type SidebarSectionId,
 } from "../sidebar.ts";
 import { withPinnedAt } from "../sidebarOrder.ts";
+import { LIVE_QUERY_STALE_TIME, queryPrefix } from "../sync/queryRefresh.ts";
 import {
+  applyPinnedDocOverrides,
+  cachedDocListTitle,
+  findCachedDoc,
+  PINNED_DOCS_QUERY_KEY,
+  type CachedDocTitle,
+} from "../sync/docQueries.ts";
+import {
+  calendarDayKey,
   detectBrowserTimeZone,
   getDisplayTimeZonePreference,
   setDisplayTimeZonePreference,
   subscribeDisplayTimeZone,
 } from "../time.ts";
-import { rememberFirstHandles } from "../agents/firstHandles.ts";
+import { hasRenamedActor, rememberFirstHandles } from "../agents/firstHandles.ts";
 import { CLOSED_TASKS_FETCHED, OPEN_TASKS_FETCHED } from "../tasks/board.ts";
 import { fetchOrder, freshestTasks } from "../tasks/freshest.ts";
 import type { TaskOrigin } from "../tasks/newTask.ts";
@@ -75,6 +84,10 @@ export interface Session {
   /** False while offline or while re-verifying `/api/me` after an outage. */
   readonly canSend: boolean;
   readonly offline: boolean;
+  /** Coalesces post-mutation invalidations with live-sync WS echoes (marks dirty only when offline/unverified). */
+  refreshAfterMutation(...filters: QueryFilters[]): Promise<void>;
+  /** Tells live sync whether the Board (which shows `background[].origin.tasks`) is currently mounted. */
+  setBoardVisible(visible: boolean): void;
   reportNetworkFailure(): void;
   signOut(): void;
   /** This page signed in again under a new key: open the workspace anew under it, keeping saved drafts. */
@@ -101,7 +114,7 @@ export function useSession(): Session {
 // marks them stale by these keys.
 export function useServerVersion() {
   const { api } = useSession();
-  return useQuery({ queryKey: ["version"], queryFn: () => api.version() });
+  return useQuery({ queryKey: ["version"], queryFn: () => api.version(), staleTime: LIVE_QUERY_STALE_TIME });
 }
 export function useChangelog(commit: string | undefined, enabled: boolean) {
   const { api } = useSession();
@@ -113,15 +126,28 @@ export function useChangelog(commit: string | undefined, enabled: boolean) {
   });
 }
 export function useActors() {
-  const { api } = useSession();
+  const { api, refreshAfterMutation } = useSession();
+  const queries = useQueryClient();
   return useQuery({
     queryKey: ["actors"],
     queryFn: async () => {
       const response = await api.actors();
       // Avatars of renamed agents are drawn from their first handle (agents/firstHandles.ts).
       rememberFirstHandles(response.actors);
+      const previous = queries.getQueryData<ActorsResponse>(["actors"])?.actors;
+      // An agent rename emits only `actors:updated`; refresh handle-bearing lists so filters and labels stay in sync.
+      if (previous !== undefined && hasRenamedActor(previous, response.actors)) {
+        void refreshAfterMutation(
+          queryPrefix("tasks"),
+          queryPrefix("inbox"),
+          queryPrefix("docs"),
+          queryPrefix("wakes"),
+          queryPrefix("threads"),
+        );
+      }
       return response;
     },
+    staleTime: LIVE_QUERY_STALE_TIME,
   });
 }
 /** Those a mention in the conversation reaches. Under `actors`, so it goes stale with that list. */
@@ -129,11 +155,12 @@ export function useActorsIn(target: string, enabled = true) {
   const { api } = useSession();
   return useQuery({ queryKey: ["actors", "in", target], queryFn: () => api.actors(target), enabled });
 }
+/** Keeps default staleTime since channel creation and guide edits emit only `conv:updated`, not `channels:updated`. */
 export function useChannels() {
   const { api } = useSession();
   return useQuery({ queryKey: ["channels"], queryFn: () => api.channels() });
 }
-/** Open and archived visible channels for Manage -> Channels; invalidated together with `["channels"]`. */
+/** Open and archived visible channels for Manage -> Channels; keeps default staleTime for the same reason. */
 export function useManagedChannels() {
   const { api } = useSession();
   return useQuery({ queryKey: ["channels", "manage"], queryFn: () => api.channels({ archived: "include" }) });
@@ -150,22 +177,23 @@ export function useRunners({ enabled = true, poll = true, cachedUsage = false } 
     refetchInterval: enabled && poll ? 10_000 : false,
   });
 }
+/** Keeps default staleTime since admin-agent channel membership changes update `agent.channels` without emitting `actors:updated`. */
 export function useManagedAgents(enabled = true) {
   const { api } = useSession();
   return useQuery({ queryKey: ["manage", "agents"], queryFn: () => api.managedAgents(), enabled });
 }
 export function useChannelMembers(name: string, enabled = true) {
   const { api } = useSession();
-  return useQuery({ queryKey: ["manage", "members", name], queryFn: () => api.channelMembers(name), enabled: enabled && name !== "" });
+  return useQuery({ queryKey: ["manage", "members", name], queryFn: () => api.channelMembers(name), enabled: enabled && name !== "", staleTime: LIVE_QUERY_STALE_TIME });
 }
 export function useInbox() {
   const { api } = useSession();
-  return useQuery({ queryKey: ["inbox"], queryFn: () => api.inbox() });
+  return useQuery({ queryKey: ["inbox"], queryFn: () => api.inbox(), staleTime: LIVE_QUERY_STALE_TIME });
 }
 /** Unread Docs for `#/docs` (`GET /api/inbox?kind=doc`), invalidated together with `["inbox"]`. */
 export function useDocInbox(enabled = true) {
   const { api } = useSession();
-  return useQuery({ queryKey: ["inbox", "docs"], queryFn: () => api.inboxDocs(), enabled });
+  return useQuery({ queryKey: ["inbox", "docs"], queryFn: () => api.inboxDocs(), enabled, staleTime: LIVE_QUERY_STALE_TIME });
 }
 /**
  * Threads with unread replies (`GET /api/inbox?kind=thread`), invalidated together with `["inbox"]`. The channel's reply
@@ -173,7 +201,7 @@ export function useDocInbox(enabled = true) {
  */
 export function useThreadInbox() {
   const { api } = useSession();
-  return useQuery({ queryKey: ["inbox", "threads"], queryFn: () => api.inboxThreads() });
+  return useQuery({ queryKey: ["inbox", "threads"], queryFn: () => api.inboxThreads(), staleTime: LIVE_QUERY_STALE_TIME });
 }
 /** How many threads the Threads page's All asks for at a time. */
 const THREAD_HISTORY_PAGE_SIZE = 50;
@@ -189,6 +217,7 @@ export function useThreadHistory(enabled: boolean) {
     queryFn: ({ pageParam }) => api.activity({ kind: "thread", before: pageParam, limit: THREAD_HISTORY_PAGE_SIZE }),
     getNextPageParam: (lastPage) => lastPage.next_before ?? undefined,
     enabled,
+    staleTime: LIVE_QUERY_STALE_TIME,
   });
 }
 /** Participated threads, Tasks, and Docs (`include_read=true`), invalidated together with `["inbox"]`. */
@@ -199,11 +228,12 @@ export function useActivity() {
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => api.activity({ before: pageParam, limit: ACTIVITY_PAGE_SIZE }),
     getNextPageParam: (lastPage) => lastPage.next_before ?? undefined,
+    staleTime: LIVE_QUERY_STALE_TIME,
   });
 }
 export function useRuns() {
   const { api } = useSession();
-  return useQuery({ queryKey: ["runs"], queryFn: () => api.runs() });
+  return useQuery({ queryKey: ["runs"], queryFn: () => api.runs(), staleTime: LIVE_QUERY_STALE_TIME });
 }
 // Agents' own wakes still to come (all visible conversations when `target` is omitted, or one conversation).
 // Under `wakes`: each change to one leaves a line in the conversation, and the server announces that.
@@ -213,15 +243,17 @@ export function useWakes(target?: string, enabled = true) {
     queryKey: target === undefined ? ["wakes", "all"] : ["wakes", target],
     queryFn: () => api.wakes(target),
     enabled,
+    staleTime: LIVE_QUERY_STALE_TIME,
   });
 }
 // Under `runs`: the server announces a change to either as a Run's.
 export function useBackground(enabled = true) {
   const { api } = useSession();
-  return useQuery({ queryKey: ["runs", "background"], queryFn: () => api.background(), enabled });
+  return useQuery({ queryKey: ["runs", "background"], queryFn: () => api.background(), enabled, staleTime: LIVE_QUERY_STALE_TIME });
 }
 
-// Under `runs` as well: what an agent has spent and how its Runs stand change when a Run does.
+// Under `runs` as well: what an agent has spent and how its Runs stand change when a Run does, and rolling
+// 24h/7d windows also age with the clock so these keep time-bounded staleness and resume fallback refresh.
 export function useAgent(handle: string) {
   const { api } = useSession();
   return useQuery({ queryKey: ["runs", "agent", handle], queryFn: () => api.agent(handle), enabled: handle !== "" });
@@ -245,8 +277,10 @@ export function useAgentMcp(handle: string, enabled: boolean) {
 
 export function useWorkspaceUsage(period: WorkspaceUsagePeriod, timeZone: string, enabled = true) {
   const { api } = useSession();
+  const now = useNow(enabled, 60_000);
+  const today = calendarDayKey(new Date(now).toISOString(), timeZone) ?? "";
   return useQuery({
-    queryKey: ["runs", "workspace-usage", period, timeZone],
+    queryKey: ["runs", "workspace-usage", period, timeZone, today],
     queryFn: () => api.workspaceUsage({ period, tz: timeZone }),
     enabled,
     placeholderData: (previous) => previous,
@@ -274,30 +308,32 @@ export function useTasks(which: "open" | "closed") {
   return useQuery({
     queryKey: ["tasks", which],
     queryFn: () => api.tasks(which, which === "open" ? OPEN_TASKS_FETCHED : CLOSED_TASKS_FETCHED),
+    staleTime: LIVE_QUERY_STALE_TIME,
   });
 }
 /** Asked of the server on its own: the board's lists hold only the newest Tasks. */
 export function useTasksWaitingOnMe() {
   const { api } = useSession();
-  return useQuery({ queryKey: ["tasks", "waiting on me"], queryFn: () => api.tasksWaitingOnMe() });
+  return useQuery({ queryKey: ["tasks", "waiting on me"], queryFn: () => api.tasksWaitingOnMe(), staleTime: LIVE_QUERY_STALE_TIME });
 }
 /** Every Task labelled `outcome=<doc>` (T-593), open or closed: the progress of the work the Doc is about. */
 export function useOutcomeTasks(doc: string, enabled = true) {
   const { api } = useSession();
-  return useQuery({ queryKey: ["tasks", "outcome", doc.toUpperCase()], queryFn: () => api.tasksOfOutcome(doc), enabled });
+  return useQuery({ queryKey: ["tasks", "outcome", doc.toUpperCase()], queryFn: () => api.tasksOfOutcome(doc), enabled, staleTime: LIVE_QUERY_STALE_TIME });
 }
 /**
  * Visible `done` Tasks with merged pull requests not live yet, however old: of this server's build, or of another
  * repository's deployments (T-1305), so asked of a server without a release manifest too. Re-queried when `tasks`
  * change, as when another repository's deployment is read, or the server commit moves.
  */
-export function useTasksUndeployed() {
+export function useTasksUndeployed(enabled = true) {
   const { api } = useSession();
   const discovery = useServerVersion().data;
   return useQuery({
     queryKey: ["tasks", "undeployed", discovery?.commit ?? null],
     queryFn: () => api.tasksUndeployed(),
-    enabled: discovery !== undefined,
+    enabled: enabled && discovery !== undefined,
+    staleTime: LIVE_QUERY_STALE_TIME,
   });
 }
 export function useTask(ref: string, enabled = true) {
@@ -306,6 +342,7 @@ export function useTask(ref: string, enabled = true) {
     queryKey: ["tasks", "one", ref.toUpperCase()],
     queryFn: () => api.task(ref),
     enabled: enabled && ref !== "",
+    staleTime: LIVE_QUERY_STALE_TIME,
   });
 }
 export function useTaskRefQueries(batches: readonly (readonly string[])[]) {
@@ -314,6 +351,7 @@ export function useTaskRefQueries(batches: readonly (readonly string[])[]) {
     queries: batches.map((refs) => ({
       queryKey: ["tasks", "refs", refs.join(",")] as const,
       queryFn: () => api.tasksByRefs(refs),
+      staleTime: LIVE_QUERY_STALE_TIME,
       placeholderData: (previousData: Awaited<ReturnType<Api["tasksByRefs"]>> | undefined) => previousData,
     })),
   });
@@ -342,6 +380,7 @@ export function useTimelineTasks(messages: readonly MessageDto[], extraRefs?: re
     queries: originBatches.map(({ bucket, ids }) => ({
       queryKey: ["tasks", "origin", bucket, ids.join(",")] as const,
       queryFn: () => api.tasksByOrigin(ids),
+      staleTime: LIVE_QUERY_STALE_TIME,
       placeholderData: (previousData: Awaited<ReturnType<Api["tasksByOrigin"]>> | undefined) => previousData,
     })),
   });
@@ -395,7 +434,34 @@ export function useTimelineTasks(messages: readonly MessageDto[], extraRefs?: re
 // Everything about Docs is under the key `docs`: the server says only that some Doc changed.
 export function useDocs() {
   const { api } = useSession();
-  return useQuery({ queryKey: ["docs", "list"], queryFn: () => api.docs() });
+  return useQuery({ queryKey: ["docs", "list"], queryFn: () => api.docs(), staleTime: LIVE_QUERY_STALE_TIME });
+}
+/** Lightweight pinned Doc list for the sidebar (`GET /api/docs?pinned=true`, omitting `status_line`). */
+export function usePinnedDocs() {
+  const { api } = useSession();
+  return useQuery({ queryKey: PINNED_DOCS_QUERY_KEY, queryFn: () => api.docs({ pinned: true }), staleTime: LIVE_QUERY_STALE_TIME });
+}
+/** Reads a Doc's title and freshness from already-cached Doc lists (`["docs", "list", ...]`) without fetching. */
+export function useCachedDocListTitle(docRef: string): CachedDocTitle | undefined {
+  const queries = useQueryClient();
+  const snapshotRef = useRef<CachedDocTitle | undefined>(undefined);
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      queries.getQueryCache().subscribe((event) => {
+        const [root, kind] = event.query.queryKey;
+        if (root === "docs" && kind === "list") onChange();
+      }),
+    [queries],
+  );
+  return useSyncExternalStore(subscribe, () => {
+    const next = cachedDocListTitle(queries, docRef);
+    const prev = snapshotRef.current;
+    if (prev?.title === next?.title && prev?.updatedAt === next?.updatedAt && prev?.fresh === next?.fresh) {
+      return prev;
+    }
+    snapshotRef.current = next;
+    return next;
+  });
 }
 /**
  * The Docs of one Home or folder (including subfolders), asked of the server so that Docs older than the newest 200
@@ -412,6 +478,7 @@ export function useFolderDocs(query: DocsQuery | undefined): {
     queryKey: ["docs", "list", "folder", query?.folder, query?.home, query?.status],
     queryFn: () => api.docs(query),
     enabled: query !== undefined,
+    staleTime: LIVE_QUERY_STALE_TIME,
   });
   const docs = result.data?.docs;
   const overrides = useSyncExternalStore(channelPins.subscribe, channelPins.getSnapshot);
@@ -423,35 +490,19 @@ export function useFolderDocs(query: DocsQuery | undefined): {
 }
 export function useDoc(ref: string, enabled = true) {
   const { api } = useSession();
-  return useQuery({ queryKey: ["docs", "one", ref], queryFn: () => api.doc(ref), enabled });
+  return useQuery({ queryKey: ["docs", "one", ref], queryFn: () => api.doc(ref), enabled, staleTime: LIVE_QUERY_STALE_TIME });
 }
-export function useDocComments(
-  ref: string,
-  options: {
-    readonly peek?: boolean | undefined;
-    readonly seenVersion?: number | undefined;
-    readonly seenStatus?: DocStatus | undefined;
-  } = {},
-) {
+/**
+ * Reads a Doc's comments without advancing any read cursor (`peek=true`, T-1743). `DocPage` advances the human read
+ * cursor once via `POST /api/docs/:ref/read`, avoiding the `peek` → `seen` double fetch. Keeps `staleTime: 0` so
+ * revisiting a cached Doc still confirms `isFetchedAfterMount` before deciding wide-screen auto-open.
+ */
+export function useDocComments(ref: string) {
   const { api } = useSession();
-  const queries = useQueryClient();
-  const peek = options.peek === true;
-  const seenVersionRef = useMemo(() => ({ version: options.seenVersion, status: options.seenStatus }), [options.seenVersion, options.seenStatus]);
   return useQuery({
-    queryKey: ["docs", "comments", ref, peek ? "peek" : "seen"],
-    queryFn: async () => {
-      const response = await api.docComments(ref, {
-        peek,
-        seenVersion: seenVersionRef.version,
-        seenStatus: seenVersionRef.status,
-      });
-      if (!peek) {
-        // Fetching visible comments advances the Doc's seen cursor on the server, updating `inbox` and `docs.needs_me`.
-        void queries.invalidateQueries({ queryKey: ["inbox"] });
-      }
-      return response;
-    },
-    enabled: ref !== "" && (peek || options.seenVersion !== undefined),
+    queryKey: ["docs", "comments", ref],
+    queryFn: () => api.docComments(ref, { peek: true }),
+    enabled: ref !== "",
     staleTime: 0,
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === ref ? previous : undefined),
   });
@@ -634,17 +685,32 @@ function withDocPinOverrides(docs: readonly DocDto[], overrides: ReadonlyMap<str
   );
 }
 
-/** Personal pinned Docs synchronized via `read_states.pinned_at` (`GET /api/docs` + `POST /api/conversations/:id/pin`). */
+/** Applies optimistic Doc pin overrides from `channelPins` to an already-loaded Doc list without fetching. */
+export function useDocPinOverrides(docs: readonly DocDto[] | undefined): readonly DocDto[] {
+  const { channelPins } = useSession();
+  const overrides = useSyncExternalStore(channelPins.subscribe, channelPins.getSnapshot);
+  return useMemo(() => (docs === undefined ? [] : withDocPinOverrides(docs, overrides)), [docs, overrides]);
+}
+
+/** Personal pinned Docs synchronized via `read_states.pinned_at` (`GET /api/docs?pinned=true` + `POST /api/conversations/:id/pin`). */
 export function useDocPins(): {
   readonly effectiveDocs: readonly DocDto[];
   readonly pinnedDocRefSet: ReadonlySet<string>;
+  readonly loaded: boolean;
   isDocPinned(doc: Pick<DocDto, "conversation_id" | "status" | "pinned_at"> | undefined): boolean;
   togglePin(doc: ChannelPinTarget, nextPinned?: boolean): void;
 } {
   const { channelPins } = useSession();
-  const docs = useDocs().data?.docs;
+  const queries = useQueryClient();
+  const pinnedDocs = usePinnedDocs().data?.docs;
   const overrides = useSyncExternalStore(channelPins.subscribe, channelPins.getSnapshot);
-  const effectiveDocs = useMemo(() => (docs === undefined ? [] : withDocPinOverrides(docs, overrides)), [docs, overrides]);
+  const effectiveDocs = useMemo(
+    () =>
+      pinnedDocs === undefined
+        ? []
+        : applyPinnedDocOverrides(pinnedDocs, overrides, (conversationId) => findCachedDoc(queries, conversationId)),
+    [pinnedDocs, overrides, queries],
+  );
   const pinnedDocRefSet = useMemo(
     () =>
       new Set(
@@ -659,6 +725,7 @@ export function useDocPins(): {
     () => ({
       effectiveDocs,
       pinnedDocRefSet,
+      loaded: pinnedDocs !== undefined,
       isDocPinned: (doc) => {
         if (doc === undefined || doc.status === "archived") return false;
         if (overrides.has(doc.conversation_id)) {
@@ -668,7 +735,7 @@ export function useDocPins(): {
       },
       togglePin: channelPins.togglePin,
     }),
-    [channelPins.togglePin, effectiveDocs, overrides, pinnedDocRefSet],
+    [channelPins.togglePin, effectiveDocs, overrides, pinnedDocRefSet, pinnedDocs],
   );
 }
 

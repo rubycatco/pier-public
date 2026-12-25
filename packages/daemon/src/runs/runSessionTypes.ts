@@ -117,8 +117,10 @@ export interface Delivery {
   /** The server's number for a delivery of messages, larger on each later one. A notice has none. */
   readonly deliverySeq?: number;
   /**
-   * Called once a turn has the text: at once when it starts a turn or joins the running one, when the turn that runs
-   * it begins for one put in the runtime's queue, and when a turn takes it after it was held. Never for a delivery
+   * Called once a turn has the text: at once when it starts a turn, when the turn that runs
+   * it begins for one put in the runtime's queue, and when a turn takes it after it was held. One that joins the running
+   * turn counts at once too, but a numbered one only when the runtime has read it, where the runtime says so
+   * (`InputResult.saysWhenRead`), or when a turn that ended well settles it. Never for a delivery
    * that was folded, refused, or dropped before any turn ran it.
    */
   readonly onGiven?: () => void;

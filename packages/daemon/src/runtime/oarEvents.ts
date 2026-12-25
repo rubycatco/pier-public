@@ -18,6 +18,16 @@ export const isRootEvent = (event: Pick<Event, "agentPath" | "sessionId">, sessi
 export const isAdapterQueued = (result: DeliverResult): boolean =>
   result.landed === "queued" && result.result.response.body.kind === "accepted" && result.result.response.body.queued === "adapter";
 
+/**
+ * The runtimes seen to say when they have read input steered into a turn, and to keep in the conversation what they said
+ * so of (T-1800): Claude Code does once the command it runs has ended, Codex at once. The rest count as reading it when they
+ * take it: Pi's word for it names no input, and the others were not tried.
+ */
+const SAY_WHEN_READ: readonly string[] = ["claude", "codex"];
+
+/** Whether the input joined the running turn of a runtime that has not read it yet, and will say when it has. */
+export const saysWhenRead = (result: DeliverResult, runtimeId: string): boolean => result.landed === "steered" && SAY_WHEN_READ.includes(runtimeId);
+
 function droppedOutcome(
   event: { readonly reason: "turn_interrupted" } | { readonly reason: "runtime_refused"; readonly failure?: string; readonly message?: string },
 ): TurnOutcome {
@@ -38,9 +48,12 @@ export function runtimeEvent(event: Event, sessionId: string): RuntimeEvent | un
     // may yet be refused, and Pier's own are known from the prompt's answer.
     case "turn_active":
       return { kind: "turn_began", ...(event.inputId === undefined ? {} : { inputIds: [event.inputId] }) };
-    // Codex and DeepSeek Harness report each user input a turn actually runs as a `turn_item`.
+    // Codex and DeepSeek Harness report each user input a turn actually runs as a `turn_item`. Claude Code repeats
+    // (`acknowledged`) each input once it is in the conversation, which says nothing about where a turn begins or ends.
     case "user_message":
-      return event.evidence === "turn_item" && event.inputId !== undefined ? { kind: "turn_began", inputIds: [event.inputId] } : undefined;
+      if (event.inputId === undefined) return undefined;
+      if (event.evidence === "turn_item") return { kind: "turn_began", inputIds: [event.inputId] };
+      return event.evidence === "acknowledged" ? { kind: "input_read", inputId: event.inputId } : undefined;
     case "input_dropped":
       return {
         kind: "input_dropped",

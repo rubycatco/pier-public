@@ -13,6 +13,7 @@ import type { ChannelsResponse, DocContentResponse, MeResponse, MessageDto, Rece
 import { ApiError, type Api, type PageQuery } from "../api/client.ts";
 import { withFetchCause } from "../api/fetchCause.ts";
 import { threadOf } from "../routes.ts";
+import { syncBackgroundLinksAfterTaskUpdate } from "../sync/backgroundLinks.ts";
 import { docQueriesStaleAfter } from "../sync/docQueries.ts";
 import type { ChangeEvent } from "../sync/eventSocket.ts";
 import { ALL_BUT_TIMELINES, LIVE_RUNS, mobilePreviewQuery, queryPrefix, queryRefresherOf, refreshActorQueries, type QueryRefresher } from "../sync/queryRefresh.ts";
@@ -106,10 +107,8 @@ export async function openTimeline(api: Api, target: string): Promise<Timeline> 
 }
 
 /** Marks cached channel membership and `@` completion state for `#<channel>` stale once someone joins it. */
-function invalidateChannelMembership(queries: QueryClient, channel: string): void {
-  void queries.invalidateQueries({ queryKey: ["actors", "in"] });
-  void queries.invalidateQueries({ queryKey: ["manage", "members", channel] });
-  void queries.invalidateQueries({ queryKey: ["channels"] });
+function invalidateChannelMembership(queries: QueryClient, channel: string, refresher: QueryRefresher = queryRefresherOf(queries)): void {
+  void refresher.refresh(queryPrefix("actors", "in"), queryPrefix("manage", "members", channel), queryPrefix("channels"));
 }
 
 function mergeOpenedTimeline(now: Timeline | undefined, opened: Timeline): Timeline | undefined {
@@ -400,6 +399,7 @@ export async function addSent(
   target: string,
   message: MessageDto,
   joined?: SendMessageResponse["joined"],
+  refresher?: QueryRefresher,
 ): Promise<void> {
   const key = timelineKey(target);
   queries.setQueryData<Timeline>(key, (now) => (now?.conversation === undefined ? now : withLater(now, [message])));
@@ -407,7 +407,7 @@ export async function addSent(
   // Not shown yet: the conversation did not exist until now, or others wrote just before.
   if (held !== undefined && lastSeq(held) < message.conv_seq) await catchUp(api, queries, target);
   if (joined !== undefined) {
-    invalidateChannelMembership(queries, joined.channel);
+    invalidateChannelMembership(queries, joined.channel, refresher);
     await catchUp(api, queries, `#${joined.channel}`);
   }
 }
@@ -517,107 +517,49 @@ function tasksAtWork(queries: QueryClient): QueryFilters {
   };
 }
 
-/**
- * The server said something changed: fetch what the page shows of it. The lists it stales are refreshed through
- * `refresher`, which fetches each query once for all the events applied in the same turn.
- */
-export async function applyChange(
+export interface ApplyChangeOptions {
+  /** When true (page hidden), defer timeline/receipt/deletion reads to foreground resume via `onDeferTimeline`. */
+  readonly deferTimelines?: boolean | undefined;
+  readonly onDeferTimeline?: ((event: ChangeEvent) => void) | undefined;
+  /** True when the Board (the only surface showing `background[].origin.tasks`) is currently mounted. */
+  readonly isBoardVisible?: (() => boolean) | undefined;
+  /** Called when `task:updated` skips refreshing `LIVE_RUNS` off-Board so Board catches up once mounted. */
+  readonly onBackgroundLinksDirty?: (() => void) | undefined;
+}
+
+/** True for events that touch open timelines, receipts, or thread deletions (deferred while hidden, retried on resume). */
+export function isTimelineChangeEvent(event: ChangeEvent): boolean {
+  return (
+    event.type === "conv:updated" ||
+    event.type === "conv:receipts" ||
+    event.type === "thread:deleted" ||
+    event.type === "channel:renamed" ||
+    event.type === "channels:updated"
+  );
+}
+
+/** Runs only the timeline/receipt/thread-deletion work of an event deferred while hidden or retried after failure. */
+export async function applyDeferredTimelineEvent(
   api: Api,
   queries: QueryClient,
   event: ChangeEvent,
   refresher: QueryRefresher = queryRefresherOf(queries),
 ): Promise<void> {
-  if (event.type === "run:status") {
-    // Runs, account usage limits, and any open channel rosters showing agents' limit/pause flags change together; so do
-    // the Computers page and the agents listed with the computer each is on, as a computer's name,
-    // pause or Task slots change with this too (`onRunnerChanged`, http/app.ts).
-    // Not `runtime-usage` (T-424): what a runtime reported changes only on Refresh, and the account's wait for a limit
-    // comes with the Runs, so its cards read that from there. Asked again on each of these, they flashed.
-    // A conversation's usage too (T-586): a turn that ends, or a Run that stops, has spent more there.
-    const before = workingRooms(queries);
-    const open = queries.getQueryState<TasksResponse>(["tasks", "open"]);
-    const watching = open?.data?.tasks?.some(task => before.has(task.workroom_conversation_id));
-    await refresher.refresh(
-      // An ended transcript stays put. A live one still refreshes and gets a separate final read on stop.
-      { queryKey: ["runs"], predicate: ({ queryKey }) => queryKey[1] !== "logs" || queryKey[3] === true },
-      ...(watching ? [{ ...LIVE_RUNS, waitForFollowUp: true }] : []),
-      queryPrefix("conversation-usage"),
-      queryPrefix("manage", "members"),
-      queryPrefix("manage", "runners"),
-      queryPrefix("manage", "agents"),
+  if (event.type === "channels:updated") {
+    await catchUpOpenTimelines(
+      api,
+      queries,
+      (timeline) => timeline.conversation?.kind === "thread",
+      (target) =>
+        catchUp(api, queries, target).catch((error: unknown) => {
+          if (error instanceof ApiError && error.code === "CONVERSATION_NOT_FOUND") return;
+          throw error;
+        }),
     );
-    // A Task update in the same batch already refreshed the list. Otherwise compare workrooms, ignoring
-    // an unrelated Run ending or one Run handing over to another in the same room.
-    if (!watching || !open?.data) return;
-    if (open.fetchStatus === "idle" && queries.getQueryState(["tasks", "open"])?.dataUpdateCount !== open.dataUpdateCount) return;
-    const after = workingRooms(queries);
-    if (open.data.tasks.some(({ workroom_conversation_id: id }) => before.has(id) && !after.has(id))) {
-      await withFetchCause("run", () => refresher.refresh(queryPrefix("tasks", "open")));
-    }
     return;
   }
-  // Refresh every list of Tasks, every single Task the page holds, and the inbox's `board.needs_me` summary.
-  if (event.type === "task:updated") {
-    // A Task created in a thread or renamed changes the links on its background processes. Include a
-    // snapshot still on its way, without asking for Run history or making every Task update fetch Runs.
-    const live = queries.getQueryState<RunsResponse>(["runs"]);
-    return refresher.refresh(
-      queryPrefix("tasks"), queryPrefix("inbox"),
-      // Whom a reply where a Task reports goes to follows the Task's state and who has it (T-1137).
-      queryPrefix(SEND_PREVIEW),
-      ...(live?.data?.background || live?.fetchStatus === "fetching" ? [LIVE_RUNS] : []),
-    );
-  }
-  // The Docs the page holds, listed or open, with their comments, plus Doc rows on an open Activity stream. When the
-  // event names the Doc, only its own and the lists (T-700).
-  if (event.type === "doc:updated") {
-    return refresher.refresh(
-      docQueriesStaleAfter(event.doc_ref),
-      tasksAtWork(queries),
-      queryPrefix("inbox", "activity"),
-      // A Doc's text now may refer to more, or fewer, things than before (T-212).
-      queryPrefix("refs"),
-    );
-  }
-  // An agent archived, renamed or made is no longer, or now, among whom a draft is for (T-1137).
-  if (event.type === "actors:updated") return Promise.all([refreshActorQueries(refresher), refresher.refresh(queryPrefix(SEND_PREVIEW))]).then(() => undefined);
-  if (event.type === "channels:updated") {
-    return Promise.all([
-      // Who is in a channel decides whom a mention there reaches, and whom one adds to it (T-1137).
-      refresher.refresh(
-        queryPrefix("channels"), queryPrefix("manage", "members"), queryPrefix("inbox"), queryPrefix("threads"),
-        LIVE_RUNS, queryPrefix(SEND_PREVIEW), queryPrefix("actors", "in"),
-      ),
-      // Archiving or unarchiving a parent channel changes an open thread's effective `archived_at` without
-      // writing a message into the thread itself; refresh open thread timelines so their read-only state updates.
-      catchUpOpenTimelines(
-        api,
-        queries,
-        (timeline) => timeline.conversation?.kind === "thread",
-        (target) =>
-          catchUp(api, queries, target).catch((error: unknown) => {
-            if (error instanceof ApiError && error.code === "CONVERSATION_NOT_FOUND") return;
-            throw error;
-          }),
-      ),
-    ]).then(() => undefined);
-  }
-  if (event.type === "inbox:updated") return refresher.refresh(queryPrefix("inbox"));
-  // Refresh message receipts and conversation usage details. A delivery or a turn can arrive without
-  // changing the Run's status or the badges that count Runs and spend.
-  if (event.type === "trace:new") {
-    return refresher.refresh(
-      queryPrefix("debug"),
-      { predicate: (query) => query.queryKey[0] === "conversation-usage" && query.queryKey[2] === "details" },
-    );
-  }
-  // Everything that names the channel names it anew: the list of channels (the page then moves to the new name),
-  // the inbox, Tasks and Docs kept there. Its open timeline holds the event that records it.
   if (event.type === "channel:renamed") {
-    await Promise.all([
-      refresher.refresh(ALL_BUT_TIMELINES),
-      catchUpOpenTimelines(api, queries, (timeline) => timeline.conversation?.id === event.conversation_id),
-    ]);
+    await catchUpOpenTimelines(api, queries, (timeline) => timeline.conversation?.id === event.conversation_id);
     return;
   }
   if (event.type === "conv:receipts") {
@@ -640,6 +582,144 @@ export async function applyChange(
   }
   if (event.type === "thread:deleted") {
     await syncDeletedThread(api, queries, event.conversation_id, event.root_seq, undefined, refresher);
+    return;
+  }
+  if (event.type === "conv:updated") {
+    await catchUpOpenTimelines(
+      api,
+      queries,
+      (timeline) => timeline.conversation === undefined || timeline.conversation.id === event.conversation_id,
+    );
+  }
+}
+
+/**
+ * The server said something changed: fetch what the page shows of it. The lists it stales are refreshed through
+ * `refresher`, which fetches each query once for all the events applied in the same turn.
+ */
+export async function applyChange(
+  api: Api,
+  queries: QueryClient,
+  event: ChangeEvent,
+  refresher: QueryRefresher = queryRefresherOf(queries),
+  options: ApplyChangeOptions = {},
+): Promise<void> {
+  if (event.type === "run:status") {
+    // Runs, account usage limits, and any open channel rosters showing agents' limit/pause flags change together; so do
+    // the Computers page and the agents listed with the computer each is on, as a computer's name,
+    // pause or Task slots change with this too (`onRunnerChanged`, http/app.ts).
+    // Not `runtime-usage` (T-424): what a runtime reported changes only on Refresh, and the account's wait for a limit
+    // comes with the Runs, so its cards read that from there. Asked again on each of these, they flashed.
+    // A conversation's usage too (T-586): a turn that ends, or a Run that stops, has spent more there.
+    const before = workingRooms(queries);
+    const open = queries.getQueryState<TasksResponse>(["tasks", "open"]);
+    const watching = open?.data?.tasks?.some(task => before.has(task.workroom_conversation_id));
+    await refresher.refresh(
+      // An ended transcript stays put. A live one still refreshes and gets a separate final read on stop.
+      { queryKey: ["runs"], predicate: ({ queryKey }) => queryKey[1] !== "logs" || queryKey[3] === true },
+      ...(watching ? [{ ...LIVE_RUNS, waitForFollowUp: true }] : []),
+      // While hidden `["runs"]` is deferred, so we cannot diff `workingRooms`; mark open Tasks dirty conservatively.
+      ...(watching && options.deferTimelines === true ? [queryPrefix("tasks", "open")] : []),
+      queryPrefix("conversation-usage"),
+      queryPrefix("manage", "members"),
+      queryPrefix("manage", "runners"),
+      queryPrefix("manage", "agents"),
+    );
+    // A Task update in the same batch already refreshed the list. Otherwise compare workrooms, ignoring
+    // an unrelated Run ending or one Run handing over to another in the same room.
+    if (!watching || !open?.data || options.deferTimelines === true) return;
+    if (open.fetchStatus === "idle" && queries.getQueryState(["tasks", "open"])?.dataUpdateCount !== open.dataUpdateCount) return;
+    const after = workingRooms(queries);
+    if (open.data.tasks.some(({ workroom_conversation_id: id }) => before.has(id) && !after.has(id))) {
+      await withFetchCause("run", () => refresher.refresh(queryPrefix("tasks", "open")));
+    }
+    return;
+  }
+  // Refresh every list of Tasks, every single Task the page holds, and the inbox's `board.needs_me` summary.
+  if (event.type === "task:updated") {
+    return syncBackgroundLinksAfterTaskUpdate(
+      queries,
+      refresher,
+      (waitForFollowUp) =>
+        refresher.refresh(
+          { ...queryPrefix("tasks"), ...(waitForFollowUp ? { waitForFollowUp: true } : {}) },
+          queryPrefix("inbox"),
+          // Whom a reply where a Task reports goes to follows the Task's state and who has it (T-1137).
+          queryPrefix(SEND_PREVIEW),
+        ),
+      options,
+    );
+  }
+  // The Docs the page holds, listed or open, with their comments, plus Doc rows on an open Activity stream. When the
+  // event names the Doc, only its own and the lists (T-700).
+  if (event.type === "doc:updated") {
+    return refresher.refresh(
+      docQueriesStaleAfter(event.doc_ref),
+      tasksAtWork(queries),
+      queryPrefix("inbox", "activity"),
+      // A Doc's text now may refer to more, or fewer, things than before (T-212).
+      queryPrefix("refs"),
+    );
+  }
+  // An agent archived, renamed or made is no longer, or now, among whom a draft is for (T-1137).
+  if (event.type === "actors:updated") return Promise.all([refreshActorQueries(refresher), refresher.refresh(queryPrefix(SEND_PREVIEW))]).then(() => undefined);
+  if (event.type === "channels:updated") {
+    if (options.deferTimelines === true) {
+      options.onDeferTimeline?.(event);
+      return refresher.refresh(
+        queryPrefix("channels"), queryPrefix("manage", "members"), queryPrefix("inbox"), queryPrefix("threads"),
+        LIVE_RUNS, queryPrefix(SEND_PREVIEW), queryPrefix("actors", "in"),
+      );
+    }
+    return Promise.all([
+      // Who is in a channel decides whom a mention there reaches, and whom one adds to it (T-1137).
+      refresher.refresh(
+        queryPrefix("channels"), queryPrefix("manage", "members"), queryPrefix("inbox"), queryPrefix("threads"),
+        LIVE_RUNS, queryPrefix(SEND_PREVIEW), queryPrefix("actors", "in"),
+      ),
+      // Archiving or unarchiving a parent channel changes an open thread's effective `archived_at` without
+      // writing a message into the thread itself; refresh open thread timelines so their read-only state updates.
+      applyDeferredTimelineEvent(api, queries, event, refresher),
+    ]).then(() => undefined);
+  }
+  if (event.type === "inbox:updated") return refresher.refresh(queryPrefix("inbox"));
+  // Refresh message receipts and conversation usage details. A delivery or a turn can arrive without
+  // changing the Run's status or the badges that count Runs and spend.
+  if (event.type === "trace:new") {
+    return refresher.refresh(
+      queryPrefix("debug"),
+      { predicate: (query) => query.queryKey[0] === "conversation-usage" && query.queryKey[2] === "details" },
+    );
+  }
+  // Everything that names the channel names it anew: the list of channels (the page then moves to the new name),
+  // the inbox, Tasks and Docs kept there. Its open timeline holds the event that records it.
+  if (event.type === "channel:renamed") {
+    if (options.deferTimelines === true) {
+      options.onDeferTimeline?.(event);
+      await refresher.refresh(ALL_BUT_TIMELINES);
+      return;
+    }
+    await Promise.all([
+      refresher.refresh(ALL_BUT_TIMELINES),
+      applyDeferredTimelineEvent(api, queries, event, refresher),
+    ]);
+    return;
+  }
+  if (event.type === "conv:receipts") {
+    if (options.deferTimelines === true) {
+      options.onDeferTimeline?.(event);
+      return;
+    }
+    await applyDeferredTimelineEvent(api, queries, event, refresher);
+    return;
+  }
+  if (event.type === "thread:deleted") {
+    if (options.deferTimelines === true) {
+      options.onDeferTimeline?.(event);
+      await refresher.refresh(queryPrefix("inbox"), queryPrefix("tasks"));
+      return;
+    }
+    await applyDeferredTimelineEvent(api, queries, event, refresher);
     return;
   }
   if (event.type === "conv:updated") {
@@ -666,48 +746,46 @@ export async function applyChange(
     const putOff = queries
       .getQueryData<TasksResponse>(["tasks", "waiting on me"])
       ?.tasks.some((task) => task.workroom_conversation_id === event.conversation_id && task.waiting_later_until != null);
-    await Promise.all([
-      refresher.refresh(
-        ...(workroom ? [queryPrefix("tasks", "open"), queryPrefix("tasks", "day")] : []),
-        {
-          queryKey: ["tasks", "one"],
-          predicate: ({ state }) => {
-            const held = state.data as TaskResponse | undefined;
-            return held === undefined || held.task?.workroom_conversation_id === event.conversation_id;
-          },
+    const listRefresh = refresher.refresh(
+      ...(workroom ? [queryPrefix("tasks", "open"), queryPrefix("tasks", "day")] : []),
+      {
+        queryKey: ["tasks", "one"],
+        predicate: ({ state }) => {
+          const held = state.data as TaskResponse | undefined;
+          return held === undefined || held.task?.workroom_conversation_id === event.conversation_id;
         },
-        ...(channel?.name ? [queryPrefix("manage", "members", channel.name)] : []),
-        ...(putOff === true ? [{ queryKey: ["tasks", "waiting on me"] }] : []),
-        ...outcomes,
-        ...origins,
-        ...(working ? [LIVE_RUNS] : []),
-        queryPrefix("inbox"),
-        // The first independent message promotes Discussion out of the menu. Subsequent counts come from the inbox.
-        {
-          queryKey: ["docs", "one"],
-          predicate: ({ state }) => {
-            const held = state.data as DocContentResponse | undefined;
-            return held === undefined || (held.has_discussion === false && held.doc.conversation_id === event.conversation_id);
-          },
+      },
+      ...(channel?.name ? [queryPrefix("manage", "members", channel.name)] : []),
+      ...(putOff === true ? [{ queryKey: ["tasks", "waiting on me"] }] : []),
+      ...outcomes,
+      ...origins,
+      ...(working ? [LIVE_RUNS] : []),
+      queryPrefix("inbox"),
+      // The first independent message promotes Discussion out of the menu. Subsequent counts come from the inbox.
+      {
+        queryKey: ["docs", "one"],
+        predicate: ({ state }) => {
+          const held = state.data as DocContentResponse | undefined;
+          return held === undefined || (held.has_discussion === false && held.doc.conversation_id === event.conversation_id);
         },
-        mobilePreviewQuery(event.conversation_id),
-        // A new message may refer to a Task, a Doc or a message whose "Mentioned in" is open (T-212, T-627).
-        queryPrefix("refs"),
-        // The conversation may be a thread under a message of an open channel: its count of replies changed.
-        queryPrefix("threads"),
-        // An agent's wake is set, called off and comes due with a line in its conversation.
-        queryPrefix("wakes"),
-        // What is said where a draft goes may send it elsewhere: a Task reporting in the thread, an agent that starts
-        // following it or watching the channel (T-1137).
-        { queryKey: [SEND_PREVIEW], predicate: (query) => previewFollows(query.state.data, event.conversation_id) },
-      ),
-      catchUpOpenTimelines(
-        api,
-        queries,
-        // A direct conversation or a thread that did not exist may be the one that just got its first message.
-        (timeline) => timeline.conversation === undefined || timeline.conversation.id === event.conversation_id,
-      ),
-    ]);
+      },
+      mobilePreviewQuery(event.conversation_id),
+      // A new message may refer to a Task, a Doc or a message whose "Mentioned in" is open (T-212, T-627).
+      queryPrefix("refs"),
+      // The conversation may be a thread under a message of an open channel: its count of replies changed.
+      queryPrefix("threads"),
+      // An agent's wake is set, called off and comes due with a line in its conversation.
+      queryPrefix("wakes"),
+      // What is said where a draft goes may send it elsewhere: a Task reporting in the thread, an agent that starts
+      // following it or watching the channel (T-1137).
+      { queryKey: [SEND_PREVIEW], predicate: (query) => previewFollows(query.state.data, event.conversation_id) },
+    );
+    if (options.deferTimelines === true) {
+      options.onDeferTimeline?.(event);
+      await listRefresh;
+      return;
+    }
+    await Promise.all([listRefresh, applyDeferredTimelineEvent(api, queries, event, refresher)]);
     return;
   }
   event satisfies never;

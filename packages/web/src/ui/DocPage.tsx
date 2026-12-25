@@ -14,14 +14,15 @@ import {
 import {
   type ActorDto,
   type DocCommentDto,
+  type DocCommentsResponse,
   type DocDto,
 } from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
 import { discussionOf, openDiscussion } from "../docs/discussion.ts";
-import { knownDocFolders } from "../docs/docsIndex.ts";
 import type { DocEditDraft } from "../docs/docEditDrafts.ts";
 import {
+  applyDocReadToComments,
   checkQuote,
   describeDocCommentsToggle,
   docCommentsPaneStore,
@@ -54,6 +55,8 @@ import { headingPath } from "../docs/docSection.ts";
 import { landDocSection, sectionLandingNote } from "../docs/sectionLanding.ts";
 import { selectedQuote } from "../docs/docSelection.ts";
 import { useCommentPassageMarks } from "./useCommentPassageMarks.ts";
+import { useWhoChanged } from "./useWhoChanged.ts";
+import { StillText } from "./stillText.ts";
 import { docSelectionOffer } from "../docs/docCommentPopup.ts";
 import { backLabelFor, currentPushedFrom, goBackFromPage, stateAbove } from "../backTo.ts";
 import { originList } from "../docs/visits.ts";
@@ -61,6 +64,7 @@ import { Markdown, preloadRichBlocks, type DocReadingOptions } from "../messages
 import { detailHash, paneRoute } from "../paneRoute.ts";
 import { InsidePane, usePaneCovered } from "./PaneContext.ts";
 import { ACTIVITY_HASH, DOCS_HASH, INBOX_HASH, hashForDoc, hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
+import { patchQueryData, queryPrefix } from "../sync/queryRefresh.ts";
 import {
   AgentTag,
   ALERT,
@@ -104,6 +108,7 @@ import { DocSideToc, DocTopToc } from "./DocToc.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { BOTTOM_SHEET, MoreMenu, reportFailure, toasts, type MenuAction } from "./kit.tsx";
 import { OutcomeProgress } from "./OutcomeProgress.tsx";
+import { scrollItself, showItself } from "./pageScroll.ts";
 import { ReferencedIn } from "./References.tsx";
 import { useMentions } from "./Mentions.tsx";
 import {
@@ -146,6 +151,7 @@ interface ActiveHighlight {
 
 interface ActiveEditingSession {
   readonly point: EditPoint;
+  /** The version the text lies on: a newer one once others' changes were laid in. */
   readonly base: number;
   readonly initial: string;
   /** The published `content` of `base` when known; `undefined` when resuming a draft from an older Doc version. */
@@ -175,9 +181,8 @@ export function DocPage({
   /** Show that section alone (`DocOnly.tsx`). */
   readonly only?: boolean | undefined;
 }) {
-  const { api, docDrafts, docCommentDrafts, me } = useSession();
-  const { isDocPinned, togglePin, effectiveDocs } = useDocPins();
-  const folders = useMemo(() => knownDocFolders(effectiveDocs), [effectiveDocs]);
+  const { api, docDrafts, docCommentDrafts, me, refreshAfterMutation } = useSession();
+  const { isDocPinned, togglePin } = useDocPins();
   const actors = useActors().data?.actors;
   const actorsByHandle = useMemo(
     () => new Map((actors ?? []).map((actor) => [actor.handle, actor])),
@@ -254,7 +259,7 @@ export function DocPage({
     if (position === undefined || article === null) return;
     const block = article.querySelector<HTMLElement>(`[data-doc-block="${position.id}"]`);
     if (block !== null) {
-      article.scrollTop += block.getBoundingClientRect().top - article.getBoundingClientRect().top - position.offset;
+      scrollItself(article, article.scrollTop + block.getBoundingClientRect().top - article.getBoundingClientRect().top - position.offset);
     }
   }, [commentsCollapsed]);
 
@@ -270,35 +275,29 @@ export function DocPage({
   // While Changes show, a new version counts as seen once its changes are drawn, not while they load or fail.
   const shownDoc = readingShownOnScreen ? (changesFrom === undefined ? doc.data.doc : changesShown) : undefined;
   const commentsShownOnScreen = readingShownOnScreen && commentsVisible;
-  const comments = useDocComments(docRef, {
-    peek: !commentsShownOnScreen,
-    seenVersion: shownDoc?.version,
-    seenStatus: shownDoc?.status,
-  });
-
+  const comments = useDocComments(docRef);
+  const waitingForAutoOpen = sideBySide && !savedCollapsed && !showForVisit && wideOpen === undefined && !comments.isError;
   const shownPublishedCommentSeq = useMemo(() => {
-    if (!commentsShownOnScreen || comments.data === undefined) return null;
-    if (typeof comments.data.comment_seq === "number") return comments.data.comment_seq;
-    return 0;
-  }, [commentsShownOnScreen, comments.data]);
+    if (!commentsShownOnScreen || comments.isError || comments.data === undefined) return null;
+    return typeof comments.data.comment_seq === "number" ? comments.data.comment_seq : 0;
+  }, [commentsShownOnScreen, comments.isError, comments.data]);
 
   const lastConfirmedReadRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (shownDoc === undefined) return;
-    if (commentsShownOnScreen && (comments.data === undefined || comments.isFetching)) return;
+    if (shownDoc === undefined || waitingForAutoOpen) return;
+    if (commentsShownOnScreen && !comments.isError && (comments.data === undefined || comments.isFetching)) return;
     const key = `${shownDoc.ref}:${shownDoc.version}:${shownDoc.status}:${shownPublishedCommentSeq ?? "collapsed"}`;
     if (lastConfirmedReadRef.current === key) return;
     lastConfirmedReadRef.current = key;
     let cancelled = false;
     void api
-      .markDocRead(shownDoc.ref, {
-        version: shownDoc.version,
-        status: shownDoc.status,
-        comment_seq: shownPublishedCommentSeq,
-      })
+      .markDocRead(shownDoc.ref, { version: shownDoc.version, status: shownDoc.status, comment_seq: shownPublishedCommentSeq })
       .then(
         (response) => {
-          if (!cancelled && response.advanced !== false) void queries.invalidateQueries({ queryKey: ["inbox"] });
+          patchQueryData<DocCommentsResponse>(queries, ["docs", "comments", docRef], (current) =>
+            applyDocReadToComments(current, shownPublishedCommentSeq, response.last_read_seq),
+          );
+          if (!cancelled && response.advanced !== false) void refreshAfterMutation(queryPrefix("inbox"));
         },
         () => {
           if (lastConfirmedReadRef.current === key) lastConfirmedReadRef.current = undefined;
@@ -307,15 +306,7 @@ export function DocPage({
     return () => {
       cancelled = true;
     };
-  }, [
-    api,
-    comments.data,
-    comments.isFetching,
-    commentsShownOnScreen,
-    queries,
-    shownDoc,
-    shownPublishedCommentSeq,
-  ]);
+  }, [api, comments.data, comments.isError, comments.isFetching, commentsShownOnScreen, docRef, queries, refreshAfterMutation, shownDoc, shownPublishedCommentSeq, waitingForAutoOpen]);
 
   const [selection, setSelection] = useState<QuoteCheck>();
   const [activeSlug, setActiveSlug] = useState<string | undefined>(undefined);
@@ -385,7 +376,7 @@ export function DocPage({
     const box = commentBoxRef.current;
     if (box === null) return;
     pendingFocusNewCommentRef.current = false;
-    box.scrollIntoView({ block: "nearest" });
+    showItself(box);
     box.focus({ preventScroll: true });
   }, [commentsCollapsed]);
 
@@ -396,7 +387,7 @@ export function DocPage({
     if (card === null) return;
     pendingCommentScrollRef.current = undefined;
     setActiveComment(targetNumber);
-    card.scrollIntoView({ block: "nearest" });
+    showItself(card);
   }, [commentsCollapsed, comments.data, doc.data, landingComment]);
 
   const content = preview ?? editing?.initial ?? doc.data?.content ?? "";
@@ -428,6 +419,11 @@ export function DocPage({
   );
 
   const under = useDocUnder(content, readingScope, articleRef);
+  // Chrome would hold the text in place before `StillText` or the editor can. What it scrolls passes for the reader's own
+  // scrolling (`pageScroll.ts`), and a request it brought under the pointer could be answered at once.
+  const holdsPlace = under.open.some(({ item }) => item.kind === "task") ? "[overflow-anchor:none]" : "";
+  // Live-sync keeps `useDoc` fresh with `staleTime: Infinity`, so revisiting an unchanged cached Doc will not refetch on mount.
+  useWhoChanged(proseRef, doc.isFetchedAfterMount || !doc.isStale ? doc.data : undefined, content, readingScope, me.handle);
 
   const inText = reading && changesFrom === undefined;
   useCommentPassageMarks(articleRef, openAnchoredComments, readingScope, content, activeComment, inText);
@@ -493,7 +489,7 @@ export function DocPage({
       : mode === "center"
         ? elementRect.top - scrollerRect.top - Math.max(24, (scrollerRect.height - elementRect.height) / 2)
         : elementRect.top - (scrollerRect.top + topTocOffset) - 16;
-    scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
+    scrollItself(scroller, Math.max(0, scroller.scrollTop + delta));
   }, []);
 
   const { show: showOnly, leave: showWhole, reveal: revealWhole } = useDocOnly({
@@ -711,7 +707,7 @@ export function DocPage({
       }
       const card = readerRef.current?.querySelector<HTMLElement>(`#doc-comment-${commentNumber}`) ?? null;
       if (card === null) return;
-      card.scrollIntoView({ block: "nearest" });
+      showItself(card);
     },
     [flashHighlight, setCommentsCollapsed],
   );
@@ -738,7 +734,7 @@ export function DocPage({
       setTopTocOpen(false);
       setCommentsCollapsed(false);
     } else if (commentBoxRef.current !== null) {
-      commentBoxRef.current.scrollIntoView({ block: "nearest" });
+      showItself(commentBoxRef.current);
       commentBoxRef.current.focus({ preventScroll: true });
       pendingFocusNewCommentRef.current = false;
     }
@@ -771,7 +767,7 @@ export function DocPage({
     [copiedSlug, highlight?.blockId, highlight?.row, highlight?.headingSlug],
   );
 
-  const refresh = useCallback((): Promise<void> => queries.invalidateQueries({ queryKey: ["docs"] }), [queries]);
+  const refresh = useCallback((): Promise<void> => refreshAfterMutation(queryPrefix("docs")), [refreshAfterMutation]);
   const newComment = useDocCommentDraft(docRef, doc.data?.content ?? "", refresh);
   const newTask = useDocNewTask(doc.data?.doc, doc.data?.content ?? "");
   const closeEditor = useCallback(() => {
@@ -973,7 +969,6 @@ export function DocPage({
       {moving && (
         <MoveDocDialog
           info={info}
-          folders={folders}
           opener={moreButtonRef}
           onClose={() => setMoving(false)}
           onMove={(folder) => api.updateDoc(info.ref, { folder }).then(refresh)}
@@ -1022,7 +1017,7 @@ export function DocPage({
         <div
           ref={scrollWrapRef}
           data-review={(sideBySide && commentsVisible) || undefined}
-          className="doc-reader relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden"
+          className={`doc-reader relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden ${holdsPlace}`}
         >
           {outline.showToc && (
             <DocTopToc
@@ -1049,7 +1044,7 @@ export function DocPage({
               ref={articleRef}
               data-doc-article
               aria-label={`Text of ${info.ref}`}
-              className="min-w-0 px-4 py-3 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-6 md:py-[18px] min-[72rem]:px-8"
+              className={`min-w-0 px-4 py-3 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-6 md:py-[18px] min-[72rem]:px-8 ${holdsPlace}`}
               onMouseUp={syncProseSelection}
               onKeyUp={syncProseSelection}
             >
@@ -1086,6 +1081,7 @@ export function DocPage({
                 <p className="text-sm text-ink-500">The Doc is empty. Edit it to write the first version.</p>
               ) : (
                 <div ref={proseRef} className="doc-prose print:[&_[data-doc-outside]]:hidden" {...under.taps}>
+                  <StillText prose={proseRef} scope={readingScope} content={content} on={editing === undefined} />
                   <DocUnderPlaces under={under}>
                     <DocMarksContext value={docMarks}>
                       <Markdown text={content} breaks={false} docReading={docReading} />
@@ -1134,7 +1130,6 @@ export function DocPage({
               }}
               onDirty={setDirty}
               dirty={dirty}
-              key={editing.base}
               doc={doc.data}
               base={editing.base}
               initial={editing.initial}
@@ -1142,6 +1137,7 @@ export function DocPage({
               restoredDraft={editing.restoredDraft}
               drafts={drafts.length}
               onClose={closeEditor}
+              onLaidOn={(base, baseline) => setEditing((now) => now && { ...now, base, baseline })}
               onSaved={(version) => {
                 queries.setQueryData<number>(savedKey, (previous) => Math.max(previous ?? 0, version));
                 return refresh();
@@ -1220,12 +1216,11 @@ function Comments({
   onJumpToQuote,
   onJumpToSection,
 }: CommentsProps) {
-  const { api } = useSession();
-  const queries = useQueryClient();
+  const { api, refreshAfterMutation } = useSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [resolvedChoice, setShowResolved] = useState<boolean>();
-  const refresh = (): Promise<void> => queries.invalidateQueries({ queryKey: ["docs"] });
+  const refresh = (): Promise<void> => refreshAfterMutation(queryPrefix("docs"));
 
   const threads = threadsOf(comments);
   const open = threads.filter((thread) => thread.root.state === "published" && thread.root.resolved === null);

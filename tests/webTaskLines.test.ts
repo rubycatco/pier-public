@@ -13,7 +13,10 @@ import type { MessageDto, TaskResponse } from "../packages/shared/src/protocol/i
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
 
 import { expectReadable } from "./web/contrast.ts";
-import { describeWeb, webTest as it } from "./web/harness.ts";
+import { describeWeb, webTests } from "./web/harness.ts";
+
+// It makes an agent and a channel under fixed names.
+const it = webTests({ ownPier: true });
 
 const look = (of: Locator) => of.evaluate((el) => {
   const { borderTopWidth, backgroundColor, fontSize } = el.ownerDocument.defaultView!.getComputedStyle(el);
@@ -212,6 +215,8 @@ describeWeb("A Task's line under the message it was made from in WebKit", () => 
         await page.goto(`${server.url}/${hash}`, { waitUntil: "networkidle" });
         const lines = refs.map((ref) => page.locator(`[${attribute}="${ref}"]`));
         await expect.poll(async () => (await lines[0]!.textContent()) ?? "").toContain("asks for approval");
+        // Threads draws the first from the request it makes, and the others once the Tasks made from these messages are in.
+        await expect.poll(() => Promise.all(lines.map((line) => line.locator(":scope > span").count()))).toEqual([4, 4, 4]);
         await expectReadable(page, `[${attribute}="${refs[0]}"]`, 3);
         const cells = await Promise.all(lines.map((line) => line.locator(":scope > span").evaluateAll((spans) => spans.map((span) => {
           const { left, right } = span.getBoundingClientRect();

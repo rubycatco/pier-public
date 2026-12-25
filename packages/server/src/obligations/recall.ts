@@ -121,7 +121,7 @@ async function callAgain(
     ? {
         // For whoever has the Task, even while it waits. Stored under them, as what the server says for a Task is.
         senderId: assigneeId,
-        content: `${askedName} has not answered ${label}, though it was given the question twice. ${ref} still waits on it: ask again, ask someone else, or go on without it.`,
+        content: `${askedName} has not answered ${label}, though it was given the question twice. ${ref} still waits on it: ask again, ask someone else in its place (pier task block ${ref}:${question.convSeq} --for <@handle>), or go on without it.`,
         metadata: { ...BY_SERVER, ...WAKES_ASSIGNEE, [UNANSWERED_KEY]: question.id },
         mentions: [],
         countsUnread: true,

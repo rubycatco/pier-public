@@ -75,6 +75,8 @@ describeWeb("A Task that asks several things (T-1155)", () => {
       await cardOf(page, schema).waitFor({ state: "detached" });
       expect([await note.inputValue(), await answer.inputValue()]).toEqual(["Only after the tests", "80"]);
 
+      // The line above the requests can take a second row by itself, which moves them.
+      await page.waitForTimeout(600);
       await cardOf(page, merge).getByRole("button", { name: "Approve", exact: true }).click();
       await cardOf(page, merge).waitFor({ state: "detached" });
       expect(sent).toEqual([{ to: "approve", body: { waiting_event_id: idOf(merge), note: "Only after the tests" } }]);
@@ -133,11 +135,10 @@ describeWeb("A Task that asks several things (T-1155)", () => {
       expect(sent.map(({ body }) => body)).toEqual([{ waiting_event_id: idOf(reader), note: "Merge" }]);
 
       // One more comes in under it, and the first can be pressed that moment.
-      task = await askBeside(web, (await api<TaskResponse>("GET", `/api/tasks/${task.ref}`)).task, { of: owner, on: "approval", note: "Merge the docs?", waiting_options: MERGE });
-      const docs = task.asks![1];
       await page.waitForTimeout(600);
-      const pressed = pressOnce(page, `document.querySelector('[data-request-card="${idOf(docs)}"]')`, mergeOf(writer));
-      await api("PATCH", `/api/tasks/${task.ref}`, { title: "Ship the importer today" });
+      const pressed = pressOnce(page, `document.querySelectorAll('[data-task-waiting="${task.ref}"]').length === 2`, mergeOf(writer));
+      task = await askBeside(web, task, { of: owner, on: "approval", note: "Merge the docs?", waiting_options: MERGE });
+      const docs = task.asks![1];
       expect(await pressed).toBe(true);
       await cardOf(page, writer).waitFor({ state: "detached" });
       expect(sent.map(({ body }) => body)).toEqual([{ waiting_event_id: idOf(reader), note: "Merge" }, { waiting_event_id: idOf(writer), note: "Merge" }]);

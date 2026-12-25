@@ -63,8 +63,8 @@ import {
   WAITING_OPTIONS_KEY,
   WAITING_QUESTIONS_KEY,
 } from "./waitingOptions.ts";
-import { ANSWERS_KEY, askLabel, foremostAsk, openAsksOf, OTHERS_OPEN_KEY, WAITING_NOTE_KEY, WAITING_ON_KEY, type OpenAsk } from "./asks.ts";
-import { askReplaced, endedByHandOn, keepWhatWasAsked, saysAnAsk } from "./severalAsks.ts";
+import { ANSWERS_KEY, askLabel, foremostAsk, openAsksOf, OTHERS_OPEN_KEY, WAITING_NOTE_KEY, WAITING_ON_KEY, waitsSince, WAITS_SINCE_KEY, type OpenAsk } from "./asks.ts";
+import { endedByHandOn, keepWhatWasAsked, saysAnAsk, whatIsAsked } from "./severalAsks.ts";
 import type { DocChange } from "../docs/changeDoc.ts";
 import { putDocChangesUnder } from "../docs/docChanges.ts";
 import { heldActionOfEvent, prepareAction, sameHeldAction, WAITING_ACTION_KEY, type PreparedAction } from "./waitingAction.ts";
@@ -100,6 +100,8 @@ export interface TaskChange {
   readonly stoppedPanelRuns?: readonly StoppedPanelRun[] | undefined;
   /** An agent's Run began or stopped `editing` a Doc with this (`RunDto.editing`): the live Runs are to be read again. */
   readonly editingChanged?: boolean | undefined;
+  /** What was asked now took the place of an open question: its number in the workroom. */
+  readonly replacedAsk?: number | undefined;
 }
 
 /**
@@ -211,19 +213,16 @@ export async function updateTask(
     }
   }
 
-  // --- What it asks already (asks.ts): with several open, each ends on its own (severalAsks.ts) ---
+  // --- What it asks already (asks.ts), each of which ends on its own (severalAsks.ts) ---
   const open = task.status === "waiting" ? ((await openAsksOf(tx, [task.id])).get(task.id) ?? []) : [];
-  const several = open.length > 1;
   const settled = open.filter((ask) => settles !== undefined && ask.eventId === settles.eventId);
-  const endedAlone = settled.length > 0 ? settled : several && assigneeId !== task.assigneeId ? endedByHandOn(open, assigneeId) : [];
+  const endedAlone = settled.length > 0 ? settled : assigneeId !== task.assigneeId ? endedByHandOn(open, assigneeId) : [];
   const stillOpen = open.filter((ask) => !endedAlone.includes(ask));
+  const saysWhatItAsks = saysAnAsk(body);
 
   // --- How far it is ---
-  const status = !several
-    ? (body.status ?? task.status)
-    : settled.length > 0
-      ? task.status
-      : (body.status ?? (stillOpen.length === 0 && !saysAnAsk(body) ? "in_progress" : task.status));
+  const endsTheWait = open.length > 0 && stillOpen.length === 0 && !saysWhatItAsks;
+  const status = settled.length > 0 && stillOpen.length > 0 ? task.status : (body.status ?? (endsTheWait ? "in_progress" : task.status));
   // Also when the status asked for is the one it has: an agent that lost the race for a Task must hear that it did.
   if (body.status !== undefined && anothers) refuseAnothers();
   if (status !== task.status) {
@@ -304,24 +303,8 @@ export async function updateTask(
   }
 
   // --- What it waits for ---
-  if (
-    status !== "waiting" &&
-    (body.waiting_on !== undefined ||
-      body.waiting_note !== undefined ||
-      body.waiting_options !== undefined ||
-      body.waiting_questions !== undefined ||
-      body.waiting_action !== undefined)
-  ) {
+  if (status !== "waiting" && saysWhatItAsks && body.waiting_for === undefined) {
     throw new InvalidRequestError("What a Task waits for is said together with status waiting.");
-  }
-  // What is asked now takes the place of this, and keeps of it what is not said anew: of several, one at most.
-  const replaced = several && status === "waiting" && saysAnAsk(body) ? await askReplaced(tx, task, stillOpen, body) : foremostAsk(stillOpen);
-  const before = several
-    ? { waitingOn: replaced?.on ?? null, waitingNote: replaced?.note ?? null, waitingForId: replaced?.askedId ?? null, waitingEventId: replaced?.eventId ?? null }
-    : task;
-  const waitingOn = status === "waiting" ? (body.waiting_on ?? before.waitingOn) : null;
-  if (status === "waiting" && waitingOn === null) {
-    throw new InvalidRequestError("Say what the Task waits for: answer, approval or external.");
   }
   // An admin agent's request for the server to do something once an owner approves (waitingAction.ts).
   let action: PreparedAction | undefined;
@@ -331,14 +314,21 @@ export async function updateTask(
     if (body.waiting_options !== undefined || body.waiting_questions !== undefined) {
       throw new InvalidRequestError("A request for the server to do something comes with its own options; leave waiting_options and waiting_questions out.");
     }
-    action = await prepareAction(tx, actor, body.waiting_action);
+    const prepared = await prepareAction(tx, actor, body.waiting_action);
+    action = { ...prepared, note: `${prepared.note}${body.waiting_note === undefined ? "" : `\n\nWhy: ${body.waiting_note}`}` };
   }
-  const waitingNote =
-    status !== "waiting"
-      ? null
-      : action !== undefined
-        ? `${action.note}${body.waiting_note === undefined ? "" : `\n\nWhy: ${body.waiting_note}`}`
-        : (body.waiting_note ?? (body.waiting_on === undefined ? before.waitingNote : null));
+  // What is asked now takes the place of one at most, and keeps of it what is not said anew.
+  const asking = status === "waiting" && saysWhatItAsks ? await whatIsAsked(tx, task, stillOpen, body, action) : undefined;
+  const replaced = asking === undefined ? foremostAsk(stillOpen) : asking.replaced;
+  const before =
+    open.length === 0
+      ? task
+      : { waitingOn: replaced?.on ?? null, waitingNote: replaced?.note ?? null, waitingForId: replaced?.askedId ?? null, waitingEventId: replaced?.eventId ?? null };
+  const waitingOn = status === "waiting" ? (body.waiting_on ?? before.waitingOn) : null;
+  if (status === "waiting" && waitingOn === null) {
+    throw new InvalidRequestError("Say what the Task waits for: answer, approval or external.");
+  }
+  const waitingNote = status !== "waiting" ? null : (action?.note ?? body.waiting_note ?? (body.waiting_on === undefined ? before.waitingNote : null));
   // An approval is the owner's to give, the one person Pier serves: they may be named, and naming anyone else is
   // refused. An answer is whoever's is named, else whom the Task already waited for, else the owner's. An
   // agent may be asked for an answer, never for an approval, and never the agent that has the Task.
@@ -350,12 +340,13 @@ export async function updateTask(
   let waitingForId: string | null = null;
   let waitingForHandle: string | undefined;
   let waitingForKind: "human" | "agent" | undefined;
-  if (several && status === "waiting" && !saysAnAsk(body)) {
+  if (status === "waiting" && !saysWhatItAsks) {
     waitingForId = before.waitingForId;
     waitingForKind = replaced?.askedKind ?? undefined;
   } else if (waitsForSomeone) {
     const whom = body.waiting_for === undefined ? undefined : await actorByHandle(tx, body.waiting_for);
-    const earlierKind = before.waitingForId === null || whom !== undefined ? undefined : await kindOf(tx, before.waitingForId);
+    const earlierId = asking?.askedId ?? null;
+    const earlierKind = earlierId === null || whom !== undefined ? undefined : await kindOf(tx, earlierId);
     if (waitingOn === "approval") {
       if (whom?.kind === "agent") throw new InvalidRequestError(`@${whom.handle} is an agent. Only a person approves; an agent can be asked for an answer.`);
       if (whom !== undefined && !isOwner(whom)) throw new InvalidRequestError(`@${whom.handle} is not the owner: only the owner approves.`);
@@ -377,9 +368,8 @@ export async function updateTask(
       waitingForId = whom.id;
       waitingForHandle = whom.handle;
       waitingForKind = whom.kind;
-    } else if (before.waitingForId !== null && (earlierKind === "human" || mayWaitForAgent(before.waitingForId))) {
-      // An agent asked for an answer is not kept once it has the Task itself.
-      waitingForId = before.waitingForId;
+    } else if (earlierId !== null && (earlierKind === "human" || mayWaitForAgent(earlierId))) {
+      waitingForId = earlierId;
       waitingForKind = earlierKind;
     } else {
       const owner = await ownerWhoSees(tx, task);
@@ -404,35 +394,26 @@ export async function updateTask(
         ? [...action.options]
         : (body.waiting_options ?? (keepsEarlier ? earlier.options : []));
   const waitingQuestions = status !== "waiting" || action !== undefined ? [] : (body.waiting_questions ?? (keepsEarlier ? earlier.questions : []));
-  // Kept while the same request is still asked; asked anew without one, approving it does nothing but record it.
+  // Kept while the same request is still asked; asked anew without one, also in the same words, approving it does nothing but record it.
   const earlierAction = task.status === "waiting" ? (await heldActionOfEvent(tx, before.waitingEventId))?.held : undefined;
   checkWaitingOptions(waitingOn, waitingOptions);
   checkWaitingQuestions(waitingOn, waitingQuestions, waitingOptions);
   const waitsForAgent = waitingForKind === "agent";
   // What it waits for is asked anew, and an answer to what was asked before answers nothing: when it starts
-  // to wait, waits for something or someone else, or is handed on while it waits. The record says what is asked.
+  // to wait, or asks something or someone else. The record says what is asked. Handed on, a Task asks nothing anew: what
+  // it still waits for stays as it is.
   const asksAnew =
     status === "waiting" &&
     (status !== task.status ||
       waitingOn !== before.waitingOn ||
       waitingNote !== before.waitingNote ||
       waitingForId !== before.waitingForId ||
-      (!several && assigneeId !== task.assigneeId) ||
       !sameWaitingOptions(waitingOptions, earlier.options) ||
       !sameWaitingQuestions(waitingQuestions, earlier.questions) ||
-      (action !== undefined && !sameHeldAction(action.held, earlierAction)));
+      (!keepsEarlier && !sameHeldAction(action?.held, earlierAction)));
   // A question to a person is refused when it offers "it is merged" as an answer, with buttons or without: a merge is
   // asked for as an approval (T-1710). So is one listing the answers to pick from in its text, with no buttons (T-697).
-  // Not when it is only handed on while it waits: the question is the one asked before.
-  const handedOnOnly =
-    assigneeId !== task.assigneeId &&
-    status === task.status &&
-    waitingOn === before.waitingOn &&
-    waitingNote === before.waitingNote &&
-    waitingForId === before.waitingForId &&
-    sameWaitingOptions(waitingOptions, earlier.options) &&
-    sameWaitingQuestions(waitingQuestions, earlier.questions);
-  if (asksAnew && !handedOnOnly && waitingOn === "answer" && waitingForKind === "human" && action === undefined) {
+  if (asksAnew && waitingOn === "answer" && waitingForKind === "human" && action === undefined) {
     const offered = [...waitingOptions, ...waitingQuestions.flatMap((question) => question.options)].map((option) => option.text);
     const merged = mergedAnswer([waitingNote ?? "", ...waitingQuestions.map((question) => question.text)].join("\n"), offered);
     if (merged !== undefined) throw new InvalidRequestError(mergedAnswerRefusal(ref, merged));
@@ -440,7 +421,7 @@ export async function updateTask(
     if (listed !== undefined) throw new InvalidRequestError(listedAnswersRefusal(ref, listed));
   }
   // Everything still asked once this is done, what is asked anew aside.
-  const others = status !== "waiting" ? [] : stillOpen.filter((ask) => !asksAnew || (several && ask !== replaced));
+  const others = status !== "waiting" ? [] : stillOpen.filter((ask) => !asksAnew || ask !== replaced);
   const unasked = open.filter((ask) => !settled.includes(ask) && !others.includes(ask));
   if (others.length > 0 && unasked.length > 0) changes.push(`no longer asks ${unasked.map(askLabel).join(", ")}`);
   if (asksAnew) {
@@ -491,6 +472,9 @@ export async function updateTask(
     () => `it cannot have ${ref} or be asked to answer for it`,
   );
 
+  // Asked while it waits already, it goes on with the wait it is in.
+  const waitedSince = asksAnew && task.status === "waiting" ? await waitsSince(tx, task.id) : undefined;
+
   await tx
     .update(tasks)
     .set({
@@ -537,8 +521,8 @@ export async function updateTask(
 
   const wakeDepth = wakeDepthOf(actor, callersRun);
   const unblocked = status === "done" && task.status !== "done" ? await tasksNoLongerHeldUp(tx, task.id) : [];
-  // Where the Task came from hears when it waits for a person (including when a waiting Task is handed on
-  // and asked anew). What one agent asks another is between them, in the workroom.
+  // Where the Task came from hears when it asks a person something. What one agent asks another is between them, in the
+  // workroom.
   const startsWaitingForAPerson = waitsForSomeone && !waitsForAgent && asksAnew;
   const origin =
     (status !== task.status && isClosed(status)) || startsWaitingForAPerson
@@ -578,6 +562,7 @@ export async function updateTask(
       ...(asksAnew && waitsForSomeone && waitingForId !== null ? { [ASKS_KEY]: waitingForId } : {}),
       // And for what, so that it stands on its own beside whatever else the Task asks (asks.ts).
       ...(asksAnew && waitsForSomeone ? { [WAITING_ON_KEY]: waitingOn, [WAITING_NOTE_KEY]: waitingNote } : {}),
+      ...(waitedSince === undefined ? {} : { [WAITS_SINCE_KEY]: waitedSince }),
       ...(settles === undefined || settles.eventId === null ? {} : { [ANSWERS_KEY]: settles.eventId }),
       ...(settled.length > 0 && others.length > 0 ? { [OTHERS_OPEN_KEY]: true } : {}),
     },
@@ -589,7 +574,7 @@ export async function updateTask(
   });
   if ("wakes_assignee" in recorded.metadata) wakingEventIds.push(recorded.id);
   // With these its own Run says something there: what came of the Task, or what it asks of someone.
-  const speaks = (status === "done" && task.status !== "done") || (asksAnew && !handedOnOnly && waitsForSomeone);
+  const speaks = (status === "done" && task.status !== "done") || (asksAnew && waitsForSomeone);
   const editingChanged =
     speaks && fromItsOwnRun && callersRun !== undefined && (await putDocChangesUnder(tx, { ...callersRun, id: tasksRun.id }, recorded));
   for (const other of unblocked) {
@@ -611,7 +596,7 @@ export async function updateTask(
   // An agent asked is to hear of it as well: whether that woke it is told like any other wake.
   if (asksAnew) {
     if (keptForemost === undefined) await tx.update(tasks).set({ waitingEventId: recorded.id }).where(eq(tasks.id, task.id));
-    await keepWhatWasAsked(tx, others);
+    await keepWhatWasAsked(tx, task, others);
     if (waitingForKind === "human" && waitingForId !== null && (waitingOn === "approval" || waitingOn === "answer")) {
       await enqueueTaskPush(tx, recorded.id, actor.id, waitingForId, before.waitingEventId);
     }
@@ -665,6 +650,7 @@ export async function updateTask(
     wakingEventIds,
     editingChanged,
     ...(stoppedPanelRuns === undefined || stoppedPanelRuns.length === 0 ? {} : { stoppedPanelRuns }),
+    ...(asksAnew && replaced?.seq != null ? { replacedAsk: replaced.seq } : {}),
   };
 }
 

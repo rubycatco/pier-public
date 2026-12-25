@@ -40,10 +40,11 @@ export interface QueryRefresher {
 
 export interface QueryRefresherOptions {
   /**
-   * False while the page is offline, signed out, or confirming who is signed in: a follow-up then only marks
-   * its query stale, and fetches nothing. The refresh that follows reconnecting fetches what is on screen.
+   * False while the page is offline, signed out, confirming who is signed in, or hidden for a non-background query:
+   * matching idle queries and settling follow-ups are only marked stale (`refetchType: "none"`), and fetch nothing
+   * until the page comes back into view or reconnects.
    */
-  canFetch?(): boolean;
+  canFetch?(query: Query): boolean;
 }
 
 /** Resolves once `query` is no longer fetching `inFlight`: settled, replaced by a newer fetch, or dropped from the cache. */
@@ -110,13 +111,85 @@ export const PAGE_QUERY_DEFAULTS = {
   refetchOnReconnect: false,
 } as const;
 
+/** Queries kept fresh by `/ws/web` events stay fresh until invalidated by an event, a mutation, or a reconnect (T-1743). */
+export const LIVE_QUERY_STALE_TIME = Infinity;
+
+/**
+ * The two exact queries kept live while a tab is hidden (T-1743): the title's unread count, OS badge, attention
+ * favicon, and the harbour chime (which rings only while hidden) read these two. Every other query is marked stale
+ * while hidden and refetched when the tab comes back into view.
+ */
+export function isBackgroundLiveQuery(query: Pick<Query, "queryKey">): boolean {
+  const { queryKey } = query;
+  if (queryKey.length === 1 && queryKey[0] === "inbox") return true;
+  if (queryKey.length === 2 && queryKey[0] === "tasks" && queryKey[1] === "waiting on me") return true;
+  return false;
+}
+
+/** Active queries whose data can change without a `/ws/web` event (or on rolling time windows), refreshed on healthy resume (T-1743). */
+export const RESUME_FALLBACK_QUERIES: QueryFilters = {
+  predicate: ({ queryKey }) => {
+    const [root, second, third] = queryKey;
+    if (root === "me") return queryKey.length === 1 || (queryKey.length === 2 && second === "email");
+    // Channel creation and guide changes emit only `conv:updated` on the server, not `channels:updated`.
+    if (root === "channels") return true;
+    if (root === "saved" || root === "search") return true;
+    if (root === "conversation-context" || root === "agent-mcp") return true;
+    if (root === "runs" && (second === "workspace-usage" || second === "agent")) return true;
+    if (root === "push-outcomes" && queryKey.length === 1) return true;
+    if (root === "memory" && third === "tree") return true;
+    // Creating a channel with members emits only `conv:updated`, not `channels:updated` or `actors:updated`.
+    if (root === "manage" && (second === "pairing" || second === "agents")) return true;
+    return false;
+  },
+};
+
+/** Non-timeline queries marked stale while hidden or offline, plus active ones whose initial read failed with no data. */
+export const DIRTY_OR_FAILED_NON_TIMELINES: QueryFilters = {
+  predicate: (query) =>
+    query.queryKey[0] !== "timeline" &&
+    (query.state.isInvalidated === true ||
+      (query.state.data === undefined && query.state.status === "error" && query.state.fetchStatus === "idle")),
+};
+
 /** The query client of a signed-in page. */
 export const createPageQueryClient = (): QueryClient =>
   new QueryClient({ queryCache: new CausedQueryCache(), defaultOptions: { queries: PAGE_QUERY_DEFAULTS } });
 
+/**
+ * Updates cached query data in place without resetting its timestamp or clearing an existing `isInvalidated` mark
+ * (for example, a dirty mark left by a WS event while hidden before an earlier request settled).
+ */
+export function patchQueryData<T>(
+  queries: QueryClient,
+  queryKey: readonly unknown[],
+  update: (current: T | undefined) => T | undefined,
+): void {
+  const query = queries.getQueryCache().find<T>({ queryKey, exact: true });
+  if (query === undefined) return;
+  const next = update(query.state.data);
+  if (next === undefined || next === query.state.data) return;
+  const { dataUpdatedAt, isInvalidated } = query.state;
+  queries.setQueryData<T>(queryKey, next, { updatedAt: dataUpdatedAt });
+  if (isInvalidated) query.invalidate();
+}
+
+/** Cause for an immediate refresh round: ignore unknown causes when a single named event asked for the same query. */
+function roundCause(causes: ReadonlySet<FetchCause | undefined>): FetchCause | undefined {
+  if (causes.size === 1) return [...causes][0];
+  let named: FetchCause | undefined;
+  let namedCount = 0;
+  for (const cause of causes) {
+    if (cause === undefined) continue;
+    named = cause;
+    namedCount += 1;
+  }
+  return namedCount === 1 ? named : "batch";
+}
+
 export function createQueryRefresher(queries: QueryClient, options: QueryRefresherOptions = {}): QueryRefresher {
   const cache = queries.getQueryCache();
-  const canFetch = (): boolean => options.canFetch?.() !== false;
+  const canFetch = (query: Query): boolean => options.canFetch?.(query) !== false;
   /** Queries waiting for their fetch on its way to settle, to be fetched again then, and the causes that asked meanwhile. */
   const followUps = new Map<Query, { readonly done: Promise<void>; readonly causes: Set<FetchCause | undefined> }>();
   /** What the calls of the current turn asked for, and under which cause, fetched together once the turn is over. */
@@ -136,7 +209,7 @@ export function createQueryRefresher(queries: QueryClient, options: QueryRefresh
       // A fetch that began after this was asked for brings the change; the refresh that asks next follows it up.
       if (query.state.fetchStatus !== "idle") return;
       const picked = only(new Set([query]));
-      if (!canFetch()) {
+      if (!canFetch(query)) {
         await queries.invalidateQueries({ predicate: picked, refetchType: "none" });
         return;
       }
@@ -158,18 +231,24 @@ export function createQueryRefresher(queries: QueryClient, options: QueryRefresh
       }
     }
     const now = new Map<FetchCause | undefined, Set<Query>>();
+    const deferred = new Set<Query>();
     const pending: Promise<void>[] = [];
     for (const [query, causes] of matched) {
       if (followUps.has(query) || query.state.fetchStatus !== "idle") {
         const next = followUp(query, causes);
-        if (waitFor.has(query)) pending.push(next);
+        if (waitFor.has(query) && canFetch(query)) pending.push(next);
         continue;
       }
-      const cause = causes.size === 1 ? [...causes][0] : "batch";
+      if (!canFetch(query)) {
+        deferred.add(query);
+        continue;
+      }
+      const cause = roundCause(causes);
       const picked = now.get(cause) ?? new Set();
       picked.add(query);
       now.set(cause, picked);
     }
+    if (deferred.size > 0) pending.push(queries.invalidateQueries({ predicate: only(deferred), refetchType: "none" }));
     for (const [cause, picked] of now) pending.push(withFetchCause(cause, () => queries.invalidateQueries({ predicate: only(picked) })));
     await Promise.all(pending);
   };

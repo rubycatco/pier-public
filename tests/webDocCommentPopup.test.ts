@@ -45,6 +45,7 @@ describeWeb("Commenting beside the passage", () => {
       const popup = page.getByRole("dialog", { name: "Comment on the passage" });
       const field = popup.getByLabel("New comment");
       const unsent = page.locator("[data-doc-unsent-comment]");
+      const reach = popup.locator("[data-comment-reach]");
 
       // Empty: one click on the button beside the selection and the field has the focus. The popup leaves the passage readable.
       const first = await selectParagraph(page, "Ship the beta");
@@ -66,6 +67,20 @@ describeWeb("Commenting beside the passage", () => {
       // Written and closed: the text stays, across a reload too.
       await selectParagraph(page, "Ship the beta");
       await comment.click();
+      // The reader wrote this passage, so it is for nobody until someone is named, nor is a draft (T-1726).
+      expect(await reach.count()).toBe(0);
+      await field.fill("Is Monday firm?");
+      await expect.poll(() => reach.allInnerTexts()).toEqual(["Notifies nobody. Mention someone with @."]);
+      await field.fill(`Is Monday firm, @${workspace.agent.handle}?`);
+      await expect.poll(() => reach.allInnerTexts()).toEqual([`Notifies @${workspace.agent.handle}`]);
+      // Indented it is code in the box, but it is sent trimmed, and then it is a mention.
+      await field.fill("Is Monday firm?");
+      await expect.poll(() => reach.allInnerTexts()).toEqual(["Notifies nobody. Mention someone with @."]);
+      await field.fill(`    @${workspace.agent.handle} any thoughts?`);
+      await expect.poll(() => reach.allInnerTexts()).toEqual([`Notifies @${workspace.agent.handle}`]);
+      await popup.getByRole("button", { name: "Draft", exact: true }).click();
+      expect(await reach.count()).toBe(0);
+      await popup.getByRole("button", { name: "Draft", exact: true }).click();
       await field.fill("Is Monday firm?");
       await page.keyboard.press("Escape");
       await popup.waitFor({ state: "detached" });
@@ -124,8 +139,11 @@ describeWeb("Commenting beside the passage", () => {
       await popup.getByText("The quoted text has changed. Select the passage again.").waitFor();
       const submit = popup.getByRole("button", { name: "Comment", exact: true });
       expect(await submit.isDisabled()).toBe(true);
+      expect(await reach.count()).toBe(0);
       await popup.getByRole("button", { name: "Remove quoted text" }).click();
       expect(await submit.isEnabled()).toBe(true);
+      // The whole Doc now, some of which the agent has written.
+      await expect.poll(() => reach.allInnerTexts()).toEqual([`Notifies @${workspace.agent.handle}`]);
 
       // Discarding asks once more.
       await page.keyboard.press("Escape");

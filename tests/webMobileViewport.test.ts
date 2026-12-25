@@ -2721,9 +2721,10 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         up_to_seq: discussionMention.message.conv_seq,
       });
 
-      // Delayed `seen` response race: hold one non-peek `/comments` response after the server processes it,
-      // collapse immediately, have colleague mention + resolve (`new` badge, `needs_me === 1`), then release the old response:
-      // the collapsed `peek` cache must NOT be overwritten by the stale `seen` response.
+      // Delayed `POST /read` response race (T-1743): hold one `POST /api/docs/:ref/read` response with numeric
+      // `comment_seq` after the server processes it, collapse immediately, have colleague mention + resolve
+      // (`new` badge, `needs_me === 1`), then release the old POST response: the stale `last_read_seq` must NOT
+      // clear `unseen_comments` for the newer comment.
       await page.goto(`${server.url}/${hashForDoc(secondRef)}`, { waitUntil: "networkidle" });
       await commentsToggle.click();
       await expect.poll(async () => await commentsAside.isVisible()).toBe(true);
@@ -2733,38 +2734,53 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await commentsToggle.click();
       await expect.poll(async () => await commentsAside.isVisible()).toBe(false);
 
-      let releaseDelayedSeen: (() => void) | undefined;
-      let interceptedSeenCount = 0;
-      const seenHeld = new Promise<void>((resolve) => {
-        page.route(`**/api/docs/${secondRef}/comments`, async (route) => {
-          const url = new URL(route.request().url());
-          if (url.searchParams.get("peek") === "true" || interceptedSeenCount > 0) {
+      // Add a comment so expanding Comments triggers a fresh `POST /read` with a new numeric `comment_seq`.
+      const preSeenComment = await callApi<{ comment: { number: number } }>(
+        "POST",
+        `/api/docs/${secondRef}/comments`,
+        { body: `@${workspace.owner.handle} seen before collapse.` },
+        longDisplayAgent.token,
+      );
+      await callApi(
+        "PATCH",
+        `/api/docs/${secondRef}/comments/${preSeenComment.comment.number}`,
+        { resolved: true },
+        longDisplayAgent.token,
+      );
+      await expect.poll(async () => await commentsToggle.getAttribute("title")).toBe("Show comments (unread)");
+
+      let releaseDelayedRead: (() => void) | undefined;
+      let interceptedReadCount = 0;
+      const readHeld = new Promise<void>((resolve) => {
+        page.route(`**/api/docs/${secondRef}/read`, async (route) => {
+          const body = route.request().postDataJSON() as { comment_seq?: number | null } | null;
+          if (route.request().method() !== "POST" || typeof body?.comment_seq !== "number" || interceptedReadCount > 0) {
             await route.continue();
             return;
           }
-          interceptedSeenCount += 1;
+          interceptedReadCount += 1;
           const upstream = await route.fetch();
           const heldBody = await upstream.body();
           const heldStatus = upstream.status();
           const heldHeaders = upstream.headers();
           resolve();
           await new Promise<void>((release) => {
-            releaseDelayedSeen = release;
+            releaseDelayedRead = release;
           });
           await route.fulfill({ status: heldStatus, headers: heldHeaders, body: heldBody });
         });
       });
 
-      // Expand to start the non-peek GET, wait until the server processed it and response is held, then collapse immediately.
+      // Expand to start `POST /read` for the old comment_seq, wait until the server processed it and response is held, then collapse immediately.
       await commentsToggle.click();
-      await seenHeld;
+      await readHeld;
       await commentsToggle.click();
       await expect.poll(async () => await commentsAside.isVisible()).toBe(false);
 
       const postSeenComment = await callApi<{ comment: { number: number } }>(
         "POST",
         `/api/docs/${secondRef}/comments`,
-        { body: `@${workspace.owner.handle} arrived after delayed seen fetch.` },
+        { body: `@${workspace.owner.handle} arrived after delayed read POST.` },
         longDisplayAgent.token,
       );
       await callApi(
@@ -2776,12 +2792,12 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await expect.poll(async () => await commentsToggle.getAttribute("title")).toBe("Show comments (unread)");
       expect((await callApi<{ docs?: { needs_me: number } }>("GET", "/api/inbox")).docs?.needs_me).toBe(1);
 
-      // Release the stale `seen` response and confirm `new` badge stays intact!
-      releaseDelayedSeen?.();
+      // Release the stale `POST /read` response and confirm `new` badge stays intact!
+      releaseDelayedRead?.();
       await page.waitForTimeout(100);
       expect(await commentsToggle.getAttribute("title")).toBe("Show comments (unread)");
       expect((await commentsToggle.textContent()) ?? "").toContain("new");
-      await page.unroute(`**/api/docs/${secondRef}/comments`);
+      await page.unroute(`**/api/docs/${secondRef}/read`);
 
       // Clear `secondRef`'s unseen comment by expanding Comments before testing cross-tab sync.
       await commentsToggle.click();
@@ -2817,9 +2833,13 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         await expect.poll(async () => await commentsAside.isVisible()).toBe(false);
 
         const tabBCommentUrls: string[] = [];
+        const tabBReadBodies: { comment_seq?: number | null }[] = [];
         tabB.on("request", (req) => {
           if (req.method() === "GET" && req.url().includes(`/api/docs/${crossTabDoc.doc.ref}/comments`)) {
             tabBCommentUrls.push(req.url());
+          }
+          if (req.method() === "POST" && req.url().endsWith(`/api/docs/${crossTabDoc.doc.ref}/read`)) {
+            tabBReadBodies.push((req.postDataJSON() as { comment_seq?: number | null }) ?? {});
           }
         });
 
@@ -2850,14 +2870,15 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         expect(tabBCommentUrls.every((url) => url.endsWith("?peek=true"))).toBe(true);
         expect((await callApi<{ docs?: { needs_me: number } }>("GET", "/api/inbox")).docs?.needs_me).toBe(1);
 
-        // Bring Tab B to the foreground (`visibilityState = "visible"`): now Tab B confirms seen and clears `docs.needs_me`.
+        // Bring Tab B to the foreground (`visibilityState = "visible"`): now Tab B confirms seen via POST /read and clears `docs.needs_me`.
         await tabB.evaluate(`(() => {
           window.__t106Vis = "visible";
           document.dispatchEvent(new Event("visibilitychange"));
         })()`);
         await expect
-          .poll(async () => tabBCommentUrls.some((url) => !url.endsWith("?peek=true")))
+          .poll(() => tabBReadBodies.some((body) => typeof body.comment_seq === "number"))
           .toBe(true);
+        expect(tabBCommentUrls.every((url) => url.endsWith("?peek=true"))).toBe(true);
         await expect
           .poll(async () => (await callApi<{ docs?: { needs_me: number } }>("GET", "/api/inbox")).docs?.needs_me ?? 1)
           .toBe(0);

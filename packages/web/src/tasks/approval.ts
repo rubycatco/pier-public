@@ -35,25 +35,3 @@ export function createRequestClickGuard() {
     return true;
   };
 }
-
-/**
- * When each card in a list last changed its place. A request that is answered slowly, or ended elsewhere, takes its card
- * away long after the press, and the next one moves up under the finger: for a moment nothing there may be sent. A card
- * that stays where it is can always be answered, whatever comes in under it.
- */
-export function createMovedCards<Card extends WeakKey>() {
-  const places = new WeakMap<Card, number>();
-  const movedAt = new WeakMap<Card, number>();
-  const move = (card: Card, now: number): void => void movedAt.set(card, now);
-  return {
-    move,
-    /** The card is at `top` now, which moves it if it was seen elsewhere. */
-    see(card: Card, top: number, now: number): void {
-      const before = places.get(card);
-      if (before !== undefined && Math.abs(before - top) <= 1) return;
-      places.set(card, top);
-      if (before !== undefined) move(card, now);
-    },
-    justMoved: (card: Card, now: number): boolean => cameJustNow(movedAt.get(card), now),
-  };
-}

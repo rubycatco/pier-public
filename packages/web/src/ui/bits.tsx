@@ -392,20 +392,27 @@ const STUB = "task-stub inline-flex h-5 shrink-0 items-center gap-1 border bg-pa
 
 /**
  * A Doc's Tasks in the order they are done (`OutcomeProgress`). The `frame` lies between two light lines at the width of
- * the text. A `line` goes only before a stub that needs one of the stubs before it, and a `drop` does the same down a
- * list. Put the mark and the number in a stub with `routeStubClass`.
+ * the text. A `step` holds what can be done at the same time, each in a `stop` that touches the one before it, so that
+ * a gap with no line only stands between what has no order. A `line` goes only before a step that needs the one before
+ * it, and a `drop` does the same down a list. There `inList` says where in its step a stub is. Put the mark and the
+ * number in a stub with `routeStubClass`.
  */
 export const TASK_ROUTE = {
   frame: "border-y border-hairline py-2",
   strip: "flex flex-wrap items-center gap-x-3 gap-y-1.5",
   chain: "flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5",
-  stop: "inline-flex items-center gap-1",
-  line: "h-px w-6 shrink-0 bg-ink-400 dark:bg-ink-500",
+  step: "flex min-w-0 flex-wrap items-center gap-y-1.5",
+  stop: "-mr-px inline-flex last:mr-0",
+  line: "mr-1 h-px w-6 shrink-0 bg-ink-400 dark:bg-ink-500",
   drop: "after:absolute after:top-[22px] after:-bottom-2.5 after:left-[11px] after:w-px after:bg-ink-400 dark:after:bg-ink-500",
+  inList: { alone: "my-0.5", first: "stub-reach mt-0.5", middle: "stub-reach pt-0.5", last: "mb-0.5 min-h-[22px] pt-0.5" },
 } as const;
-/** The stub of a stop on a route: dark while there is work on it or it waits, faint before and after. */
+/**
+ * The stub of a stop on a route: dark while there is work on it or it waits, faint before and after. Two that touch
+ * share an edge, and the dark one keeps its whole frame.
+ */
 export const routeStubClass = (underWay: boolean): string =>
-  `${STUB} no-underline outline-focus hover:bg-ink-100 focus-visible:outline-2 focus-visible:outline-solid dark:hover:bg-ink-800 ${underWay ? "border-line text-ink-950 dark:text-ink-50" : "border-ink-300 text-ink-500 dark:border-ink-600 dark:text-ink-400"}`;
+  `${STUB} no-underline outline-focus hover:bg-ink-100 focus-visible:z-2 focus-visible:outline-2 focus-visible:outline-solid dark:hover:bg-ink-800 ${underWay ? "z-1 border-line text-ink-950 dark:text-ink-50" : "border-ink-300 text-ink-500 dark:border-ink-600 dark:text-ink-400"}`;
 
 const MESSAGE_FOLD = "flex min-w-0 max-w-full items-center gap-1.5 rounded-md text-left leading-[18px] outline-focus focus-visible:outline-2 focus-visible:outline-solid @line/messages:gap-2";
 

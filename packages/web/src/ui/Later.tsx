@@ -1,22 +1,17 @@
 import { Menu } from "@base-ui/react/menu";
-import { useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { laterLimit, SOMEDAY, type LaterChoice, type LaterUnit } from "@pier/shared/protocol";
 import type { ActivityRowView } from "../activityFeed.ts";
 import { customLater, LATER_OPTIONS, laterBody, putOffTogether, type LaterTarget } from "../later.ts";
 import { isPlainLeftClick } from "../routes.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { formatWakeCountdown } from "../tasks/board.ts";
 import { ALERT_TEXT, FIELD, FIELD_HELP, formatTime, Icon, PRIMARY_BUTTON, QUIET_BUTTON, UnreadBadge } from "./bits.tsx";
 import { MENU_ITEM, ModalDialog, POP, reportFailure, SURFACE } from "./kit.tsx";
 import { Segmented } from "./Segmented.tsx";
 import { messageOf, useSession } from "./session.ts";
 import { RefStub } from "./RefStub.tsx";
-
-const refresh = (queries: ReturnType<typeof useQueryClient>) => {
-  void queries.invalidateQueries({ queryKey: ["inbox"] });
-  void queries.invalidateQueries({ queryKey: ["tasks"] });
-};
 
 const UNITS = { h: "Hours", d: "Days", w: "Weeks" };
 
@@ -71,8 +66,7 @@ export function LaterMenu({ target, name, className = "" }: {
   readonly name: string;
   readonly className?: string;
 }) {
-  const { api } = useSession();
-  const queries = useQueryClient();
+  const { api, refreshAfterMutation } = useSession();
   const [busy, setBusy] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const handingOff = useRef(false);
@@ -87,7 +81,7 @@ export function LaterMenu({ target, name, className = "" }: {
     } catch (error) {
       reportFailure(`${seen.name} was not put off`, messageOf(error));
     }
-    refresh(queries);
+    void refreshAfterMutation(queryPrefix("inbox"), queryPrefix("tasks"));
     setBusy(false);
   };
   return (
@@ -153,8 +147,7 @@ export function LaterBack({ conversationId, name, until, now, all }: {
   /** What comes back with it, when that is more than one thing (`putOffTogether`). */
   readonly all?: "approvals" | "requests" | undefined;
 }) {
-  const { api } = useSession();
-  const queries = useQueryClient();
+  const { api, refreshAfterMutation } = useSession();
   const [busy, setBusy] = useState(false);
   const bringBack = async () => {
     setBusy(true);
@@ -163,7 +156,7 @@ export function LaterBack({ conversationId, name, until, now, all }: {
     } catch (error) {
       reportFailure(`${name} was not brought back`, messageOf(error));
     }
-    refresh(queries);
+    void refreshAfterMutation(queryPrefix("inbox"), queryPrefix("tasks"));
     setBusy(false);
   };
   return (

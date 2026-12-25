@@ -380,8 +380,11 @@ describe("the status of a Task", () => {
       waiting_on: "answer",
       waiting_note: "Which branch?",
     });
+    // A question still open is not dropped for something outside Pier.
+    expect(await refused(owner, task.ref, { waiting_on: "external" })).toEqual([400, "INVALID_REQUEST"]);
+    await change(owner, task.ref, { status: "in_progress" });
     // Waiting for something else: the old note went with the old reason.
-    expect(await change(owner, task.ref, { waiting_on: "external" })).toMatchObject({ waiting_on: "external", waiting_note: null });
+    expect(await change(owner, task.ref, { status: "waiting", waiting_on: "external" })).toMatchObject({ waiting_on: "external", waiting_note: null });
     expect(await change(owner, task.ref, { waiting_note: "CI run 812" })).toMatchObject({ waiting_on: "external", waiting_note: "CI run 812" });
     expect(await change(owner, task.ref, { status: "in_progress" })).toMatchObject({ waiting_on: null, waiting_note: null });
   });
@@ -494,8 +497,8 @@ describe("whom a Task waits for, and approving or declining it", () => {
     expect(await refused(agent, answer.ref, { waiting_for: outsider.handle })).toEqual([400, "INVALID_REQUEST"]);
     expect(await refused(agent, outside.ref, { waiting_for: helper.handle })).toEqual([400, "INVALID_REQUEST"]);
 
-    // Asked for an approval now, it waits for the owner, not the agent; asked for an answer again, still for the owner.
-    expect((await change(agent, named.ref, { waiting_on: "approval", waiting_note: "Merge it?" })).waiting_for).toBe(owner.handle);
+    // Asked for an approval in place of that, it waits for the owner, not the agent; asked for an answer again, still for the owner.
+    expect((await change(agent, named.ref, { waiting_on: "approval", waiting_note: "Merge it?", waiting_replaces: named.waiting_event_id })).waiting_for).toBe(owner.handle);
     expect((await change(agent, named.ref, { waiting_on: "answer", waiting_note: "Squash it?" })).waiting_for).toBe(owner.handle);
     expect((await change(agent, named.ref, { status: "in_progress" })).waiting_for).toBeNull();
     expect(await waitingFor(helper)).toEqual([]);
@@ -542,10 +545,10 @@ describe("whom a Task waits for, and approving or declining it", () => {
       change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: request, ...(waitingFor === undefined ? {} : { waiting_for: waitingFor }) });
 
     expect(await decide(owner, "approve")).toEqual([409, "TASK_CONFLICT"]);
-    await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which branch?", waiting_for: helper.handle });
+    const question = await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which branch?", waiting_for: helper.handle });
     expect(await decide(owner, "approve")).toEqual([409, "TASK_CONFLICT"]);
     expect(await decide(owner, "decline")).toEqual([409, "TASK_CONFLICT"]);
-    await change(agent, task.ref, { waiting_on: "approval", waiting_note: "Force-push to main?" });
+    await change(agent, task.ref, { waiting_on: "approval", waiting_note: "Force-push to main?", waiting_replaces: question.waiting_event_id });
 
     // Not an agent, either way: not the one that has the Task, nor the one it asked before.
     for (const verb of ["approve", "decline"] as const) {
@@ -1008,11 +1011,11 @@ describe("an answer asked of another agent", () => {
     expect(await answer(reviewer, { answer: "Yes.", waiting_event_id: second.waiting_event_id }, await seenAll())).toEqual([403, "FORBIDDEN"]);
     expect(await answer(other, { answer: "No: split it.", waiting_event_id: third.waiting_event_id })).toMatchObject({ status: "in_progress" });
 
-    // Handed on while it waits, what was asked is asked anew.
+    // Handed on while it waits, it asks what it asked, and the answer is for whoever has it by then.
     const fourth = await ask();
     const handedOn = await change(owner, task.ref, { assignee: other.handle });
-    expect(handedOn.waiting_event_id).not.toBe(fourth.waiting_event_id);
-    expect(await answer(reviewer, { answer: "Yes.", waiting_event_id: fourth.waiting_event_id })).toEqual([409, "TASK_CONFLICT"]);
+    expect([handedOn.status, handedOn.waiting_event_id]).toEqual(["waiting", fourth.waiting_event_id]);
+    expect(await answer(reviewer, { answer: "Yes.", waiting_event_id: fourth.waiting_event_id }, await seenAll())).toMatchObject({ status: "in_progress", assignee: other.handle });
   });
 
   it("is answered by a person asked from the Task's page, naming the question", async () => {
@@ -1357,7 +1360,8 @@ describe("a Task that came from a message", () => {
     await change(agent, task.ref, { waiting_on: "approval", waiting_note: `May I force-push to main? cc @${watcher.handle}`, title: "Fix the build" });
     await change(agent, task.ref, { waiting_on: "answer", waiting_note: "Which branch, then?" });
     // Waiting for something outside Pier asks nothing of anyone here.
-    await change(agent, task.ref, { waiting_on: "external", waiting_note: "CI run 812" });
+    await change(agent, task.ref, { status: "in_progress" });
+    await change(agent, task.ref, { status: "waiting", waiting_on: "external", waiting_note: "CI run 812" });
     // Nor does asking another agent: that is between them, in the workroom.
     const reviewer = await inTx((tx) => createActor(tx, "agent"));
     await change(agent, task.ref, { waiting_on: "answer", waiting_note: "Is the plan sound?", waiting_for: reviewer.handle });
@@ -1432,19 +1436,18 @@ describe("a Task that came from a message", () => {
     expect(askedByHelper.waiting_by).toBe(helper.handle);
     expect(askedByHelper.waiting_event_id).not.toBe(askedByAgent.waiting_event_id);
 
-    // Reassigning a waiting Task without changing its question or recipient asks anew and posts a replacement projection tied to the new waiting event.
+    // Reassigning a waiting Task leaves its question as it was asked, and reports nothing again.
     const secondAgent = await inTx((tx) => createActor(tx, "agent"));
     const handedOn = await change(helper, task.ref, { assignee: secondAgent.handle });
     expect(handedOn.assignee).toBe(secondAgent.handle);
     expect(handedOn.waiting_by).toBe(helper.handle);
-    expect(handedOn.waiting_event_id).not.toBe(askedByHelper.waiting_event_id);
+    expect(handedOn.waiting_event_id).toBe(askedByHelper.waiting_event_id);
 
     const projections = (await api.read(owner, thread)).body.messages;
     expect(projections.map((message) => [message.sender_handle, message.waiting_event_id])).toEqual([
       [agent.handle, undefined],
       [agent.handle, askedByAgent.waiting_event_id],
       [helper.handle, askedByHelper.waiting_event_id],
-      [helper.handle, handedOn.waiting_event_id],
     ]);
 
     const answered = await api.answerTask(owner, task.ref, {

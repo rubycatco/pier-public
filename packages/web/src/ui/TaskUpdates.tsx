@@ -16,6 +16,7 @@ import { DocChangeLines } from "./DocChangeLines.tsx";
 import { TaskStatusText } from "./TaskStatusText.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 import { CollapsibleMessageBody, MessageTime, RowTime } from "./MessageBody.tsx";
+import { glideItself, showItself } from "./pageScroll.ts";
 import { Who, WhoText } from "./Who.tsx";
 import { RefStub } from "./RefStub.tsx";
 import { hashForTarget } from "../routes.ts";
@@ -36,7 +37,7 @@ export function useActivityFold(onResize: () => void, { initiallyExpanded = fals
     if (pending.current === undefined) return;
     keepReadingPlace(anchor.current, pending.current);
     // After restoring the heading, reveal what opened near the composer. Links handle their own scroll.
-    if (expanded && scrollOnOpen) anchor.current?.scrollIntoView({ block: "nearest" });
+    if (expanded && scrollOnOpen) showItself(anchor.current);
     pending.current = undefined;
     onResize();
   }, [expanded, onResize, scrollOnOpen]);
@@ -379,7 +380,7 @@ function revealMessage(from: Element, seq: number, reveal: ((seq: number) => voi
     reveal?.(seq);
     return;
   }
-  row.scrollIntoView({ block: "center", behavior: "smooth" });
+  glideItself(row);
   flashRow(row);
 }
 

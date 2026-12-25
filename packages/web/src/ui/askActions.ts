@@ -7,6 +7,7 @@ import { ApiError } from "../api/client.ts";
 import { keepingDocChanges } from "../docs/docChangeLine.ts";
 import { replacedRequests } from "../messages/handoff.ts";
 import { openTimeline, timelineKey } from "../messages/timelineStore.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { mayAnswer, mayDecideApproval } from "../tasks/board.ts";
 import { activeDecisionFor, type TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
@@ -33,7 +34,7 @@ export interface AskActions {
  * that nothing here touches what else the Task asks.
  */
 export function useAskActions(task: TaskDto): AskActions {
-  const { api, me, taskDrafts } = useSession();
+  const { api, me, taskDrafts, refreshAfterMutation } = useSession();
   const queries = useQueryClient();
   const [busy, setBusy] = useState(false);
   const { ref, waiting_event_id: eventId } = task;
@@ -61,13 +62,11 @@ export function useAskActions(task: TaskDto): AskActions {
           : await api.decideTask(ref, choice, { ...(words === "" ? {} : { note: words }), ...asked });
       queries.setQueryData<TaskResponse>(["tasks", "one", ref], keepingDocChanges(changed));
       taskDrafts.clearDecision(ref, request);
-      void queries.invalidateQueries({ queryKey: ["tasks"] });
-      void queries.invalidateQueries({ queryKey: ["inbox"] });
+      void refreshAfterMutation(queryPrefix("tasks"), queryPrefix("inbox"));
     } catch (error) {
       // Keep the draft, but do not leave a stale question on screen while waiting for a socket event.
       if (error instanceof ApiError && error.status === 409) {
-        void queries.invalidateQueries({ queryKey: ["tasks"] });
-        void queries.invalidateQueries({ queryKey: ["inbox"] });
+        void refreshAfterMutation(queryPrefix("tasks"), queryPrefix("inbox"));
       }
       reportFailure(`${ref} was not changed`, messageOf(error));
     }

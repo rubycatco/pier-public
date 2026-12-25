@@ -119,10 +119,20 @@ describeWeb("Reading a long Doc", () => {
     try {
       const page = await context.newPage();
       await signIn(page);
-      await page.goto(`${server.url}/#/d/${doc.ref}`, { waitUntil: "networkidle" });
+      const markedRead = page.waitForResponse(
+        (res) => res.url() === `${server.url}/api/docs/${doc.ref}/read` && res.request().method() === "POST" && res.ok(),
+      );
+      await page.goto(`${server.url}/#/d/${doc.ref}`, { waitUntil: "domcontentloaded" });
       const comments = page.locator("#doc-comments");
       await comments.waitFor();
-      await page.reload({ waitUntil: "networkidle" });
+      await markedRead;
+      const reloadedComments = page.waitForResponse(
+        (res) => res.url().startsWith(`${server.url}/api/docs/${doc.ref}/comments`) && res.ok(),
+      );
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.locator("[data-doc-article]").waitFor();
+      await reloadedComments;
+      await page.waitForTimeout(100);
       expect(await comments.isVisible()).toBe(false);
       await api("POST", path, { body: "A note for later.", draft: true });
       await page.reload({ waitUntil: "networkidle" });
@@ -243,4 +253,47 @@ describeWeb("Reading a long Doc", () => {
       await context.close();
     }
   }, 90_000);
+
+  it("shows a new comment on foreground resume when an earlier POST /read settled while hidden (T-1743)", async ({
+    web: { api, browser, signIn, server, workspace },
+  }) => {
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Comment check", content: "Read this." });
+    const path = `/api/docs/${doc.ref}`;
+    await api("POST", `${path}/comments`, { body: "First review comment." }, workspace.agent.token);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 990 }, serviceWorkers: "block" });
+    const gate = Promise.withResolvers<void>();
+    const posted = Promise.withResolvers<void>();
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.route(`**${path}/read`, async (route) => {
+        const response = await route.fetch();
+        posted.resolve();
+        await gate.promise;
+        await route.fulfill({ response });
+      });
+      await page.goto(`${server.url}/#/d/${doc.ref}`, { waitUntil: "domcontentloaded" });
+      const comments = page.locator("#doc-comments");
+      await comments.getByText("First review comment.").first().waitFor({ timeout: 5_000 });
+      await posted.promise;
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      await api("POST", `${path}/comments`, { body: "Second review comment." }, workspace.agent.token);
+      await page.waitForTimeout(400);
+      const read = page.waitForResponse((res) => res.url().endsWith(`${path}/read`) && res.ok(), { timeout: 5_000 });
+      gate.resolve();
+      await read;
+      await page.waitForTimeout(1_100);
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      await comments.getByText("Second review comment.").first().waitFor({ timeout: 5_000 });
+    } finally {
+      gate.resolve();
+      await context.close();
+    }
+  }, 45_000);
 });

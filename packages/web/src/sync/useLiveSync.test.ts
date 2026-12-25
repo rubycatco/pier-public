@@ -191,24 +191,28 @@ describe("live-sync catch-up retry and failure reporting", () => {
     await vi.advanceTimersByTimeAsync(LIVE_SYNC_RETRY_BASE_MS);
 
     expect(root()).toEqual(deleted);
-    expect(messages.mock.calls.map(([, page]) => page.after)).toEqual([1, 3, 1]);
+    expect(messages.mock.calls.map(([, page]) => page.after)).toEqual([1, 1]);
     sync.dispose();
   });
 
-  it("refreshes visible lists on resume without replacing a pending reconnect retry", async () => {
+  it("refreshes fallback and dirty lists on resume without replacing a pending reconnect retry", async () => {
     const { api, messages } = createFakeServer({ "#general": 3 });
     const queries = await openConversations(api, "#general");
     const sync = createLiveSyncController({ api, queries, onUnauthenticated: () => undefined });
     const inbox = vi.fn(async () => []);
+    const me = vi.fn(async () => ({ actor: alice }));
     const list = new QueryObserver(queries, { queryKey: ["inbox"], queryFn: inbox, initialData: [], staleTime: Infinity });
-    watching.push(list.subscribe(() => undefined));
+    const meQuery = new QueryObserver(queries, { queryKey: ["me"], queryFn: me, initialData: { actor: alice }, staleTime: Infinity });
+    watching.push(list.subscribe(() => undefined), meQuery.subscribe(() => undefined));
     messages.mockClear().mockRejectedValueOnce(new ApiError(502, "INTERNAL", "Try later."));
     sync.refresh({ cause: "ready" });
     await vi.advanceTimersByTimeAsync(1);
     inbox.mockClear();
+    me.mockClear();
     sync.refresh({ cause: "resume", skipIfInFlight: true });
     await vi.advanceTimersByTimeAsync(1);
-    expect(inbox).toHaveBeenCalledTimes(1);
+    expect(inbox).toHaveBeenCalledTimes(0);
+    expect(me).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(LIVE_SYNC_RETRY_BASE_MS);
     expect(messages.mock.calls.map(([, page]) => page.after)).toEqual([0, 0]);
     sync.dispose();
@@ -557,4 +561,417 @@ it("does not coalesce deletions under different messages of one channel", async 
   await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
   expect(asked.map(({ page }) => page)).toEqual([{ after: 0, limit: 1 }, { after: 1, limit: 1 }]);
   sync.dispose();
+});
+
+describe("background tab deferral, timeline failure recovery, and mutation batching (T-1743)", () => {
+  it("fetches only exact inbox and waiting-on-me while hidden, then catches up dirty lists, saved fallback, and timelines on return", async () => {
+    const { api, asked, counts, receipts } = createFakeServer({ "#general": 2 });
+    const queries = await openConversations(api, "#general");
+    // Give message 1 an unread receipt so `conv:receipts` genuinely queries `/receipts`.
+    queries.setQueryData<Timeline>(timelineKey("#general"), (now) =>
+      now === undefined
+        ? now
+        : {
+            ...now,
+            messages: now.messages.map((m, i) =>
+              i === 0 ? { ...m, receipts: [{ actor_id: alice.id, handle: alice.handle, kind: "human", state: "pending" }] } : m,
+            ),
+          },
+    );
+    asked.length = 0;
+    receipts.mockClear();
+
+    let visible = true;
+    const fetched: string[] = [];
+    const watch = (key: readonly unknown[], initial: unknown = { ok: true }) => {
+      const obs = new QueryObserver(queries, {
+        queryKey: key,
+        queryFn: async () => {
+          fetched.push(key.join("/"));
+          return initial;
+        },
+        initialData: initial,
+        staleTime: Infinity,
+        retry: false,
+      });
+      watching.push(obs.subscribe(() => undefined));
+    };
+    watch(["inbox"]);
+    watch(["inbox", "all"]);
+    watch(["tasks", "waiting on me"], { tasks: [] });
+    watch(["tasks", "open"], { tasks: [] });
+    watch(["runs"], { runs: [] });
+    watch(["docs", "list"], { docs: [] });
+    watch(["saved", "ids"], { ids: [] });
+    watch(["channels"], { channels: [] });
+    watch(["channels", "manage"], { channels: [] });
+    watch(["manage", "agents"], { agents: [] });
+    watch(["search", "sync", "newest"], { results: [] });
+    watch(["conversation-context", "c-1"], { runs: [] });
+    watch(["agent-mcp", "max"], { tools: [] });
+    watch(["runs", "workspace-usage", "7d", "UTC", "2026-12-23"], { days: [] });
+    watch(["runs", "agent", "max", "usage", "24h", null], { runs: [] });
+    watch(["me"], { actor: alice });
+
+    const sync = createLiveSyncController({
+      api,
+      queries,
+      isVisible: () => visible,
+      onUnauthenticated: () => undefined,
+    });
+
+    // Tab hides: WS events arrive across lists, runs, docs, timeline, and receipts.
+    visible = false;
+    counts["#general"] = 3;
+    sync.apply({ type: "task:updated" });
+    sync.apply({ type: "run:status" });
+    sync.apply({ type: "doc:updated" });
+    sync.apply({ type: "conv:updated", conversation_id: general.id });
+    sync.apply({ type: "conv:receipts", conversation_id: general.id });
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+
+    // Only exact ["inbox"] and ["tasks", "waiting on me"] stay live while hidden; everything else does 0 HTTP.
+    expect(fetched.toSorted()).toEqual(["inbox", "tasks/waiting on me"]);
+    expect(asked).toEqual([]);
+    expect(receipts).toHaveBeenCalledTimes(0);
+
+    // Foreground return within coalesce window (dirtyOnly): flushes dirty queries + deferred timelines without fallback queries.
+    fetched.length = 0;
+    visible = true;
+    sync.refresh({ cause: "resume", dirtyOnly: true });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetched.toSorted()).toEqual([
+      "docs/list",
+      "inbox/all",
+      "manage/agents",
+      "runs",
+      "runs/agent/max/usage/24h/",
+      "runs/workspace-usage/7d/UTC/2026-12-23",
+      "tasks/open",
+    ]);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3]);
+    expect(receipts).toHaveBeenCalled();
+
+    // Full healthy resume (away > 1s): refreshes non-WS / time-windowed fallback queries and 0 clean WS lists.
+    fetched.length = 0;
+    asked.length = 0;
+    sync.refresh({ cause: "resume" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetched.toSorted()).toEqual([
+      "agent-mcp/max",
+      "channels",
+      "channels/manage",
+      "conversation-context/c-1",
+      "manage/agents",
+      "me",
+      "runs/agent/max/usage/24h/",
+      "runs/workspace-usage/7d/UTC/2026-12-23",
+      "saved/ids",
+      "search/sync/newest",
+    ]);
+    expect(asked).toEqual([]);
+
+    sync.dispose();
+  });
+
+  it("recovers exhausted timeline catch-up, receipt, and thread-deletion failures on next foreground resume", async () => {
+    const { api, counts, messages, receipts } = createFakeServer({ "#general": 2 });
+    const queries = await openConversations(api, "#general");
+    queries.setQueryData<Timeline>(timelineKey("#general"), (now) =>
+      now === undefined
+        ? now
+        : {
+            ...now,
+            messages: now.messages.map((m, i) =>
+              i === 0 ? { ...m, receipts: [{ actor_id: alice.id, handle: alice.handle, kind: "human", state: "pending" }] } : m,
+            ),
+          },
+    );
+    const sync = createLiveSyncController({
+      api,
+      queries,
+      maxRetries: 1,
+      retryBaseMs: 50,
+      onUnauthenticated: () => undefined,
+    });
+
+    const realMessages = messages.getMockImplementation()!;
+    const realReceipts = receipts.getMockImplementation()!;
+    const deleted = { ...message(general, 2), kind: "event", content: "deleted a thread", thread_deleted: true } as const;
+    counts["#general"] = 3;
+    messages.mockRejectedValue(new ApiError(502, "INTERNAL", "Down"));
+    receipts.mockRejectedValue(new ApiError(502, "INTERNAL", "Down"));
+
+    // All retries exhaust while the timeline already has [1, 2] data (so reopenFailedTimelines would not touch it).
+    sync.apply({ type: "conv:updated", conversation_id: general.id });
+    sync.apply({ type: "conv:receipts", conversation_id: general.id });
+    sync.apply({ type: "thread:deleted", conversation_id: general.id, thread_id: "t-del", root_seq: 2 });
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS + 200);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2]);
+    expect(queries.getQueryData<Timeline>(timelineKey("#general"))?.messages[1]?.thread_deleted).toBeUndefined();
+
+    // Server recovers; foreground resume retries the exhausted deferred timeline, receipt, and thread-deletion jobs.
+    messages.mockImplementation(async (target, page) => {
+      const result = await realMessages(target, page);
+      return { ...result, messages: result.messages.map((each) => (each.conv_seq === 2 ? deleted : each)) };
+    });
+    receipts.mockImplementation(realReceipts);
+    receipts.mockClear();
+    sync.refresh({ cause: "resume" });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3]);
+    expect(queries.getQueryData<Timeline>(timelineKey("#general"))?.messages[1]).toEqual(deleted);
+    expect(receipts).toHaveBeenCalled();
+
+    sync.dispose();
+  });
+
+  it("coalesces same-batch mutation invalidations with WS echoes, preserves await callers, and never bypasses offline/unverified gates", async () => {
+    const queries = new QueryClient();
+    let canSend = true;
+    let version = 1;
+    let hold: PromiseWithResolvers<void> | undefined;
+    const fetched: number[] = [];
+
+    const obs = new QueryObserver(queries, {
+      queryKey: ["tasks", "open"],
+      queryFn: async () => {
+        const snapshot = version;
+        fetched.push(snapshot);
+        if (hold !== undefined) await hold.promise;
+        return snapshot;
+      },
+      staleTime: Infinity,
+      retry: false,
+    });
+    watching.push(obs.subscribe(() => undefined));
+    await vi.advanceTimersByTimeAsync(0);
+    fetched.length = 0;
+
+    const sync = createLiveSyncController({
+      api: {} as Api,
+      queries,
+      shouldSync: () => canSend,
+      onUnauthenticated: () => undefined,
+    });
+
+    // 1. Same-batch WS echo + mutation invalidation coalesce into ONE fetch, and `await` waits for that fetch.
+    version = 2;
+    hold = Promise.withResolvers<void>();
+    let awaited = false;
+    sync.apply({ type: "task:updated" });
+    const waiter = sync.invalidateAfterMutation({ queryKey: ["tasks"] }).then(() => {
+      awaited = true;
+    });
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+    expect(fetched).toEqual([2]);
+    expect(awaited).toBe(false);
+
+    // 2. Cross-batch change arriving while the first fetch is in flight still triggers a genuine follow-up.
+    version = 3;
+    sync.apply({ type: "task:updated" });
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+    expect(fetched).toEqual([2]);
+
+    const release = hold;
+    hold = undefined;
+    release.resolve();
+    await waiter;
+    expect(awaited).toBe(true);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetched).toEqual([2, 3]);
+    expect(queries.getQueryData(["tasks", "open"])).toBe(3);
+
+    // 3. Offline / unverified: mutation invalidation marks dirty with ZERO HTTP requests and resolves.
+    fetched.length = 0;
+    canSend = false;
+    version = 4;
+    await (async () => {
+      const p = sync.invalidateAfterMutation({ queryKey: ["tasks"] });
+      await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+      await p;
+    })();
+    expect(fetched).toEqual([]);
+    expect(queries.getQueryState(["tasks", "open"])?.isInvalidated).toBe(true);
+
+    // Once verified back online, normal refresh picks up v4.
+    canSend = true;
+    sync.refresh({ cause: "verified" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(fetched).toEqual([4]);
+    expect(queries.getQueryData(["tasks", "open"])).toBe(4);
+
+    sync.dispose();
+  });
+
+  it("keeps a queued run:status activity update across a narrow healthy resume when LIVE_RUNS is clean", async () => {
+    const queries = new QueryClient();
+    const firstFetch = Promise.withResolvers<{ runs: { id: string; status: string; conversation: { id: string }; activity: string | null; last_activity_at: string | null }[] }>();
+    const obs = new QueryObserver(queries, {
+      queryKey: ["runs"],
+      queryFn: () => firstFetch.promise,
+      staleTime: Infinity,
+      retry: false,
+    });
+    watching.push(obs.subscribe(() => undefined));
+    await vi.advanceTimersByTimeAsync(0);
+
+    const sync = createLiveSyncController({
+      api: {} as Api,
+      queries,
+      onUnauthenticated: () => undefined,
+    });
+
+    // Activity arrives while the initial LIVE_RUNS read is still in flight.
+    sync.apply({
+      type: "run:status",
+      activity: { run_id: "r1", summary: "Running tests", last_activity_at: "2026-12-23T20:00:01.000Z" },
+    });
+    // Narrow healthy resume with clean LIVE_RUNS does not refetch LIVE_RUNS and must not drop the waiting activity.
+    sync.refresh({ cause: "resume" });
+    firstFetch.resolve({
+      runs: [{ id: "r1", status: "running", conversation: { id: "c1" }, activity: null, last_activity_at: null }],
+    });
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(queries.getQueryData<{ runs: { activity: string | null }[] }>(["runs"])?.runs[0]?.activity).toBe("Running tests");
+    sync.dispose();
+  });
+
+  it("catches up when a read finishes after the next hidden event and resume", async () => {
+    const { api, counts, messages } = createFakeServer({ "#general": 2 });
+    const queries = await openConversations(api, "#general");
+    let visible = true;
+    const sync = createLiveSyncController({ api, queries, isVisible: () => visible, onUnauthenticated: vi.fn() });
+    const read = messages.getMockImplementation()!;
+    const gate = Promise.withResolvers<void>();
+    messages.mockImplementationOnce(async (target, page) => {
+      const snapshot = await read(target, page);
+      await gate.promise;
+      return snapshot;
+    });
+    counts["#general"] = 3;
+    sync.apply({ type: "conv:updated", conversation_id: general.id });
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+    visible = false;
+    counts["#general"] = 4;
+    sync.apply({ type: "conv:updated", conversation_id: general.id });
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS + 1100);
+    visible = true;
+    sync.refresh({ cause: "resume" });
+    await vi.advanceTimersByTimeAsync(1);
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3, 4]);
+    sync.dispose();
+  });
+
+  it("reads live visibility when a failing timeline job retries after hiding and resuming", async () => {
+    const { api, counts, messages } = createFakeServer({ "#general": 2 });
+    const queries = await openConversations(api, "#general");
+    let visible = true;
+    const sync = createLiveSyncController({
+      api,
+      queries,
+      maxRetries: 1,
+      retryBaseMs: 50,
+      isVisible: () => visible,
+      onUnauthenticated: vi.fn(),
+    });
+    const read = messages.getMockImplementation()!;
+    messages.mockRejectedValueOnce(new ApiError(502, "INTERNAL", "Down"));
+    counts["#general"] = 3;
+    sync.apply({ type: "conv:updated", conversation_id: general.id });
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2]);
+
+    // Hide before the retry fires: the retry must defer rather than fetch the timeline while hidden.
+    visible = false;
+    messages.mockClear();
+    messages.mockImplementation(read);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(messages).toHaveBeenCalledTimes(0);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2]);
+
+    // Returning to foreground drains the deferred event and catches up message 3.
+    visible = true;
+    sync.refresh({ cause: "resume" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3]);
+    sync.dispose();
+  });
+
+  it("keeps the second inbox update when a deferred timeline drains during a slow background inbox read", async () => {
+    const { api, counts } = createFakeServer({ "#general": 2 });
+    const queries = await openConversations(api, "#general");
+    let visible = false;
+    const gate = Promise.withResolvers<void>();
+    const obs = new QueryObserver(queries, {
+      queryKey: ["inbox"],
+      queryFn: async () => {
+        const snapshot = counts["#general"];
+        if (snapshot === 3) await gate.promise;
+        return snapshot;
+      },
+      staleTime: Infinity,
+      retry: false,
+    });
+    watching.push(obs.subscribe(() => undefined));
+    await vi.advanceTimersByTimeAsync(0);
+    const sync = createLiveSyncController({ api, queries, isVisible: () => visible, onUnauthenticated: vi.fn() });
+    for (const n of [3, 4]) {
+      counts["#general"] = n;
+      sync.apply({ type: "conv:updated", conversation_id: general.id });
+      await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+    }
+    await vi.advanceTimersByTimeAsync(1100);
+    visible = true;
+    sync.refresh({ cause: "resume" });
+    await vi.advanceTimersByTimeAsync(1);
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3, 4]);
+    expect(queries.getQueryData(["inbox"])).toBe(4);
+    sync.dispose();
+  });
+
+  it("holds a mutation waiter across a fetch that predates the mutation, while still staying dirty-only offline", async () => {
+    const queries = new QueryClient();
+    let version = 1;
+    let canSend = true;
+    const gate = Promise.withResolvers<void>();
+    const key = ["channels"];
+    const obs = new QueryObserver(queries, {
+      queryKey: key,
+      queryFn: async () => {
+        const snapshot = version;
+        if (snapshot === 2) await gate.promise;
+        return snapshot;
+      },
+      staleTime: Infinity,
+      retry: false,
+    });
+    watching.push(obs.subscribe(() => undefined));
+    await vi.advanceTimersByTimeAsync(0);
+    const sync = createLiveSyncController({ api: {} as Api, queries, shouldSync: () => canSend, onUnauthenticated: vi.fn() });
+    version = 2;
+    sync.apply({ type: "channels:updated" });
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+    expect(queries.getQueryState(key)?.fetchStatus).toBe("fetching");
+    version = 3;
+    const waiter = sync.invalidateAfterMutation({ queryKey: key }).then(() => queries.getQueryData(key));
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(queries.getQueryData(key)).toBe(3);
+    expect(await waiter).toBe(3);
+
+    // Offline while a fetch is not allowed still marks dirty without fetching and resolves promptly.
+    canSend = false;
+    version = 4;
+    await sync.invalidateAfterMutation({ queryKey: key });
+    expect(queries.getQueryData(key)).toBe(3);
+    expect(queries.getQueryState(key)?.isInvalidated).toBe(true);
+    sync.dispose();
+  });
 });

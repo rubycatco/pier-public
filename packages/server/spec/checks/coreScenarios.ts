@@ -131,7 +131,7 @@ export const CORE_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = {
   s("what was said while an agent was asked reaches it once when it is given the Task", "WAKING 6.1", ["ada", "bo"], [
     ...atWork(), ask("$t1", "$k1", "bo", "v1 or v2?"), end("$t1"), say("alice", K("$k1"), "Do not publish yet.", "m1"), assign("alice", "$k1", "bo"), drain, { given: { agent: "bo", message: "$m1", times: 1 } }, { given: { agent: "ada", message: "$m1", times: 0 } }]),
   s("an agent's own words are not passed on to it with the Task", "WAKING 6.1", ["ada", "bo"], [
-    ...atWork(), say("alice", D("bo"), "Have a look at it.", "m1"), wakes(turn("bo", D("alice"), 0, "direct", ["$m1"], "t2")), say("$t2", K("$k1"), "It fails on empty files.", "m2"), end("$t2"), ask("$t1", "$k1", "alice", "Skip them or fail?"), assign("alice", "$k1", "bo"), wakes()]),
+    ...atWork(), say("alice", D("bo"), "Have a look at it.", "m1"), wakes(turn("bo", D("alice"), 0, "direct", ["$m1"], "t2")), say("$t2", K("$k1"), "It fails on empty files.", "m2"), end("$t2"), ask("$t1", "$k1", "alice", "Skip them or fail?"), assign("alice", "$k1", "bo"), wakes(turn("bo", K("$k1"), 0, "task"))]),
   s("two turns that both go on do not keep waking each other", "WAKING 7", ["ada", "bo"], [
     ...atWork(), say("$t1", K("$k1"), "@bo v1 or v2?", "m1"), wakes(turn("bo", K("$k1"), 1, "mention", ["$m1"], "t2")), say("$t2", K("$k1"), "v1, I think.", "m2"), wakes(), say("$t1", K("$k1"), "@bo sure?", "m3"), end("$t1"), wakes(turn("ada", K("$k1"), 2, "workroom", ["$m2"]))]),
   s("dropping one need of two leaves the Task held up", "TASKS 6", ["ada"], [
@@ -147,6 +147,12 @@ export const CORE_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = {
   s("an answer to a question that was replaced is refused", "TASKS 4", ["ada"], [
     ...atWork(), ask("$t1", "$k1", "alice", "v1 or v2?", "q1"), ask("$t1", "$k1", "alice", "Drop v1 altogether?", "q2"), end("$t1"), stands("$k1", { waits: { id: "$q2", text: "Drop v1 altogether?" } }), answer("alice", "$k1", "$q1", "v1", no), wakes(),
     answer("alice", "$k1", "$q2", "Yes."), wakes(turn("ada", K("$k1"), 0, "task"))]),
+  s("a decision ends its request and leaves the question to someone else", "TASKS 4", ["ada"], [
+    ...atWork(), request("$t1", "$k1", "May I merge it?", "q1"), ask("$t1", "$k1", "bob", "v1 or v2?", "q2"), end("$t1"), waitingFor("alice", ["$k1"]), waitingFor("bob", ["$k1"]), decide("alice", "$k1", "$q1", true), stands("$k1", { state: "waiting", decisions: [{ approved: true }] }),
+    waitingFor("alice", []), waitingFor("bob", ["$k1"]), decide("alice", "$k1", "$q1", false, undefined, no), wakes(turn("ada", K("$k1"), 0, "task", [], "t2")), end("$t2"), answer("bob", "$k1", "$q2", "v2"), stands("$k1", { state: "open", waits: null }), waitingFor("bob", []), wakes(turn("ada", K("$k1"), 0, "task"))], ["alice", "bob"]),
+  s("withdrawing takes back all that is open", "TASKS 4", ["ada"], [
+    ...atWork(), request("$t1", "$k1", "May I merge it?", "q1"), ask("$t1", "$k1", "bob", "v1 or v2?", "q2"), end("$t1"), withdraw("alice", "$k1"), stands("$k1", { state: "open", waits: null, decisions: [] }), waitingFor("alice", []), waitingFor("bob", []),
+    decide("alice", "$k1", "$q1", true, undefined, no), answer("bob", "$k1", "$q2", "v2", no), wakes(turn("ada", K("$k1"), 0, "task"))], ["alice", "bob"]),
   s("a person who withdraws the question sets the assignee going", "TASKS 4", ["ada"], [
     ...atWork(), ask("$t1", "$k1", "alice", "v1 or v2?", "q1"), end("$t1"), wakes(), withdraw("alice", "$k1"), stands("$k1", { state: "open", waits: null }), wakes(turn("ada", K("$k1"), 0, "task")), answer("alice", "$k1", "$q1", "v2", no)]),
   s("the assignee can withdraw its own question, which wakes nobody", "TASKS 4", ["ada", "bo"], [
@@ -155,6 +161,9 @@ export const CORE_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = {
     ...atWork(), ask("$t1", "$k1", "alice", "v1 or v2?"), end("$t1"), assign("alice", "$k1", "bo"), stands("$k1", { state: "waiting", assignee: "bo", waits: { for: "alice", text: "v1 or v2?" } }), answer("alice", "$k1", undefined, "v2"), wakes(turn("bo", K("$k1"), 0, "task"))]),
   s("a Task given to the one that was asked does not wait for its own assignee", "TASKS 4", ["ada", "bo"], [
     ...atWork(), ask("$t1", "$k1", "bo", "v1 or v2?"), end("$t1"), assign("alice", "$k1", "bo"), { op: "task", by: "alice", task: "$k1", stands: { assignee: "bo" }, not: { waits: { for: "bo" } } }]),
+  s("a Task given to one of those it asks goes on waiting for the other", "TASKS 4", ["ada", "bo"], [
+    ...atWork(), ask("$t1", "$k1", "bo", "v1 or v2?", "q1"), ask("$t1", "$k1", "bob", "Who still reads v1?", "q2"), end("$t1"), assign("alice", "$k1", "bo"), waitingFor("bob", ["$k1"]), wakes(turn("bo", K("$k1"), 0, "task", [], "t2")),
+    answer("$t2", "$k1", "$q1", "v2", no), stands("$k1", { state: "waiting", assignee: "bo", waits: { for: "bob" } }), end("$t2"), answer("bob", "$k1", undefined, "Nobody."), stands("$k1", { state: "open", waits: null }), wakes(turn("bo", K("$k1"), 0, "task"))], ["alice", "bob"]),
   s("the owner approves, and the assignee goes on", "TASKS 5", ["ada"], [
     ...atWork(), request("$t1", "$k1", "May I merge it?", "q1"), end("$t1"), stands("$k1", { state: "waiting", waits: { for: "alice", kind: "approval", id: "$q1", text: "May I merge it?" }, decisions: [] }), waitingFor("alice", ["$k1"]), wakes(),
     decide("alice", "$k1", "$q1", true, "After lunch."), stands("$k1", { state: "open", waits: null, decisions: [{ approved: true, by: "alice", asked_by: "ada", request: "May I merge it?", note: "After lunch." }] }), wakes(turn("ada", K("$k1"), 0, "task"))]),

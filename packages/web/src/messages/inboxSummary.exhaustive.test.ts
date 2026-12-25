@@ -13,19 +13,19 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type {
-  ConversationKind,
-  InboxEntry,
-  InboxGroupSummary,
-  InboxResponse,
-  InboxThreadsSummary,
+import {
+  inboxAttentionCount,
+  type ConversationKind,
+  type InboxEntry,
+  type InboxGroupSummary,
+  type InboxResponse,
+  type InboxThreadsSummary,
 } from "@pier/shared/protocol";
 
 import {
   hasActivityAttention,
   hasUnreadThreads,
   sidebarActionIndicator,
-  titleAttentionCount,
   type SidebarActionIndicator,
 } from "./inboxSummary.ts";
 
@@ -262,9 +262,9 @@ describe("unread threads, the attention flag and the title count over every inbo
       const expectedThreads = referenceThreadsUnread(inbox);
       if (threads !== expectedThreads) note("hasUnreadThreads", inbox, threads, expectedThreads);
       // Nothing in these entries needs the person by itself (`needs_me` unset): the title counts only the summaries (T-1186).
-      const title = titleAttentionCount(inbox);
+      const title = inboxAttentionCount(inbox);
       const expectedTitle = (inbox.board?.needs_me ?? 0) + (inbox.docs?.needs_me ?? 0);
-      if (title !== expectedTitle) note("titleAttentionCount", inbox, title, expectedTitle);
+      if (title !== expectedTitle) note("inboxAttentionCount", inbox, title, expectedTitle);
       const attention = hasActivityAttention(inbox);
       const expectedAttention = referenceAttention(inbox, generation);
       if (attention !== expectedAttention) note("hasActivityAttention", inbox, attention, expectedAttention);
@@ -278,7 +278,7 @@ describe("unread threads, the attention flag and the title count over every inbo
   it("show nothing for a missing response", () => {
     expect(hasUnreadThreads(undefined)).toBe(false);
     expect(hasActivityAttention(undefined)).toBe(false);
-    expect(titleAttentionCount(undefined)).toBe(0);
+    expect(inboxAttentionCount(undefined)).toBe(0);
   });
 
   it("never drop an item waiting on the person or an unread followed thread", () => {
@@ -302,7 +302,7 @@ describe("unread threads, the attention flag and the title count over every inbo
 
       if (boardWaits || docsWaits || threadUnread) {
         waiting += 1;
-        if ((boardWaits || docsWaits) && titleAttentionCount(inbox) < 1) missed.push(`title: ${JSON.stringify(inbox)}`);
+        if ((boardWaits || docsWaits) && inboxAttentionCount(inbox) < 1) missed.push(`title: ${JSON.stringify(inbox)}`);
         if (!attention) missed.push(`attention: ${JSON.stringify(inbox)}`);
       }
       // An unread followed thread brings a phone to Threads (T-1207).
@@ -318,7 +318,7 @@ describe("unread threads, the attention flag and the title count over every inbo
     expect(hasUnreadThreads(buildInbox([], quiet, quiet, threadsWith(CAP)))).toBe(true);
     expect(hasUnreadThreads(buildInbox([], quiet, quiet, threadsWith(CAP, true)))).toBe(true);
     // The title has no display cap of its own, and counts no unread thread (T-1186).
-    expect(titleAttentionCount(buildInbox([], { ...quiet, needs_me: 50 }, { ...quiet, needs_me: 50 }, threadsWith(50)))).toBe(100);
+    expect(inboxAttentionCount(buildInbox([], { ...quiet, needs_me: 50 }, { ...quiet, needs_me: 50 }, threadsWith(50)))).toBe(100);
   });
 });
 
@@ -336,7 +336,7 @@ describe("responses from older servers", () => {
       expect(hasUnreadThreads(inbox)).toBe(threadUnread);
       expect(hasActivityAttention(inbox)).toBe(unread(["thread", "task", "doc"]) >= 1);
       // Unread messages alone are not what waits on the person (T-1186).
-      expect(titleAttentionCount(inbox)).toBe(0);
+      expect(inboxAttentionCount(inbox)).toBe(0);
     }
   });
 
@@ -351,7 +351,7 @@ describe("responses from older servers", () => {
       if (threads !== undefined) steps.push(buildInbox(entries, board, docs, threads));
       for (const newer of steps) {
         expect(hasUnreadThreads(newer), label).toBe(hasUnreadThreads(oldest));
-        expect(titleAttentionCount(newer), label).toBe(titleAttentionCount(oldest));
+        expect(inboxAttentionCount(newer), label).toBe(inboxAttentionCount(oldest));
         expect(hasActivityAttention(newer), label).toBe(hasActivityAttention(oldest));
         compared += 1;
       }

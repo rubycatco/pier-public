@@ -36,6 +36,7 @@ import {
 } from "../routes.ts";
 import { discussionsBySeq } from "../panels/livePanels.ts";
 import { channelBareName } from "../sidebar.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
 import {
   ALERT,
@@ -134,7 +135,7 @@ function Stream({
   /** A reply in the open thread to bring into view. */
   readonly focusReply: number | undefined;
 }) {
-  const { api, me } = useSession();
+  const { api, me, refreshAfterMutation } = useSession();
   const compactViewport = useCompactViewport();
   const queries = useQueryClient();
   const actorList = useActors().data?.actors;
@@ -399,7 +400,7 @@ function Stream({
       markedSeq.current = seq;
       return api.markRead(addressTarget, seq).then(
         () => {
-          void queries.invalidateQueries({ queryKey: ["inbox"] });
+          void refreshAfterMutation(queryPrefix("inbox"));
         },
         (error: unknown) => {
           // Tried again when the next message is seen.
@@ -409,7 +410,7 @@ function Stream({
         },
       );
     },
-    [api, queries, addressTarget, readOnly, readAtOpen],
+    [api, refreshAfterMutation, addressTarget, readOnly, readAtOpen],
   );
 
   const onLoadEarlier = useCallback(() => loadEarlier(api, queries, target), [api, queries, target]);
@@ -418,8 +419,8 @@ function Stream({
     try {
       const { message, joined } = await api.send(addressTarget, content, idempotencyKey);
       // The message is stored. Failing to show it must not look like failing to send it.
-      void addSent(api, queries, target, message, joined).catch(report);
-      void queries.invalidateQueries({ queryKey: ["inbox"] });
+      void addSent(api, queries, target, message, joined, { refresh: refreshAfterMutation }).catch(report);
+      void refreshAfterMutation(queryPrefix("inbox"));
     } catch (error) {
       if (error instanceof ApiError && error.code === "CONVERSATION_ARCHIVED") {
         void catchUp(api, queries, target).catch(report);

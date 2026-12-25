@@ -26,6 +26,8 @@ export interface SizeReminderOptions {
 }
 
 export interface SizeReminder {
+  /** Whether `take` would give a note now. Nothing counts as given. */
+  due(): Promise<boolean>;
   /**
    * The note for the agent when one is due, which then counts as given; otherwise an empty string.
    * Call it only when the note will be handed over at once.
@@ -40,16 +42,21 @@ const readIfThere = (path: string): Promise<string> =>
   });
 
 export function createSizeReminder({ memoryFile, stateFile, tokenLimit = MEMORY_TOKEN_LIMIT }: SizeReminderOptions): SizeReminder {
+  const look = async () => {
+    const memory = await readIfThere(memoryFile);
+    const tokens = estimateTokens(memory);
+    const doublesFrom = Number.parseInt(await readIfThere(stateFile), 10);
+    return { memory, tokens, doublesFrom, due: tokens > tokenLimit && (!Number.isFinite(doublesFrom) || tokens >= 2 * doublesFrom) };
+  };
   return {
+    due: async () => (await look()).due,
+
     async take() {
-      const memory = await readIfThere(memoryFile);
-      const tokens = estimateTokens(memory);
+      const { memory, tokens, doublesFrom, due } = await look();
       if (tokens <= tokenLimit) {
         await rm(stateFile, { force: true });
         return "";
       }
-      const doublesFrom = Number.parseInt(await readIfThere(stateFile), 10);
-      const due = !Number.isFinite(doublesFrom) || tokens >= 2 * doublesFrom;
       if (due || tokens < doublesFrom) {
         await mkdir(dirname(stateFile), { recursive: true, mode: 0o700 });
         await writeFile(stateFile, `${tokens}\n`);

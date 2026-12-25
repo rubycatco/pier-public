@@ -711,8 +711,8 @@ export const tasks = pgTable(
     /** Whom a Task waiting for an answer or approval waits for: a person, or, for an answer, an agent. */
     waitingForId: uuid("waiting_for_id").references(() => actors.id),
     /**
-     * The workroom event that asked what the Task waits for now. A new one each time it starts to wait,
-     * waits for something or someone else, or is handed on while it waits: an answer must name this one.
+     * The workroom event that asked what the Task waits for now. A new one each time it starts to wait, or
+     * waits for something or someone else, not when it is handed on: an answer must name this one.
      */
     waitingEventId: uuid("waiting_event_id").references((): AnyPgColumn => messages.id, { onDelete: "set null" }),
     /** Who is responsible, across Runs and turns. */

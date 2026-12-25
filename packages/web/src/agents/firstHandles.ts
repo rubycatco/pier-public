@@ -32,6 +32,18 @@ export const firstHandles = (): ReadonlyMap<string, string> => current;
 /** The handle an actor's default avatar is drawn from: the first it had, or the one given. */
 export const avatarHandleOf = (known: ReadonlyMap<string, string>, handle: string): string => known.get(handle.toLowerCase()) ?? handle;
 
+/** True when any actor already present in `previous` has a different handle in `next` (an agent was renamed). */
+export function hasRenamedActor(
+  previous: readonly Pick<ActorDto, "id" | "handle">[],
+  next: readonly Pick<ActorDto, "id" | "handle">[],
+): boolean {
+  const byId = new Map(previous.map((actor) => [actor.id, actor.handle]));
+  return next.some((actor) => {
+    const before = byId.get(actor.id);
+    return before !== undefined && before !== actor.handle;
+  });
+}
+
 /**
  * The actor `@name` names (with or without the `@`): the one called so now, else the agent that was (T-752), so a
  * direct conversation opened as `@old`, or left open while its agent was renamed, still finds it.

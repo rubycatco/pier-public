@@ -233,6 +233,24 @@ describe("the Threads page's list (T-1213)", () => {
     expect(again[1]?.readHere).toBeUndefined();
   });
 
+  it("drops a phone-returned thread when its read settles just after Threads remounts, without freezing it as readHere", () => {
+    const opened = threadsForVisit([], threadsPageQueue(entries.slice(0, 2)));
+    expect(targets(opened)).toEqual(["#general:3", "#research:2"]);
+
+    // Returning on a phone from #general:3: its read refresh drops #general:3 instead of keeping a ghost read row.
+    const afterReturn = threadsForVisit(opened, threadsPageQueue([entries[0]!]), "#general:3");
+    expect(targets(afterReturn)).toEqual(["#research:2"]);
+
+    // Reading another thread during the visit still keeps that other thread in place as readHere.
+    const afterOther = threadsForVisit(afterReturn, [], "#general:3");
+    expect(afterOther).toMatchObject([{ target: "#research:2", readHere: true, unread: 0 }]);
+
+    // If a new reply arrives in #general:3 later during the visit, it returns at the top as unread.
+    const revived = threadsForVisit(afterOther, threadsPageQueue([entries[1]!]), "#general:3");
+    expect(targets(revived)).toEqual(["#general:3", "#research:2"]);
+    expect(revived[0]?.readHere).toBeUndefined();
+  });
+
   it("lists every thread followed in All, read ones too, the latest first, once each, without putting mentions ahead (T-1241)", () => {
     const [research, mention, backup, ops, read, channel, workroom] = entries as [InboxEntry, InboxEntry, InboxEntry, InboxEntry, InboxEntry, InboxEntry, InboxEntry];
     const older = thread("#design:4", 0, "2026-12-17T10:00:00.000Z", { topic: "Which avatar set do we ship?" });

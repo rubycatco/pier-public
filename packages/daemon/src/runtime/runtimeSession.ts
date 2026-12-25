@@ -119,6 +119,11 @@ export type RuntimeEvent =
    * during a turn as the runtime sees fit.
    */
   | { readonly kind: "turn_began"; readonly inputIds?: readonly string[] }
+  /**
+   * The runtime has read input handed into a running turn: it is in the conversation, and a session that resumes it has
+   * it too. Only from a runtime whose `InputResult` said it `saysWhenRead`, and only where `turn_began` does not name it.
+   */
+  | { readonly kind: "input_read"; readonly inputId: string }
   /** Input the runtime or its queue had accepted was dropped without running (`inputId`), for the cause in `outcome`. */
   | { readonly kind: "input_dropped"; readonly outcome: TurnOutcome; readonly inputId?: string }
   | { readonly kind: "compaction_ended" }
@@ -129,8 +134,15 @@ export type InputResult =
   /**
    * The runtime took the input. `landed` says where: a new turn, the running turn, or its queue for after that turn.
    * `adapterQueued` is true when the adapter itself holds the queue entry until it dispatches a prompt carrying it.
+   * `saysWhenRead`, for input that joined the running turn: the runtime has not read it yet, and names it once it has
+   * (`input_read`, or `turn_began`). Absent, it does not say.
    */
-  | { readonly accepted: true; readonly landed: "new_turn" | "running_turn" | "queued"; readonly adapterQueued?: boolean }
+  | {
+      readonly accepted: true;
+      readonly landed: "new_turn" | "running_turn" | "queued";
+      readonly adapterQueued?: boolean;
+      readonly saysWhenRead?: boolean;
+    }
   /**
    * The runtime did not take the input, and the caller still owns it.
    * `reopenMayHelp` is false when the same input would be refused by a new

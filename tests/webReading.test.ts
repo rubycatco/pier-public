@@ -70,6 +70,8 @@ describeWeb("Reading and responding", () => {
         await page.setViewportSize(viewport);
         await expect.poll(async () => (await inView(answer)) && (await inView(submit))).toBe(true);
       }
+      // The button has just moved.
+      await page.waitForTimeout(600);
       await submit.click();
       await banner.waitFor({ state: "hidden" });
       expect((await api<TaskResponse>("GET", path)).task.status).toBe("in_progress");
@@ -107,8 +109,12 @@ describeWeb("Reading and responding", () => {
       await link.scrollIntoViewIfNeeded();
       const top = (await link.boundingBox())!.y;
       const requests: string[] = [];
+      const readBodies: { comment_seq?: number | null }[] = [];
       page.on("request", (req) => {
         if (req.url().includes(`/api/docs/${doc.ref}/comments`)) requests.push(req.url());
+        if (req.method() === "POST" && req.url().endsWith(`/api/docs/${doc.ref}/read`)) {
+          readBodies.push((req.postDataJSON() as { comment_seq?: number | null }) ?? {});
+        }
       });
       await link.click();
       const article = page.locator("[data-doc-article]");
@@ -116,12 +122,19 @@ describeWeb("Reading and responding", () => {
       const toggle = page.locator("header").getByRole("button", { name: /^Comments/ });
       const comments = page.getByRole("complementary", { name: "Comments" });
       await expect.poll(() => requests.length).toBeGreaterThan(0);
+      await expect.poll(() => readBodies.length).toBe(1);
       expect(requests.every((url) => url.includes("peek=true"))).toBe(true);
+      // Collapsed comments mark only the Doc body read (`comment_seq: null`), leaving comments unseen.
+      expect(readBodies[0]?.comment_seq).toBeNull();
       expect(await toggle.getAttribute("aria-pressed")).toBe("false");
       expect((await article.boundingBox())!.width).toBeGreaterThan(550);
+      const commentGetsBeforeOpen = requests.length;
       await toggle.click();
       await comments.getByText(/read this/).waitFor();
-      await expect.poll(() => requests.some((url) => !url.includes("peek=true"))).toBe(true);
+      // Opening comments confirms them via POST /read with a numeric comment_seq, without re-fetching GET /comments.
+      await expect.poll(() => readBodies.some((body) => typeof body.comment_seq === "number")).toBe(true);
+      expect(requests.length).toBe(commentGetsBeforeOpen);
+      expect(requests.every((url) => url.includes("peek=true"))).toBe(true);
       expect((await article.boundingBox())!.width).toBeGreaterThan(550);
       await page.keyboard.press("Escape");
       await expect.poll(async () => await comments.isVisible()).toBe(false);
@@ -173,7 +186,9 @@ describeWeb("Reading and responding", () => {
         await route.continue();
       });
       const refreshing = page.waitForRequest(inboxUrl);
-      const read = page.waitForResponse(`${server.url}/api/docs/${first}/comments`);
+      const read = page.waitForResponse(
+        (res) => res.url() === `${server.url}/api/docs/${first}/read` && res.request().method() === "POST",
+      );
       await rows.first().click();
       await page.getByRole("complementary", { name: "Comments" }).getByText(/ready for review/).waitFor();
       expect((await read).ok()).toBe(true);

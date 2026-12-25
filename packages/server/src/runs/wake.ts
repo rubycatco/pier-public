@@ -100,8 +100,7 @@ export const isOwnWake = (agentId: string | AnyPgColumn | SQL): SQL =>
 
 /**
  * True for a return of a wake the agent set with a rule (`pier wake --every`): an own wake (`isOwnWake`) whose
- * `wake` number names a row with `every`. Not a wake that comes due once, nor what a Task's pull request did, which
- * comes as an own wake while the Task waits (tasks/prWatch.ts) but names no wake.
+ * `wake` number names a row with `every`. Not a wake that comes due once.
  */
 export const isOwnEveryWake = (agentId: string | AnyPgColumn | SQL): SQL =>
   sql`(${isOwnWake(agentId)} AND EXISTS (SELECT 1 FROM ${wakes} WHERE ${wakes.agentId} = ${messages.senderId}

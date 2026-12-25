@@ -24,7 +24,8 @@ import { mayReply, useAskActions } from "./askActions.ts";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { QuestionCardForm, QuestionTitle } from "./QuestionCardForm.tsx";
 import { ReferencesChip } from "./References.tsx";
-import { useRequestGuard, useRequestListGuard } from "./requestGuard.ts";
+import { showItself } from "./pageScroll.ts";
+import { useReaderChanges, useRequestGuard, useRequestsGuard } from "./requestGuard.ts";
 import { observeReplyLayout, PINNED_HEADING, usePinnedRequest } from "./requestLayout.ts";
 import { AllContextButton } from "./decisionContextOpen.tsx";
 import { DecisionDiscuss, useDiscussElsewhere } from "./DiscussRequest.tsx";
@@ -75,7 +76,7 @@ function TaskDecisionForm({
   useLayoutEffect(() => observeReplyLayout(form.current, (reply, view) => {
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && reply.contains(focused)) {
-      (reply.offsetHeight <= view.clientHeight ? reply : focused).scrollIntoView({ block: "nearest" });
+      showItself(reply.offsetHeight <= view.clientHeight ? reply : focused);
     }
   }), []);
   // An answer, or a discussion, is its words: empty, it withdraws nothing.
@@ -175,7 +176,16 @@ export function TaskWaitingBox({
   /** Among others the Task asks, which scroll together: only the first says the Task's title, and none is pinned while a reply is written. */
   readonly stacked?: { readonly first: boolean; readonly writing: boolean } | undefined;
 }) {
-  const { busy, mayDecide, answerable, deciding, note, setDeciding, setNote, send } = useAskActions(task);
+  const { busy, mayDecide, answerable, deciding, note, setDeciding: decide, setNote: write, send } = useAskActions(task);
+  const [changes, noteChange] = useReaderChanges();
+  const setDeciding = useCallback((choice: TaskReplyChoice | undefined): void => {
+    noteChange();
+    decide(choice);
+  }, [decide, noteChange]);
+  const setNote = (next: string): void => {
+    noteChange();
+    write(next);
+  };
   const onSubmitDecision = (choice: TaskReplyChoice): void => void send(choice);
   const request = requestKeyForTask(task);
   const { me, taskDrafts } = useSession();
@@ -184,6 +194,10 @@ export function TaskWaitingBox({
   const [toggledFor, setToggledFor] = useState<string | null>(() =>
     variant === "phone" && request !== null && ((deciding !== undefined && !stacked) || taskDrafts.get(task.ref, request).picks !== undefined) ? request : null,
   );
+  const toggleFor = (next: string | null): void => {
+    noteChange();
+    setToggledFor(next);
+  };
   const [seenDeciding, setSeenDeciding] = useState(deciding);
   // A reply begun beside other requests stays open as it is once this is the only one left.
   const [begunBeside, setBegunBeside] = useState(deciding !== undefined && stacked !== undefined);
@@ -266,7 +280,7 @@ export function TaskWaitingBox({
 
   const openFolded = (): void => {
     // A plain question opens straight to its answer box; anything else opens to read and choose.
-    setToggledFor(request);
+    toggleFor(request);
     if (deciding === undefined && answerable && options.length === 0 && !asksQuestions) setDeciding("answer");
   };
 
@@ -306,7 +320,7 @@ export function TaskWaitingBox({
           <button
             type="button"
             aria-expanded={expanded}
-            onClick={() => setToggledFor(toggled ? null : request)}
+            onClick={() => toggleFor(toggled ? null : request)}
             className={LINK_BUTTON}
           >
             {expanded ? "Show less" : "Show full request"}
@@ -441,7 +455,7 @@ export function TaskWaitingBox({
               <button
                 type="button"
                 aria-expanded={expanded}
-                onClick={() => setToggledFor(toggled ? null : request)}
+                onClick={() => toggleFor(toggled ? null : request)}
                 className={`${QUIET_BUTTON} px-2 py-1 text-xs font-medium`}
               >
                 {expanded ? "Show less" : "Show full request"}
@@ -459,6 +473,7 @@ export function TaskWaitingBox({
       {...guard}
       data-task-waiting={task.ref}
       data-request-card={request ?? ""}
+      data-reader-changes={changes}
       data-folded={folds ? String(folded) : undefined}
       className={
         board || variant === "under"
@@ -488,7 +503,7 @@ export function TaskWaitingBox({
 export function TaskRequests({ asks, variant }: { readonly asks: readonly TaskDto[]; readonly variant: Extract<Variant, "banner" | "card" | "phone"> }) {
   const { me, taskDrafts } = useSession();
   const list = useRef<HTMLDivElement>(null);
-  const guard = useRequestListGuard(list);
+  const guard = useRequestsGuard(list);
   const ref = asks[0]?.ref ?? "";
   const subscribe = useCallback((notify: () => void) => taskDrafts.subscribe(ref, notify), [taskDrafts, ref]);
   const writing = useSyncExternalStore(subscribe, () => asks.some((ask) => taskDrafts.get(ref, requestKeyForTask(ask)).decision !== undefined));

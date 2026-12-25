@@ -62,8 +62,8 @@ describe("asking an owner to approve what the server is to do", () => {
     );
     expect(shown[0]?.split("\n").slice(0, 2)).toEqual([
       "Asked; once an owner approves, the server does it and says so in T-7.",
-      "T-7 waits for this request alone: asking again in it before the owner has decided replaces this one, which is then never done. " +
-        "Ask the next once this one is decided (that wakes you), or in another Task.",
+      "Asking the owner anything else in T-7 before they have decided replaces this request, which is then never done, unless you ask it with pier task block T-7 --also. " +
+        "Ask for the next change once this one is decided (that wakes you), or in another Task.",
     ]);
   });
 

@@ -55,10 +55,22 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
   const runs = useRuns().data?.runs;
   const actors = useActors().data?.actors;
   const channels = useChannels().data?.channels;
+  const { step, detail, open, wide } = usePane();
+  const selected = detail?.kind === "conversation" ? detail.target : undefined;
+  const { read: readReports, onSeen: onReportSeen } = useReadReports();
+  // Coming back from a thread a row opened on a phone: where the list stood, and that row (or the one in its place).
+  const [returning] = useState(() => returningActivity(api));
   const queue = useMemo(() => threadsPageQueue(inbox.data?.entries), [inbox.data]);
   // What was shown keeps its place during the visit: the previous list goes into the next (`threadsForVisit`).
   const [shown, setShown] = useState<{ readonly queue: typeof queue; readonly items: readonly ThreadsPageItem[] }>({ queue: [], items: [] });
-  if (shown.queue !== queue) setShown({ queue, items: threadsForVisit(shown.items, queue) });
+  if (shown.queue !== queue) {
+    const returnedTarget = wide ? undefined : returning?.target;
+    const dropTarget =
+      returnedTarget !== undefined && !shown.items.some((item) => item.target === returnedTarget && readReports.has(item.id))
+        ? returnedTarget
+        : undefined;
+    setShown({ queue, items: threadsForVisit(shown.items, queue, dropTarget) });
+  }
   const everyThread = useMemo(() => allThreadsPage(history.data?.pages), [history.data]);
   const candidates = all ? everyThread : shown.items;
   // What is unread, in either view.
@@ -75,9 +87,6 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
     () => (actors && runs ? buildHarbourWatchLog({ actors, runs, maxCritters: MAX_AVATARS }) : undefined),
     [actors, runs],
   );
-  const { step, detail, open, wide } = usePane();
-  const selected = detail?.kind === "conversation" ? detail.target : undefined;
-  const { read: readReports, onSeen: onReportSeen } = useReadReports();
 
   const listRef = useRef<HTMLDivElement>(null);
   const rows = useRef(new Map<string, HTMLAnchorElement>());
@@ -141,8 +150,6 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
     [items, runs, privateChannels, tasks, readReports],
   );
 
-  // Coming back from a thread a row opened on a phone: where the list stood, and that row (or the one in its place).
-  const [returning] = useState(() => returningActivity(api));
   const pendingReturn = useRef(returning);
   useLayoutEffect(() => {
     const visit = pendingReturn.current;

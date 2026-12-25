@@ -6,6 +6,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import { badgeLabel, badgeParts, conversationUsageKey } from "../usage/conversationUsage.ts";
 import { Icon, ICON_LABEL_BUTTON } from "./bits.tsx";
 import { ModalDialog, Tip, type MenuAction } from "./kit.tsx";
@@ -21,6 +22,7 @@ function useUsageSummary(conversationId: string | undefined, enabled = true) {
     queryKey: [...conversationUsageKey(conversationId ?? ""), "summary"],
     queryFn: () => api.conversationUsageSummary(conversationId ?? ""),
     enabled: enabled && conversationId !== undefined,
+    staleTime: LIVE_QUERY_STALE_TIME,
   });
   const total = summary.data?.conversation_id === conversationId ? summary.data?.total : undefined;
   const text = total === undefined ? null : badgeParts(total);

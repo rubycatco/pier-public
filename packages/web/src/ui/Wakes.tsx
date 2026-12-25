@@ -1,9 +1,9 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useState } from "react";
 
 import type { WakeDto } from "@pier/shared/protocol";
 
 import { summarizeWakes, thenEvery } from "../runs/wakesSummary.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { Icon, formatTime } from "./bits.tsx";
 import { StopButton } from "./StopButton.tsx";
 import { useDisplayTimeZone, useSession, useWakes } from "./session.ts";
@@ -66,8 +66,7 @@ export function Wakes({ target }: { readonly target: string }) {
 }
 
 function WakeRow({ wake }: { readonly wake: WakeDto }) {
-  const { api } = useSession();
-  const queries = useQueryClient();
+  const { api, refreshAfterMutation } = useSession();
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
       <StopButton
@@ -75,7 +74,7 @@ function WakeRow({ wake }: { readonly wake: WakeDto }) {
         ariaLabel={`Call off the return of @${wake.agent_handle} at ${formatTime(wake.due_at)}`}
         confirm="Call it off now"
         busy="Calling off…"
-        stop={() => api.cancelWake(wake.number).then(() => queries.invalidateQueries({ queryKey: ["wakes"] }))}
+        stop={() => api.cancelWake(wake.number).then(() => refreshAfterMutation(queryPrefix("wakes")))}
       >
         <p className="text-sm break-words text-ink-600 dark:text-ink-400">
           <Who handle={wake.agent_handle} className="font-medium text-ink-900 dark:text-ink-100" /> comes back here at{" "}

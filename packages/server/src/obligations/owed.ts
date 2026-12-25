@@ -16,7 +16,7 @@ import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, conversations, messages, obligations, readStates, runs, tasks } from "../db/schema.ts";
 import { dropSpentRetries } from "../runs/failures.ts";
 import { findRetries, isWatchedTopic, PASSED_REPLY_KEY } from "../runs/wake.ts";
-import { OTHERS_OPEN_KEY } from "../tasks/asks.ts";
+import { WAITS_SINCE_KEY, waitsSinceSql } from "../tasks/asks.ts";
 import { heldUpByNothing } from "../tasks/dependencies.ts";
 import { hopLimitFor, REMINDS_KEY, UNANSWERED_KEY, withinHops } from "./owedBy.ts";
 import { settleReadByPeople } from "./readByPeople.ts";
@@ -41,14 +41,14 @@ export interface OpenRow {
   readonly depth: number;
   /** An answer handed over, or a turn its Run read in the turn now in flight, which settles it as it ends well. */
   readonly given: boolean;
-  /** For a change to a Task: the Task is its debtor's to work on now, or what it says is for them while it waits (recall.ts). */
-  readonly taskWorkable: boolean;
+  /** For a change to a Task: it is for its debtor to act on now (`changeStands`). */
+  readonly changeStands: boolean;
 }
 
 /** Why an open row is not handed over now, or undefined when it is. */
 export function heldBecause(row: OpenRow, wakeDepthLimit: number): "hops" | "task" | "given" | undefined {
   if (!withinHops(row.reason, row.depth, wakeDepthLimit)) return "hops";
-  if (row.reason === "task_change" && !row.taskWorkable) return "task";
+  if (row.reason === "task_change" && !row.changeStands) return "task";
   if (row.given) return "given";
   return undefined;
 }
@@ -57,25 +57,26 @@ export function heldBecause(row: OpenRow, wakeDepthLimit: number): "hops" | "tas
 const readInFlight: SQL<boolean> = sql<boolean>`(${obligations.kind} = 'turn' AND EXISTS (SELECT 1 FROM ${runs}
   WHERE ${runs.id} = ${obligations.givenRunId} AND ${inArray(runs.status, [...AT_WORK_RUN_STATUSES])}))`;
 
-/** True when the conversation is the workroom of a Task that is `debtorId`'s to work on now. */
+/** True when the conversation is the workroom of a Task that is `debtorId`'s to work on now, or waits for what they asked. */
 export const taskWorkable = (debtorId: string | AnyPgColumn, conversationId: AnyPgColumn): SQL<boolean> =>
   sql<boolean>`EXISTS (SELECT 1 FROM ${tasks} WHERE ${tasks.workroomConversationId} = ${conversationId}
     AND ${tasks.assigneeId} = ${debtorId}
-    AND (${tasks.status} = 'in_progress' OR (${tasks.status} = 'todo' AND ${heldUpByNothing})))`;
+    AND (${tasks.status} IN ('in_progress', 'waiting') OR (${tasks.status} = 'todo' AND ${heldUpByNothing})))`;
 
 /**
- * True for a row, in scope as `obligations`, whose message is for whoever has the Task while it waits, too: a question
- * went unanswered (recall.ts), or one of several was answered or decided while the rest were not (tasks/asks.ts). The
- * answer that put the Task back in progress is not one, even if the Task waits again before it is handed over.
+ * True for a change to a Task, in scope as `obligations`, that its debtor is to act on now. While the Task waits, that is
+ * what came after it began to (T-1155): an answer to one of its questions, what became of its pull request, a question
+ * left unanswered, the Task handed on. Not what came before, which whoever had it wait was done with or put away, nor
+ * what the debtor itself says it waits for now, or an agent that asks from another session would be woken by its own question.
  */
-const toldWhileWaiting = (): SQL<boolean> => sql<boolean>`EXISTS (SELECT 1 FROM ${messages} AS "cause"
-  WHERE "cause"."id" = ${obligations.causeId} AND ("cause"."metadata" ? ${sql.raw(`'${UNANSWERED_KEY}'`)}
-    OR ("cause"."metadata" ? ${sql.raw(`'${OTHERS_OPEN_KEY}'`)} AND EXISTS (SELECT 1 FROM ${tasks}
-      WHERE ${tasks.workroomConversationId} = ${obligations.conversationId} AND ${tasks.assigneeId} = ${obligations.debtorId} AND ${tasks.status} = 'waiting'))))`;
+const changeStands = (): SQL<boolean> =>
+  sql<boolean>`(${taskWorkable(obligations.debtorId, obligations.conversationId)} AND NOT EXISTS (SELECT 1 FROM ${tasks}
+    WHERE ${tasks.workroomConversationId} = ${obligations.conversationId} AND ${tasks.status} = 'waiting'
+      AND (${obligations.causeSeq} <= ${waitsSinceSql(tasks)} OR EXISTS (SELECT 1 FROM ${messages} AS "cause"
+        WHERE "cause"."id" = ${obligations.causeId} AND "cause"."sender_id" = ${obligations.debtorId} AND "cause"."metadata" ? ${sql.raw(`'${WAITS_SINCE_KEY}'`)}))))`;
 
-/** True for a row, in scope as `obligations`, unless it is a change to a Task that its debtor cannot work on yet: `heldBecause` "task" in SQL. */
-export const notHeldByItsTask = (): SQL<boolean> =>
-  sql<boolean>`(${obligations.reason} <> 'task_change' OR ${taskWorkable(obligations.debtorId, obligations.conversationId)} OR ${toldWhileWaiting()})`;
+/** True for a row, in scope as `obligations`, unless it is a change to a Task that its debtor is not to act on yet: `heldBecause` "task" in SQL. */
+export const notHeldByItsTask = (): SQL<boolean> => sql<boolean>`(${obligations.reason} <> 'task_change' OR ${changeStands()})`;
 
 /** True for a row, in scope as `obligations`, that is not held for how many hops lie behind it: `withinHops` in SQL. */
 export function withinHopsSql(wakeDepthLimit: number): SQL {
@@ -232,7 +233,7 @@ export async function openAgentRows(executor: DbPool | DbTx): Promise<(OpenRow &
       reason: obligations.reason,
       depth: obligations.depth,
       given: sql<boolean>`((${obligations.kind} = 'answer' AND ${obligations.givenAt} IS NOT NULL) OR ${readInFlight})`,
-      taskWorkable: sql<boolean>`(${taskWorkable(obligations.debtorId, obligations.conversationId)} OR ${toldWhileWaiting()})`,
+      changeStands: changeStands(),
       createdAt: obligations.createdAt,
       // The Task whose workroom it is, when the debtor has it: that Task's Run serves the row. A Task's question to
       // another agent is answered from that agent's Run outside Tasks.

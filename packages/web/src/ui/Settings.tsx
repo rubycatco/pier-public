@@ -6,6 +6,7 @@ import { getAppearance, setAppearance, subscribeAppearance } from "../appearance
 import { idleDefaultNote, parseIdleMinutes } from "../manage/idleStop.ts";
 import { pushOutcomeText } from "../pwa/pushOutcomeText.ts";
 import { COMPUTERS_HASH, hashForManageSection } from "../routes.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
 import {
   ALERT, Avatar, BackLink, FIELD, FIELD_HELP, FIELD_LABEL, Icon, OUTLINE_BUTTON, PAGE_TITLE, PRESSED_BUTTON, PRIMARY_BUTTON,
@@ -184,7 +185,7 @@ function IdleTimers() {
 }
 
 function IdleTimer({ runner }: { readonly runner: RunnerDto }) {
-  const { api, canSend } = useSession();
+  const { api, canSend, refreshAfterMutation } = useSession();
   const queries = useQueryClient();
   const [draft, setDraft] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -207,7 +208,7 @@ function IdleTimer({ runner }: { readonly runner: RunnerDto }) {
       );
       setDraft(undefined);
       toasts.add({ title: `Saved the idle limit for ${runner.name}.`, timeout: 2500 });
-      void queries.invalidateQueries({ queryKey: ["manage", "runners"] });
+      void refreshAfterMutation(queryPrefix("manage", "runners"));
     } catch (failure) {
       setError(messageOf(failure));
     } finally {

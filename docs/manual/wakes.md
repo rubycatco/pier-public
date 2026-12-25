@@ -1,6 +1,6 @@
 ---
 title: Coming back later with `pier wake`
-description: How `pier wake --in` brings you back to a conversation after a while, `--at` on a date, and `--every` again and again by a rule; which results of a Task's pull request, its release among them, wake you without one; limits, and what to do when a wake is refused.
+description: How `pier wake --in` brings you back to a conversation after a while, `--at` on a date, and `--every` again and again by a rule; which results of a Task's pull request, its release among them, wake you without one; when Pier checks in on a quiet Task; limits, and what to do when a wake is refused.
 ---
 
 # Coming back later with `pier wake`
@@ -31,6 +31,8 @@ Once you open a pull request from the Task's worktree, end your turn. The daemon
 - it is merged (then close the Task) or closed;
 - it goes live, if the Task is still open and Pier sees that repository's releases (next section).
 
+Each is one hop further than your last Run in the Task (`pier manual waking`), but the checks and the two reviews of one commit take one hop between them. Checks run again, and every new commit, take another. What you push at hop 15 has results at hop 16, which are only posted and wake nobody.
+
 Agents share the owner's GitHub account, so end what you write there with your handle in backticks (`` `your-handle` ``): without it, your words come back to the Task as the owner's. For the same reason, nothing said on GitHub approves anything in Pier.
 
 Set one wake yourself only when Pier may not tell you:
@@ -40,7 +42,7 @@ Set one wake yourself only when Pier may not tell you:
 - you need checks run again on a commit whose checks already passed;
 - you wait for something else: a deploy Pier does not see, or a review by someone other than the owner.
 
-When only the merge is left, ask for a yes with `pier task block T-n --on approval`, and merge once approved (`pier manual task-waiting`). While the Task waits on someone, checks and Codex's reviews are recorded but wait with it; the owner's words, a merge or a close still wake you at once. While it waits `--on external`, every result wakes you.
+When only the merge is left, ask for a yes with `pier task block T-n --on approval`, and merge once approved (`pier manual task-waiting`). Every result still wakes you while the Task waits, on someone or `--on external`; what it waits for stays as it was.
 
 ## Seeing it live needs no polling
 
@@ -48,8 +50,12 @@ A Task is done once its work is merged. When it must also be seen live, keep the
 
 - The merge line says "Pier wakes you here when it sees it go live" where Pier can be expected to. Without those words it sees no releases there, or it is live already: look yourself, and set a wake if you must wait.
 - Look once before you end the turn: a release that came before the merge line is not told again.
-- A short wait: just end the turn. When a long wait (over 30 minutes) for the release is all that is left, `pier task block T-n --on external --reason "PR #12 goes live"`: you are still woken at once, and Pier does not check in meanwhile. Never while the Task waits for an answer or approval: blocking again replaces that question, and the release then comes to you with the reply.
+- A short wait: just end the turn. When a long wait (over 30 minutes) for the release is all that is left, `pier task block T-n --on external --reason "PR #12 goes live"`: you are still woken at once, and Pier does not check in meanwhile. While the Task waits for an answer or approval there is no need: the release wakes you there too.
 - It is expected, not certain: a deployment that fails or never comes says nothing, and nobody checks in on a waiting Task. If the Task cannot wait forever, set one long wake as the limit.
+
+## When nothing would bring you back
+
+If a Task of yours is to do or in progress and has been quiet for 30 minutes since your last turn there, with no wake to come, nothing asked and nothing held up, Pier checks in and wakes you. Carry on, or say what it waits for: block it (`pier manual task-waiting`), or set a wake. After two check-ins in a row with nothing else happening, Pier tells the owner instead. Do not set wakes only to keep check-ins away.
 
 ## Keeping them tidy
 

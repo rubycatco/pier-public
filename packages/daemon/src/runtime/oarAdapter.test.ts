@@ -487,6 +487,20 @@ describe("a session's input and state", () => {
     expect(turns[0]?.steered).toEqual(["one more thing"]);
   });
 
+  it.each([
+    ["claude", { saysWhenRead: true }],
+    ["codex", { saysWhenRead: true }],
+    ["pi", {}],
+  ])("says of %s whether it will say when it has read what joined the running turn (T-1800)", async (id, says) => {
+    const { runtime, finishTurn } = heldTurns();
+    const { session, until } = await open({ ...runtime, id });
+
+    expect(await session.deliverNow("wake up")).toEqual({ accepted: true, landed: "new_turn" });
+    expect(await session.deliverNow("one more thing")).toEqual({ accepted: true, landed: "running_turn", ...says });
+    finishTurn();
+    await until("turn_ended");
+  });
+
   it("reports a failed turn with the runtime's reason", async () => {
     const { session, events, until } = await open(
       scriptedRuntime({
@@ -570,7 +584,10 @@ describe("a session's input and state", () => {
       kind: "turn_began",
       inputIds: ["in-1"],
     });
-    expect(mapped({ kind: "user_message", input: "hi", evidence: "acknowledged", inputId: "in-1" })).toBeUndefined();
+    // Claude Code's says only that it has read the input (T-1800); Pi's does not say which.
+    expect(mapped({ kind: "user_message", input: "hi", evidence: "acknowledged", inputId: "in-1" })).toEqual({ kind: "input_read", inputId: "in-1" });
+    expect(mapped({ kind: "user_message", input: "hi", evidence: "acknowledged" })).toBeUndefined();
+    expect(mapped({ kind: "user_message", input: "hi", evidence: "conversation", inputId: "in-1" })).toBeUndefined();
     expect(mapped({ kind: "input_dropped", reason: "turn_interrupted", inputId: "in-2" })).toEqual({
       kind: "input_dropped",
       outcome: { kind: "aborted" },

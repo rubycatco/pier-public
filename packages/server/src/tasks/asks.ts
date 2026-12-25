@@ -11,7 +11,7 @@
  * Read only with the Task locked where something is decided by it (tasks/updateTask.ts).
  */
 
-import { and, inArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { alias, type AnyPgColumn, type PgTable } from "drizzle-orm/pg-core";
 
 import type { ActorKind } from "@pier/shared/protocol";
@@ -23,9 +23,11 @@ import { actors, messages, obligations, readStates, tasks } from "../db/schema.t
 export const WAITING_ON_KEY = "waiting_on";
 /** On the same: the request in its asker's words; null when none were given. */
 export const WAITING_NOTE_KEY = "waiting_note";
+/** On what a Task waits for, said while it waited already: the `conv_seq` its wait began at (`waitsSinceSql`). */
+export const WAITS_SINCE_KEY = "waits_since";
 /** On an answer or a decision: the event that asked for it. */
 export const ANSWERS_KEY = "answers";
-/** On an answer or a decision that left others open: whoever has the Task hears of it while the Task waits (obligations/owed.ts). */
+/** On an answer or a decision that left others open. Read by the release before this one alone, which tells whoever has the Task by it: one that is put back finds it. */
 export const OTHERS_OPEN_KEY = "others_open";
 
 /** One thing a Task asks, still unanswered. */
@@ -144,6 +146,27 @@ export function asksSql(task: AskingTask, { whom, event }: { readonly whom?: str
     SELECT 1 FROM ${openRowFrom} JOIN ${openRowEventFrom} ON ${openRowEvent.id} = ${openRow.causeId}
      WHERE ${openRow.taskId} = ${task.id} AND ${openRow.kind} = 'answer' AND ${openRow.settledAt} IS NULL
        AND ${saysWhatFor(openRowEvent.metadata)} AND ${both(openRow.debtorId, openRow.causeId)})))`;
+}
+
+/** Where the wait began that the event is part of: at the event, unless it says that the Task waited already. */
+const waitBegan = (event: typeof askEvent | typeof openRowEvent): SQL =>
+  sql`coalesce((${event.metadata} ->> ${sql.raw(`'${WAITS_SINCE_KEY}'`)})::bigint, ${event.convSeq})`;
+
+/**
+ * The `conv_seq` at which the Task in scope as `task` began to wait, for someone or for something outside Pier; null when
+ * its event was not kept. What it waits for may have been asked anew since, or be the last of several: each says where the
+ * wait began, or what came during it and no turn was given yet would pass for older than the wait.
+ */
+export const waitsSinceSql = (task: AskingTask): SQL<number | null> =>
+  sql<number | null>`least((SELECT ${waitBegan(askEvent)} FROM ${from(messages, "ask_event")} WHERE ${askEvent.id} = ${task.waitingEventId}),
+    (SELECT min(${waitBegan(openRowEvent)}) FROM ${openRowFrom} JOIN ${openRowEventFrom} ON ${openRowEvent.id} = ${openRow.causeId}
+      WHERE ${openRow.taskId} = ${task.id} AND ${openRow.kind} = 'answer' AND ${openRow.settledAt} IS NULL AND ${saysWhatFor(openRowEvent.metadata)}))`;
+
+/** Where the wait of a Task that waits began, for what it asks next to say: 0 when that was not kept, so that all of it counts as since. */
+export async function waitsSince(tx: DbTx, taskId: string): Promise<number> {
+  // Within another expression, or the columns of a query's one table are named without it.
+  const [row] = await tx.select({ since: sql<string | null>`${waitsSinceSql(tasks)}` }).from(tasks).where(eq(tasks.id, taskId));
+  return Number(row?.since ?? 0);
 }
 
 /** What the event in scope as `event` asks the Task for, and in which words, as `openAsksOf` reads them. */

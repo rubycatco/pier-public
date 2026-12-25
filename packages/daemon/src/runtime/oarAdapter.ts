@@ -38,7 +38,7 @@ import { summarizeToolCall, type ActivityContext } from "../runs/activitySummary
 import { inputParts } from "../runs/contextParts.ts";
 import { saysWhetherClaudeIsLoggedIn } from "./claudeLogin.ts";
 import { deniedTools } from "./deniedTools.ts";
-import { isAdapterQueued, isRootEvent, observeCarriedDispatches, runtimeEvent } from "./oarEvents.ts";
+import { isAdapterQueued, isRootEvent, observeCarriedDispatches, runtimeEvent, saysWhenRead } from "./oarEvents.ts";
 import { borrowPiPackages, PI_PACKAGES_MISSING } from "./piPackages.ts";
 import { ISOLATED_RUNTIME_IDS, isolatedPanelCapability } from "./oarIsolatedPanel.ts";
 import { isolatedDriver } from "./oarIsolatedSession.ts";
@@ -142,8 +142,11 @@ const controlResult = (outcome: ControlOutcome, landed: "new_turn" | "running_tu
 
 const LANDED = { prompted: "new_turn", steered: "running_turn", queued: "queued" } as const;
 
-const deliverResult = (result: DeliverResult): InputResult =>
-  result.landed === "rejected" ? refused(result.code, result.reason) : { accepted: true, landed: LANDED[result.landed], ...(isAdapterQueued(result) ? { adapterQueued: true } : {}) };
+const deliverResult = (result: DeliverResult, runtimeId: string): InputResult => {
+  if (result.landed === "rejected") return refused(result.code, result.reason);
+  const said = { ...(isAdapterQueued(result) ? { adapterQueued: true } : {}), ...(saysWhenRead(result, runtimeId) ? { saysWhenRead: true } : {}) };
+  return { accepted: true, landed: LANDED[result.landed], ...said };
+};
 
 /** OAR counts cache reads and writes as parts of `input`, and leaves out a count the runtime did not report. */
 export function usageFromTotals(totals: Pick<TokenTotals, "input" | "output" | "cacheRead" | "cacheWrite">): RunUsage {
@@ -863,7 +866,7 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
       return {
         id: session.id,
         prompt: async (input, given) => controlResult(await session.prompt(input, given), "new_turn"),
-        deliverNow: async (input, given) => logSteered(input, deliverResult(await session.deliver(input, { when: "now", ...given }))),
+        deliverNow: async (input, given) => logSteered(input, deliverResult(await session.deliver(input, { when: "now", ...given }), runtime.id)),
         // Only into a turn running now: OAR refuses `no_active_turn` rather than begin one (T-1462).
         ...(steer === undefined ? {} : { steer: async (input: string, given?: { readonly inputId?: string }) => logSteered(input, controlResult(await steer(input, given), "running_turn")) }),
         state() {

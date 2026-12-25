@@ -498,7 +498,9 @@ export interface RunTurnStartFrame {
 
 /**
  * The Run's runtime took an inline delivery into a turn: the messages it showed in full, as listed in its `seen`
- * (none when it only pointed to one too long to show), have reached the agent. For the receipts people see, and for a
+ * (none when it only pointed to one too long to show), have reached the agent. One handed into a running turn is reported
+ * when the runtime says it has read it, by a daemon that knows (T-1800: Claude Code reads it only once the command it is
+ * running ends), or else when the runtime accepts it. For the receipts people see, and for a
  * stop: of what was handed into a turn after it began, a turn that is stopped is done only with what was reported here
  * (T-1799). Lost with a connection, the receipt is made up for when the turn ends, and after a stop the agent is given
  * the messages once more.

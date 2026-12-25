@@ -30,7 +30,7 @@ type BootState =
   | { readonly kind: "failed"; readonly sessionKey: string | undefined }
   | { readonly kind: "signed_out"; readonly notice?: string | undefined }
   | { readonly kind: "offline_drafts"; readonly actor: SessionActorHint; readonly sessionKey: string }
-  | { readonly kind: "signed_in"; readonly actor: MeResponse["actor"]; readonly sessionKey: string; readonly sessionExpiresAt?: string | undefined };
+  | { readonly kind: "signed_in"; readonly me: MeResponse; readonly sessionKey: string };
 
 /** A different key always starts a fresh check. Only a cold start can fall back to this key's own offline drafts. */
 async function checkSignIn(key: string | undefined, cold: boolean): Promise<BootState> {
@@ -38,7 +38,7 @@ async function checkSignIn(key: string | undefined, cold: boolean): Promise<Boot
     const me = await createApi(undefined).me();
     if (key === undefined) return { kind: "signed_out" };
     if (!(await rememberSignIn(key, me))) return { kind: "checking" };
-    return { kind: "signed_in", actor: me.actor, sessionKey: key, sessionExpiresAt: me.session_expires_at };
+    return { kind: "signed_in", me, sessionKey: key };
   } catch (error) {
     if (loadSessionKey() !== key) return { kind: "checking" };
     const actor = loadSessionActor();
@@ -112,11 +112,22 @@ export function App() {
     };
   }, [recheck, state]);
 
-  const signedIn = useCallback(({ actor, session_key: sessionKey, session_expires_at: sessionExpiresAt }: LoginResponse) => {
-    if (sessionKey !== loadSessionKey()) return recheck();
-    loadPortraits();
-    setState({ kind: "signed_in", actor, sessionKey, sessionExpiresAt });
-  }, [recheck]);
+  const signedIn = useCallback(
+    ({ actor, session_key: sessionKey, session_expires_at, two_factor_recovery_codes_left }: LoginResponse) => {
+      if (sessionKey !== loadSessionKey()) return recheck();
+      loadPortraits();
+      setState({
+        kind: "signed_in",
+        me: {
+          actor,
+          session_expires_at,
+          ...(two_factor_recovery_codes_left === undefined ? {} : { two_factor_recovery_codes_left }),
+        },
+        sessionKey,
+      });
+    },
+    [recheck],
+  );
 
   const leave = useCallback<LeavePage>((reason, key, actorId) => {
     if (reason === "changed") return recheck();
@@ -170,13 +181,5 @@ export function App() {
     );
   }
 
-  return (
-    <Workspace
-      key={state.sessionKey}
-      initialActor={state.actor}
-      sessionKey={state.sessionKey}
-      sessionExpiresAt={state.sessionExpiresAt}
-      onLeave={leave}
-    />
-  );
+  return <Workspace key={state.sessionKey} initialMe={state.me} sessionKey={state.sessionKey} onLeave={leave} />;
 }

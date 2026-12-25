@@ -81,8 +81,15 @@ export interface SweepResult {
   readonly survivors: readonly number[];
 }
 
-const POLL_MS = 50;
+/** Each look lists every process on the machine, so looks grow apart, from the first pause to the longest. */
+const PAUSE_MS = { first: 50, longest: 200 } as const;
 const WAIT_AFTER_SIGKILL_MS = 1_000;
+
+/** The pause before the next look: twice the last one, the first when there was none; it never runs past the time SIGKILL is due. */
+export function nextPause(last: number | undefined, untilSigkillMs: number): number {
+  const pause = last === undefined ? PAUSE_MS.first : Math.min(last * 2, PAUSE_MS.longest);
+  return untilSigkillMs > 0 ? Math.min(pause, untilSigkillMs) : pause;
+}
 
 function signal(pid: number, name: "SIGTERM" | "SIGKILL"): void {
   try {
@@ -101,6 +108,7 @@ export async function killRunProcesses(runId: string, { graceMs = 2_000 }: Sweep
   const sentTerm = new Set<number>();
   const sentKill = new Set<number>();
   const started = Date.now();
+  let pause: number | undefined;
 
   for (;;) {
     const alive = await findRunProcesses(runId);
@@ -115,8 +123,11 @@ export async function killRunProcesses(runId: string, { graceMs = 2_000 }: Sweep
       } else if (elapsed >= graceMs && !sentKill.has(pid)) {
         sentKill.add(pid);
         signal(pid, "SIGKILL");
+        // What is killed is gone in a moment: short pauses again.
+        pause = undefined;
       }
     }
-    await sleep(POLL_MS);
+    pause = nextPause(pause, started + graceMs - Date.now());
+    await sleep(pause);
   }
 }

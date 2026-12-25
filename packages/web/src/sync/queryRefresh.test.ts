@@ -6,7 +6,7 @@ import type { FetchCause } from "@pier/shared/protocol";
 import type { Api } from "../api/client.ts";
 import { currentFetchCause, withFetchCause } from "../api/fetchCause.ts";
 import type { ChangeEvent } from "./eventSocket.ts";
-import { CausedQueryCache, createQueryRefresher } from "./queryRefresh.ts";
+import { CausedQueryCache, createQueryRefresher, patchQueryData } from "./queryRefresh.ts";
 import { createLiveSyncController, LIVE_SYNC_BATCH_MS } from "./useLiveSync.ts";
 
 /** The workrooms the open Tasks on the fake server have, so that a line in one refreshes the open Tasks. */
@@ -467,7 +467,7 @@ async function followedUp(first: FetchCause, meanwhile: readonly (FetchCause | u
 
 describe("saying why each fetch is made (T-1351)", () => {
   it("says the event that asked, batch when two events asked for the same list, and which event a follow-up is for", async () => {
-    const { lists, sync } = await board();
+    const { lists, queries, sync } = await board();
     lists.said.length = 0;
 
     sync.apply(taskChanged);
@@ -493,9 +493,13 @@ describe("saying why each fetch is made (T-1351)", () => {
     expect(lists.said.slice(5).toSorted()).toEqual(["inbox followup.conv", "tasks/open followup.conv", "wakes/all conv"]);
 
     lists.said.length = 0;
+    // Healthy resume skips clean WS lists and refreshes only fallback or dirty queries under cause "resume".
+    show(queries, lists, ["me"]);
+    await answerAll(lists);
+    lists.said.length = 0;
     expect(sync.refresh({ cause: "resume" })).toBe(true);
     await answerAll(lists);
-    expect(new Set(lists.said.map((line) => line.split(" ").at(-1)))).toEqual(new Set(["resume"]));
+    expect(lists.said).toEqual(["me resume"]);
     sync.dispose();
   });
 
@@ -535,5 +539,21 @@ describe("saying why each fetch is made (T-1351)", () => {
     }
 
     expect(lists.said).toEqual(["inbox -", "inbox focus", "inbox reconnect"]);
+  });
+
+  it("patches cached query data without clearing an existing isInvalidated mark or advancing dataUpdatedAt", async () => {
+    const queries = new QueryClient();
+    queries.setQueryData(["docs", "comments", "D-1"], { unseen_comments: 2, comment_seq: 1 }, { updatedAt: 1_000 });
+    await queries.invalidateQueries({ queryKey: ["docs", "comments", "D-1"], refetchType: "none" });
+    expect(queries.getQueryState(["docs", "comments", "D-1"])?.isInvalidated).toBe(true);
+
+    patchQueryData<{ unseen_comments: number; comment_seq: number }>(queries, ["docs", "comments", "D-1"], (current) =>
+      current === undefined ? current : { ...current, unseen_comments: 0 },
+    );
+
+    const state = queries.getQueryState<{ unseen_comments: number; comment_seq: number }>(["docs", "comments", "D-1"]);
+    expect(state?.data).toEqual({ unseen_comments: 0, comment_seq: 1 });
+    expect(state?.dataUpdatedAt).toBe(1_000);
+    expect(state?.isInvalidated).toBe(true);
   });
 });

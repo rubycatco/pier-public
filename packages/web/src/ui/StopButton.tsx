@@ -1,8 +1,8 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { ALERT, DANGER_BUTTON, OUTLINE_BUTTON } from "./bits.tsx";
-import { messageOf } from "./session.ts";
+import { messageOf, useSession } from "./session.ts";
 
 /** A row's description, and a button that asks once before it stops something for good. */
 export function StopButton({
@@ -25,7 +25,7 @@ export function StopButton({
   readonly stop: () => Promise<unknown>;
   readonly children?: ReactNode;
 }) {
-  const queries = useQueryClient();
+  const { refreshAfterMutation } = useSession();
   const [asking, setAsking] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -34,7 +34,7 @@ export function StopButton({
     setStopping(true);
     setProblem(undefined);
     stop()
-      .then(() => queries.invalidateQueries({ queryKey: ["runs"] }))
+      .then(() => refreshAfterMutation(queryPrefix("runs")))
       .catch((failure: unknown) => {
         setProblem(messageOf(failure));
         setStopping(false);

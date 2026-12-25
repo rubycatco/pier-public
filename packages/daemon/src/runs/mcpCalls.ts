@@ -8,11 +8,11 @@
  */
 
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
 import { createInterface } from "node:readline";
 
 import { RUN_LOG_LIMITS, RUN_MCP_LIMITS, type RunLogEntry, type RunMcpCall, type RunMcpReading } from "@pier/shared/protocol";
 
+import { rememberPerFile } from "./perFile.ts";
 import { TRANSCRIPT_FULL, transcriptFile } from "./transcripts.ts";
 
 const MCP_NAME = /^mcp__(.+?)__(.+)$/s;
@@ -54,6 +54,7 @@ export function mcpReading(entries: Iterable<RunLogEntry>, partial: boolean): Om
 
 /** Reads a transcript a line at a time, parsing only its tool entries and the one that says it is full. */
 async function readMcp(file: string, size: number): Promise<Omit<RunMcpReading, "run_id">> {
+  if (size === 0) return mcpReading([], false);
   const limit = RUN_LOG_LIMITS.transcriptBytes;
   const lines = createInterface({ input: createReadStream(file, { end: Math.min(size, limit) - 1 }), crlfDelay: Infinity });
   const entries: RunLogEntry[] = [];
@@ -71,42 +72,22 @@ async function readMcp(file: string, size: number): Promise<Omit<RunMcpReading, 
   return mcpReading(entries, size > limit);
 }
 
-/** How many Runs' readings a daemon remembers, so the page opened again does not read every transcript again. */
-const REMEMBERED = 5_000;
-
 export interface McpReader {
   /** The readings of the Runs this machine kept a transcript of, one transcript at a time. */
   read(runIds: readonly string[]): Promise<RunMcpReading[]>;
 }
 
-/** Remembers each transcript's reading for as long as the file keeps its size and time. */
+/** Remembers each transcript's reading, so the page opened again does not read every transcript again. */
 export function createMcpReader(pierHome: string): McpReader {
-  const remembered = new Map<string, { readonly size: number; readonly mtimeMs: number; readonly reading: Omit<RunMcpReading, "run_id"> }>();
+  const readings = rememberPerFile<Omit<RunMcpReading, "run_id">>();
   return {
     async read(runIds) {
       const found: RunMcpReading[] = [];
       for (const runId of runIds.slice(0, RUN_MCP_LIMITS.runs)) {
         try {
           const file = transcriptFile(pierHome, runId);
-          const now = await stat(file).catch((error: unknown) => {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-            throw error;
-          });
-          if (now === undefined) continue;
-          if (now.size === 0) {
-            found.push({ run_id: runId, calls: [], unmarked: 0, partial: false });
-            continue;
-          }
-          const kept = remembered.get(runId);
-          if (kept !== undefined && kept.size === now.size && kept.mtimeMs === now.mtimeMs) {
-            found.push({ run_id: runId, ...kept.reading });
-            continue;
-          }
-          const reading = await readMcp(file, now.size);
-          remembered.delete(runId);
-          remembered.set(runId, { size: now.size, mtimeMs: now.mtimeMs, reading });
-          if (remembered.size > REMEMBERED) remembered.delete(remembered.keys().next().value ?? "");
-          found.push({ run_id: runId, ...reading });
+          const reading = await readings.of(file, (size) => readMcp(file, size));
+          if (reading !== undefined) found.push({ run_id: runId, ...reading });
         } catch (error: unknown) {
           console.error(`Reading the MCP calls in the transcript of Run ${runId} failed:`, error);
         }

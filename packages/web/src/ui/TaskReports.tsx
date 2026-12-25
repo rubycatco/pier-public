@@ -1,10 +1,10 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { InboxEntry, TaskDto, TaskReportDto } from "@pier/shared/protocol";
 
 import { waitsForMe } from "../messages/activity.ts";
 import { keepRead, readThrough, REPORT_SEEN_AFTER_MS, reportLead, reportSentence, type ReadReports } from "../messages/taskReports.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { waitsOnMeNow } from "../tasks/board.ts";
 import { YouDot } from "./bits.tsx";
 import { usePaneCovered } from "./PaneContext.ts";
@@ -99,8 +99,7 @@ export function useReadReports(): {
   readonly read: ReadonlyMap<string, ReadReports>;
   onSeen(entry: InboxEntry, seq: number): void;
 } {
-  const { api } = useSession();
-  const queries = useQueryClient();
+  const { api, refreshAfterMutation } = useSession();
   const [read, setRead] = useState<ReadonlyMap<string, ReadReports>>(() => new Map());
   const seen = useRef(new Map<string, Set<number>>());
   const marked = useRef(new Map<string, number>());
@@ -115,7 +114,7 @@ export function useReadReports(): {
     api.markRead(target, through).then(
       () => {
         setRead((current) => new Map(current).set(id, keepRead(current.get(id), entry, through)));
-        void queries.invalidateQueries({ queryKey: ["inbox"] });
+        void refreshAfterMutation(queryPrefix("inbox"));
       },
       (error: unknown) => {
         // Tried again when one is seen next: nothing was asked for here, so nothing is said of it either.
@@ -123,6 +122,6 @@ export function useReadReports(): {
         console.error("Marking Task reports read failed:", error);
       },
     );
-  }, [api, queries]);
+  }, [api, refreshAfterMutation]);
   return { read, onSeen };
 }

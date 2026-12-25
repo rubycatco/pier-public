@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
   useEffect,
@@ -34,6 +33,7 @@ import { returningList } from "../docs/visits.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { channelBareName } from "../sidebar.ts";
 import { hashForDoc, hashForDocs, navigateHash, type DocsStatusTab } from "../routes.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import {
   ALERT,
   BackLink,
@@ -74,7 +74,7 @@ import {
   messageOf,
   useChannels,
   useDocInbox,
-  useDocPins,
+  useDocPinOverrides,
   useDocs,
   useFolderDocs,
   useInbox,
@@ -113,10 +113,9 @@ export function Docs({
   /** The channel `#/docs?home=` names (T-913): only the Docs whose Home it is. */
   readonly home?: `#${string}` | undefined;
 } = {}) {
-  const { api, docDrafts } = useSession();
-  const queries = useQueryClient();
+  const { api, docDrafts, refreshAfterMutation } = useSession();
   const docsQuery = useDocs();
-  const { effectiveDocs: workspaceDocs } = useDocPins();
+  const workspaceDocs = useDocPinOverrides(docsQuery.data?.docs);
   const channelQuery = useChannels();
   const channels = channelQuery.data?.channels ?? [];
   const inbox = useInbox();
@@ -244,8 +243,8 @@ export function Docs({
     }
     if (lastFetchedMissingUnreadKeyRef.current === missing) return;
     lastFetchedMissingUnreadKeyRef.current = missing;
-    void queries.invalidateQueries({ queryKey: ["docs", "list"] });
-  }, [docInboxResponse, effectiveDocs, isLoaded, queries]);
+    void refreshAfterMutation(queryPrefix("docs", "list"));
+  }, [docInboxResponse, effectiveDocs, isLoaded, refreshAfterMutation]);
 
   const closeCreateCard = useCallback(() => {
     pendingFocusNewDocButtonRef.current = true;
@@ -335,7 +334,7 @@ export function Docs({
     setMarkingAllRead(true);
     try {
       await api.markAllRead("doc");
-      await queries.invalidateQueries({ queryKey: ["inbox"] });
+      await refreshAfterMutation(queryPrefix("inbox"));
     } catch (failure) {
       reportFailure("Could not mark Docs as read", messageOf(failure));
     } finally {
@@ -378,7 +377,7 @@ export function Docs({
       .then(({ doc }) => {
         setTitle("");
         setCreating(false);
-        void queries.invalidateQueries({ queryKey: ["docs"] });
+        void refreshAfterMutation(queryPrefix("docs"));
         location.hash = hashForDoc(doc.ref);
       })
       .catch((failure: unknown) => setError(messageOf(failure)))

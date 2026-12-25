@@ -94,6 +94,11 @@ describe("merging a whole-Doc submission", () => {
     expect(merged(merge(theirs, yours))).toBe("# Plan\n\nShip on Friday.\n\nTests first.\n\n- one\n- two\n- three\n- four\n- 4b\n");
   });
 
+  it("does not take one block for two whose texts read the same when joined", () => {
+    expect(merge("a,b\n", "a\n\nb\n", { base: "old\n" }).outcome).toBe("conflict");
+    expect(merge("a\n\nb\n", "a,b\n", { base: "old\n" }).outcome).toBe("conflict");
+  });
+
   it("keeps what came between two unchanged blocks from the side that changed it", () => {
     const loose = BASE.replace("- one\n- two\n", "- one\n\n- two\n");
 

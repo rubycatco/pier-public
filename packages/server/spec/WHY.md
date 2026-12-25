@@ -44,9 +44,13 @@ A yes in a conversation does not count, because nobody can say what it was a yes
 
 So an id is good for one question only. If a Task simply numbered what it asks now, a request that was withdrawn and made again would wake up the old card. And the id has to come from what the person was shown: a command that looks up the current one when they answer has checked nothing.
 
-## One question at a time
+## Several questions at once
 
-*TASKS 4.* With several open at once, an answer has to be matched to its question, some stay open for good, and nobody can say in one line what a Task is waiting for. Several questions to the same person go into one text. Two approvals are two decisions, one after the other.
+*TASKS 4.* At first a Task asked one thing at a time, and asking anew withdrew the question before. That is simpler: whoever looks can say in one line what a Task waits for, and an answer needs no matching. But an agent that waited for a yes to one change could not ask for the next, and asking an agent for a review took away the card a person was about to answer. So each question stands by itself, with its own id, which it needed anyway.
+
+Asking the same one again still replaces. In one week of Pier's own work that happened 17 times, and each time the question had been reworded, never meant as a second one. Several questions to the same person that belong together still go into one text.
+
+*WAKING 6.4.* What happened to a waiting Task used to be kept until the answer came, since there was nothing to do with it. With several questions open there is: one answer may be enough to go on with something. What came before the first question is still kept, or a turn that asked and then failed would run again and ask again.
 
 ## A decision counts whatever else has happened
 
@@ -173,6 +177,10 @@ Later there was a second way to the same place. The server had confirmed a repor
 ## No opening ceremony
 
 *SESSIONS 7.* A first input that says "you were restarted, look through your memory first" gets just that: the agent looks through its memory, reports that it did, and only then turns to the person. So the input states facts and asks for nothing. What calls on the agent stands at the end, where it is read last.
+
+## A working copy for each Task
+
+*SESSIONS 8.* In Pier each Task that changes code gets a git worktree of its own. That keeps files and branches apart, but not everything: all worktrees of a repository share one list of stashes. Twice an agent put its changes aside there, and another one, at work in the worktree next to it, took them out as its own. So look at what your copies still share.
 
 ## Memory is files
 

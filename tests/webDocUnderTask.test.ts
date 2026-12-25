@@ -11,7 +11,7 @@ import { askBeside } from "./web/askBeside.ts";
 import { tag } from "./web/docUnder.ts";
 import { describeWeb, webTest as it, type WebApi } from "./web/harness.ts";
 import { buildSolidPng } from "./web/png.ts";
-import { answersSlowly, pressOnce } from "./web/pressOnce.ts";
+import { answersSlowly, pressOnce, tapAt } from "./web/pressOnce.ts";
 
 const under = (page: Page, ref: string) => page.locator(`[data-under-task="${ref}"]`);
 /** The stub as it is while its Task waits on the reader. */
@@ -34,6 +34,8 @@ async function world(api: WebApi, { agent, owner }: { agent: { handle: string; t
   };
   return { refs, doc, ask, go, task };
 }
+
+const paragraph = (n: number) => `Paragraph ${n} stands above.`;
 
 type Button = readonly [ref: string, name: string];
 /**
@@ -64,8 +66,8 @@ describeWeb("A Task that waits, answered under its line in a Doc (T-1725)", () =
     });
     try {
       await signIn(page);
-      await page.goto(`${server.url}/#/d/${doc}`);
-      const here = page.url();
+      const here = `${server.url}/#/d/${doc}`;
+      await page.goto(here);
       await red(page, asks!).click();
       const panel = under(page, asks!);
       await panel.getByText("It has the new parser.").waitFor();
@@ -252,7 +254,7 @@ describeWeb("A Task that waits, answered under its line in a Doc (T-1725)", () =
       const stays = await beside("Merge the writer?");
       const last = await beside("Merge the docs?");
       const { doc: { version }, content } = await api<DocContentResponse>("GET", `/api/docs/${doc}`);
-      await api("PUT", `/api/docs/${doc}/content`, { base_version: version, content: `${"A paragraph above.\n\n".repeat(40)}${content}` });
+      await api("PUT", `/api/docs/${doc}/content`, { base_version: version, content: `${Array.from({ length: 40 }, (_, n) => `${paragraph(n)}\n\n`).join("")}${content}` });
       const context = await browser.newContext({ ...options, serviceWorkers: "block" });
       const page = await context.newPage();
       page.setDefaultTimeout(10_000);
@@ -268,6 +270,30 @@ describeWeb("A Task that waits, answered under its line in a Doc (T-1725)", () =
         await tag(page, ref!).scrollIntoViewIfNeeded();
         await red(page, ref!).click();
         await page.locator(approveOf(last)).waitFor();
+        // Where Chrome holds the text in place by itself, a click on what it brought up goes through. WebKit, which runs here, does not show it.
+        expect(await page.locator(".doc-reader, [data-doc-article]").evaluateAll((all) => all.map((each) => each.ownerDocument.defaultView!.getComputedStyle(each).getPropertyValue("overflow-anchor")))).toEqual(["none", "none"]);
+
+        if (device === "desktop") {
+          // The line being written stays where it is on the screen: the page scrolls, by as much as it brings this one up.
+          await page.locator(approveOf(above)).evaluate((button) => button.scrollIntoView({ block: "center" }));
+          await page.locator(".doc-prose > .markdown > p", { hasText: paragraph(37) }).click({ position: { x: 24, y: 12 } });
+          const line = page.locator(".cm-content");
+          await expect.poll(() => line.innerText()).toBe(paragraph(37));
+          await page.keyboard.press("End");
+          await page.keyboard.insertText(" Mine.");
+          await expect.poll(() => line.innerText()).toContain("Mine.");
+          await page.waitForTimeout(600);
+          const { x, y, height } = (await page.locator(approveOf(above)).boundingBox())!;
+          const comesUp = `document.querySelector('${approveOf(above)}').getBoundingClientRect().top`;
+          const written = tapAt(page, `${comesUp} < ${y - 20}`, { x: x + 10, y: y - 36 + height / 2 });
+          await api("POST", `/api/docs/${doc}/edits`, { edits: [
+            { old_text: paragraph(3), new_text: `${paragraph(3)}\n\nOne more.` }, { old_text: `${paragraph(39)}\n\n`, new_text: "" },
+          ] }, workspace.agent.token);
+          expect(await written).toEqual({ request: above, button: "Approve", through: false });
+          await page.keyboard.press("ControlOrMeta+z");
+          await page.keyboard.press("Escape");
+        }
+
         await page.evaluate(`for (const each of document.querySelectorAll(".doc-reader, [data-doc-article]")) each.scrollTop = each.scrollHeight`);
         await page.waitForTimeout(600);
 
@@ -336,6 +362,9 @@ describeWeb("A Task that waits, answered under its line in a Doc (T-1725)", () =
       // With fewer headings the list of them at the side goes, and the text takes its room.
       await page.waitForTimeout(600);
       const aside = pressOnce(page, `!document.querySelector(".doc-toc-side")`, merge);
+      // A key that opens nothing does not make it the reader's doing.
+      await page.locator(merge).focus();
+      await page.keyboard.press("Tab");
       await write(["Scope", "Rollback"]);
       expect(await aside).toBe(false);
       expect(Math.abs((await at()).x - before.x)).toBeGreaterThan(50);

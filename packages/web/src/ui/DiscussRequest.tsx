@@ -6,11 +6,13 @@ import type { TaskDto } from "@pier/shared/protocol";
 import { Markdown } from "../messages/Markdown.tsx";
 import { addSent, loadEarlier, openTimeline, timelineKey } from "../messages/timelineStore.ts";
 import { hashForConversation, hashForTarget, navigateHash } from "../routes.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { ASKING_PAGE, askingSeq, discussionAfter, discussionDraft, discussPlace, withDiscussion } from "../tasks/discussRequest.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
 import { Composer } from "./Composer.tsx";
 import { Icon, INLINE_QUIET_BUTTON, LINK, QUIET_BUTTON } from "./bits.tsx";
 import { MessageTime } from "./MessageBody.tsx";
+import { showItself } from "./pageScroll.ts";
 import { useKeyboardViewport, useSession } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
 import { Who } from "./Who.tsx";
@@ -65,7 +67,7 @@ export function DecisionDiscuss({ task }: { readonly task: TaskDto }) {
 }
 
 function AskInTask({ task }: { readonly task: TaskDto }) {
-  const { api, me } = useSession();
+  const { api, me, refreshAfterMutation } = useSession();
   const queries = useQueryClient();
   const elsewhere = useDiscussElsewhere(task);
   const [asking, setAsking] = useState(false);
@@ -89,7 +91,7 @@ function AskInTask({ task }: { readonly task: TaskDto }) {
       box?.setSelectionRange(box.value.length, box.value.length);
     }
     const reveal = () => {
-      if (element.contains(document.activeElement)) element.scrollIntoView({ block: "nearest" });
+      if (element.contains(document.activeElement)) showItself(element);
     };
     reveal();
     const observer = new ResizeObserver(reveal);
@@ -107,7 +109,7 @@ function AskInTask({ task }: { readonly task: TaskDto }) {
             onSend={async (content, idempotencyKey) => {
               const { message } = await api.send(task.ref, content, idempotencyKey);
               void addSent(api, queries, task.ref, message).catch(() => undefined);
-              void queries.invalidateQueries({ queryKey: ["inbox"] });
+              void refreshAfterMutation(queryPrefix("inbox"));
               setSent(true);
               setAsking(false);
             }}

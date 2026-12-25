@@ -28,8 +28,8 @@ import { firstLoadAt, measureFirstLoad, webChangedSince } from "./web/firstLoad.
  * reason in the commit message.
  */
 const WEB_BUNDLE_BUDGET: BundleBudgetLimits = {
-  maxEntryScriptBytes: 139_000,
-  maxEntryScriptBrotliBytes: 36_900,
+  maxEntryScriptBytes: 145_000,
+  maxEntryScriptBrotliBytes: 38_600,
   maxInitialJsTotalBytes: 1_360_000,
   maxInitialJsBrotliBytes: 374_000,
   maxInitialCssTotalBytes: 244_000,

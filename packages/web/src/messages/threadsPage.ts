@@ -138,19 +138,27 @@ export function allThreadsPage(pages: readonly InboxResponse[] | undefined): rea
 /**
  * The threads to show during one visit of the page. What was shown keeps its place: a thread read here stays, as
  * read (`readHere`), so that nothing moves under the reader, and one that turns unread after the page opened is put
- * on top. `shown` is what the previous call returned (empty on opening).
+ * on top. `shown` is what the previous call returned (empty on opening). When `returnedTarget` is set (returning on a
+ * phone from opening that thread on its own page), it is dropped rather than frozen as `readHere` if its read refresh
+ * settles just after the list remounts.
  */
 export function threadsForVisit(
   shown: readonly ThreadsPageItem[],
   queue: readonly ThreadsPageItem[],
+  returnedTarget?: string | undefined,
 ): readonly ThreadsPageItem[] {
   const unread = new Map(queue.map((item) => [item.id, item]));
-  const kept = shown.map((item): ThreadsPageItem => {
+  const kept: ThreadsPageItem[] = [];
+  for (const item of shown) {
     const now = unread.get(item.id);
     unread.delete(item.id);
-    if (now !== undefined) return now;
-    return item.readHere ? item : { ...item, readHere: true, unread: 0, capped: false, mentioned: false, needsMeSeq: undefined };
-  });
+    if (now !== undefined) {
+      kept.push(now);
+      continue;
+    }
+    if (item.target === returnedTarget && !item.readHere) continue;
+    kept.push(item.readHere ? item : { ...item, readHere: true, unread: 0, capped: false, mentioned: false, needsMeSeq: undefined });
+  }
   return [...unread.values(), ...kept];
 }
 

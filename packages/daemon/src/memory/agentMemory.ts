@@ -3,9 +3,11 @@
  * directory, kept under git and exchanged with the server's repository for the
  * agent (docs/DESIGN.md §4.4).
  *
- * The agent reads and writes plain files. Around each turn the daemon, not the
+ * The agent reads and writes plain files. Before each turn the daemon, not the
  * Run, commits what changed, fetches what a person or another machine pushed,
- * merges (where git cannot decide, the server's side wins), and pushes. A
+ * merges (where git cannot decide, the server's side wins), and pushes. After
+ * it, the daemon commits and pushes what the turn changed; what others pushed
+ * meanwhile waits for the next turn, unless it is in the way of that push. A
  * session that goes on is shown what changed in MEMORY.md since it last saw
  * it, as a diff; a new session is shown the file. The maintenance notes (a
  * tidy at most once a week when memory changed, and a reminder to shorten a
@@ -50,7 +52,10 @@ export interface MaintenanceNote {
 
 /** What a Run's session needs of its agent's memory. */
 export interface AgentMemory {
-  /** Before a turn: records what the agent's sessions changed, and takes in what others did. */
+  /**
+   * Before a turn: records what the agent's sessions changed, and takes in what others did up to when it was asked.
+   * Sessions that ask while one round waits for its turn are served by that round.
+   */
   bringUpToDate(): Promise<void>;
   /** The `<memory-index>` block for a new session, or an empty string when there is nothing to show. */
   indexBlock(): Promise<MemoryBlock>;
@@ -65,7 +70,7 @@ export interface AgentMemory {
    */
   markSeen(sessionId: string, asOf?: string): Promise<void>;
   /**
-   * After a turn of the session: records what changed, which the session knows of, then takes in what others did.
+   * After a turn of the session: records what changed, which the session knows of, and gives it to the remote.
    * When another session of the agent had a turn at the same time, who wrote what cannot be told apart,
    * and the session is shown at its next turn what both wrote.
    */
@@ -137,6 +142,10 @@ const EXCLUDE = `# Written by the Pier daemon. Only the agent's memory is kept.
 
 const BRANCH = "main";
 const REMOTE_BRANCH = "refs/remotes/origin/main";
+/** How `git status` begins the line that names the latest commit. */
+const HEAD_LINE = "# branch.oid ";
+/** A push the remote turned down because it has what is not here, as `git push --porcelain` says it; not one it turned down for another reason. */
+const HAS_MORE = /^!\t[^\t]*\t\[rejected\]/m;
 /** A remote that does not answer must not hold up a turn for long. */
 const NETWORK_TIMEOUT_MS = 20_000;
 
@@ -191,12 +200,14 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
     GIT_CONFIG_COUNT: String(settings.length),
     ...Object.fromEntries(settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]])),
   };
-  const git = (args: readonly string[], timeout?: number): Promise<Finished> =>
+  const git = (args: readonly string[], timeout?: number, input = ""): Promise<Finished> =>
     new Promise((resolve) => {
-      execFile("git", [...args], { cwd: directory, env, timeout, maxBuffer: 16 * 1024 * 1024, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
+      const child = execFile("git", [...args], { cwd: directory, env, timeout, maxBuffer: 16 * 1024 * 1024, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
         const code = error === null ? 0 : typeof error.code === "number" ? error.code : null;
         resolve({ code, stdout, stderr: error !== null && code === null && stderr === "" ? error.message : stderr });
       });
+      // A git that ended without reading it is told by its exit code.
+      child.stdin?.on("error", () => undefined).end(input);
     });
   /** Runs git and fails with what it said when it did not succeed. */
   const mustGit = async (args: readonly string[], timeout?: number): Promise<string> => {
@@ -204,10 +215,21 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
     if (finished.code !== 0) throw new Error(`git ${args[0]}: ${firstLine(finished)}`);
     return finished.stdout.trim();
   };
-  const resolved = async (revision: string): Promise<string | undefined> => {
-    const found = await git(["rev-parse", "--verify", "--quiet", `${revision}^{commit}`]);
+  const resolved = async (revision: string, kind: "commit" | "tree" = "commit"): Promise<string | undefined> => {
+    const found = await git(["rev-parse", "--verify", "--quiet", `${revision}^{${kind}}`]);
     return found.code === 0 ? found.stdout.trim() : undefined;
   };
+
+  /** What each of these names now, read by one git; undefined for one that names nothing. */
+  const resolveAll = async (...revisions: string[]): Promise<(string | undefined)[]> => {
+    const found = await git(["cat-file", "--batch-check=%(objectname)"], undefined, revisions.map((revision) => `${revision}\n`).join(""));
+    if (found.code !== 0) throw new Error(`git cat-file: ${firstLine(found)}`);
+    // One line for each, in order: its id, or the name again and "missing".
+    return found.stdout.trimEnd().split("\n").map((line) => (/^[0-9a-f]+$/.test(line) ? line : undefined));
+  };
+  let emptyTree: string | undefined;
+  /** The empty tree: what is recorded while nothing has been. */
+  const nothingRecorded = async (): Promise<string> => (emptyTree ??= await mustGit(["hash-object", "-t", "tree", "-w", "/dev/null"]));
 
   let prepared: Promise<void> | undefined;
   /** Makes the repository, once, and points it at the remote. */
@@ -230,9 +252,17 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
     return prepared;
   };
 
+  /** The latest commit, undefined while there is none, and whether the agent's memory files differ from it. */
+  const look = async (): Promise<{ readonly head: string | undefined; readonly changed: boolean }> => {
+    await prepare();
+    // A repository of its own among the notes counts by its commit alone, as `git add` counts it.
+    const lines = (await mustGit(["status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--ignore-submodules=dirty"])).split("\n");
+    const head = lines.find((line) => line.startsWith(HEAD_LINE))?.slice(HEAD_LINE.length);
+    return { head: head === "(initial)" ? undefined : head, changed: lines.some((line) => line !== "" && !line.startsWith("# ")) };
+  };
+
   /** Commits what changed in the agent's memory files; `why`, when given, opens the message. */
   const commit = async (why?: string): Promise<void> => {
-    await prepare();
     await mustGit(["add", "--all"]);
     const changed = (await mustGit(["diff", "--cached", "--name-only"])).split("\n").filter((name) => name !== "");
     const [first] = changed;
@@ -264,9 +294,9 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
    */
   const exchange = async (): Promise<void> => {
     await mustGit(["fetch", "--quiet", "origin"], NETWORK_TIMEOUT_MS);
-    const theirs = await resolved(REMOTE_BRANCH);
-    const mine = await resolved("HEAD");
-    if (theirs !== undefined && theirs !== mine) {
+    const [theirs, mine] = await resolveAll(REMOTE_BRANCH, "HEAD");
+    if (theirs === mine) return;
+    if (theirs !== undefined) {
       const merged = await git(["merge", "--quiet", "--no-edit", "--allow-unrelated-histories", "--strategy-option=theirs", REMOTE_BRANCH]);
       if (merged.code !== 0) {
         try {
@@ -282,6 +312,19 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
     if (head !== undefined && head !== theirs) {
       await mustGit(["push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`], NETWORK_TIMEOUT_MS);
     }
+  };
+
+  /**
+   * Gives the remote what is here and not known to be there, an earlier push that failed included. What the remote
+   * has beyond that is taken in only when it is in the way. A remote that does not answer is left for the next turn.
+   */
+  const give = async (): Promise<void> => {
+    const [theirs, mine] = await resolveAll(REMOTE_BRANCH, "HEAD");
+    if (mine === undefined || mine === theirs) return;
+    const pushed = await git(["push", "--quiet", "--porcelain", "origin", `HEAD:refs/heads/${BRANCH}`], NETWORK_TIMEOUT_MS);
+    if (pushed.code === 0) return;
+    if (!HAS_MORE.test(pushed.stdout)) throw new Error(`git push: ${firstLine(pushed)}`);
+    await exchange();
   };
 
   /** One thing at a time: every session of the agent works in the same files. */
@@ -305,25 +348,43 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
       problems.set(what, now);
     }
   };
-  /** Whether it worked: the files are recorded as they are now. */
-  const record = async (why?: string): Promise<boolean> => {
-    let recorded = false;
+  /**
+   * Records the files as they are now. What was recorded before, a commit or the empty tree, and what is now, when
+   * that is known; undefined when it did not work.
+   */
+  const record = async (why?: string): Promise<{ readonly before: string; readonly now: string | undefined } | undefined> => {
+    let recorded: { before: string; now: string | undefined } | undefined;
     await attempt("recording what changed", async () => {
-      await commit(why);
-      recorded = true;
+      const { head, changed } = await look();
+      const before = head ?? (await nothingRecorded());
+      if (changed) await commit(why);
+      recorded = { before, now: changed ? undefined : before };
     });
     return recorded;
   };
-  const exchangeWithRemote = (): Promise<void> => attempt(`exchanging with ${remoteUrl}`, exchange);
+  const EXCHANGING = `exchanging with ${remoteUrl}`;
+  const takeInAndGive = async (): Promise<void> => {
+    await record();
+    await attempt(EXCHANGING, exchange);
+  };
+  /** The round of `takeInAndGive` that has not begun yet, if any: what others did until it begins is in it. */
+  let nextRound: Promise<void> | undefined;
+  /** What sessions are known to have seen, so that git is asked once for each: only this writes it down. */
+  const knownSeen = new Map<string, string>();
   /**
    * What is recorded of the agent's memory now: the latest commit, or the empty tree while nothing has been
    * recorded. A session that began then has seen that there was nothing, and is shown the first of it later.
    */
-  const recordedNow = async (): Promise<string> => (await resolved("HEAD")) ?? (await mustGit(["hash-object", "-t", "tree", "-w", "/dev/null"]));
+  const recordedNow = async (): Promise<string> => (await resolved("HEAD")) ?? (await nothingRecorded());
   /** What the session was last recorded as having seen: a commit or the empty tree. Undefined when nothing is known of it. */
   const seenBy = async (sessionId: string): Promise<string | undefined> => {
+    const known = knownSeen.get(sessionId);
+    if (known !== undefined) return known;
     const found = await git(["rev-parse", "--verify", "--quiet", seenRef(sessionId)]);
-    return found.code === 0 ? found.stdout.trim() : undefined;
+    if (found.code !== 0) return undefined;
+    const seen = found.stdout.trim();
+    knownSeen.set(sessionId, seen);
+    return seen;
   };
   const NOTING_SEEN = "noting what a session has seen";
   /**
@@ -332,7 +393,10 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
    */
   const markSeen = (sessionId: string, asOf?: string): Promise<void> =>
     attempt(NOTING_SEEN, async () => {
-      await mustGit(["update-ref", seenRef(sessionId), asOf ?? (await recordedNow())]);
+      const now = asOf ?? (await recordedNow());
+      if (knownSeen.get(sessionId) === now) return;
+      await mustGit(["update-ref", seenRef(sessionId), now]);
+      knownSeen.set(sessionId, now);
     });
   /** What is recorded now, or undefined when that cannot be read: then the session is marked as of when it is. */
   const recordedOrUnknown = async (): Promise<string | undefined> => {
@@ -351,11 +415,8 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
   });
   /** The tree of what is recorded now; undefined while nothing, or nothing but an empty tree, is. */
   const recordedTree = async (): Promise<string | undefined> => {
-    const head = await resolved("HEAD");
-    if (head === undefined) return undefined;
-    const tree = await mustGit(["rev-parse", `${head}^{tree}`]);
-    const empty = await mustGit(["hash-object", "-t", "tree", "/dev/null"]);
-    return tree === empty ? undefined : tree;
+    const tree = await resolved("HEAD", "tree");
+    return tree === undefined || tree === (await nothingRecorded()) ? undefined : tree;
   };
   /** Sessions whose turn now is a tidy the runtime took. */
   const tidying = new Set<string>();
@@ -389,15 +450,24 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
     });
     return note;
   };
+  const maintenanceDue = async (): Promise<boolean> => {
+    let due = false;
+    await attempt("looking at whether the memory needs looking after", async () => {
+      due = (await periodicTidy.due(await recordedTree())) !== undefined || (await sizeReminder.due());
+    });
+    return due;
+  };
   /** The sessions in a turn now, each with whether another's turn ran alongside its own. */
   const inTurn = new Map<string, { alongsideAnother: boolean }>();
 
   return {
-    bringUpToDate: () =>
-      inOrder(async () => {
-        await record();
-        await exchangeWithRemote();
-      }),
+    bringUpToDate: () => {
+      nextRound ??= inOrder(() => {
+        nextRound = undefined;
+        return takeInAndGive();
+      });
+      return nextRound;
+    },
 
     // In order with everything else, so that what the block shows is what is recorded at that moment.
     indexBlock: () =>
@@ -410,7 +480,7 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
       inOrder(async () => {
         const asOf = await recordedOrUnknown();
         const seen = await seenBy(sessionId);
-        if (seen === undefined || asOf === undefined) return { text: "", asOf };
+        if (seen === undefined || asOf === undefined || seen === asOf) return { text: "", asOf };
         const diff = await git(["diff", "--no-color", "--no-ext-diff", seen, asOf, "--", MEMORY_FILE]);
         return { text: diff.code === 0 ? memoryUpdateBlock(diff.stdout, join(directory, MEMORY_FILE)) : "", asOf };
       }),
@@ -428,19 +498,14 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
         const tidied = tidying.delete(sessionId);
         const turn = inTurn.get(sessionId);
         inTurn.delete(sessionId);
-        // Whether anything was recorded since the session last looked: another session, before its own turn began,
-        // may have taken in what the server had. This session was not shown that.
         const seen = await seenBy(sessionId);
-        // Not known, when what is recorded cannot be read: then the session is shown it all again, as if something had.
-        let nothingCameIn = seen === undefined;
-        if (seen !== undefined) {
-          await attempt(NOTING_SEEN, async () => {
-            nothingCameIn = seen === (await recordedNow());
-          });
-        }
         const recorded = await record(tidied ? "periodic tidy" : undefined);
+        // Whether anything was recorded since the session last looked: another session, before its own turn began,
+        // may have taken in what the server had. This session was not shown that. Not known, when what is recorded
+        // cannot be read: then the session is shown it all again, as if something had.
+        const nothingCameIn = seen === undefined || seen === recorded?.before;
         // What the tidy left, before anything of others' comes in: what they changed counts for the next tidy.
-        if (tidied && endedWell && recorded) {
+        if (tidied && endedWell && recorded !== undefined) {
           await attempt("noting what the tidy left", async () => {
             const tree = await recordedTree();
             if (tree !== undefined) await periodicTidy.settle(tree);
@@ -448,8 +513,9 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
         }
         // Before anything of others' comes in: the session knows what it wrote, and not what they did.
         // Unless something came in or another session wrote here meanwhile: then it is shown all of it again, its own lines too.
-        if (nothingCameIn && !(turn?.alongsideAnother ?? inTurn.size > 0)) await markSeen(sessionId);
-        await exchangeWithRemote();
+        if (nothingCameIn && !(turn?.alongsideAnother ?? inTurn.size > 0)) await markSeen(sessionId, recorded?.now);
+        // While exchanging fails, it is tried as before a turn: what stands in the way then is said once, not once for each command.
+        await attempt(EXCHANGING, problems.has(EXCHANGING) ? exchange : give);
       }),
 
     turnGoesOn: (sessionId, tidyingNow) =>
@@ -464,6 +530,8 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
     takeMaintenance: (sessionId) =>
       inOrder(async () => {
         if (tidyHandedOut) return undefined;
+        // By what is here. Nothing was taken in since before the session's last turn, and what others changed may have seen to it.
+        if (await maintenanceDue()) await takeInAndGive();
         const tidy = await takeTidy(sessionId);
         if (tidy !== undefined) return tidy;
         let text = "";

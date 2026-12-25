@@ -223,6 +223,15 @@ export const taskAsksSql = (actorId: string, conversationId: string | AnyPgColum
   SELECT 1 FROM ${obligations} WHERE ${obligations.conversationId} = ${conversationId} AND ${owes(actorId, "answer")} AND ${obligations.taskId} IS NOT NULL
 ) OR ${taskWaitsOnSql(actorId, conversationId, isNull(askingTask.waitingEventId))})`;
 
+/**
+ * How many things need the actor in a Task that does, whose workroom is in scope as `conversations`: each question or
+ * request it asks them on its own (tasks/asks.ts), one card of several questions being one. What was said there adds
+ * nothing to these, and is one thing when it is all there is.
+ */
+export const taskNeedsSql = (actorId: string): SQL<number> => sql<number>`greatest(1, (
+  SELECT count(*)::int FROM ${obligations} WHERE ${obligations.conversationId} = ${conversations.id} AND ${owes(actorId, "answer")} AND ${obligations.taskId} IS NOT NULL
+))`;
+
 /** True for a request in a message, in scope as `messages` (messages/ownerRequests.ts), that waits for the actor's decision. */
 export const requestAsksSql = (actorId: string): SQL<boolean> => sql<boolean>`EXISTS (
   SELECT 1 FROM ${obligations} WHERE ${obligations.causeId} = ${messages.id} AND ${owes(actorId, "answer")} AND ${obligations.taskId} IS NULL

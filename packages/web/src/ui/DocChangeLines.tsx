@@ -10,6 +10,7 @@ import { comparedSpans, spansLabel } from "../docs/docChangeLine.ts";
 import { hashForDoc } from "../routes.ts";
 import { Icon, INLINE_QUIET_BUTTON, INSET_ROW_BUTTON } from "./bits.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
+import { showItself } from "./pageScroll.ts";
 import { RefStub } from "./RefStub.tsx";
 import { useSession } from "./session.ts";
 import { PlaceLink } from "./TaskLink.tsx";
@@ -54,7 +55,7 @@ function DocChangeLine({ change }: { readonly change: TaskDocChangeDto | DocChan
   const { doc_ref: ref, title, spans } = change;
   // The line that was pressed stays on screen with what changed under it.
   const keepInView = useCallback(() => {
-    box.current?.scrollIntoView({ block: "nearest" });
+    showItself(box.current);
     onResize?.();
   }, [onResize]);
   useLayoutEffect(() => {

@@ -12,8 +12,9 @@ import { blockAt } from "../docs/docBlocks.ts";
 import { DocUnderContext, findLine, sameItem, type DocUnderControls, type UnderGuard, type UnderItem, type UnderLine } from "../docs/docUnder.ts";
 import type { DocReadingScope } from "../docs/toc.ts";
 import { DocReadingContext } from "../messages/Markdown.tsx";
-import { useRequestsInTextGuard } from "./docRequestGuard.ts";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
+import { showItself } from "./pageScroll.ts";
+import { useRequestsGuard } from "./requestGuard.ts";
 
 const UnderSection = createLazyComponent(async () => (await import("./UnderSection.tsx")).UnderSection);
 const UnderTask = createLazyComponent(async () => (await import("./UnderTask.tsx")).UnderTask);
@@ -118,7 +119,7 @@ export function useDocUnder(content: string, scope: DocReadingScope, page: RefOb
     String(each.key),
   );
   // Around all of them and the text: it stays when one closes, and the next one moves up to where the finger is.
-  const taps = useRequestsInTextGuard(page);
+  const taps = useRequestsGuard(page, { everyTap: true });
   return { controls, panels, open: now, panel, taps };
 }
 
@@ -175,7 +176,7 @@ export function Under({ node, cells }: {
     const first = !host.hasChildNodes();
     box.append(host);
     restoreFocus(host);
-    if (first) requestAnimationFrame(() => host.isConnected && host.scrollIntoView({ block: "nearest" }));
+    if (first) requestAnimationFrame(() => host.isConnected && showItself(host));
     const table = row ? box.closest("table") : null;
     const measure = () => {
       if (table === null) return;

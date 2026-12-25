@@ -5,6 +5,7 @@ import type { MessageDto, TaskDto, TasksResponse } from "@pier/shared/protocol";
 
 import { originRequests, type ThreadsPageItem } from "../messages/threadsPage.ts";
 import { openThreadRoot, threadRootKey } from "../messages/timelineStore.ts";
+import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import { fetchOrder, freshestTasks } from "../tasks/freshest.ts";
 import { useSession, useTasks, useTasksWaitingOnMe } from "./session.ts";
 
@@ -34,6 +35,7 @@ export function useThreadRoots(
         queryKey: threadRootKey(channel, item.seq),
         queryFn: () => openThreadRoot(api, queries, channel, item.seq),
         enabled: channelIds !== undefined && (item.target === open || (!held && near.has(item.target))),
+        staleTime: LIVE_QUERY_STALE_TIME,
       };
     }),
   });
@@ -76,6 +78,7 @@ export function useThreadsPageTasks(roots: ReadonlyMap<string, MessageDto | null
     queries: requests.map((ids) => ({
       queryKey: ["tasks", "origin", "threads", ids.join(",")] as const,
       queryFn: () => api.tasksByOrigin(ids),
+      staleTime: LIVE_QUERY_STALE_TIME,
       // While a longer list is asked for, the shorter one's answer stands in.
       placeholderData: (previous: TasksResponse | undefined) => previous,
     })),

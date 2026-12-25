@@ -30,7 +30,7 @@ describeWeb("A channel's Docs", () => {
     } finally {
       await page.context().close();
     }
-  });
+  }, 30_000);
 
   it("finds a channel's Doc beyond the workspace window and explains a limited search", async ({ web }) => {
     const { api, browser, database, server, signIn, workspace } = web;

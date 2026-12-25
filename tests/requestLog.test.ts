@@ -35,6 +35,7 @@ it("counts agents' walls apart from expected gates, failures by SQLSTATE, and na
   expect(text).toContain("| TASK_NOT_FOUND | 2 |");
   expect(text).toContain("| GET /api/tasks/:ref · TASK_NOT_FOUND | 2 |");
   expect(text).toContain("| POST /api/conversations/:target/messages · UNSEEN_MESSAGES | 1 |");
+  expect(text).toContain("## People refused, by route and code (top 20)\n| route · code | count |\n|---|---:|\n| GET not_found · NOT_FOUND | 1 |\n\n");
   expect(text).toContain("| person | 1 |");
   expect(text).toContain("| POST /api/conversations/:target/messages · INTERNAL · 23505 (messages_pkey) | 1 |");
   expect(text).toContain("| 0123456789ab | 4 | 1 |");

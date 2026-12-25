@@ -4,6 +4,7 @@ import { encode } from "uqr";
 
 import type { TwoFactorSetupResponse } from "@pier/shared/protocol";
 
+import { PAGE_QUERY_DEFAULTS } from "../sync/queryRefresh.ts";
 import { codeReady, groupedSecret, qrPath, recoveryCodesFile, recoveryCodesNote, typedCode } from "../twoFactor.ts";
 import { ALERT, DANGER_BUTTON, FIELD, FIELD_HELP, FIELD_LABEL, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, PANEL, SECTION_TITLE } from "./bits.tsx";
 import { reportFailure, toasts } from "./kit.tsx";
@@ -31,7 +32,13 @@ type Step =
 export function TwoFactorSettings() {
   const { api, me } = useSession();
   const queries = useQueryClient();
-  const left = useQuery({ queryKey: ["me"], queryFn: () => api.me() }).data?.two_factor_recovery_codes_left;
+  // Fresh sign-in seeds `["me"]` from `POST /auth/login`, which omits `two_factor_recovery_codes_left`; treat that
+  // partial entry as stale so opening Settings right after sign-in fetches `/api/me` instead of staying on "Checking…".
+  const left = useQuery({
+    queryKey: ["me"],
+    queryFn: () => api.me(),
+    staleTime: (query) => (query.state.data?.two_factor_recovery_codes_left === undefined ? 0 : PAGE_QUERY_DEFAULTS.staleTime),
+  }).data?.two_factor_recovery_codes_left;
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();

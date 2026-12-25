@@ -10,7 +10,6 @@ export {
   readAgo,
   resetCount,
   resetNote,
-  span,
   upcoming,
   usageLevel,
   usageRuntimes,

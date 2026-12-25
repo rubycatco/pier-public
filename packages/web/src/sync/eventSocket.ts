@@ -69,9 +69,11 @@ export interface EventSocketOptions {
   readonly random?: () => number;
 }
 
+export type ResumeOutcome = "probing" | "reconnecting" | "fresh" | "ignored";
+
 export interface EventSocket {
   /** Recovers immediately when returning to the foreground or coming back online: skips backoff, or probes a live socket with `ping`/`pong`. */
-  resume(): void;
+  resume(): ResumeOutcome;
   close(): void;
 }
 
@@ -312,23 +314,23 @@ export function connectEvents(options: EventSocketOptions): EventSocket {
 
   return {
     resume() {
-      if (closed) return;
+      if (closed) return "ignored";
       if (retryTimer !== undefined) {
         clearTimeout(retryTimer);
         retryTimer = undefined;
         connect();
-        return;
+        return "reconnecting";
       }
       const current = socket;
-      if (current === undefined) return;
+      if (current === undefined) return "ignored";
       if (!authenticated) {
         if (Date.now() - connectingSince >= probeTimeoutMs) {
           reconnectNow(current);
         }
-        return;
+        return "reconnecting";
       }
-      if (probeTimer !== undefined) return;
-      if (Date.now() - lastFreshAt < resumeCoalesceMs) return;
+      if (probeTimer !== undefined) return "ignored";
+      if (Date.now() - lastFreshAt < resumeCoalesceMs) return "fresh";
       probeTimer = setTimeout(() => {
         if (closed || socket !== current) return;
         probeTimer = undefined;
@@ -336,8 +338,10 @@ export function connectEvents(options: EventSocketOptions): EventSocket {
       }, probeTimeoutMs);
       try {
         current.send(JSON.stringify({ type: "ping" } satisfies WebClientFrame));
+        return "probing";
       } catch {
         reconnectNow(current);
+        return "reconnecting";
       }
     },
     close() {

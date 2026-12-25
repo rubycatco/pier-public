@@ -2890,3 +2890,101 @@ describe("a steer (T-1462): only into the turn running now", () => {
     ]);
   });
 });
+
+/** Input joined the running turn, of a runtime that says when it has read it. */
+const UNREAD: InputResult = { accepted: true, landed: "running_turn", saysWhenRead: true };
+
+/** What a session with a turn begun by `seven` reports, its numbered inputs `given` as they are read, by their text. */
+async function readingSession(options: Partial<RunSessionOptions> = {}) {
+  const runtime = fake();
+  const run = runSession(runtime.driver, options);
+  const given: string[] = [];
+  await run.session.deliver(tracked("seven", given, { deliverySeq: 7 }));
+  const [running] = runtime.sessions as [FakeSession];
+  running.onDeliverNow = () => UNREAD;
+  const idOf = (index: number) => running.inputIds[index] as string;
+  return { ...run, runtime, running, given, idOf };
+}
+
+describe("input handed into a turn whose runtime says when it has read it (T-1800)", () => {
+  it("counts as given once read, not when it is accepted", async () => {
+    const { session, running, given, idOf } = await readingSession();
+    expect(await session.deliver(tracked("eight", given, { deliverySeq: 8 }))).toBe("added_to_turn");
+    expect(await session.deliver(tracked("nine", given, { deliverySeq: 9 }))).toBe("added_to_turn");
+    expect(given).toEqual(["seven"]);
+
+    running.emit({ kind: "input_read", inputId: idOf(1) });
+    expect(given).toEqual(["seven", "eight"]);
+    running.emit({ kind: "input_read", inputId: "one of another conversation" });
+    expect(given).toEqual(["seven", "eight"]);
+    // Codex says it as the beginning of what a turn runs.
+    running.emit({ kind: "turn_began", inputIds: [idOf(2)] });
+    expect(given).toEqual(["seven", "eight", "nine"]);
+  });
+
+  it("never counts as given when the session is closed before it is read, and what stood above it is shown again", async () => {
+    const guidesDirectory = join(directory, "guides-unread");
+    await mkdir(guidesDirectory, { recursive: true });
+    const guides = sessionGuides(guidesDirectory);
+    const V1: ChannelGuideSnapshot = { channel: "#dev", doc: "D-2", doc_id: "d0000000-0000-4000-8000-000000000002", version: 1, content: "# Rules\n\n- Keep to one line.\n" };
+    const { session, runtime, running, given } = await readingSession({ guides });
+    await session.deliver(tracked("eight", given, { deliverySeq: 8, guide: V1 }));
+    expect(running.delivered[0]).toContain("Keep to one line.");
+    await session.close();
+    await guides.settled();
+    expect(given).toEqual(["seven"]);
+
+    const next = runSession(runtime.driver, { guides, resume: "conversation-1" });
+    await next.session.deliver({ text: "eight", urgent: true, deliverySeq: 8, guide: V1 });
+    expect(runtime.sessions[1]?.prompts[0]).toContain("Keep to one line.");
+  });
+
+  it("counts each delivery held during a compaction as given once the input they went in as is read", async () => {
+    const { session, running, given, idOf } = await readingSession();
+    running.state = "compacting";
+    expect(await session.deliver(tracked("eight", given, { deliverySeq: 8 }))).toBe("held");
+    expect(await session.deliver(tracked("nine", given, { deliverySeq: 9 }))).toBe("held");
+    running.state = "running";
+    running.emit({ kind: "compaction_ended" });
+    await vi.waitFor(() => expect(running.delivered).toEqual(["eight\n\nnine"]));
+    expect(given).toEqual(["seven"]);
+
+    running.emit({ kind: "input_read", inputId: idOf(1) });
+    expect(given).toEqual(["seven", "eight", "nine"]);
+  });
+
+  /** What the runtime reports while 8 is being handed over, with `read` where it says that it has read it. */
+  const HAND_OVERS: readonly (readonly [string, readonly ("ended" | "read" | "began")[], readonly number[]])[] = [
+    ["before the answer to the hand-over", ["read"], [8]],
+    ["between the end of the turn and the one the runtime begins", ["ended", "read", "began"], [7, 8]],
+    ["in the turn the runtime begins", ["ended", "began", "read"], [7, 8]],
+    ["before the turn ends", ["read", "ended", "began"], [7, 8]],
+  ];
+  it.each(HAND_OVERS)("counts as given once, and moves no turn's end, when it is read %s", async (_when, order, settled) => {
+    vi.useFakeTimers();
+    const reports = async (said: readonly ("ended" | "read" | "began")[]) => {
+      const { session, runtime, running, given, idOf, events, kinds, until } = await readingSession();
+      running.onDeliverNow = () => {
+        for (const each of said) {
+          if (each === "read") running.emit({ kind: "input_read", inputId: idOf(1) });
+          else running.emit(each === "began" ? { kind: "turn_began" } : { kind: "turn_ended", outcome: { kind: "completed" }, inputIds: [idOf(0)] });
+        }
+        return UNREAD;
+      };
+      await session.deliver(tracked("eight", given, { deliverySeq: 8 }));
+      const atOnce = [...given];
+      runtime.endTurn(running);
+      // Nothing says which turn ran 8: the end is held to see whether the runtime goes on.
+      await vi.advanceTimersByTimeAsync(WENT_ON_WITHIN_MS);
+      await until("turn_ended", settled.length);
+      return { atOnce, given, kinds, through: through(events) };
+    };
+    const [read, unread] = [await reports(order), await reports(order.filter((each) => each !== "read"))];
+
+    expect(read.atOnce).toEqual(["seven", "eight"]);
+    expect(unread.atOnce).toEqual(["seven"]);
+    expect(read.through).toEqual(settled);
+    expect({ ...unread, atOnce: [] }).toEqual({ ...read, atOnce: [] });
+    expect(read.given).toEqual(["seven", "eight"]);
+  });
+});

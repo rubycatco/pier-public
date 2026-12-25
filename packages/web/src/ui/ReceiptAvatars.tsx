@@ -17,6 +17,7 @@ import {
   type ReceiptAvatar,
 } from "../messages/receipts.ts";
 import { busyPlaceName, receiptWaits, type ReceiptWait } from "../messages/receiptWaits.ts";
+import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import { Icon, Avatar, formatTime, LINK, MESSAGE_ROW } from "./bits.tsx";
 import { BusyPlace, BusyWaitNote } from "./BusyWaitNote.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
@@ -36,6 +37,7 @@ export function useUnwokenMessage(candidate: MessageDto | undefined): string | u
     queryKey: ["debug", "message", message?.id],
     queryFn: message === undefined ? skipToken : () => api.messageTrace(message.id),
     enabled: ({ state }) => message !== undefined && state.status !== "error" && needsBroadcastTrace(message, state.data, Date.now()),
+    staleTime: LIVE_QUERY_STALE_TIME,
   });
   return message && trace.isSuccess && broadcastDecision(message.id, trace.data) === "noWake" ? message.id : undefined;
 }
@@ -77,6 +79,7 @@ export function ReceiptAvatars({
     queryKey: ["debug", "message", message.id],
     queryFn: () => api.messageTrace(message.id),
     enabled: candidates.length > 0,
+    staleTime: LIVE_QUERY_STALE_TIME,
   });
   const { effective: displayTimeZone } = useDisplayTimeZone();
   const waits = useMemo(

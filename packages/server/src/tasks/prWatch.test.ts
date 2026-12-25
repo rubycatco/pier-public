@@ -59,7 +59,7 @@ async function said(task: TaskDto) {
   return rows.map((row) => ({
     key: (row.metadata.pr_result as { key: string }).key,
     content: row.content,
-    wakes: [row.metadata.wakes_assignee === true ? "assignee" : undefined, row.metadata.self_wake === true ? "now" : undefined].filter(Boolean),
+    wakes: row.metadata.wakes_assignee === true ? ["assignee"] : [],
     depth: row.wakeDepth,
     byServer: row.metadata.by_server === true,
     sender: row.sender,
@@ -177,7 +177,7 @@ describe("what becomes of a Task's pull request", () => {
       firstOfRun: false,
     });
     expect(delivery?.text).toMatch(/Pier server \(event\) .*\n.*rubycatco\/pier#210: checks pass at 6f5f4fc \(3\/3\)\./);
-    expect(delivery?.text).toContain("Woken by: your Task. Hops since a person's message: 3 of 4");
+    expect(delivery?.text).toContain("Woken by: your Task's pull request. Hops since a person's message: 3 of 4");
   });
 
   it("says a failure and the pass after it, a new head's results, and nothing late of an old head", async () => {
@@ -244,17 +244,17 @@ describe("what becomes of a Task's pull request", () => {
     const marks = await said(task);
     expect(marks.map((each) => [each.key, each.wakes])).toEqual([
       ["watching", []],
-      [`closed:${HEAD}`, ["assignee", "now"]],
-      [`checks:${HEAD}:pass`, ["assignee", "now"]],
+      [`closed:${HEAD}`, ["assignee"]],
+      [`checks:${HEAD}:pass`, ["assignee"]],
       [`watching:${reopenedAt.toISOString()}`, []],
-      [expect.stringMatching(new RegExp(`^closed:${HEAD}:`)), ["assignee", "now"]],
+      [expect.stringMatching(new RegExp(`^closed:${HEAD}:`)), ["assignee"]],
     ]);
     expect(marks[3]?.content).toBe(
       `sees rubycatco/pier#210 open again and watches it for ${task.ref} (https://github.com/rubycatco/pier/pull/210): checks, Codex reviews, the owner's comments and merge or close are posted here and wake whoever has the Task. No pier wake needed.`,
     );
   });
 
-  it("waits with a Task that waits for a person, except that a merge or close is said at once, and the question stays", async () => {
+  it("wakes a Task that waits for a person as any other, each result at once, and the question stays", async () => {
     const { task, run } = await taskInWorktree();
     const waiting = await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "approval", waiting_for: workspace.owner.handle, waiting_note: "May I merge PR #210?" });
     expect(waiting.status).toBe(200);
@@ -262,10 +262,11 @@ describe("what becomes of a Task's pull request", () => {
 
     await record(task, [pr({ checks: passed })]);
     expect((await said(task)).at(-1)?.wakes).toEqual(["assignee"]);
-    expect(await needsIn(task)).toEqual([]);
+    expect(await needsIn(task)).toHaveLength(1);
+    await turnGiven(task);
 
     await record(task, [pr({ state: "merged", merge_commit: MERGE })]);
-    expect((await said(task)).at(-1)).toMatchObject({ key: `merged:${MERGE}`, wakes: ["assignee", "now"] });
+    expect((await said(task)).at(-1)).toMatchObject({ key: `merged:${MERGE}`, wakes: ["assignee"] });
     expect(await needsIn(task)).toHaveLength(1);
     const delivery = await composeDelivery(database.db, { id: workspace.agentId, handle: workspace.agent.handle }, task.workroom_conversation_id, {
       wakeDepthLimit: 4,
@@ -277,19 +278,17 @@ describe("what becomes of a Task's pull request", () => {
     expect(now).toMatchObject({ status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #210?" });
   });
 
-  it("brings what it held to whoever has the Task once they take the Task back from waiting on a person (T-397)", async () => {
+  it("brings a result from before the Task began to wait once the Task is back, and one given while it waited not again (T-397)", async () => {
     const { task, run } = await taskInWorktree();
-    expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: workspace.owner.handle, waiting_note: "Answer 'go on'" })).status).toBe(200);
-    // The person answers in a plain message, and the agent goes on while the Task still waits.
-    expect((await api.send(workspace.owner, task.ref, { content: "go on", force: true })).status).toBe(201);
     await turnGiven(task);
     await record(task, [pr({ checks: passed })]);
+    expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: workspace.owner.handle, waiting_note: "Answer 'go on'" })).status).toBe(200);
     expect(await needsIn(task)).toEqual([]);
 
     expect((await api.updateTask(run.asRun, task.ref, { status: "in_progress" })).status).toBe(200);
     expect(await needsIn(task)).toHaveLength(1);
 
-    // What the agent read while it waited, with the person's message, is not brought again.
+    // What the agent was given while it waited is not brought again.
     expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: workspace.owner.handle, waiting_note: "Answer 'go on'" })).status).toBe(200);
     await record(task, [pr({ checks: failed })]);
     await turnGiven(task);
@@ -306,7 +305,7 @@ describe("what becomes of a Task's pull request", () => {
     expect((await said(task)).map((each) => [each.key, each.wakes])).toEqual([["watching", []]]);
     expect(await needsIn(task)).toEqual([]);
     await record(task, [pr({ checks: failed })]);
-    expect((await said(task)).at(-1)?.wakes).toEqual(["assignee", "now"]);
+    expect((await said(task)).at(-1)?.wakes).toEqual(["assignee"]);
     expect(await needsIn(task)).toHaveLength(1);
     expect((await api.task(workspace.owner, task.ref)).body.task).toMatchObject({ status: "waiting", waiting_on: "external" });
   });
@@ -332,6 +331,106 @@ describe("what becomes of a Task's pull request", () => {
     expect((await api.updateTask(workspace.owner, other.ref, { status: "todo", assignee: workspace.owner.handle })).status).toBe(200);
     expect(await record(other, [pr({ checks: passed })])).toBeUndefined();
     expect([...(await said(task)), ...(await said(other))]).toEqual([]);
+  });
+});
+
+const codeReview = { kind: "code", status: "completed", findings: false } as const;
+const securityReview = { kind: "security", status: "completed", findings: null } as const;
+
+/** A Task whose last Run is `depth` hops from a person, and what a reading then does: whether it says it wakes, and at which hop the turn it wakes runs. */
+async function pushedAt(depth: number) {
+  const { task, run } = await taskInWorktree(depth);
+  /** A turn of the Task's Run at `hop`, as a person's message, an answer or a result brings one. */
+  const turnAt = async (hop: number): Promise<void> => {
+    await database.db.update(runs).set({ wakeDepth: hop }).where(eq(runs.id, run.id));
+    await turnGiven(task);
+  };
+  const reads = async (now: Partial<PrStatusDto>): Promise<{ wakes: boolean | undefined; turn: number | undefined }> => {
+    const written = await record(task, [pr(now)]);
+    const delivery =
+      (await needsIn(task)).length === 0
+        ? undefined
+        : await composeDelivery(database.db, { id: workspace.agentId, handle: workspace.agent.handle }, task.workroom_conversation_id, { wakeDepthLimit: 4, firstOfRun: false });
+    if (delivery !== undefined) await turnAt(delivery.wakeDepth);
+    return { wakes: written?.wakes, turn: delivery?.wakeDepth };
+  };
+  const depths = async () => (await said(task)).filter(({ key }) => !key.startsWith("watching")).map(({ key, depth: at }) => [key.replace(/:[0-9a-f]{40}/, ""), at]);
+  return { task, turnAt, reads, depths };
+}
+
+/** What `reads` answers for the three results of a head, each alike. */
+const threeAlike = (wakes: boolean, turn: number | undefined) => [{ wakes, turn }, { wakes, turn }, { wakes, turn }];
+/** The `n`th time the checks fail on one head. */
+const failedTime = (n: number) => ({ ...failed, signature: `fail-${String(n).repeat(16)}` });
+
+describe("the hops one push takes (T-1877)", () => {
+  it("is one for its two reviews and its checks, so the last of them still wakes at hop 15, as T-1848's did not", async () => {
+    const { reads, depths } = await pushedAt(14);
+    expect(await reads({ reviews: [codeReview] })).toEqual({ wakes: true, turn: 15 });
+    expect(await reads({ reviews: [codeReview, securityReview] })).toEqual({ wakes: true, turn: 15 });
+    expect(await reads({ reviews: [codeReview, securityReview], checks: passed })).toEqual({ wakes: true, turn: 15 });
+    expect(await depths()).toEqual([["review:code:completed", 15], ["review:security:completed", 15], ["checks:pass", 15]]);
+  });
+
+  it("is one for two reviews read at once and the checks that fail later, as T-1690's did not wake", async () => {
+    const { reads, depths } = await pushedAt(14);
+    expect(await reads({ reviews: [codeReview, securityReview] })).toEqual({ wakes: true, turn: 15 });
+    expect(await reads({ reviews: [codeReview, securityReview], checks: failed })).toEqual({ wakes: true, turn: 15 });
+    expect(await depths()).toEqual([["review:code:completed", 15], ["review:security:completed", 15], [`checks:${failed.signature}`, 15]]);
+  });
+
+  it("is one, whether or not the turn the first result wakes has begun when the next is read", async () => {
+    const { task, depths } = await pushedAt(8);
+    await record(task, [pr({ reviews: [codeReview] })]);
+    await record(task, [pr({ reviews: [codeReview, securityReview] })]);
+    expect(await depths()).toEqual([["review:code:completed", 9], ["review:security:completed", 9]]);
+  });
+
+  it("is one more for each new head, so pushing again and again ends at the limit", async () => {
+    const { reads } = await pushedAt(12);
+    const turns = [];
+    for (const digit of ["a", "b", "c", "d", "e"]) {
+      const head = digit.repeat(40);
+      turns.push([await reads({ head, reviews: [codeReview] }), await reads({ head, reviews: [codeReview, securityReview] }), await reads({ head, reviews: [codeReview, securityReview], checks: failed })]);
+    }
+    // The first result past the limit wakes nobody, and neither do the others of its head for coming after it.
+    expect(turns).toEqual([threeAlike(true, 13), threeAlike(true, 14), threeAlike(true, 15), threeAlike(false, undefined), threeAlike(false, undefined)]);
+  });
+
+  it("is one more for a kind said again: checks run again and again, or a review done again, end at the limit", async () => {
+    const { reads, depths } = await pushedAt(12);
+    expect(await reads({ checks: failedTime(1) })).toEqual({ wakes: true, turn: 13 });
+    expect(await reads({ checks: failedTime(2) })).toEqual({ wakes: true, turn: 14 });
+    expect(await reads({ checks: failedTime(2), reviews: [{ ...codeReview, status: "failed" }] })).toEqual({ wakes: true, turn: 14 });
+    expect(await reads({ checks: failedTime(2), reviews: [codeReview] })).toEqual({ wakes: true, turn: 15 });
+    expect(await reads({ checks: failedTime(3), reviews: [codeReview] })).toEqual({ wakes: false, turn: undefined });
+    expect((await depths()).map(([, at]) => at)).toEqual([13, 14, 14, 15, 16]);
+  });
+
+  it("does not take the count back below what questions and answers brought it to meanwhile", async () => {
+    const { turnAt, reads, depths } = await pushedAt(9);
+    expect(await reads({ reviews: [codeReview] })).toEqual({ wakes: true, turn: 10 });
+    await turnAt(13);
+    expect(await reads({ reviews: [codeReview], checks: passed })).toEqual({ wakes: true, turn: 13 });
+    expect(await depths()).toEqual([["review:code:completed", 10], ["checks:pass", 13]]);
+  });
+
+  it("starts over from a person who spoke since, and is one hop from there on", async () => {
+    const { turnAt, reads, depths } = await pushedAt(15);
+    expect(await reads({ reviews: [codeReview] })).toEqual({ wakes: false, turn: undefined });
+    await turnAt(0);
+    expect(await reads({ reviews: [codeReview, securityReview] })).toEqual({ wakes: true, turn: 1 });
+    expect(await reads({ reviews: [codeReview, securityReview], checks: passed })).toEqual({ wakes: true, turn: 1 });
+    expect(await depths()).toEqual([["review:code:completed", 16], ["review:security:completed", 1], ["checks:pass", 1]]);
+  });
+
+  it("is apart for each pull request, and a merge is one more as before", async () => {
+    const { task, reads } = await pushedAt(3);
+    expect(await reads({ reviews: [codeReview] })).toEqual({ wakes: true, turn: 4 });
+    // Another pull request at the same commit: its first result is news of its own.
+    expect(await reads({ number: 211, reviews: [securityReview] })).toEqual({ wakes: true, turn: 5 });
+    expect(await reads({ state: "merged", merge_commit: MERGE })).toEqual({ wakes: true, turn: 6 });
+    expect((await said(task)).at(-1)).toMatchObject({ key: `merged:${MERGE}`, depth: 6 });
   });
 });
 
@@ -564,31 +663,16 @@ describe("checks that pass, fail when run again, and pass again on one head (D-7
     expect((await said(task)).at(-1)?.content).toBe(`rubycatco/pier#210: checks pass at 9e4db60 (3/3).`);
   });
 
-  it("wait with a Task that waits for a person, come at once while it waits for something outside Pier, and are only said at the limit of hops", async () => {
-    const waits = async (waitingOn: "approval" | "external", depth = 0) => {
-      const { task, run } = await taskInWorktree(depth);
-      await record(task, [pr({ checks: passed })]);
-      await record(task, [pr({ checks: failed })]);
-      const waiting = { status: "waiting", waiting_on: waitingOn, ...(waitingOn === "approval" ? { waiting_for: workspace.owner.handle, waiting_note: "May I merge?" } : {}) } as const;
-      expect((await api.updateTask(run.asRun, task.ref, waiting)).status).toBe(200);
-      await turnGiven(task);
-      const written = await record(task, [pr({ checks: passed })]);
-      return { task, run, written, last: (await said(task)).at(-1), needs: await needsIn(task) };
-    };
-    const person = await waits("approval");
-    expect(person.last).toMatchObject({ key: expect.stringMatching(new RegExp(`^checks:${HEAD}:pass:`)), wakes: ["assignee"] });
-    expect(person.needs).toEqual([]);
-    expect((await api.updateTask(person.run.asRun, person.task.ref, { status: "in_progress" })).status).toBe(200);
-    expect(await needsIn(person.task)).toHaveLength(1);
-
-    const outside = await waits("external");
-    expect(outside.last?.wakes).toEqual(["assignee", "now"]);
-    expect(outside.needs).toHaveLength(1);
-
-    const atLimit = await waits("external", 15);
-    expect(atLimit.written?.wakes).toBe(false);
-    expect(atLimit.last).toMatchObject({ wakes: ["assignee"], depth: 16 });
-    expect(atLimit.needs).toEqual([]);
+  it.each([["approval", 0], ["external", 0], ["external", 15]] as const)("come at once also while it waits (%s), and are only said at the limit of hops (%i before)", async (waiting_on, depth) => {
+    const { task, run } = await taskInWorktree(depth);
+    await record(task, [pr({ checks: passed })]);
+    await record(task, [pr({ checks: failed })]);
+    expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on, waiting_note: "May I merge?" })).status).toBe(200);
+    await turnGiven(task);
+    const wakes = depth === 0;
+    expect((await record(task, [pr({ checks: passed })]))?.wakes).toBe(wakes);
+    expect((await said(task)).at(-1)).toMatchObject({ key: expect.stringMatching(new RegExp(`^checks:${HEAD}:pass:`)), wakes: ["assignee"], depth: depth + 1 });
+    expect(await needsIn(task)).toHaveLength(wakes ? 1 : 0);
   });
 });
 

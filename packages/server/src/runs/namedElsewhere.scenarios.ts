@@ -10,10 +10,11 @@ import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
+import { PR_RESULT_KEY } from "../tasks/prWatch.ts";
 import { composeDelivery, type Delivery } from "./composeDelivery.ts";
 import { NAMED_ADDRESSED, NAMED_QUOTED, namedElsewhere } from "./namedElsewhere.ts";
 import { acknowledgeDeliveries, pendingOf, splitPending } from "./runLifecycle.ts";
-import { DEFAULT_WAKE_DEPTH_LIMIT, findNeeds, SELF_WAKE, WAKES_ASSIGNEE } from "./wake.ts";
+import { DEFAULT_WAKE_DEPTH_LIMIT, findNeeds, WAKES_ASSIGNEE } from "./wake.ts";
 
 /** The messages elsewhere naming the Task that a delivery listed. */
 const namedIds = (delivery: Delivery | undefined): string[] => (delivery?.pending.named ?? []).map((named) => named.id);
@@ -66,7 +67,7 @@ export function describeNamedElsewhere(where: string, open: () => Promise<{ read
           senderId: world.agentId,
           kind: "event",
           content,
-          metadata: { ...BY_SERVER, ...WAKES_ASSIGNEE, ...SELF_WAKE },
+          metadata: { ...BY_SERVER, ...WAKES_ASSIGNEE, [PR_RESULT_KEY]: {} },
           countsUnread: false,
           breaksFreshness: false,
         }),

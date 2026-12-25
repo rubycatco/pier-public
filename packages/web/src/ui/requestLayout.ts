@@ -5,6 +5,8 @@
  */
 import { useLayoutEffect, type RefObject } from "react";
 
+import { showItself } from "./pageScroll.ts";
+
 const SEND_ROW = "[data-question-actions]:has([data-question-send])";
 
 /** What `from` scrolls in: itself, or the nearest around it. */
@@ -35,9 +37,9 @@ function showReply(view: HTMLElement) {
   const row = card.querySelector<HTMLElement>(SEND_ROW);
   if (row && !row.hasAttribute("data-in-view")) {
     const room = view.clientHeight - (parseFloat(view.style.scrollPaddingTop) || 0);
-    if (row.getBoundingClientRect().bottom - field.getBoundingClientRect().top + 8 <= room) row.scrollIntoView({ block: "nearest" });
+    if (row.getBoundingClientRect().bottom - field.getBoundingClientRect().top + 8 <= room) showItself(row);
   }
-  field.scrollIntoView({ block: "nearest" });
+  showItself(field);
 }
 
 /** More room than this left empty under a short question looks like something is missing. */

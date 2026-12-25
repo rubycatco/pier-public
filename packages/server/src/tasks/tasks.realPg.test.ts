@@ -175,10 +175,10 @@ describe("two requests at the same moment", () => {
 
   it("one approval tapped on two devices at once is decided once, and a card from before a handover decides nothing (T-1186)", async () => {
     const heir = await database.db.transaction((tx) => createActor(tx, "agent"));
+    const waits = { status: "waiting", waiting_on: "approval", waiting_for: workspace.owner.handle, waiting_note: "May I merge PR #12?" };
     const asking = async (title: string) => {
       const task = (await api.createTask(workspace.owner, { title, assignee: workspace.agent.handle })).body.task;
       await api.updateTask(workspace.agent, task.ref, { status: "in_progress" });
-      const waits = { status: "waiting", waiting_on: "approval", waiting_for: workspace.owner.handle, waiting_note: "May I merge PR #12?" };
       const asked = (await api.updateTask(workspace.agent, task.ref, waits)).body.task;
       return { task, eventId: asked.waiting_event_id };
     };
@@ -195,10 +195,15 @@ describe("two requests at the same moment", () => {
 
     const { task, eventId } = await asking("handed over");
     const handed = (await api.updateTask(workspace.owner, task.ref, { assignee: heir.handle })).body.task;
-    expect([handed.status, handed.waiting_on]).toEqual(["waiting", "approval"]);
-    expect(handed.waiting_event_id).not.toBe(eventId);
-    const stale = await api.decideTask(workspace.owner, task.ref, "approve", { waiting_event_id: eventId });
-    expect([stale.status, stale.error?.code]).toEqual([409, "TASK_CONFLICT"]);
+    expect([handed.status, handed.waiting_on]).toEqual(["in_progress", null]);
+    const stale = async () => {
+      const { status, error } = await api.decideTask(workspace.owner, task.ref, "approve", { waiting_event_id: eventId });
+      return [status, error?.code];
+    };
+    expect(await stale()).toEqual([409, "TASK_CONFLICT"]);
+    // Nor when the one who has it now asks in the same words.
+    expect((await api.updateTask(heir, task.ref, waits)).body.task.waiting_event_id).not.toBe(eventId);
+    expect(await stale()).toEqual([409, "TASK_CONFLICT"]);
     expect((await api.task(workspace.owner, task.ref)).body.task).toMatchObject({ status: "waiting", decisions: [] });
   });
 

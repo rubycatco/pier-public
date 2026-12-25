@@ -56,7 +56,8 @@ import { ActivityRow } from "./ActivityRow.tsx";
 import { ActivityLaterRowSlot, LaterFoldSlot } from "./LazyLater.tsx";
 import { messageOf, useActivity, useDisplayTimeZone, useDocInbox, useNow, useSession, useThreadInbox } from "./session.ts";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
-import { useRequestListGuard } from "./requestGuard.ts";
+import { scrollItself, showItself } from "./pageScroll.ts";
+import { useRequestsGuard } from "./requestGuard.ts";
 import { useReadReports } from "./TaskReports.tsx";
 import { MAX_AVATARS, WorkingAgents } from "./WorkingAgents.tsx";
 
@@ -104,11 +105,11 @@ export function Activity({ taskRef }: ActivityProps) {
   const threadInbox = useThreadInbox();
   const listRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    listRef.current?.scrollTo(0, 0);
+    if (listRef.current) scrollItself(listRef.current, 0);
   }, [filter]);
   const primaryPaneRef = useRef<HTMLDivElement>(null);
   const questionsRef = useRef<HTMLUListElement>(null);
-  const requestGuard = useRequestListGuard(questionsRef);
+  const requestGuard = useRequestsGuard(questionsRef);
   const [requestKeysOf] = useState(createRequestKeys);
   // By each row's own id: a request in a message has a row of its own beside its thread's, both for one target (T-1186).
   const rowElementsRef = useRef(new Map<string, HTMLAnchorElement>());
@@ -133,7 +134,7 @@ export function Activity({ taskRef }: ActivityProps) {
     const rowEl = rowElementsRef.current.get(id);
     if (rowEl === undefined) return;
     rowEl.focus({ preventScroll: true });
-    rowEl.scrollIntoView({ block: "nearest" });
+    showItself(rowEl);
   }, []);
 
   // By the row's own link, so a mention row opens its Task at the message (`?m=`).
@@ -218,11 +219,11 @@ export function Activity({ taskRef }: ActivityProps) {
     // Wait for every part of the list, so the rows stand where they stood when the visit was noted.
     if (visit === undefined || list === null || !(requestsReady || requestError) || !(ready || incomplete)) return;
     pendingReturn.current = undefined;
-    list.scrollTop = visit.scrollTop;
+    scrollItself(list, visit.scrollTop);
     const row = rowElementsRef.current.get(returnTarget(visit, visibleIds) ?? "");
     if (row !== undefined && document.activeElement === document.body) {
       row.focus({ preventScroll: true });
-      row.scrollIntoView({ block: "nearest" });
+      showItself(row);
     }
   }, [requestsReady, requestError, ready, incomplete, visibleIds]);
 
@@ -251,7 +252,7 @@ export function Activity({ taskRef }: ActivityProps) {
     if (selectedId === undefined) return;
     const primaryPane = primaryPaneRef.current;
     if (primaryPane === null || primaryPane.clientHeight === 0) return;
-    rowElementsRef.current.get(selectedId)?.scrollIntoView({ block: "nearest" });
+    showItself(rowElementsRef.current.get(selectedId));
   }, [selectedId]);
 
   useEffect(() => {

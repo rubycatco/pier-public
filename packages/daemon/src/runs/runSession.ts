@@ -320,7 +320,7 @@ export class RunSession {
       const reported = this.#reportedDuringHandOver.splice(0);
       const stillRunning = !open.exited && open.session.state() !== "idle";
       const took = result?.accepted === true
-        ? ({ kind: "took" as const, open, seq: deliverySeq, inputId, landed: result.landed, adapterQueued: result.adapterQueued === true, ...(onGiven === undefined ? {} : { onGiven }), ...(steerId === undefined ? {} : { steerId }) })
+        ? ({ kind: "took" as const, open, seq: deliverySeq, inputId, landed: result.landed, adapterQueued: result.adapterQueued === true, awaitsRead: result.saysWhenRead === true, ...(onGiven === undefined ? {} : { onGiven }), ...(steerId === undefined ? {} : { steerId }) })
         : undefined;
       this.#takeUp(took === undefined ? reported : placeHandOverStep(reported, { toIdleSession, stillRunning }, took));
       const lastTurn = reported.findLast((each) => each.kind === "ended" || each.kind === "began");
@@ -338,7 +338,7 @@ export class RunSession {
       else if (each.kind === "dropped") this.#inputDropped(each);
       else if (each.kind === "exited") this.#exited(each.open);
       else if (each.kind === "took") {
-        this.#accounts.took(each.seq, each.inputId, each.landed, { adapterQueued: each.adapterQueued, ...(each.onGiven === undefined ? {} : { onGiven: each.onGiven }), steerId: each.steerId });
+        this.#accounts.took(each.seq, each.inputId, each.landed, { adapterQueued: each.adapterQueued, awaitsRead: each.awaitsRead === true, ...(each.onGiven === undefined ? {} : { onGiven: each.onGiven }), steerId: each.steerId });
         if (each.landed === "new_turn") this.#began(each.open, [each.inputId]);
       } else this.#turnEnded(each, runtimeWentOn(steps, index + 1));
     }
@@ -623,6 +623,7 @@ export class RunSession {
   #onRuntimeEvent(open: OpenSession, event: RuntimeEvent): void {
     if (open !== this.#open) return;
     if (event.kind === "compaction_ended") return this.#sendHeld();
+    if (event.kind === "input_read") return this.#accounts.read(event.inputId);
     const reported: Reported =
       event.kind === "turn_ended"
         ? { kind: "ended", open, outcome: event.outcome, endedAt: Date.now(), ...(event.inputIds === undefined ? {} : { inputIds: event.inputIds }) }

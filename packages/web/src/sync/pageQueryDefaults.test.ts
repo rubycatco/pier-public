@@ -90,6 +90,7 @@ function openPage(queries: QueryClient, api: Api = {} as Api) {
   const onUnauthenticated = vi.fn();
   /** What the server has now: what a read returns. */
   const state = { version: 1 };
+  let visible = true;
   let lastRefreshAt = -Infinity;
 
   const connectivity = createConnectivityController({
@@ -103,7 +104,13 @@ function openPage(queries: QueryClient, api: Api = {} as Api) {
     onActorChanged,
     onUnauthenticated,
   });
-  const sync = createLiveSyncController({ api, queries, shouldSync: () => connectivity.getSnapshot().canSend, onUnauthenticated });
+  const sync = createLiveSyncController({
+    api,
+    queries,
+    shouldSync: () => connectivity.getSnapshot().canSend,
+    isVisible: () => visible,
+    onUnauthenticated,
+  });
   function trigger(options: { readonly skipIfInFlight?: boolean; readonly cause: RefreshCause }): void {
     if (sync.refresh(options)) lastRefreshAt = Date.now();
   }
@@ -194,15 +201,25 @@ function openPage(queries: QueryClient, api: Api = {} as Api) {
       return settle();
     },
     identityAsked: () => identity.length,
-    /** The tab is hidden for a while, the server changes, and it comes back: the socket still answers. */
-    async tabAwayAndBack() {
+    /** Hides the tab (simulating background visibility) without losing the socket. */
+    async hideTab() {
+      visible = false;
       focusManager.setFocused(false);
       await vi.advanceTimersByTimeAsync(AWAY_MS);
-      state.version += 1;
+    },
+    /** Brings the tab back into view on a healthy socket that answers `pong`. */
+    async showTab() {
+      visible = true;
       focusManager.setFocused(true);
       events.resume();
       sockets.at(-1)!.says({ type: "pong" });
       await settle();
+    },
+    /** The tab is hidden for a while, the server changes, and it comes back: the socket still answers. */
+    async tabAwayAndBack() {
+      await page.hideTab();
+      state.version += 1;
+      await page.showTab();
     },
   };
   return page;
@@ -336,7 +353,7 @@ describe("the page's query defaults", () => {
     expect(readsOf(page.reads, TASKS)).toEqual(kind === "page" ? ["tasks/open verified"] : ["tasks/open reconnect unverified", "tasks/open verified"]);
   });
 
-  it.each(["page", "control"] as const)("reads each list once when the tab comes back and the socket answers (%s)", async (kind) => {
+  it.each(["page", "control"] as const)("reads only non-WS fallback queries on healthy tab return without events (%s)", async (kind) => {
     const page = openPage(CLIENTS[kind]());
     page.show(TASKS);
     page.show(ME);
@@ -345,40 +362,82 @@ describe("the page's query defaults", () => {
 
     await page.tabAwayAndBack();
 
-    expect([page.data(TASKS), page.data(ME)]).toEqual([2, 2]);
     if (kind === "page") {
-      expect(page.reads.toSorted()).toEqual(["me resume", "tasks/open resume"]);
+      // WS-maintained `tasks/open` was not invalidated while hidden, so healthy resume refreshes only fallback `me`.
+      expect([page.data(TASKS), page.data(ME)]).toEqual([1, 2]);
+      expect(page.reads.toSorted()).toEqual(["me resume"]);
     } else {
-      expect(readsOf(page.reads, TASKS)).toHaveLength(2);
-      expect(readsOf(page.reads, TASKS)[0]).toBe("tasks/open focus");
+      // Control still has React Query's `refetchOnWindowFocus: true`, causing extra `focus` fetches on top of `resume`.
+      expect([page.data(TASKS), page.data(ME)]).toEqual([2, 2]);
+      expect(readsOf(page.reads, TASKS)).toEqual(["tasks/open focus"]);
       expect(readsOf(page.reads, ME)).toHaveLength(2);
     }
   });
 
-  it("reads the lists again when the tab comes back while the refresh before is still on its way", async () => {
+  it("refreshes a hidden-dirty query whose old fetch settles BEFORE tab return on a single return", async () => {
     const page = openPage(createPageQueryClient());
     page.show(TASKS);
     page.show(ME);
     const slow = page.show(["inbox", "all"]);
     await settle();
-    // The socket's first refresh: the Task list and `me` come back, the inbox takes long.
+    // Initial refresh starts a slow fetch of `["inbox", "all"]` with snapshot v1.
     const inbox = Promise.withResolvers<void>();
     slow.held = inbox.promise;
     await page.connect();
     expect(readsOf(page.reads, ["inbox", "all"]).at(-1)).toBe("inbox/all ready");
     page.reads.length = 0;
 
-    // Once only, not again and again.
-    await page.tabAwayAndBack();
+    await page.hideTab();
+    page.state.version = 2;
+    // WS events arrive while hidden and while the old v1 fetch is still in flight.
+    page.sync.apply({ type: "inbox:updated" });
+    page.sync.apply({ type: "task:updated" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(page.reads).toEqual([]);
 
-    expect([page.data(TASKS), page.data(ME), page.data(["inbox", "all"])]).toEqual([2, 2, 1]);
-    expect(page.reads.toSorted()).toEqual(["me resume", "tasks/open resume"]);
-
-    // The inbox's read began before the change: it is read once more when it is back.
+    // The stale v1 response lands BEFORE the user switches back: it must NOT lose the dirty mark, nor fetch while hidden.
     slow.held = undefined;
     inbox.resolve();
     await settle();
-    expect(page.reads.toSorted()).toEqual(["inbox/all followup.resume", "me resume", "tasks/open resume"]);
+    expect(page.reads).toEqual([]);
+    expect(page.data(["inbox", "all"])).toBe(1);
+
+    // One single tab return refreshes both dirty queries and `me` to v2.
+    await page.showTab();
+    expect([page.data(TASKS), page.data(ME), page.data(["inbox", "all"])]).toEqual([2, 2, 2]);
+    expect(page.reads.toSorted()).toEqual(["inbox/all resume", "me resume", "tasks/open resume"]);
+  });
+
+  it("follows up a hidden-dirty query whose old fetch settles AFTER tab return on a single return", async () => {
+    const page = openPage(createPageQueryClient());
+    page.show(TASKS);
+    page.show(ME);
+    const slow = page.show(["inbox", "all"]);
+    await settle();
+    const inbox = Promise.withResolvers<void>();
+    slow.held = inbox.promise;
+    await page.connect();
+    expect(readsOf(page.reads, ["inbox", "all"]).at(-1)).toBe("inbox/all ready");
+    page.reads.length = 0;
+
+    await page.hideTab();
+    page.state.version = 2;
+    page.sync.apply({ type: "inbox:updated" });
+    page.sync.apply({ type: "task:updated" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(page.reads).toEqual([]);
+
+    // Return once while the old v1 `inbox/all` fetch is STILL in flight.
+    await page.showTab();
+    expect([page.data(TASKS), page.data(ME), page.data(["inbox", "all"])]).toEqual([2, 2, 1]);
+    expect(page.reads.toSorted()).toEqual(["me resume", "tasks/open resume"]);
+
+    // The stale v1 response settles AFTER return: follow-up runs immediately so v2 shows without a second tab switch.
+    // Both inbox:updated and task:updated touched ["inbox", "all"], so the combined follow-up uses plain "followup".
+    slow.held = undefined;
+    inbox.resolve();
+    await settle();
+    expect(page.reads.toSorted()).toEqual(["inbox/all followup", "me resume", "tasks/open resume"]);
     expect(page.data(["inbox", "all"])).toBe(2);
   });
 
@@ -412,7 +471,7 @@ describe("the page's query defaults", () => {
 
     expect(page.queries.getQueryData<Timeline>(timelineKey("#general"))?.messages.map((each) => each.conv_seq)).toEqual([1, 2]);
     expect(server.asked).toHaveLength(1);
-    expect(page.reads.toSorted()).toEqual(["me resume", "tasks/open resume"]);
+    expect(page.reads.toSorted()).toEqual(["me resume"]);
     slow.held = undefined;
     inbox.resolve();
     await settle();

@@ -108,7 +108,7 @@ These call on the assignee, with the reason `task`:
 
 - the Task is created with it as the assignee, or later assigned to it;
 - the Task is reopened;
-- what the Task asks is answered, approved or declined, even when a former assignee asked it (6.3);
+- something the Task asks is answered, approved or declined, even when a former assignee asked it, and while other questions are still open (6.3);
 - what the Task asks is withdrawn, so that it goes on without an answer (TASKS 4);
 - the last Task it needed is done, or no longer needed (6.4).
 
@@ -132,14 +132,16 @@ The assignee's own messages there do not, whichever of its turns wrote them.
 
 ### 6.3 Asking
 
-The assignee can ask one person or one other agent a question in the Task, or request an approval. The Task is then waiting (TASKS 4, 5).
+The assignee can ask people and other agents questions in the Task, and request approval, several things at once. The Task is waiting while one of them is open (TASKS 4, 5).
 
 - Asking an agent calls on it, with `question`. Asking a person, or requesting an approval, wakes nobody.
-- Only the one asked can answer. Answering is an act of its own: it puts the Task back to open and calls on the assignee with `task`.
+- Only the one asked can answer. Answering is an act of its own: it ends that question and calls on the assignee with `task`. The other questions stay as they are, and the Task goes on waiting. The answer to the last one puts it back to open.
 - The texts of a question, a request, an answer, a decision and a finish are not messages: they call on nobody by the names in them.
 - An ordinary message in the workroom, also by the one asked, is not an answer. The Task goes on waiting.
-- While the Task waits, the assignee can ask again, ask someone else, go on without an answer or finish the Task. The question that was open is then withdrawn.
-- While the Task waits for an agent, what anyone else writes in the workroom calls on that agent too, with `asked`. Once the Task no longer waits for that agent, however that came about, the `asked` calls it has not been given yet are withdrawn.
+- While the Task waits, the assignee can ask someone else too, which leaves what is open. Asking the same one again withdraws the question open to them, unless the assignee says otherwise (TASKS 4). Going on without an answer or finishing the Task withdraws every question.
+- A question that is withdrawn takes its `question` call along, unless a turn was given it already.
+- A Task handed on while it waits calls on the new assignee all the same. A question to the new assignee itself is withdrawn (TASKS 4). The Task goes on waiting for what is still open, and with nothing left it is open again.
+- While the Task waits for an agent, what anyone else writes in the workroom calls on that agent too, with `asked`. Once the Task asks that agent nothing any more, however that came about, the `asked` calls it has not been given yet are withdrawn.
 
 A question is owed until it is answered. But it is handed over only once: a turn that was given it and ended well without answering does not get it again at once, and a later call in that workroom comes without it. Reminding the agent later is a good idea, and yours to decide.
 
@@ -149,7 +151,17 @@ A Task can need other Tasks to be done first. It is **held up** while one of the
 
 (Whether a needed Task that is reopened after the assignee has begun holds it up again is yours to decide, TASKS 6.)
 
-While a Task is held up, **or waiting**, `task` calls are kept and not handed over. They are, together, as soon as it is neither. When the last of the needed Tasks that were not done is done, or dropped, that is itself such a call, one for each Task it releases. It has a hop like any change: whoever finished or dropped that Task caused it. Dropping a need that was done already releases nothing. `question`, `workroom`, `asked` and `mention` calls are not kept back.
+While a Task is held up, `task` calls are kept and not handed over. They are, together, as soon as nothing holds it up, but for those that its waiting keeps (below). When the last of the needed Tasks that were not done is done, or dropped, that is itself such a call, one for each Task it releases. It has a hop like any change: whoever finished or dropped that Task caused it. Dropping a need that was done already releases nothing. `question`, `workroom`, `asked` and `mention` calls are not kept back.
+
+While a Task **waits** (6.3), the `task` calls from before it began to wait are kept too, until it is open again. Those that come while it waits are not, such as an answer to one of several questions, or the Task handed on.
+
+Each call is looked at by itself, and handed over as soon as neither of the two keeps it. (Say that a Task waits for `bo` and for a person, and that a Task it needs was reopened, which in your build holds it up. Then `bo`'s answer is kept until nothing holds the Task up, and handed over, though the person has not answered yet. What came before the questions is kept until the person has.)
+
+A call that is kept has not been dealt with. When a turn was given one, asked, and then failed, the call still stands (7), but it is handed over once the wait has ended, not before. Otherwise the work would be done again at once, and the question asked again.
+
+The wait begins with the first question, and ends when none is open. Asking something more, putting another question in the place of one, even the only one, or handing the Task on does not begin it anew. So when a turn was given an answer, asked something else and failed, that answer came during the wait, and is handed over again. Calls passed on to a new assignee (6.1) stay as old as they were.
+
+Asking is no call on the assignee, from whichever of its turns.
 
 ## 7. Turns
 
@@ -168,7 +180,7 @@ When several conversations wait for the same seat, the one whose oldest call has
 
 A call whose hop (8) is **higher** than the turn's MUST NOT be handed in. It waits for the turn to end. Handed in, it would be acted on at the turn's lower hop, and two agents whose turns both go on could wake each other forever.
 
-**When a call is dealt with.** A turn that ends **well** has dealt with every call it was given. A turn that **fails** has dealt with none: those that still stand, that is, are neither withdrawn nor passed on, are given to a new turn, after a wait of your choosing. What it had answered or replied to before it failed is a case of its own (10). Giving up after several failures in a row is yours to decide, as long as people are told.
+**When a call is dealt with.** A turn that ends **well** has dealt with every call it was given. A turn that **fails** has dealt with none: those that still stand, that is, are neither withdrawn nor passed on, are given to a new turn, after a wait of your choosing. What it had answered or replied to before it failed is a case of its own (10), and so is a question that was withdrawn while it ran. Giving up after several failures in a row is yours to decide, as long as people are told.
 
 A call that waits for a seat is also dealt with when the turn now in that seat, though it belongs elsewhere, has seen the message (CONVERSATIONS 4) and then **replies where it was called**:
 
@@ -218,7 +230,7 @@ Comments on documents. News from pull requests. An agent's own timers and backgr
 
 - How long to wait before a failed turn is tried again, and when to give up.
 - Whether and when to remind an agent of a question it left unanswered.
-- Whether, after a turn that answered or replied and then did not end well, that call is given again, so that the rest of the work gets done too. If so, it keeps its hop.
+- Whether, after a turn that answered or replied and then did not end well, that call is given again, so that the rest of the work gets done too. If so, it keeps its hop. The same for a question that was withdrawn while the turn ran.
 - Whether a person's message goes into a turn under way or waits for its end.
 - Whether a mention makes an agent a member of the channel. It is woken either way.
 - What a turn is shown besides its calls, such as what was said before.

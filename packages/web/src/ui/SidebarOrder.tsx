@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import type { SidebarSection } from "@pier/shared/protocol";
@@ -16,7 +15,7 @@ import {
 } from "../sidebarOrder.ts";
 import { announce } from "./announce.ts";
 import { reportFailure } from "./kit.tsx";
-import { messageOf, useActors, useChannelPins, useChannels, useDmPins, useDocPins, useDocs, useSession } from "./session.ts";
+import { messageOf, useActors, useChannelPins, useChannels, useDmPins, useDocPins, useSession } from "./session.ts";
 import { useSortableList, type SortableList } from "./useSortableList.ts";
 
 /** A row of a section as it is drawn and moved: `key` as React keys it, `id` and `target` as the order names it. */
@@ -46,16 +45,17 @@ export type SidebarSections = ReturnType<typeof useSidebarSections>;
 
 /** Orders sent from this page: shown at once, then the server's lists fetched again (`sidebarOrder.ts`). */
 function useSidebarOrderController(): SidebarOrderController {
-  const { api } = useSession();
-  const queries = useQueryClient();
+  const { api, refreshAfterMutation } = useSession();
   const apiRef = useRef(api);
   apiRef.current = api;
+  const refreshRef = useRef(refreshAfterMutation);
+  refreshRef.current = refreshAfterMutation;
   const [controller] = useState(() =>
     createSidebarOrderController({
       send: (section, targets) => apiRef.current.setSidebarOrder({ section, targets }),
       refresh: async (section) => {
         const lists = section === "channels" ? [["channels"]] : section === "dms" ? [["actors"]] : [["channels"], ["docs", "list"], ["actors"]];
-        await Promise.all(lists.map((queryKey) => queries.invalidateQueries({ queryKey })));
+        await refreshRef.current(...lists.map((queryKey) => ({ queryKey })));
       },
       onFailed: (section, error) =>
         reportFailure(`Could not keep the new order of ${SIDEBAR_SECTION_TITLES[section]}`, messageOf(error)),
@@ -71,12 +71,11 @@ function useSidebarOrderController(): SidebarOrderController {
  */
 export function useSidebarSections() {
   const { effectiveChannels: pinnedChannels, pinnedIds, isPinned, togglePin } = useChannelPins();
-  const { effectiveDocs: pinnedDocs, pinnedDocRefSet } = useDocPins();
+  const { effectiveDocs: pinnedDocs, pinnedDocRefSet, loaded: docsIn } = useDocPins();
   const { effectiveOthers: everyOther, pinnedActorIds, isDmPinned } = useDmPins();
   const order = useSidebarOrderController();
   const places = useSyncExternalStore(order.subscribe, order.getSnapshot);
   const channelsIn = useChannels().data !== undefined;
-  const docsIn = useDocs().data !== undefined;
   const actorsIn = useActors().data !== undefined;
 
   const effectiveChannels = useMemo(() => withPlaces(pinnedChannels, places, (channel) => channel.id), [pinnedChannels, places]);

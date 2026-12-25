@@ -70,6 +70,65 @@ describeWeb("A Doc's progress (T-593)", () => {
     }
   });
 
+  it("lets the stubs of Tasks that can be done at the same time touch, and only those, whatever the height of their rows (T-1824)", { timeout: 90_000 }, async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const { agent } = workspace;
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Side by side", content: "# Side by side\n" });
+    const make = async (title: string, depends_on: readonly string[] = []) =>
+      (await api<TaskResponse>("POST", "/api/tasks", { title, assignee: agent.handle, labels: { outcome: doc.ref }, depends_on })).task.ref;
+    const start = await make("Start");
+    const long = "A title that is too long for one line on a phone and goes on below it";
+    const [one, other] = [await make(long, [start]), await make(long, [start])];
+    await make("End", [one, other]);
+    // The dark frame of the one under way is whole beside a faint one.
+    await api("PATCH", `/api/tasks/${start}`, { status: "in_progress" }, agent.token);
+    await api("PATCH", `/api/tasks/${start}`, { status: "done", result: "done" }, agent.token);
+    await api("PATCH", `/api/tasks/${one}`, { status: "in_progress" }, agent.token);
+
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 900 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/d/${doc.ref}`, { waitUntil: "networkidle" });
+      const progress = page.locator(`[data-outcome-progress="${doc.ref}"]`);
+      await progress.waitFor();
+      /** From the end of each stub to the start of the next, along the route. Those that share an edge are 1px over each other. */
+      const gaps = (from: "left" | "top", to: "right" | "bottom") => progress.locator(".task-stub").evaluateAll((all, [near, far]) => {
+        const boxes = all.map((each) => each.getBoundingClientRect());
+        return boxes.slice(1).map((box, index) => Math.round(box[near] - boxes[index]![far]));
+      }, [from, to] as const);
+      const stubs = progress.locator(".task-stub");
+
+      const [before, together, after] = await gaps("left", "right");
+      expect(together).toBe(-1);
+      expect(before).toBe(after);
+      expect(before).toBeGreaterThan(24);
+      expect(await progress.locator("[data-route-line]").count()).toBe(2);
+      expect(await stubs.nth(1).evaluate((element) => element.ownerDocument.defaultView!.getComputedStyle(element).zIndex)).toBe("1");
+
+      for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+        await page.setViewportSize(viewport);
+        if (await progress.getByRole("button", { name: "Show Tasks" }).count() > 0) await progress.getByRole("button", { name: "Show Tasks" }).click();
+        await expect.poll(async () => (await gaps("top", "bottom"))[1]).toBe(-1);
+        const [above, , below] = await gaps("top", "bottom");
+        expect(above).toBeGreaterThanOrEqual(12);
+        expect(below).toBeGreaterThanOrEqual(12);
+        // A number stands beside the first line of its title, however far down its stub reaches.
+        const off = await progress.locator("[data-outcome-task]").evaluateAll((rows) => rows.map((row) => {
+          const number = row.querySelector(".task-stub > .font-mono")!.getBoundingClientRect();
+          return Math.abs(number.top + number.height / 2 - (row.querySelector("a")!.getBoundingClientRect().top + 10));
+        }));
+        expect(Math.max(...off)).toBeLessThanOrEqual(1);
+      }
+      // The whole row still opens its Task, the stub of the one under way too, which lies over its neighbor.
+      await stubs.nth(1).click({ force: true });
+      await expect.poll(() => page.url()).toContain(one);
+    } finally {
+      await context.close();
+    }
+  });
+
   it("draws no line between Tasks that need nothing of each other, and only the count once all are done", { timeout: 60_000 }, async ({
     web: { api, browser, server, signIn, workspace },
   }) => {

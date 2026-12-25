@@ -396,6 +396,8 @@ export interface DocsQuery {
   /** A Home's conversation id. */
   readonly home?: string | undefined;
   readonly status?: DocListStatus | undefined;
+  /** Only visible, non-archived Docs the signed-in actor has pinned (server omits `status_line`). */
+  readonly pinned?: boolean | undefined;
 }
 
 export interface ApiOptions {
@@ -733,6 +735,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       if (query?.folder !== undefined) params.set("folder", query.folder);
       if (query?.home !== undefined) params.set("home", query.home);
       if (query?.status !== undefined) params.set("status", query.status);
+      if (query?.pinned === true) params.set("pinned", "true");
       const search = params.toString();
       return call("GET", search === "" ? "/api/docs" : `/api/docs?${search}`);
     },

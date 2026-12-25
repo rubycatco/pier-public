@@ -21,6 +21,9 @@ describeWeb("Answering while the list still shows the old request", () => {
       // The POST succeeds while the list still returns the earlier snapshot. No socket event will rescue it.
       await page.route(`**${path}/answer`, route => route.fulfill({ json: started }), { times: 1 });
       const button = page.getByRole("button", { name: "Answer: Grid" });
+      // It has only just come: `networkidle` can be over before the list is drawn (T-1810).
+      await button.waitFor();
+      await page.waitForTimeout(600);
       const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === "/api/inbox");
       await button.click();
       await refreshed;

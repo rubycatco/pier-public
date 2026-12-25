@@ -24,6 +24,7 @@ import { keepingDocChanges } from "../docs/docChangeLine.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { BOARD_HASH, hashForTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { describeTaskActivity, queuedWakeForTask, type ShownTaskQueuedWake, WAKE_WAIT_LABEL } from "../runs/activity.ts";
 import { askEntry, liveRunForTask } from "../runs/sideQuestion.ts";
 import { asksOf } from "../tasks/asks.ts";
@@ -97,7 +98,7 @@ export interface TaskActionController {
  * thing the Task asks is its card's own (`useAskActions`).
  */
 export function useTaskActions(taskRef: string): TaskActionController {
-  const { api, me, taskDrafts } = useSession();
+  const { api, me, taskDrafts, refreshAfterMutation } = useSession();
   const queries = useQueryClient();
   const upperRef = taskRef.toUpperCase();
   const detail = useTask(upperRef);
@@ -138,14 +139,12 @@ export function useTaskActions(taskRef: string): TaskActionController {
       const changed = await api.updateTask(task.ref, body);
       queries.setQueryData<TaskResponse>(["tasks", "one", task.ref], keepingDocChanges(changed));
       if (body.status === "done" || body.status === "canceled") taskDrafts.clearClosing(task.ref);
-      void queries.invalidateQueries({ queryKey: ["tasks"] });
-      void queries.invalidateQueries({ queryKey: ["inbox"] });
+      void refreshAfterMutation(queryPrefix("tasks"), queryPrefix("inbox"));
       changedOk = true;
     } catch (error) {
       // Do not leave a stale Task on screen while waiting for a socket event.
       if (error instanceof ApiError && error.status === 409) {
-        void queries.invalidateQueries({ queryKey: ["tasks"] });
-        void queries.invalidateQueries({ queryKey: ["inbox"] });
+        void refreshAfterMutation(queryPrefix("tasks"), queryPrefix("inbox"));
       }
       reportFailure(`${task.ref} was not changed`, messageOf(error));
     }

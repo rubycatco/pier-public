@@ -4,6 +4,7 @@ import { useContext, useMemo, useState, type ReactNode } from "react";
 import { groupTaskView, parseTaskView, TASK_VIEW_LIMIT, type TaskDto, type TaskView } from "@pier/shared/protocol";
 
 import { hashForTarget, navigateHash } from "../routes.ts";
+import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import { cardFor } from "../tasks/board.ts";
 import { Card } from "../ui/BoardCard.tsx";
 import { ALERT_TEXT, segmentClass, SEGMENT_GROUP } from "../ui/bits.tsx";
@@ -37,7 +38,7 @@ function LiveView({
 }) {
   const { api } = useSession();
   // Under `["tasks", ...]`, so a change to any Task reads it again, as the Board's lists are.
-  const tasks = useQuery({ queryKey: ["tasks", "view", view.query], queryFn: () => api.taskView(view.query) });
+  const tasks = useQuery({ queryKey: ["tasks", "view", view.query], queryFn: () => api.taskView(view.query), staleTime: LIVE_QUERY_STALE_TIME });
   if (tasks.error !== null) {
     const message = messageOf(tasks.error);
     return <Noted code={code} note={view.filterLine === undefined ? message : `Line ${view.filterLine} (filter): ${message}`} tone="error" />;

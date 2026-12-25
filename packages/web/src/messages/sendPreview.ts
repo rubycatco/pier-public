@@ -53,6 +53,10 @@ export function recipientsLine(preview: SendPreviewResponse, { dmWith }: { reado
   return { tone: "quiet", text: `Goes to ${namesOf(handles)}${where}` };
 }
 
+/** The line for a new comment on a Doc, which notifies `handles` (docs/commentReach.ts). */
+export const notifiesLine = (handles: readonly string[]): RecipientsLine =>
+  handles.length === 0 ? { tone: "amber", text: "Notifies nobody. Mention someone with @." } : { tone: "quiet", text: `Notifies ${namesOf(handles)}` };
+
 /** `@a`, `@a and @b`, `@a, @b and @c`, `@a, @b, @c and 2 more`. */
 function namesOf(handles: readonly string[]): string {
   const tagged = handles.map((handle) => `@${handle}`);

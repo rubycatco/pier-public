@@ -1555,8 +1555,8 @@ async function askedOf() {
     return result.body.task;
   };
   await byOwning({ status: "in_progress" });
-  const ask = (whom = workspace.agent.handle) =>
-    byOwning({ status: "waiting", waiting_on: "answer", waiting_note: "Is the plan sound?", waiting_for: whom });
+  const ask = (whom = workspace.agent.handle, instead?: string | null) =>
+    byOwning({ status: "waiting", waiting_on: "answer", waiting_note: "Is the plan sound?", waiting_for: whom, ...(instead == null ? {} : { waiting_replaces: instead }) });
   return { owning, task, byOwning, ask, room: task.workroom_conversation_id };
 }
 
@@ -1742,9 +1742,9 @@ describe("a Task that asks the agent for an answer", () => {
     expect(answered?.text).not.toContain("You are asked.");
     await acknowledged(room, answered);
 
-    await ask();
+    const again = await ask();
     const other = await database.db.transaction((tx) => createActor(tx, "agent"));
-    await ask(other.handle);
+    await ask(other.handle, again.waiting_event_id);
     expect((await api.send(owning, task.ref, { content: `${mention} and you?`, force: true })).status).toBe(201);
     const elsewhere = await compose(room);
     expect(elsewhere?.text).toContain("and you?");
@@ -1753,11 +1753,11 @@ describe("a Task that asks the agent for an answer", () => {
 
   it("does not wake it later for a question no longer asked of it", async () => {
     const { ask } = await askedOf();
-    await ask();
+    const asked = await ask();
     expect(await needsOfAgent()).toHaveLength(1);
     // The agent had no free slot; meanwhile the question went to another agent.
     const other = await database.db.transaction((tx) => createActor(tx, "agent"));
-    await ask(other.handle);
+    await ask(other.handle, asked.waiting_event_id);
     expect(await needsOfAgent()).toEqual([]);
   });
 });
@@ -1955,8 +1955,7 @@ describe("the agent's own wakes still to come where it is woken", () => {
 
 /** The line, for a message of the owner's at `seq` in the Task `ref`. */
 const hint = (ref: string, seq: number) =>
-  `${owner} wrote [${seq}] after ${ref} asked them. A message is not an answer: ${ref} still shows as waiting on them, ` +
-  `and its pull request's checks and reviews are recorded but wake you only once it is back in progress. ` +
+  `${owner} wrote [${seq}] after ${ref} asked them. A message is not an answer: ${ref} still shows as waiting on them. ` +
   `If what they wrote lets you go on, run pier task update ${ref} --status in_progress before you go on; if it asks you something, reply and leave it waiting.`;
 const given = async (workroomId: string, firstOfRun = false) => {
   const delivery = await compose(workroomId, { firstOfRun });

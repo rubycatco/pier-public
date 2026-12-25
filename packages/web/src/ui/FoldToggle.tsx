@@ -4,6 +4,7 @@
  */
 
 import { Icon, INLINE_QUIET_BUTTON } from "./bits.tsx";
+import { scrollItself } from "./pageScroll.ts";
 
 /** A fold the reader just opened or closed, waiting to be laid out. */
 export type PendingFold =
@@ -22,20 +23,20 @@ export function keepReadingPlace(anchor: HTMLElement | null, pending: PendingFol
   if (pending.kind === "collapse") {
     const scrollerTop = scroller.getBoundingClientRect().top;
     const anchorTop = anchor.getBoundingClientRect().top;
-    if (anchorTop < scrollerTop) scroller.scrollTop += anchorTop - scrollerTop;
+    if (anchorTop < scrollerTop) scrollItself(scroller, scroller.scrollTop + anchorTop - scrollerTop);
     return;
   }
   if (pending.topBefore !== undefined) {
     const delta = anchor.getBoundingClientRect().top - pending.topBefore;
-    if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
+    if (Math.abs(delta) > 0.5) scrollItself(scroller, scroller.scrollTop + delta);
   }
   if (pending.kind === "expand-focus" && pending.focused.isConnected) {
     const scrollerRect = scroller.getBoundingClientRect();
     const targetRect = pending.focused.getBoundingClientRect();
     if (targetRect.bottom > scrollerRect.bottom) {
-      scroller.scrollTop += targetRect.bottom - scrollerRect.bottom + 24;
+      scrollItself(scroller, scroller.scrollTop + targetRect.bottom - scrollerRect.bottom + 24);
     } else if (targetRect.top < scrollerRect.top) {
-      scroller.scrollTop += targetRect.top - scrollerRect.top - 24;
+      scrollItself(scroller, scroller.scrollTop + targetRect.top - scrollerRect.top - 24);
     }
   }
 }

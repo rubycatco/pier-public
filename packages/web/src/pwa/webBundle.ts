@@ -182,6 +182,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/tasks/approval.ts",
   "packages/web/src/tasks/ball.ts",
   "packages/web/src/tasks/shortLine.ts",
+  "packages/web/src/tasks/stillControls.ts",
   "packages/web/src/tasks/taskFormDrafts.ts",
   "packages/web/src/tasks/taskLine.ts",
   "packages/web/src/tasks/waitingOptions.ts",

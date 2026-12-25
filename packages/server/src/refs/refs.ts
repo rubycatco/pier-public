@@ -113,7 +113,7 @@ export function messageContainsAny(forms: ReadonlySet<string>): SQL {
 
 export async function findRefs(db: DbPool, reader: Actor, query: RefsQuery): Promise<RefsResponse> {
   const named = await resolve(db, reader, query.ref);
-  const forms = await writtenForms(db, reader, named);
+  const forms = await writtenForms(db, named);
   const found = await foundSources(db, reader, forms, named.message?.id);
   const inPlace = query.place === undefined ? found : found.filter((source) => source.conversation_target === query.place);
   const sources = query.group === REFS_GROUP_PLACE ? byPlace(inPlace) : inPlace;
@@ -186,7 +186,7 @@ export async function resolve(db: DbPool, reader: Actor, asked: string): Promise
  * Every way a text writes the named thing, as `formatRef` writes it: `T-42`, `#general:12` and the same with each
  * former name, `dm:alice+bob:7`. None for a message of an archived channel, whose name another may have now.
  */
-export async function writtenForms(db: DbPool, reader: Actor, named: Named): Promise<Set<string>> {
+export async function writtenForms(db: DbPool, named: Named): Promise<Set<string>> {
   const { conversation, seq } = named;
   const suffix = seq === undefined ? "" : `:${seq}`;
   if (conversation.kind === "task" || conversation.kind === "doc") {

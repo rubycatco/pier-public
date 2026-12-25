@@ -5,6 +5,7 @@ import { MAX_TASK_NOTE_LENGTH, type TaskDto, type TaskResponse, type TaskWaiting
 
 import { keepingDocChanges } from "../docs/docChangeLine.ts";
 import { Markdown } from "../messages/Markdown.tsx";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import {
   answerOfDrafts,
   answerShown,
@@ -38,7 +39,8 @@ import {
 } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
-import { useRequestGuard } from "./requestGuard.ts";
+import { showItself } from "./pageScroll.ts";
+import { useReaderChanges, useRequestGuard } from "./requestGuard.ts";
 import { fitQuestions, observeReplyLayout } from "./requestLayout.ts";
 import { messageOf, useSession } from "./session.ts";
 
@@ -85,7 +87,7 @@ export function QuestionCardForm({
   readonly disabled?: boolean;
   onAnswerInWords(): void;
 }) {
-  const { api, me, taskDrafts } = useSession();
+  const { api, me, taskDrafts, refreshAfterMutation } = useSession();
   const queries = useQueryClient();
   const request = requestKeyForTask(task);
   const held = useAskDraft(task, request).picks;
@@ -113,15 +115,19 @@ export function QuestionCardForm({
   const [open, setOpen] = useState({ request, at: kept });
   if (open.request !== request) setOpen({ request, at: kept });
   const at = steps ? open.at : 0;
+  const [changes, noteChange] = useReaderChanges();
   /** The question `Next` goes to; with none left but this one, the same button sends. */
   const onward = steps ? nextUnanswered(drafts, at) : undefined;
-  useLayoutEffect(() => observeReplyLayout(card.current, fitQuestions), [request, at]);
+  // Also as a field opens, so what that scrolls is drawn with it.
+  const writing = drafts.map((draft) => draft.writing).join();
+  useLayoutEffect(() => observeReplyLayout(card.current, fitQuestions), [request, at, writing]);
   const guard = useRequestGuard(String(at));
 
   const goTo = (index: number, follow = true): void => {
     clearTimeout(goingOn.current);
     if (index === at) return;
     moved.current = follow;
+    noteChange();
     setOpen({ request, at: index });
     // What was chosen while the last choice was still shown counts too.
     taskDrafts.writePicks(task.ref, draftsFor(questions, taskDrafts.get(task.ref, request).picks?.drafts), request, index);
@@ -135,7 +141,7 @@ export function QuestionCardForm({
     const question = fieldsets.current[at];
     const control = step || (question?.querySelector("[data-question-option][aria-checked=true]") ?? question?.querySelector("[data-question-option]"));
     if (control instanceof HTMLElement) control.focus({ preventScroll: true });
-    stepRow.current?.scrollIntoView({ block: "nearest" });
+    showItself(stepRow.current);
   }, [at]);
 
   const onArrow = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -154,11 +160,10 @@ export function QuestionCardForm({
       const changed = await api.answerTask(task.ref, { answer: answerOfDrafts(questions, answering), ...asked });
       queries.setQueryData<TaskResponse>(["tasks", "one", task.ref], keepingDocChanges(changed));
       taskDrafts.clearDecision(task.ref, request);
-      void queries.invalidateQueries({ queryKey: ["tasks"] });
-      void queries.invalidateQueries({ queryKey: ["inbox"] });
+      void refreshAfterMutation(queryPrefix("tasks"), queryPrefix("inbox"));
     } catch (error) {
       reportFailure(`${task.ref} was not answered`, messageOf(error));
-      void queries.invalidateQueries({ queryKey: ["tasks"] });
+      void refreshAfterMutation(queryPrefix("tasks"));
     }
     setSending(false);
   };
@@ -170,12 +175,12 @@ export function QuestionCardForm({
       return;
     }
     if (unanswered.length > 0) {
+      noteChange();
       setTriedFor(request);
       const first = fieldsets.current[unanswered[0] ?? 0];
       const control = first?.querySelector<HTMLElement>("input[type=text]") ?? first?.querySelector<HTMLElement>("[data-question-option]");
       // The question with it, where both fit.
-      for (const each of [first, first?.querySelector("legend")]) each?.scrollIntoView({ block: "nearest" });
-      control?.scrollIntoView({ block: "nearest" });
+      for (const each of [first, first?.querySelector("legend"), control]) showItself(each);
       control?.focus({ preventScroll: true });
       return;
     }
@@ -185,6 +190,7 @@ export function QuestionCardForm({
   const change = (index: number, next: QuestionDraft): void => {
     const all = drafts.map((draft, each) => (each === index ? next : draft));
     clearTimeout(goingOn.current);
+    noteChange();
     taskDrafts.writePicks(task.ref, all, request, steps ? at : undefined);
     if (!steps || questions[index]?.multi || next.writing || !isAnswered(next)) return;
     const following = nextUnanswered(all, index);
@@ -202,7 +208,7 @@ export function QuestionCardForm({
   const single = questions.length === 1;
   const tap = (question: TaskWaitingQuestion) => (question.multi === true ? "any" : sendsOnTap ? "send" : "one");
   return (
-    <div ref={card} className="@container/questions not-first:mt-1.5" data-question-card={task.ref} {...guard} onKeyDown={onArrow}>
+    <div ref={card} className="@container/questions not-first:mt-1.5" data-question-card={task.ref} data-reader-changes={changes} {...guard} onKeyDown={onArrow}>
       {steps && (
         <div ref={stepRow} role="group" aria-label="Questions" className="mb-3 flex scroll-my-2 border-b border-hairline" data-question-steps="">
           {questions.map((question, index) => {
@@ -379,6 +385,7 @@ function QuestionHeading({ question, index, missing, single, numbered, shown, yo
             <button
               type="button"
               aria-expanded={expanded}
+              data-reader-changes={expanded}
               onClick={() => setExpanded(!expanded)}
               className={`ml-auto shrink-0 pointer-coarse:min-h-8 ${LINK_BUTTON}`}
             >

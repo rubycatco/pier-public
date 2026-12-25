@@ -207,6 +207,40 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await notifications.getByRole("button", { name: "Turn off notifications" }).waitFor();
       expect(await database.db.select({ preview: schema.pushSubscriptions.preview }).from(schema.pushSubscriptions)).toEqual([{ preview: true }]);
 
+      // A SW push renewal arriving while hidden must sync on first foreground return even within the 60s throttle
+      // window, while a subsequent ordinary visibility toggle without a renewal remains throttled (T-1743).
+      await page.waitForTimeout(500);
+      const renewal = "https://web.push.apple.com/test-renewal";
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+        localStorage.setItem("test-push-endpoint", ${JSON.stringify(renewal)});
+        navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: "pier:push-subscription-changed" }));
+      })()`);
+      await page.waitForTimeout(1200);
+      const endpointInDb = async () => (await database.db.select({ endpoint: schema.pushSubscriptions.endpoint }).from(schema.pushSubscriptions))[0]?.endpoint;
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      await expect.poll(endpointInDb).toBe(renewal);
+
+      const pushPuts: string[] = [];
+      page.on("request", (req) => {
+        if (req.method() === "PUT" && req.url().includes("/api/push/installations")) pushPuts.push(req.url());
+      });
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      await page.waitForTimeout(200);
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      await page.waitForTimeout(400);
+      expect(pushPuts).toEqual([]);
+
       // Reload directly inside a mobile conversation without ever opening the sidebar or account menu:
       // a rotated browser push endpoint must still synchronize in the background.
       const rotatedEndpoint = "https://web.push.apple.com/test-installation-rotated";
@@ -1564,6 +1598,47 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await page.getByText("PWA Shell Upgrade Doc", { exact: true }).first().waitFor({ timeout: 10_000 });
       expect(pageReloads).toBe(0);
       expect(await page.evaluate("window.__pierNoReloadSentinel")).toBe("alive");
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+
+  it("shows a channel created and a channel guide bound elsewhere after a healthy foreground resume (T-1743)", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 990 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/c/${workspace.channelName}`, { waitUntil: "domcontentloaded" });
+      const sidebar = page.locator('nav[aria-label="Conversations"]');
+      await sidebar.getByText(workspace.channelName, { exact: true }).first().waitFor({ timeout: 5_000 });
+
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      const inboxRefresh = page.waitForResponse(
+        (res) => res.url().endsWith("/api/inbox") && res.request().headers()["x-pier-cause"] === "conv",
+        { timeout: 5_000 },
+      );
+      await api("POST", "/api/channels", { name: "review-channel", private: false, members: [] });
+      await inboxRefresh;
+      const { doc } = await api<{ doc: { ref: string } }>("POST", "/api/docs", { title: "Channel guide", content: "Guide body." });
+      await api("POST", `/api/channels/${encodeURIComponent(workspace.channelName)}/guide`, { doc: doc.ref });
+
+      await page.waitForTimeout(1_100);
+      const channelsResume = page.waitForResponse(
+        (res) => res.url().endsWith("/api/channels") && res.request().headers()["x-pier-cause"] === "resume",
+        { timeout: 5_000 },
+      );
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      await channelsResume;
+      await sidebar.getByText("review-channel", { exact: true }).first().waitFor({ timeout: 5_000 });
+      await page.locator("main header").getByRole("link", { name: new RegExp(doc.ref) }).waitFor({ timeout: 5_000 });
     } finally {
       await context.close();
     }

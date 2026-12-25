@@ -1,8 +1,17 @@
 import { QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { DocContentResponse, DocDto, DocsResponse } from "@pier/shared/protocol";
+
 import type { Api } from "../api/client.ts";
-import { docQueryStaleAfter } from "./docQueries.ts";
+import {
+  applyDocPinSettled,
+  applyPinnedDocOverrides,
+  cachedDocListTitle,
+  docQueryStaleAfter,
+  getServerDocPinnedAt,
+  PINNED_DOCS_QUERY_KEY,
+} from "./docQueries.ts";
 import type { ChangeEvent } from "./eventSocket.ts";
 import { createLiveSyncController, LIVE_SYNC_BATCH_MS } from "./useLiveSync.ts";
 
@@ -105,6 +114,7 @@ describe("a Doc's change on a page holding several Docs", () => {
 describe("which Doc queries a Doc's change makes stale", () => {
   it.each([
     [["docs", "list"], true],
+    [PINNED_DOCS_QUERY_KEY, true],
     [["docs", "list", "folder", "pier", undefined, "open"], true],
     [["docs", "one", "D-12"], true],
     [["docs", "one", "d-12"], true],
@@ -115,5 +125,134 @@ describe("which Doc queries a Doc's change makes stale", () => {
     [["tasks", "one", "D-12"], false],
   ])("%j: %s for D-12", (queryKey, stale) => {
     expect(docQueryStaleAfter({ queryKey }, "D-12")).toBe(stale);
+  });
+});
+
+function sampleDoc(overrides: Partial<DocDto> = {}): DocDto {
+  return {
+    id: "doc-1",
+    ref: "D-1",
+    title: "Plan",
+    status: "working",
+    folder: null,
+    version: 1,
+    settled_version: null,
+    open_comments: 0,
+    pinned_at: null,
+    sidebar_position: null,
+    created_by: "ada",
+    home: null,
+    conversation_id: "conv-doc-1",
+    created_at: "2026-12-20T00:00:00.000Z",
+    updated_at: "2026-12-20T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("pinned Doc cache helpers (T-1747)", () => {
+  it("picks the freshest server pinned_at across pinned, full list, and single-Doc queries", () => {
+    const queries = new QueryClient();
+    const doc = sampleDoc({ pinned_at: "2026-12-20T01:00:00.000Z" });
+    queries.setQueryData<DocsResponse>(["docs", "list"], { docs: [doc] }, { updatedAt: 100 });
+    // Newer pinned list without `doc` means another device unpinned it.
+    queries.setQueryData<DocsResponse>(PINNED_DOCS_QUERY_KEY, { docs: [] }, { updatedAt: 200 });
+    expect(getServerDocPinnedAt(queries, doc.conversation_id)).toBeNull();
+
+    // Newer single-Doc fetch with a fresh pin wins over older pinned list.
+    queries.setQueryData<DocContentResponse>(
+      ["docs", "one", "D-1"],
+      { doc: { ...doc, pinned_at: "2026-12-20T02:00:00.000Z" }, content: "# Plan", blocks: [], has_discussion: false },
+      { updatedAt: 300 },
+    );
+    expect(getServerDocPinnedAt(queries, doc.conversation_id)).toBe("2026-12-20T02:00:00.000Z");
+  });
+
+  it("applies optimistic pins from lookupDoc and optimistic unpins onto pinnedDocs", () => {
+    const pinned = sampleDoc({ id: "doc-1", ref: "D-1", conversation_id: "c-1", pinned_at: "2026-12-20T01:00:00.000Z" });
+    const other = sampleDoc({ id: "doc-2", ref: "D-2", conversation_id: "c-2", pinned_at: null });
+    const overrides = new Map<string, string | null>([
+      ["c-1", null],
+      ["c-2", "2026-12-20T03:00:00.000Z"],
+    ]);
+
+    const result = applyPinnedDocOverrides([pinned], overrides, (id) => (id === "c-2" ? other : undefined));
+    expect(result.map((entry) => [entry.ref, entry.pinned_at])).toEqual([
+      ["D-1", null],
+      ["D-2", "2026-12-20T03:00:00.000Z"],
+    ]);
+  });
+
+  it("updates pinned, full, folder, and single-Doc caches on settle without dropping status_line from full list", () => {
+    const queries = new QueryClient();
+    const docWithStatus = sampleDoc({ status_line: "Ready to ship", pinned_at: null });
+    const docWithoutStatus = sampleDoc({ pinned_at: null });
+    queries.setQueryData<DocsResponse>(["docs", "list"], { docs: [docWithStatus] });
+    queries.setQueryData<DocsResponse>(["docs", "list", "folder", "pier", undefined, "active"], { docs: [docWithoutStatus] });
+    queries.setQueryData<DocsResponse>(PINNED_DOCS_QUERY_KEY, { docs: [] });
+    queries.setQueryData<DocContentResponse>(["docs", "one", "D-1"], {
+      doc: docWithoutStatus,
+      content: "# Plan",
+      blocks: [],
+      has_discussion: false,
+    });
+
+    const pinnedAt = "2026-12-20T04:00:00.000Z";
+    expect(applyDocPinSettled(queries, docWithStatus.conversation_id, pinnedAt)).toBe(false);
+    expect(queries.getQueryData<DocsResponse>(PINNED_DOCS_QUERY_KEY)?.docs.map((entry) => [entry.ref, entry.pinned_at])).toEqual([
+      ["D-1", pinnedAt],
+    ]);
+    expect(queries.getQueryData<DocsResponse>(["docs", "list"])?.docs[0]).toMatchObject({
+      ref: "D-1",
+      pinned_at: pinnedAt,
+      status_line: "Ready to ship",
+    });
+    expect(queries.getQueryData<DocsResponse>(["docs", "list", "folder", "pier", undefined, "active"])?.docs[0]?.pinned_at).toBe(pinnedAt);
+    expect(queries.getQueryData<DocContentResponse>(["docs", "one", "D-1"])?.doc.pinned_at).toBe(pinnedAt);
+
+    expect(applyDocPinSettled(queries, docWithStatus.conversation_id, null)).toBe(false);
+    expect(queries.getQueryData<DocsResponse>(PINNED_DOCS_QUERY_KEY)?.docs).toEqual([]);
+    expect(queries.getQueryData<DocsResponse>(["docs", "list"])?.docs[0]).toMatchObject({
+      ref: "D-1",
+      pinned_at: null,
+      status_line: "Ready to ship",
+    });
+    expect(queries.getQueryData<DocContentResponse>(["docs", "one", "D-1"])?.doc.pinned_at).toBeNull();
+  });
+
+  it("preserves existing invalidation marks and timestamps when settling a pin", async () => {
+    const queries = new QueryClient();
+    const doc = sampleDoc({ ref: "D-5", conversation_id: "conv-5", pinned_at: null });
+    const other = sampleDoc({ id: "doc-6", ref: "D-6", title: "Old title", conversation_id: "conv-6", pinned_at: null });
+    queries.setQueryData<DocsResponse>(["docs", "list"], { docs: [doc, other] }, { updatedAt: 100 });
+    queries.setQueryData<DocsResponse>(PINNED_DOCS_QUERY_KEY, { docs: [] }, { updatedAt: 100 });
+    await queries.invalidateQueries({ queryKey: ["docs", "list"], exact: true, refetchType: "none" });
+
+    expect(applyDocPinSettled(queries, "conv-5", "2026-12-20T05:00:00.000Z")).toBe(false);
+    const fullList = queries.getQueryCache().find<DocsResponse>({ queryKey: ["docs", "list"], exact: true });
+    expect(fullList?.state.isInvalidated).toBe(true);
+    expect(fullList?.state.dataUpdatedAt).toBe(100);
+    expect(fullList?.state.data?.docs[0]?.pinned_at).toBe("2026-12-20T05:00:00.000Z");
+    expect(cachedDocListTitle(queries, "D-6")).toEqual({ title: "Old title", updatedAt: 100, fresh: false });
+  });
+
+  it("asks to refresh pinned Docs when pinning a Doc not present in any cache", () => {
+    const queries = new QueryClient();
+    queries.setQueryData<DocsResponse>(PINNED_DOCS_QUERY_KEY, { docs: [] });
+    expect(applyDocPinSettled(queries, "unknown-conv", "2026-12-20T04:00:00.000Z")).toBe(true);
+  });
+
+  it("reads cached Doc titles with freshness so invalidated inactive lists trigger a single-Doc refresh", async () => {
+    const queries = new QueryClient();
+    queries.setQueryData<DocsResponse>(["docs", "list"], { docs: [sampleDoc({ ref: "D-7", title: "Old title" })] }, { updatedAt: 100 });
+    expect(cachedDocListTitle(queries, "d-7")).toEqual({ title: "Old title", updatedAt: 100, fresh: true });
+
+    // Invalidating an inactive full list marks its title stale instead of blocking fallback reads.
+    await queries.invalidateQueries({ queryKey: ["docs", "list"], refetchType: "none" });
+    expect(cachedDocListTitle(queries, "d-7")).toEqual({ title: "Old title", updatedAt: 100, fresh: false });
+
+    // A fresh pinned list entry wins over an invalidated full list entry even if older or newer.
+    queries.setQueryData<DocsResponse>(PINNED_DOCS_QUERY_KEY, { docs: [sampleDoc({ ref: "D-7", title: "New title" })] }, { updatedAt: 200 });
+    expect(cachedDocListTitle(queries, "d-7")).toEqual({ title: "New title", updatedAt: 200, fresh: true });
+    expect(cachedDocListTitle(queries, "D-99")).toBeUndefined();
   });
 });

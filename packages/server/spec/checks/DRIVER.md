@@ -55,9 +55,9 @@ Whoever acts is given as `"by": "<handle of a person>"` or `"turn": "<id of a tu
 | `{"op":"assign","by":"alice","task":"<id>","to":"bo"}` Also how an agent takes a Task: `to` is itself. | `not_woken` |
 | `{"op":"ask","turn":"<id>","task":"<id>","of":"bo","text":"…"}` `of` is a person or an agent. | `id` of the question, `not_woken` |
 | `{"op":"request","turn":"<id>","task":"<id>","text":"…"}` Requests the owner's approval. | `id` of the request |
-| `{"op":"answer","by":"alice","task":"<id>",["question":"<id>"],"text":"…"}` Without `question`, whoever answers, a person or a turn, has the current one before them. For the checks only: what you build for use has to say which one (TASKS 4). | `not_woken` |
+| `{"op":"answer","by":"alice","task":"<id>",["question":"<id>"],"text":"…"}` Without `question`, whoever answers, a person or a turn, has the one they are asked now before them. For the checks only: what you build for use has to say which one (TASKS 4). | `not_woken` |
 | `{"op":"decide","by":"alice","task":"<id>","request":"<id>","approve":true,["text":"…"]}` `false` declines. `text` is the note. | `not_woken` |
-| `{"op":"withdraw","by":"alice","task":"<id>"}` Takes back what the Task asks. | `not_woken` |
+| `{"op":"withdraw","by":"alice","task":"<id>"}` Takes back all that the Task asks. | `not_woken` |
 | `{"op":"finish","turn":"<id>","task":"<id>","text":"…"}` The Task is done. | `not_woken` |
 | `{"op":"cancel","by":"alice","task":"<id>","text":"…"}` | `not_woken` |
 | `{"op":"reopen","by":"alice","task":"<id>","text":"…"}` | `not_woken` |
@@ -116,7 +116,7 @@ Whoever acts is given as `"by": "<handle of a person>"` or `"turn": "<id of a tu
 
 - `state` is `open`, `waiting`, `done` or `canceled`. A finer state of yours counts as `open`.
 - `held_up`: a Task it needs is not done (TASKS 6). Only that, not that it waits.
-- `waits` is `null` unless it waits; its `kind` is `answer` or `approval`. `assignee`, `result` and `note` are `null` when there is none.
+- `waits` is `null` unless it waits; its `kind` is `answer` or `approval`. Of several things asked, give any one: the checks look at it only when there is one. `assignee`, `result` and `note` are `null` when there is none.
 - `decisions` has every approval and refusal in order.
 
 ## `wakes`

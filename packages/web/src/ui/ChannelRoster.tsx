@@ -1,4 +1,3 @@
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import type { ChannelGuideDto, CredentialLimitDto } from "@pier/shared/protocol";
@@ -30,8 +29,10 @@ import {
 } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { Select } from "./kitSelect.tsx";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import {
   messageOf,
+  type Session,
   useActors,
   useChannelMembers,
   useDocs,
@@ -42,15 +43,13 @@ import {
 } from "./session.ts";
 
 /** Invalidates every cached query affected by a channel's membership, watching, or guide change. */
-export async function invalidateChannelQueries(queries: QueryClient, channelName?: string): Promise<void> {
-  await Promise.all([
-    queries.invalidateQueries({ queryKey: ["channels"] }),
-    queries.invalidateQueries({
-      queryKey: channelName === undefined ? ["manage", "members"] : ["manage", "members", channelName],
-    }),
-    queries.invalidateQueries({ queryKey: ["manage", "agents"] }),
-    queries.invalidateQueries({ queryKey: ["actors", "in"] }),
-  ]);
+async function invalidateChannelQueries(refreshAfterMutation: Session["refreshAfterMutation"], channelName?: string): Promise<void> {
+  await refreshAfterMutation(
+    queryPrefix("channels"),
+    queryPrefix("manage", "members", ...(channelName === undefined ? [] : [channelName])),
+    queryPrefix("manage", "agents"),
+    queryPrefix("actors", "in"),
+  );
 }
 
 export interface ChannelSettingsActions {
@@ -65,8 +64,7 @@ export interface ChannelSettingsActions {
 
 /** Shared mutations for channel guide, membership, and agent watching toggles across Channel Details and Manage. */
 export function useChannelSettingsActions(channelName: string): ChannelSettingsActions {
-  const { api } = useSession();
-  const queries = useQueryClient();
+  const { api, refreshAfterMutation } = useSession();
   const [busyHandles, setBusyHandles] = useState<ReadonlySet<string>>(() => new Set());
   const [busyGuide, setBusyGuide] = useState(false);
   const [addingMember, setAddingMember] = useState(false);
@@ -88,7 +86,7 @@ export function useChannelSettingsActions(channelName: string): ChannelSettingsA
       markHandle(handle, true);
       try {
         await api.setConversationWatching(`#${channelName}`, { handle, on });
-        await invalidateChannelQueries(queries, channelName);
+        await invalidateChannelQueries(refreshAfterMutation, channelName);
       } catch (error) {
         reportFailure(
           on
@@ -104,7 +102,7 @@ export function useChannelSettingsActions(channelName: string): ChannelSettingsA
       setAddingMember(true);
       try {
         await api.addChannelMembers(channelName, [handle]);
-        await invalidateChannelQueries(queries, channelName);
+        await invalidateChannelQueries(refreshAfterMutation, channelName);
         return true;
       } catch (error) {
         reportFailure(`@${handle} was not added to #${channelName}`, messageOf(error));
@@ -117,7 +115,7 @@ export function useChannelSettingsActions(channelName: string): ChannelSettingsA
       markHandle(handle, true);
       try {
         await api.removeChannelMember(channelName, handle);
-        await invalidateChannelQueries(queries, channelName);
+        await invalidateChannelQueries(refreshAfterMutation, channelName);
       } catch (error) {
         reportFailure(`@${handle} is still in #${channelName}`, messageOf(error));
       } finally {
@@ -129,7 +127,7 @@ export function useChannelSettingsActions(channelName: string): ChannelSettingsA
       setBusyGuide(true);
       try {
         await api.setChannelGuide(channelName, doc);
-        await queries.invalidateQueries({ queryKey: ["channels"] });
+        await refreshAfterMutation(queryPrefix("channels"));
       } catch (error) {
         reportFailure(
           doc === null
@@ -458,8 +456,7 @@ function AgentMemberRow({
  * under the old one (Workspace). Its old name still names it, so links and bookmarks keep working.
  */
 export function ChannelRename({ channelName, onDone }: { readonly channelName: string; onDone(): void }) {
-  const { api } = useSession();
-  const queries = useQueryClient();
+  const { api, refreshAfterMutation } = useSession();
   const [name, setName] = useState(channelName);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
@@ -471,7 +468,7 @@ export function ChannelRename({ channelName, onDone }: { readonly channelName: s
     setProblem(undefined);
     try {
       await api.renameChannel(channelName, wanted);
-      await invalidateChannelQueries(queries);
+      await invalidateChannelQueries(refreshAfterMutation);
       onDone();
     } catch (error) {
       setProblem(messageOf(error));

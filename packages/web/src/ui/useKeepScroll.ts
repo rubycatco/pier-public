@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { scrollItself } from "./pageScroll.ts";
+
 /** WebKit can reset a list that comes back from `display: none` a frame or two after it shows again. */
 const SETTLE_FRAMES = 3;
 
@@ -45,7 +47,7 @@ export function useKeepScroll(hidden: boolean, destination?: string): (element: 
     const restore = () => {
       for (const [target, top] of tops.current) {
         if (!target.isConnected) tops.current.delete(target);
-        else if (target.scrollTop !== top) target.scrollTop = top;
+        else if (target.scrollTop !== top) scrollItself(target, top);
       }
     };
     restore();

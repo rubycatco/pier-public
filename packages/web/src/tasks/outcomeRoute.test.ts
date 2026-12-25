@@ -123,6 +123,25 @@ describe("what of the route fits in two rows", () => {
     expect(drawn(view)).toBe("1647-1648 1649-1650-1651");
   });
 
+  it("counts the Tasks of one stage as one piece that touches, and wraps it by itself only where no row holds it", () => {
+    const start = task(1000);
+    const mates = (count: number) => [start, ...Array.from({ length: count }, (_, index) => task(1001 + index, "todo", { needs: [start] }))];
+    // A stub of four digits is 74.6px wide, and 28px lead to a stage: the pair takes 176.2px, with one edge for both.
+    // At 177 each is on a row of its own. At 176 the pair wraps too, which would make three.
+    expect(routeView(routeOf(mates(2)), 177).hidden).toBe(0);
+    expect(routeView(routeOf(mates(2)), 176).hidden).toBeGreaterThan(0);
+    // Nine beside each other are wider than the text, and more than a row of their own.
+    expect(routeView(routeOf(mates(8)), WIDE).hidden).toBe(0);
+    expect(routeView(routeOf(mates(9)), WIDE).hidden).toBeGreaterThan(0);
+  });
+
+  it("counts one Task done as wide as its stub, which is wider than a fold", () => {
+    const tasks = inOneChain("done").map((each) => (each.ref === "T-1653" ? { ...each, status: "in_progress" as const } : each));
+    // The far end is under way, so nothing can be cut off it, and the whole would take three rows.
+    expect(routeView(routeOf(tasks), PHONE).hidden).toBeGreaterThan(0);
+    expect(routeView(routeOf(tasks), WIDE).hidden).toBe(0);
+  });
+
   it("keeps the stage under way of a chain, however far along it is", () => {
     const [first, ...rest] = Array.from({ length: 9 }, (_, index) => index);
     const tasks: TaskDto[] = [task(1000 + first!)];

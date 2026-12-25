@@ -32,6 +32,7 @@ export * from "./prFeedback.ts";
 export * from "./releaseWatch.ts";
 export * from "./repoPulls.ts";
 export * from "./debugReport.ts";
+export * from "./docMerge.ts";
 export * from "./docOutline.ts";
 export * from "./docPassage.ts";
 export * from "./docs.ts";

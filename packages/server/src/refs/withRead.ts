@@ -63,7 +63,7 @@ export async function refsWithRead(tx: DbTx, reader: Actor, conversation: Visibl
   const shownUpTo = looked?.at;
   if (shownUpTo === undefined) throw new Error("Reading the open transactions returned no row");
 
-  const forms = await writtenForms(tx, reader, named);
+  const forms = await writtenForms(tx, named);
   // One row per place, as the full read lists them (T-219); with "new", counting only the new references there.
   const sources = byPlace(await sourcesOf(tx, reader, forms, named.message?.id, which === "new" ? held.since : undefined));
 

@@ -293,3 +293,92 @@ describe("a steer (T-1462)", () => {
     expect(closed.holdingDelivery).toBe(false);
   });
 });
+
+/** A turn begun by delivery 3, with these handed into it, all still unread. */
+const handed = (...seqs: readonly number[]) => {
+  const accounts = new TurnAccounts();
+  const given: number[] = [];
+  accounts.took(3, "3", "new_turn", { awaitsRead: true, onGiven: () => given.push(3) });
+  accounts.began(["3"]);
+  for (const seq of seqs) accounts.took(seq, `${seq}`, "running_turn", { awaitsRead: true, onGiven: () => given.push(seq) });
+  return { accounts, given };
+};
+
+describe("a delivery handed into the running turn of a runtime that says when it has read it (T-1800)", () => {
+  it("counts as given once it is read, once only, and stays where it was among the turns", () => {
+    const { accounts, given } = handed(4);
+    expect(given).toEqual([3]);
+    accounts.read("4");
+    accounts.read("4");
+    expect(given).toEqual([3, 4]);
+
+    // Read, and yet not known to be this turn's: an end that names only 3 settles only 3.
+    accounts.ended(["3"]);
+    expect(accounts.through).toBe(3);
+    expect(accounts.unsure).toBe(true);
+    accounts.resolveUnsure("settled");
+    expect(accounts.through).toBe(4);
+    expect(given).toEqual([3, 4]);
+  });
+
+  it("is not given by a turn that takes it over, only by being named or by that turn ending well", () => {
+    const { accounts, given } = handed(4, 5);
+    accounts.ended(["3"]);
+    accounts.resolveUnsure("next");
+    accounts.began();
+    // Stopped here, 4 and 5 are both still owed.
+    expect(given).toEqual([3]);
+    accounts.began(["4"]);
+    // Stopped here, 5 is.
+    expect(given).toEqual([3, 4]);
+
+    accounts.ended(undefined);
+    expect(accounts.through).toBe(5);
+    expect(given).toEqual([3, 4, 5]);
+  });
+
+  it("is not given either by a turn whose beginning names another one alone", () => {
+    const { accounts, given } = handed(4, 5);
+    accounts.ended(["3"]);
+    accounts.resolveUnsure("next");
+    accounts.began(["4"]);
+    expect(given).toEqual([3, 4]);
+    accounts.read("5");
+    expect(given).toEqual([3, 4, 5]);
+  });
+
+  it("is given once by the end that settles it, when the runtime never said so", () => {
+    const { accounts, given } = handed(4);
+    accounts.ended(undefined);
+    expect(given).toEqual([3]);
+    accounts.resolveUnsure("settled");
+    accounts.read("4");
+    expect(given).toEqual([3, 4]);
+  });
+
+  it("is never given once its turn failed, or its session closed, before it was read", () => {
+    const failed = handed(4);
+    failed.accounts.ended(["3", "4"], false);
+    failed.accounts.read("4");
+    expect(failed.given).toEqual([3]);
+
+    const closed = handed(4);
+    closed.accounts.dropped();
+    closed.accounts.read("4");
+    expect(closed.given).toEqual([3]);
+  });
+
+  it("differs from the rest: at once without a number or without the runtime's word, and queued input waits for its turn", () => {
+    const { accounts, given } = handed();
+    accounts.took(0, "notice", "running_turn", { awaitsRead: true, onGiven: () => given.push(0) });
+    accounts.took(4, "4", "running_turn", { onGiven: () => given.push(4) });
+    expect(given).toEqual([3, 0, 4]);
+
+    accounts.took(5, "5", "queued", { awaitsRead: true, onGiven: () => given.push(5) });
+    accounts.read("5");
+    expect(given).toEqual([3, 0, 4]);
+    accounts.ended(["3", "4"]);
+    accounts.began();
+    expect(given).toEqual([3, 0, 4, 5]);
+  });
+});

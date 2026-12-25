@@ -133,7 +133,11 @@ export function serveTasks(
     onTaskChanged?.(change);
     // What the Task reported where it came from is a message like any other.
     if (change.projection !== undefined) onMessageSent?.(change.projection);
-    const response: TaskResponse = { task: withTaskRelease(change.task, liveReleases()), ...notWoken };
+    const response: TaskResponse = {
+      task: withTaskRelease(change.task, liveReleases()),
+      ...notWoken,
+      ...(change.replacedAsk === undefined ? {} : { replaced_seq: change.replacedAsk }),
+    };
     return c.json(response);
   });
 

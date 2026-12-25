@@ -8,8 +8,9 @@
  * Sizes and places are in the picture's own pixels, across from the left edge of the window and down from the top of
  * the header.
  */
-import { isPhone, type WindowSky } from "../windowSky.ts";
+import { isPhone, WORDS, type WindowSky } from "../windowSky.ts";
 import { clamp, dither, grainOf, hash, mix, noise, sizeCanvas, type Rgb, type Scheme } from "./dither.ts";
+import { sleigh, SLEIGH_PAINT } from "./sleigh.ts";
 
 /** Rows of water at the lower edge. */
 export const SEA = 3;
@@ -53,9 +54,14 @@ const MOON: Readonly<Record<Scheme, { readonly lit: Rgb; readonly shaded: Rgb; r
 const STAR: Readonly<Record<Scheme, Rgb>> = { light: [255, 255, 255], dark: [255, 240, 206] };
 
 type Sprite = readonly string[];
+export interface Placed {
+  readonly x: number;
+  readonly y: number;
+  readonly sprite: Sprite;
+}
 const PAINT: Readonly<Record<Scheme, Readonly<Record<string, Rgb>>>> = {
-  light: { c: [255, 255, 255], u: [214, 236, 242], s: [255, 255, 255], m: [110, 74, 60], h: [196, 86, 62] },
-  dark: { c: [70, 114, 134], u: [44, 86, 108], s: [236, 232, 214], m: [110, 74, 60], h: [196, 104, 86] },
+  light: { ...SLEIGH_PAINT.light, c: [255, 255, 255], u: [214, 236, 242], s: [255, 255, 255], m: [110, 74, 60], h: [196, 86, 62] },
+  dark: { ...SLEIGH_PAINT.dark, c: [70, 114, 134], u: [44, 86, 108], s: [236, 232, 214], m: [110, 74, 60], h: [196, 104, 86] },
 };
 const BIG_CLOUD: Sprite = ["......cccc......", "...ccccccccc....", ".cccccccccccccc.", "cccccccccccccccc", ".uuuccuuuuccuuu."];
 const SMALL_CLOUD: Sprite = ["...ccc....", ".cccccccc.", "cccccccccc", ".uuccuuuu."];
@@ -86,7 +92,7 @@ export interface Sky {
   readonly open: readonly [number, number];
   readonly sun: Disc | undefined;
   readonly moon: Disc | undefined;
-  readonly sprites: readonly { readonly x: number; readonly y: number; readonly sprite: Sprite }[];
+  readonly sprites: readonly Placed[];
 }
 
 /** The widest stretch between `from` and `to` with none of `things` in it. Some can lie past `to`, under a pane. */
@@ -142,9 +148,12 @@ export function arrangeSky(time: Exclude<TimeOfDay, "calm">, count: number, hori
   return { time, horizon, light: sun?.x ?? moon?.x ?? (gap[0] + gap[1]) / 2, reach: to * 0.4, open: gap, sun, moon, sprites };
 }
 
-/** The calm sky of a window this wide. It knows nothing of the words on it, so it is the same on every page that has it. */
-export const calmSky = (horizon: number, width: number): Sky =>
-  ({ time: "calm", horizon, light: Math.round(width * 0.72), reach: width * 0.5, open: [0, 0], sun: undefined, moon: undefined, sprites: [] });
+/**
+ * The calm sky of a window this wide. It knows nothing of the words on it, so it is the same on every page that has it.
+ * On two days a year something is in it, in the widest stretch without words.
+ */
+export const calmSky = (horizon: number, width: number, sprites: readonly Placed[] = []): Sky =>
+  ({ time: "calm", horizon, light: Math.round(width * 0.72), reach: width * 0.5, open: [0, 0], sun: undefined, moon: undefined, sprites });
 
 const smooth = (value: number) => clamp(value) ** 2 * (3 - 2 * clamp(value));
 /** A halo in five steps, met in a pattern of pixels. `clear` is how much of it may show. */
@@ -217,14 +226,16 @@ export function paintSky(sky: Sky, scheme: Scheme, left: number, width: number, 
 
 /** What paints the sky of this time of day over the window. */
 export function skyOf(time: TimeOfDay, count: number, scheme: Scheme): WindowSky["arrange"] {
-  return (words, page, strips) => {
+  return (words, page, strips, crew) => {
     const grain = grainOf(isPhone() ? 2 : 3);
     const horizon = Math.ceil(page.height / grain) - SEA;
-    const things = (): readonly Span[] => (words === null ? [page] : [...words.querySelectorAll("h1, a, button")].map((each) => each.getBoundingClientRect()))
+    const things = (what = "h1, a, button"): readonly Span[] => (words === null ? [page] : [...words.querySelectorAll(what)].map((each) => each.getBoundingClientRect()))
       .filter(({ width, top }) => width > 0 && top < page.bottom).map(({ left, right }) => ({ left: left / grain, right: right / grain }));
     // The header ends where a pane starts, whether that stands beside it or floats over it.
     const end = () => Math.min(page.right, ...strips.map(({ left }) => left).filter((left) => left > page.left + 1));
-    const sky = time === "calm" ? calmSky(horizon, window.innerWidth / grain) : arrangeSky(time, count, horizon, page.left / grain, end() / grain, things());
+    // A channel's header on a phone has two lines, and pictures of its own.
+    const passing = () => crew && page.height <= 60 ? sleigh(crew, horizon, widestGap(page.left / grain, end() / grain, things(WORDS))) : [];
+    const sky = time === "calm" ? calmSky(horizon, window.innerWidth / grain, passing()) : arrangeSky(time, count, horizon, page.left / grain, end() / grain, things());
     const key = JSON.stringify([sky, scheme, grain]);
     return (canvas, { left, width, height }) => {
       const from = Math.floor(left / grain);

@@ -455,6 +455,8 @@ function compactingRuntime() {
   const runtime = {
     state: "idle" as SessionState,
     delivered: [] as string[],
+    /** The id Pier gave each input it handed into a turn. */
+    inputIds: [] as string[],
     options: undefined as OpenSessionOptions | undefined,
     onDeliverNow: (): InputResult => ({ accepted: true, landed: "running_turn" }),
     emit: (_event: RuntimeEvent): void => {},
@@ -469,8 +471,9 @@ function compactingRuntime() {
           runtime.state = "running";
           return { accepted: true, landed: "new_turn" };
         },
-        async deliverNow(input) {
+        async deliverNow(input, given) {
           runtime.delivered.push(input);
+          runtime.inputIds.push(given?.inputId ?? "");
           return runtime.onDeliverNow();
         },
         state: () => runtime.state,
@@ -542,6 +545,36 @@ describe("a running Run", () => {
     while (runtime.delivered.length === 0) await sleep(5);
     await send();
     expect(received.at(-1)).toMatchObject({ [SEEN_UP_TO_SEQ_HEADER]: "3" });
+  });
+
+  it("has seen what was handed into its turn once its runtime read it, where that says so, and reports it only then (T-1800)", async () => {
+    const received: IncomingHttpHeaders[] = [];
+    const runtime = compactingRuntime();
+    runtime.onDeliverNow = () => ({ accepted: true, landed: "running_turn", saysWhenRead: true });
+    const { supervising, events, until } = await supervisor(runtime.driver, { serverUrl: await fakeServer(PAGE, received) });
+    await supervising.start(spec());
+    await supervising.deliver(RUN_ID, { text: "work", urgent: true, deliverySeq: 1 });
+    await until("given");
+    const { env } = runtime.options as OpenSessionOptions;
+    // What a command that takes long does at its end, with the message waiting for the command to finish.
+    const send = () =>
+      fetch(`${env.PIER_PROXY_URL}${MESSAGES}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${env.PIER_RUN_TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ content: "done" }),
+      });
+    const id = "30000000-0000-4000-8000-000000000003";
+    const shows = [{ conversation_id: CONVERSATION, target: "#general", read_seq: 0, continuous: { from_seq: 0, up_to_seq: 3 }, messages: [{ id, conv_seq: 3 }] }];
+    expect(await supervising.deliver(RUN_ID, { text: "@scout wait, look at the backup first", urgent: true, deliverySeq: 3 }, shows)).toBe("added_to_turn");
+    await send();
+    expect(received.at(-1)).not.toHaveProperty(SEEN_UP_TO_SEQ_HEADER);
+    expect(events).toHaveLength(1);
+
+    runtime.emit({ kind: "input_read", inputId: runtime.inputIds.at(-1) as string });
+    await until("given", 2);
+    await send();
+    expect(received.at(-1)).toMatchObject({ [SEEN_UP_TO_SEQ_HEADER]: "3" });
+    expect(events.at(-1)?.event).toEqual({ kind: "given", messageIds: [id], deliverySeq: 3 });
   });
 
   it("gets one notice for many deliveries, and another only after it has read its conversations", async () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   HARBOUR_CHIME_STORAGE_KEY,
@@ -25,6 +25,9 @@ export interface DeviceNotificationsState {
   save(disable: boolean, previewChoice?: boolean): Promise<void>;
 }
 
+const PUSH_RECONCILE_MIN_MS = 60_000;
+const PUSH_INSTALL_STORAGE_KEY = "pier.push.installation";
+
 /**
  * Keeps an enabled Web Push subscription synchronized in the background across reloads, tab
  * visibility changes, and service-worker push subscription renewals, even when Settings is closed.
@@ -39,6 +42,8 @@ export function useDeviceNotifications(): DeviceNotificationsState {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [chimeEnabled, setChimeEnabledState] = useState(() => loadHarbourChimeEnabled());
+  const lastReconcileAtRef = useRef(-Infinity);
+  const pendingForceReconcileRef = useRef(false);
   const supported = hasWebPush();
   const key = api.sessionKey();
 
@@ -79,22 +84,35 @@ export function useDeviceNotifications(): DeviceNotificationsState {
         if (binding) setSavedPreview(binding.preview);
       }
     }
-    const refresh = () => {
-      if (document.visibilityState === "visible") {
-        void restore().catch((e) => {
-          if (!stale) setError(messageOf(e));
-        });
+    const refresh = (force: boolean) => {
+      if (document.visibilityState !== "visible") {
+        if (force) pendingForceReconcileRef.current = true;
+        return;
       }
+      const forced = force || pendingForceReconcileRef.current;
+      const now = Date.now();
+      if (!forced && now - lastReconcileAtRef.current < PUSH_RECONCILE_MIN_MS) return;
+      pendingForceReconcileRef.current = false;
+      lastReconcileAtRef.current = now;
+      void restore().catch((e) => {
+        if (!stale) setError(messageOf(e));
+      });
     };
-    refresh();
-    document.addEventListener("visibilitychange", refresh);
+    refresh(true);
+    const onVisibility = () => refresh(false);
+    const onInstallStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === PUSH_INSTALL_STORAGE_KEY) refresh(true);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("storage", onInstallStorage);
     const changed = (event: MessageEvent) => {
-      if (event.data === "pier:push-subscription-changed") refresh();
+      if (event.data === "pier:push-subscription-changed") refresh(true);
     };
     navigator.serviceWorker.addEventListener("message", changed);
     return () => {
       stale = true;
-      document.removeEventListener("visibilitychange", refresh);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("storage", onInstallStorage);
       navigator.serviceWorker.removeEventListener("message", changed);
     };
   }, [api, busy, canSend, key, me.id, supported]);

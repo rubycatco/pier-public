@@ -114,7 +114,7 @@ describe("a question left unanswered (T-1136:39, T-1136:63)", () => {
     expect(await recall(later())).toEqual([workroomId]);
     const [told] = await citing(workroomId, UNANSWERED_KEY);
     expect(told?.content).toBe(
-      `@${world.agent.handle} has not answered [${seq}], though it was given the question twice. ${task.ref} still waits on it: ask again, ask someone else, or go on without it.`,
+      `@${world.agent.handle} has not answered [${seq}], though it was given the question twice. ${task.ref} still waits on it: ask again, ask someone else in its place (pier task block ${task.ref}:${seq} --for <@handle>), or go on without it.`,
     );
     // For the Task's own session, though the Task waits.
     expect(await rowOf(asker.id, told?.id ?? "")).toMatchObject({ kind: "turn", reason: "task_change", settledAt: null });
@@ -155,10 +155,7 @@ describe("a question left unanswered (T-1136:39, T-1136:63)", () => {
     expect(await shown()).toEqual([reminder.id]);
   });
 
-  it.each([
-    ["handed on while it waits", "replaced", { assignee: "other" }],
-    ["closed", "closed", { status: "canceled" }],
-  ] as const)("is told to nobody once the Task is %s, what was said for it settled before it is handed (T-1136:65)", async (_case, how, change) => {
+  it.each(["handed on while it waits", "closed"] as const)("is told, once the Task is %s, to whoever has it then, or to nobody (T-1136:65)", async (what) => {
     const { task, questionId, seq } = await asked();
     const workroomId = task.workroom_conversation_id;
     await given(world.agentId, workroomId, { id: questionId, seq });
@@ -170,14 +167,15 @@ describe("a question left unanswered (T-1136:39, T-1136:63)", () => {
     expect(await rowOf(asker.id, told?.id ?? "")).toMatchObject({ settledAt: null });
 
     const other = await inTx((tx) => createActor(tx, "agent", { runtime: "claude", defaultRunnerId: world.runnerId }));
-    const body = "assignee" in change ? { assignee: other.handle } : change;
-    expect((await api.updateTask(world.owner, task.ref, body)).status).toBe(200);
+    expect((await api.updateTask(world.owner, task.ref, what === "closed" ? { status: "canceled" } : { assignee: other.handle })).status).toBe(200);
     const owed = await database.db
       .select()
       .from(obligations)
       .where(sql`${obligations.causeId} IN (${questionId}, ${reminder?.id ?? ""}, ${told?.id ?? ""})`);
-    expect(owed.filter((row) => row.settledAt === null)).toEqual([]);
-    expect(owed.find((row) => row.causeId === reminder?.id)?.settledHow).toBe(how);
+    // Handed on, the question stands, and that it went unanswered is for its new assignee to hear of; closed, none of it is.
+    const open = owed.filter((row) => row.settledAt === null).map((row) => [row.debtorId, row.causeId]);
+    expect(new Set(open)).toEqual(new Set(what === "closed" ? [] : [[world.agentId, questionId], [world.agentId, reminder?.id], [other.id, told?.id]]));
+    if (what === "closed") expect(owed.find((row) => row.causeId === reminder?.id)?.settledHow).toBe("closed");
     expect(await recall(later())).toEqual([]);
     expect((await citing(workroomId, UNANSWERED_KEY)).length).toBe(1);
   });
@@ -217,11 +215,11 @@ describe("a question left unanswered (T-1136:39, T-1136:63)", () => {
     expect(await citing(workroomId, UNANSWERED_KEY)).toEqual([]);
   });
 
-  it("is not asked again of an agent it no longer asks, once asked of someone else", async () => {
+  it("is not asked again of an agent it no longer asks, once someone else is asked in its place", async () => {
     const { task, questionId, seq, asRun } = await asked();
     await given(world.agentId, task.workroom_conversation_id, { id: questionId, seq });
     const other = await inTx((tx) => createActor(tx, "agent", { runtime: "claude", defaultRunnerId: world.runnerId }));
-    expect((await api.updateTask(asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: other.handle, waiting_note: "You then?" })).status).toBe(200);
+    expect((await api.updateTask(asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: other.handle, waiting_note: "You then?", waiting_replaces: questionId })).status).toBe(200);
     expect((await rowOf(world.agentId, questionId))?.settledHow).toBe("replaced");
     expect(await recall(later())).toEqual([]);
   });

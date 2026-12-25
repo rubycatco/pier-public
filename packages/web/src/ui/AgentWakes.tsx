@@ -1,4 +1,4 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useId, useMemo, useState } from "react";
 
 import { parseRef, type WakeDto } from "@pier/shared/protocol";
@@ -8,6 +8,7 @@ import { hashForConversation } from "../routes.ts";
 import { LONG_REASON, placeLabel, repeatingWakesFor, ruleWords, untilDue, wakePlace, type WakePlace } from "../runs/repeatingWakes.ts";
 import { formatFullDateTime } from "../time.ts";
 import { ALERT, Icon, INLINE_QUIET_BUTTON, LIST_PANEL, OUTLINE_BUTTON, SECTION_TITLE } from "./bits.tsx";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { useDisplayTimeZone, useNow, useSession, useWakes } from "./session.ts";
 import { StopButton } from "./StopButton.tsx";
 import { RefStub } from "./RefStub.tsx";
@@ -93,8 +94,7 @@ function Reason({ text }: { readonly text: string }) {
 }
 
 function WakeRow({ wake, title, nowMs, timeZone }: { readonly wake: WakeDto; readonly title: string | undefined; readonly nowMs: number; readonly timeZone: string }) {
-  const { api } = useSession();
-  const queries = useQueryClient();
+  const { api, refreshAfterMutation } = useSession();
   const rule = ruleWords(wake.every ?? "", wake.due_at, timeZone);
   const place = wakePlace(wake.conversation);
   const where = place.kind === "other" ? "its conversation" : placeLabel(place);
@@ -107,7 +107,7 @@ function WakeRow({ wake, title, nowMs, timeZone }: { readonly wake: WakeDto; rea
         confirm="Call it off"
         busy="Calling off…"
         confirmNote={`Only the agent can set this wake for ${where} again.`}
-        stop={() => api.cancelWake(wake.number).then(() => queries.invalidateQueries({ queryKey: ["wakes"] }))}
+        stop={() => api.cancelWake(wake.number).then(() => refreshAfterMutation(queryPrefix("wakes")))}
       >
         <Reason text={wake.reason} />
         <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-ink-500 dark:text-ink-400">

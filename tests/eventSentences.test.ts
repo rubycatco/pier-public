@@ -263,11 +263,12 @@ describe("what a Task waits for", () => {
       page: [page, "in progress → waiting"],
     });
     const pat = await database.db.transaction((tx) => createActor(tx, "agent"));
-    const handed = await update(world.owner, task, { assignee: pat.handle });
-    expect(handed).toEqual({
-      sentence: `gave it to @${pat.handle}; ${says}`,
-      server: [`given to ${pat.handle}`, server],
-      page: [`gave it to @${pat.handle} and ${page}`, ...(body.waiting_on === "external" ? [] : ["ends the request (replaced)"])],
+    // What it waits for stays as it is, but for an approval: that is asked for the one who had it, and ends.
+    const ends = body.waiting_on === "approval";
+    expect(await update(world.owner, task, { assignee: pat.handle })).toEqual({
+      sentence: `gave it to @${pat.handle}${ends ? "; waiting → in progress" : ""}`,
+      server: [`given to ${pat.handle}`, ...(ends ? ["waiting → in_progress"] : [])],
+      page: ends ? ["ends the request (moved_on)"] : [],
     });
   });
 

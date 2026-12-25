@@ -1,11 +1,11 @@
 import { and, eq, sql } from "drizzle-orm";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { PrStatusDto, TaskDto } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
 import { messages, tasks } from "../db/schema.ts";
-import { createPgliteDatabase, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
+import { createPgliteDatabase, emptyDatabase, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { findOwed } from "../obligations/owed.ts";
@@ -21,13 +21,15 @@ const HEAD = "a".repeat(40);
 let database: Database;
 let api: ApiClient;
 let workspace: Workspace;
-beforeEach(async () => {
+beforeAll(async () => {
   database = await createPgliteDatabase();
   api = apiClient(createApp({ db: database.db, isDraining: () => false }));
-  workspace = await database.db.transaction((tx) => seedWorkspace(tx));
 });
-afterEach(async () => {
-  await database.close();
+afterAll(() => database.close());
+// A release is told to every Task whose pull request it has.
+beforeEach(async () => {
+  await emptyDatabase(database.db);
+  workspace = await database.db.transaction((tx) => seedWorkspace(tx));
 });
 
 /** The Task's pull request, the commit it was merged as, and the commit of the build that brought it in. */
@@ -116,27 +118,14 @@ describe("a release with a pull request of a Task still open", () => {
     expect(await owedNow(lines[1]!.id)).toEqual([workspace.agentId]);
   });
 
-  it("comes at once to a Task that waits for something outside Pier, which still waits", async () => {
-    const { task, run } = await working();
-    await merge(task);
-    expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "external", waiting_note: `PR #${number} goes live` })).status).toBe(200);
-    await announce();
-    const [line] = await live(task);
-    expect(line!.metadata).toMatchObject({ wakes_assignee: true, self_wake: true });
-    expect(await owedNow(line!.id)).toEqual([workspace.agentId]);
-    expect((await api.task(workspace.owner, task.ref)).body.task).toMatchObject({ status: "waiting", waiting_on: "external" });
-  });
-
-  it.each(["answer", "approval"] as const)("waits with a Task that waits for an %s, and comes once the Task is back", async (waiting_on) => {
+  it.each(["external", "answer", "approval"] as const)("comes at once to a Task that waits (%s), which still waits", async (waiting_on) => {
     const { task, run } = await working();
     await merge(task);
     expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on, waiting_note: "Go on?" })).status).toBe(200);
     await announce();
     const [line] = await live(task);
-    expect(await owedNow(line!.id)).toEqual([]);
-    const back = waiting_on === "answer" ? api.answerTask(workspace.owner, task.ref, { answer: "Yes" }) : api.decideTask(workspace.owner, task.ref, "approve");
-    expect((await back).status).toBe(200);
     expect(await owedNow(line!.id)).toEqual([workspace.agentId]);
+    expect((await api.task(workspace.owner, task.ref)).body.task).toMatchObject({ status: "waiting", waiting_on });
   });
 
   it("waits with a Task held up by another, and comes once nothing holds it up", async () => {

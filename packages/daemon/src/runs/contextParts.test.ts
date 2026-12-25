@@ -1,15 +1,17 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { RUN_LOG_LIMITS, type RunLogEntry } from "@pier/shared/protocol";
+import { RUN_LOG_LIMITS, type RunContextPartsDto, type RunLogEntry } from "@pier/shared/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { clip } from "../runtime/oarAdapter.ts";
 import { addUp, contextOfRuns, fullLength, inputParts, readTranscriptStart } from "./contextParts.ts";
+import { rememberPerFile } from "./perFile.ts";
 import { transcriptFile } from "./transcripts.ts";
 
 const at = "2026-12-13T10:00:00.000Z";
+const line = (text: string): string => `${JSON.stringify({ at, kind: "text", text })}\n`;
 
 describe("inputParts", () => {
   it("counts each of Pier's blocks in its part and the rest as other", () => {
@@ -93,5 +95,25 @@ describe("reading transcripts", () => {
     await writeFile(transcriptFile(home, run), `${lines.join("\n")}\n`);
     const other = "5e000000-0000-4000-8000-000000000002";
     expect(await contextOfRuns(home, [run, other])).toEqual([{ run_id: run, parts: expect.objectContaining({ text: 20, partial: false }) }]);
+  });
+
+  it("adds a transcript up again only when its size or time changed", async () => {
+    const run = "5e000000-0000-4000-8000-000000000001";
+    const file = transcriptFile(home, run);
+    await mkdir(join(home, "transcripts"));
+    await writeFile(file, line("a".repeat(10)));
+    await utimes(file, new Date(at), new Date(at));
+    const remembered = rememberPerFile<RunContextPartsDto | undefined>();
+    const text = async (): Promise<number | undefined> => (await contextOfRuns(home, [run], remembered))[0]?.parts.text;
+    expect(await text()).toBe(10);
+
+    // The same size and time, with a text one shorter: a line's end takes two characters in the file.
+    await writeFile(file, line(`\n${"b".repeat(8)}`));
+    await utimes(file, new Date(at), new Date(at));
+    expect(await text()).toBe(10);
+    await appendFile(file, line("cc"));
+    expect(await text()).toBe(11);
+    await rm(file);
+    expect(await text()).toBeUndefined();
   });
 });

@@ -256,4 +256,39 @@ describeWeb("Agent Details overview", () => {
       await context.close();
     }
   }, 45_000);
+
+  it("refreshes an open Manage agent row's channels on healthy foreground resume (T-1743)", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 990 }, serviceWorkers: "block" });
+    try {
+      const name = "resume-member-channel";
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/manage?section=agents`, { waitUntil: "domcontentloaded" });
+      const section = page.locator("#manage-agents");
+      await section.getByRole("button", { name: `Edit @${workspace.agent.handle}`, exact: true }).click();
+      await section.getByRole("link", { name: `#${workspace.channelName}`, exact: true }).waitFor({ timeout: 5_000 });
+
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      await api("POST", "/api/channels", { name, private: false, members: [workspace.agent.handle] });
+      await page.waitForTimeout(1_100);
+
+      const agentsResumed = page.waitForResponse(
+        (res) => new URL(res.url()).pathname === "/api/agents" && res.request().headers()["x-pier-cause"] === "resume",
+        { timeout: 5_000 },
+      );
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      await agentsResumed;
+      await section.getByRole("link", { name: `#${name}`, exact: true }).waitFor({ timeout: 5_000 });
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
 });

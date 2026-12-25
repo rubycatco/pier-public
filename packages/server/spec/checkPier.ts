@@ -35,6 +35,9 @@ const { DriverProcess, runScenario } = (await import(new URL("./checks/run.mjs",
 /** One file runs on one worker: partN.realPg.test.ts has every Nth scenario, so that a new one is in some part by itself. */
 const PARTS = 3;
 
+/** Whether it kills the server. Starting a process to kill makes it take far longer than the others. */
+const kills = (scenario: Scenario): boolean => scenario.steps.some((step) => step.crash === true);
+
 /** Rules that Pier does not keep yet, each with the Task that mends it. Its check has to fail, so that nobody forgets to take it off this list. */
 const NOT_YET: Readonly<Record<string, string>> = {};
 
@@ -70,7 +73,7 @@ in the same pull request, and WHY.md and PROMPTS.md beside them where they say o
 
 /** In this process, but for a scenario that kills the server: that one gets a process to kill. */
 function start(scenario: Scenario, databaseUrl: string, stateDir: string): Driver {
-  if (scenario.steps.some((step) => step.crash === true)) {
+  if (kills(scenario)) {
     process.env.SPEC_DATABASE_URL = databaseUrl;
     return new DriverProcess([process.execPath, fileURLToPath(new URL("./pierDriver.ts", import.meta.url))], stateDir);
   }
@@ -90,7 +93,11 @@ export function checkPart(part: number): void {
   }, 90_000);
   afterAll(() => database.drop());
 
-  const mine = Object.values(SCENARIOS).flat().filter((_, index) => index % PARTS === part - 1);
+  // Those that kill the server come last, next to each other, so that each part gets its share of them.
+  const mine = Object.values(SCENARIOS)
+    .flat()
+    .toSorted((a, b) => Number(kills(a)) - Number(kills(b)))
+    .filter((_, index) => index % PARTS === part - 1);
   describe("Pier does what its public spec says", () => {
     for (const scenario of mine) {
       it(`${scenario.name} (${scenario.spec} ${sectionOf(scenario).heading})`, { timeout: 240_000, fails: scenario.name in NOT_YET }, async () => {

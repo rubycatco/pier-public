@@ -87,10 +87,10 @@ export const TASK_HELP = `Usage: pier task <command> [options]
       --pr <number>                review the current head and target base branch of PR #<number>
       --wait                       wait for the review card instead of returning right after dispatch
   block <T-n> --reason <text>    Stop and wait for an answer, an approval or something outside Pier; you keep the Task.
-                                 A Task waits for one thing at a time: blocking it again while it waits replaces
-                                 the question or approval before, and an answer to that is refused. Ask for one
-                                 approval, and for the next once it is decided; several questions to the same
-                                 one go in one card (--question)
+                                 A Task may ask several people and agents at once, and an answer to one leaves the
+                                 others. Asking the same one again replaces what you asked them before, and an answer
+                                 to that is refused: to have both open, add --also. T-<n>:<number> replaces the
+                                 question with that number. Questions to be answered together go in one card (--question)
       --reason <text>              its first line is what the one answering reads first: the one thing you ask,
                                    who then acts, and how to answer, such as
                                    "Which layout for the list (T-9:5)? Pick one and I build it", and with
@@ -102,8 +102,10 @@ export const TASK_HELP = `Usage: pier task <command> [options]
                                    guess one: a claim and other events take numbers too.
                                    With --on external: what outside Pier you wait for
       --on <answer|approval|external>   what for (default: answer)
-      --for <@handle>              who is to answer (default: whom it waited for before, else the owner); can be
-                                   another agent. An approval always waits for the owner
+      --for <@handle>              who is to answer (default: the one it asks already, else the owner; to be named
+                                   when it asks several); can be another agent. An approval always waits for the owner
+      --also                       ask this beside what you already ask the same one, such as the approval of a
+                                   second pull request while the first still waits for theirs
       --option <text>              with an answer, repeatable: a ready answer offered to tap, word for word
                                    what you then get; writing another stays open. Such as
                                    --option "A first" --option "B first" --option "Both at once".
@@ -382,14 +384,18 @@ async function showOne({ client, show }: TaskContext, args: string[]): Promise<n
   return EXIT.done;
 }
 
+/** What was asked took the place of an open question: said, since an answer to that one is refused from now on. */
+export const withReplaced = (receipt: string, { task, replaced_seq: seq }: TaskResponse): string =>
+  seq === undefined ? receipt : `${receipt}\nThis took the place of [${seq}], which ${task.ref} asks no more. To have both open, ask [${seq}] again with pier task block ${task.ref} --also.`;
+
 /** Changes a Task and shows it. A start that other Tasks hold up is shown with what holds it up. */
 async function change(
   { client, show }: TaskContext,
-  reference: string | undefined,
+  path: string,
   body: UpdateTaskBody,
 ): Promise<number> {
   try {
-    show(await client.patch<TaskResponse>(taskPath(reference), body), (response) => withNotWoken(formatTask(response.task), response));
+    show(await client.patch<TaskResponse>(path, body), (response) => withNotWoken(withReplaced(formatTask(response.task), response), response));
     return EXIT.done;
   } catch (error) {
     // Not done while its pull requests are open or could not be read: the server's words say which and what to do.
@@ -411,7 +417,7 @@ async function change(
 function claim(context: TaskContext, args: string[]): Promise<number> {
   const { positionals } = parseArgs({ args, allowPositionals: true });
   atMost(1, positionals, "Name one Task: pier task claim T-<n>.");
-  return change(context, positionals[0], { status: "in_progress" });
+  return change(context, taskPath(positionals[0]), { status: "in_progress" });
 }
 
 /** Asks the daemon, not the server: the worktree is made on the machine the session runs on. */
@@ -440,7 +446,7 @@ function repositoryGuide(worktree: string): string | undefined {
   }
 }
 
-function block(context: TaskContext, args: string[]): Promise<number> {
+async function block(context: TaskContext, args: string[]): Promise<number> {
   const { values, positionals, tokens } = parseArgs({
     args,
     allowPositionals: true,
@@ -449,6 +455,7 @@ function block(context: TaskContext, args: string[]): Promise<number> {
       reason: { type: "string" },
       on: { type: "string", default: "answer" },
       for: { type: "string" },
+      also: { type: "boolean", default: false },
       option: { type: "string", multiple: true },
       question: { type: "string", multiple: true },
       multi: { type: "boolean", multiple: true },
@@ -482,13 +489,20 @@ function block(context: TaskContext, args: string[]): Promise<number> {
         : "Say with --reason what you ask: its first line is what the one answering reads first, so put there the one thing you ask, who then acts, and how to answer. Send the background to the Task as a message of its own.",
     );
   }
-  return change(context, positionals[0], {
+  if (values.also && values.on === "external") throw new UsageError("--also goes with a question or an approval: something outside Pier is waited for alone.");
+  const { path, named } = await askNamed(context.client, positionals[0]);
+  if (values.also && named.waiting_event_id !== undefined) {
+    throw new UsageError(`${positionals[0]} names the question this takes the place of, and --also asks it beside the others: give one of the two.`);
+  }
+  return change(context, path, {
     status: "waiting",
     waiting_on: values.on as NonNullable<UpdateTaskBody["waiting_on"]>,
     waiting_note: values.reason,
     ...(values.for === undefined ? {} : { waiting_for: values.for }),
     ...(waitingOptions.length === 0 ? {} : { waiting_options: waitingOptions }),
     ...(offer.questions.length === 0 ? {} : { waiting_questions: offer.questions }),
+    ...(values.also ? { waiting_also: true } : {}),
+    ...(named.waiting_event_id === undefined ? {} : { waiting_replaces: named.waiting_event_id }),
   });
 }
 
@@ -534,7 +548,7 @@ const decide =
 function done(context: TaskContext, args: string[]): Promise<number> {
   const { positionals } = parseArgs({ args, allowPositionals: true });
   const result = positionals.slice(1).join(" ").trim();
-  return change(context, positionals[0], { status: "done", ...(result === "" ? {} : { result }) });
+  return change(context, taskPath(positionals[0]), { status: "done", ...(result === "" ? {} : { result }) });
 }
 
 async function reopen({ client, show }: TaskContext, args: string[]): Promise<number> {
@@ -600,7 +614,7 @@ function update(context: TaskContext, args: string[]): Promise<number> {
     ...(Object.keys(labels).length === 0 ? {} : { labels }),
   };
   if (Object.keys(body).length === 0) throw new UsageError("Say what to change. `pier task --help` lists the options.");
-  return change(context, positionals[0], body);
+  return change(context, taskPath(positionals[0]), body);
 }
 
 const COMMANDS: Record<PierVerb<"task">, (context: TaskContext, args: string[]) => Promise<number>> = {

@@ -16,6 +16,12 @@
  * (leaving further queued entries in `next` rather than moving them to `unsure`); an adapter-queued entry waits for
  * the carried dispatch or `turn_ended.inputIds` that names it, and an unrelated `prompt` claims only its own `inputId`.
  *
+ * A numbered delivery steered into the running turn of a runtime that says when it has read one (`awaitsRead`) counts as
+ * given only then (T-1800): Claude Code reads what it is handed during a command once the command has ended, and a session
+ * ended before that never had it. Its `onGiven` fires when the runtime names it as read (`read`, or `began` naming it), or
+ * once a completed turn settles it, whichever comes first. A turn that merely takes it over does not say it was read, and
+ * being read moves nothing between the places above.
+ *
  * A steer (T-1462) is unnumbered but kept like a numbered delivery, by its `steerId`: the turn that runs it, as these rules
  * place it, names it once settled (`takeSteers`), and one left for a later turn is named as still to run.
  */
@@ -28,7 +34,9 @@ export type Landed = "new_turn" | "running_turn" | "queued";
 export interface TookOptions {
   /** True when OAR holds this queue entry in its adapter until it dispatches a `prompt` carrying `inputId`. */
   readonly adapterQueued?: boolean;
-  /** Called once a turn actually has the input: immediately unless `landed === "queued"`. */
+  /** The runtime says when it has read this input, and has not yet. */
+  readonly awaitsRead?: boolean;
+  /** Called once a turn actually has the input: immediately unless `landed === "queued"` or it `awaitsRead`. */
   readonly onGiven?: () => void;
   /** Names a steer, kept though unnumbered. */
   readonly steerId?: string | undefined;
@@ -48,6 +56,7 @@ export interface TookStep<Session> {
   readonly inputId: string;
   readonly landed: Landed;
   readonly adapterQueued: boolean;
+  readonly awaitsRead?: boolean;
   readonly onGiven?: () => void;
   readonly steerId?: string | undefined;
 }
@@ -144,6 +153,8 @@ export class TurnAccounts {
   #through = 0;
   /** Steers settled since `takeSteers` was last asked. */
   #steered: string[] = [];
+  /** What the runtime said it has read that is not known here: perhaps input whose hand-over it has not answered yet. */
+  readonly #readEarly = new Set<string>();
 
   /** The number of the last delivery that completed turns ran, with every one before it. 0 when none has. */
   get through(): number {
@@ -179,13 +190,17 @@ export class TurnAccounts {
   }
 
   /**
-   * The runtime took delivery `seq`. A queued delivery keeps its `onGiven` until a turn claims it; an unnumbered
+   * The runtime took delivery `seq`. A queued delivery keeps its `onGiven` until a turn claims it, and a numbered one
+   * steered into a turn that `awaitsRead` until the runtime has read it; an unnumbered
    * notice (`seq = 0`) is kept only while queued so FIFO queue-head promotion matches the runtime's queue.
    */
   took(seq: number, inputId: string, landed: Landed, options?: TookOptions): void {
     if (seq > 0 && (seq <= this.#through || this.#taken.some((taken) => taken.seq === seq))) return;
     const onGiven = options?.onGiven;
-    if (landed !== "queued") onGiven?.();
+    const waits = landed === "queued" || (landed === "running_turn" && seq > 0 && options?.awaitsRead === true && !this.#readEarly.has(inputId));
+    // Input is handed over one at a time: what is left there is of no later one.
+    this.#readEarly.clear();
+    if (!waits) onGiven?.();
     const steerId = options?.steerId;
     if (seq === 0 && landed !== "queued" && steerId === undefined) return;
     this.#taken.push({
@@ -196,8 +211,18 @@ export class TurnAccounts {
       adapterQueued: landed === "queued" && options?.adapterQueued === true,
       place: landed === "running_turn" ? "unsure" : "next",
       settled: false,
-      onGiven: landed === "queued" ? onGiven : undefined,
+      onGiven: waits ? onGiven : undefined,
     });
+  }
+
+  /**
+   * The runtime has read input steered into a turn: it is in the conversation, whichever turn runs it. That places
+   * nothing among the turns, so it is taken up as it comes, also while input is handed over and turns' reports wait.
+   */
+  read(inputId: string): void {
+    const taken = this.#taken.find((each) => each.inputId === inputId);
+    if (taken === undefined) this.#readEarly.add(inputId);
+    else if (!taken.queued) this.#give(taken);
   }
 
   /** Records a refused numbered delivery as `gone` so a sibling delivery already in flight cannot advance `through` past it. */
@@ -209,15 +234,15 @@ export class TurnAccounts {
   /**
    * A turn began (or reported inputs it runs). Explicit `inputIds` claim only those inputs (plus any non-queued steer
    * handed forward from the turn before); without `inputIds`, at most one FIFO head non-adapter queued entry is claimed.
+   * A steer handed forward is not said to be read by that, unless it is named.
    */
   began(inputIds?: readonly string[]): void {
     if (inputIds !== undefined && inputIds.length > 0) {
       for (const taken of this.#taken) {
         if (taken.settled || taken.place === "gone") continue;
-        if (inputIds.includes(taken.inputId) || (taken.place === "next" && !taken.queued)) {
-          taken.place = "turn";
-          this.#give(taken);
-        }
+        const named = inputIds.includes(taken.inputId);
+        if (named || (taken.place === "next" && !taken.queued)) taken.place = "turn";
+        if (named) this.#give(taken);
       }
       return;
     }
@@ -227,7 +252,6 @@ export class TurnAccounts {
       if (!taken.queued) {
         tookTurn = true;
         taken.place = "turn";
-        this.#give(taken);
       } else if (!taken.adapterQueued && !tookTurn) {
         tookTurn = true;
         taken.place = "turn";

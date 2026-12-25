@@ -6,6 +6,7 @@ import type { TaskDto, TaskResponse, TaskWaitingOption } from "@pier/shared/prot
 import { keepingDocChanges } from "../docs/docChangeLine.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { optionLabel } from "../tasks/waitingOptions.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { useAskDraft } from "./askDraft.ts";
 import { ANSWER_BUTTON, ANSWER_GRID, OptionRow, DECLINE_BUTTON, QUIET_BUTTON, SendsAtOnce } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
@@ -30,7 +31,7 @@ export function WaitingOptionButtons({
   readonly otherRef?: Ref<HTMLButtonElement> | undefined;
   onOther(event: MouseEvent<HTMLButtonElement>): void;
 }) {
-  const { api, taskDrafts } = useSession();
+  const { api, taskDrafts, refreshAfterMutation } = useSession();
   const queries = useQueryClient();
   const [sending, setSending] = useState<string | undefined>(undefined);
   // The activity list may still have the old row after the answer is accepted.
@@ -53,11 +54,10 @@ export function WaitingOptionButtons({
       setAnswered(question);
       queries.setQueryData<TaskResponse>(["tasks", "one", task.ref], keepingDocChanges(changed));
       taskDrafts.clearDecision(task.ref, request);
-      void queries.invalidateQueries({ queryKey: ["tasks"] });
-      void queries.invalidateQueries({ queryKey: ["inbox"] });
+      void refreshAfterMutation(queryPrefix("tasks"), queryPrefix("inbox"));
     } catch (error) {
       reportFailure(`${task.ref} was not answered`, messageOf(error));
-      void queries.invalidateQueries({ queryKey: ["tasks"] });
+      void refreshAfterMutation(queryPrefix("tasks"));
     }
     setSending(undefined);
   };

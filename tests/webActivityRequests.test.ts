@@ -142,6 +142,8 @@ describeWeb("Responding from Activity", () => {
       await page.locator(`[data-task-waiting="${first.ref}"]`).getByRole("textbox", { name: "Answer" }).waitFor();
       await page.goBack();
       await choose.waitFor();
+      // The list can still move while the page is read again.
+      await page.waitForTimeout(600);
       const reply = page.waitForRequest(`**/api/tasks/${first.ref}/answer`);
       await choose.tap();
       expect((await reply).postDataJSON()).toEqual({ answer: "Grid", waiting_event_id: first.waiting_event_id });

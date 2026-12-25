@@ -21,11 +21,13 @@ import { createDocReadingScope, extractDocOutline } from "../docs/toc.ts";
 import type { UnderGuard, UnderSectionItem } from "../docs/docUnder.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { hashForDoc } from "../routes.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { ALERT, FIELD, Icon, ICON_BUTTON_SM, LINK, QUIET_BUTTON } from "./bits.tsx";
 import { DocCommentComposer } from "./DocCommentComposer.tsx";
 import { CancelButton, SaveButton, SaveProblem, useDocSave } from "./docSave.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { toasts } from "./kit.tsx";
+import { showItself } from "./pageScroll.ts";
 import { passageComponents } from "./passageComponents.tsx";
 import { useDoc, useSession } from "./session.ts";
 import { PlaceLink } from "./TaskLink.tsx";
@@ -58,7 +60,7 @@ function wordsIn(draft: DocEditDraft, version: number, before: string, after: st
 const says = (words: ReactNode) => <p className="px-3 py-2">{words}</p>;
 
 export function UnderSection({ docRef, section, heading, guard, onClose }: UnderSectionItem & { readonly guard: UnderGuard; onClose(): void }) {
-  const { docDrafts } = useSession();
+  const { docDrafts, refreshAfterMutation } = useSession();
   const queries = useQueryClient();
   const doc = useDoc(docRef);
   const revision = useSyncExternalStore(docDrafts.subscribe, docDrafts.getRevision);
@@ -98,7 +100,7 @@ export function UnderSection({ docRef, section, heading, guard, onClose }: Under
         onSaved={(version) => {
           // The reader wrote it: it is no news to them on the Doc's own page.
           queries.setQueryData<number>(["savedDocVersion", docRef], (previous) => Math.max(previous ?? 0, version));
-          return queries.invalidateQueries({ queryKey: ["docs"] });
+          return refreshAfterMutation(queryPrefix("docs"));
         }}
       />
     ));
@@ -166,14 +168,19 @@ function SectionReader({ docRef, content, from, text, markdown, headingText, can
   frame(actions: ReactNode, children: ReactNode): ReactNode;
   readonly foot: ReactNode;
 }) {
-  const queries = useQueryClient();
+  const { refreshAfterMutation } = useSession();
   const root = useRef<HTMLDivElement>(null);
   const pressed = useRef<ReturnType<typeof selected>>(undefined);
   const [commenting, setCommenting] = useState(false);
   const [problem, setProblem] = useState<string>();
   const outline = useMemo(() => extractDocOutline(content), [content]);
   const scope = useMemo(() => createDocReadingScope(extractDocOutline(markdown), []), [markdown]);
-  const state = useDocCommentDraft(docRef, content, () => queries.invalidateQueries({ queryKey: ["docs"] }));
+  // `UnderSection` does not render comments; trigger the batched docs refresh in the background so the composer closes
+  // as soon as `POST /comments` succeeds instead of staying open with a disabled submit button during the 50ms batch.
+  const state = useDocCommentDraft(docRef, content, () => {
+    void refreshAfterMutation(queryPrefix("docs"));
+    return Promise.resolve();
+  });
   const reading = useMemo(() => ({
     scope, components: passageComponents as Components, onCopySectionLink: ignore, onShowOnly: ignore, onSelectComment: ignore,
   }), [scope]);
@@ -279,7 +286,7 @@ function SectionEditor({ docRef, edit, current, guard, onClose, onSaved }: {
       if (!save.wouldLose()) return false;
       next.current = then;
       setConfirming(true);
-      requestAnimationFrame(() => foot.current?.scrollIntoView({ block: "nearest" }));
+      requestAnimationFrame(() => showItself(foot.current));
       return true;
     };
     return () => { guard.current = undefined; };

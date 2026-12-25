@@ -275,7 +275,7 @@ describe("what an agent owes once a Task is given to it", () => {
     expect(pendingOf(turn.delivery).shown?.map(({ id }) => id)).toContain(said.id);
 
     await giveTo(next, task);
-    expect(await causesFor(next, task)).toEqual([said.id]);
+    expect(await causesFor(next, task)).toContain(said.id);
   });
 
   it("hears what was said while it was asked, though it answered the question without being given it", async () => {
@@ -328,21 +328,23 @@ describe("what an agent owes once a Task is given to it", () => {
     expect(await rowOf(first, own.id)).toMatchObject({ settledHow: "handed_on" });
     expect(await rowOf(next, own.id)).toBeUndefined();
     expect(await rowOf(next, renamed)).toMatchObject({ reason: "task_change", settledAt: null });
-    // While the Task waits, only what someone else said there wakes it.
-    expect(await causesFor(next, task)).toEqual([others.id]);
+    // What someone else said there wakes it, and being given the Task. What happened to the Task before it began to wait is kept.
+    const causes = await causesFor(next, task);
+    expect(causes).toEqual([others.id, causes.at(-1)]);
+    expect([own.id, renamed]).not.toContain(causes.at(-1));
   });
 
-  it("is not woken by its own words alone, nor is whoever it gives the Task to, who is shown them", async () => {
+  it("is not woken by its own words, nor is whoever it gives the Task to, who is shown them", async () => {
     const task = await taskAtWork();
     const elsewhere = await inTx((tx) => startRun(tx, world, { agentId: next.id, targetConversationId: world.channelId }));
     const own = await say(elsewhere.asRun, task, "It fails on empty files.");
     await change(world.owner, task, { status: "waiting", waiting_on: "answer", waiting_for: world.owner.handle, waiting_note: "Skip them or fail?" });
     await giveTo(next, task);
-    expect(await handed(next, task)).toBeUndefined();
+    expect(await causesFor(next, task)).not.toContain(own.id);
 
     await giveTo(first, task);
     expect(await rowOf(first, own.id)).toMatchObject({ settledHow: "handed_on" });
-    expect(await handed(first, task)).toBeUndefined();
+    expect(await causesFor(first, task)).not.toContain(own.id);
     await withdraw(task);
     const turn = await begin(first, task);
     expect(turn.delivery.causesHere).not.toContain(own.id);

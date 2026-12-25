@@ -1,9 +1,9 @@
-import { EditorSelection, StateField, type EditorState, type SelectionRange, type Text } from "@codemirror/state";
+import { EditorSelection, StateField, Transaction, type EditorState, type SelectionRange, type Text } from "@codemirror/state";
 import { Decoration, EditorView, keymap } from "@codemirror/view";
 
 import { blockAt, docBlocks, type Span } from "./docBlocks.ts";
 
-interface LiveSpan extends Span {
+export interface LiveSpan extends Span {
   /** The rendered Markdown only changes when the cursor leaves this span. */
   readonly preview: Span & { readonly text: string };
 }
@@ -29,6 +29,8 @@ export const liveSpan = StateField.define<LiveSpan>({
   create: (state) => reveal(state.doc.toString(), state.selection.main),
   update(previous, tr) {
     const selection = tr.newSelection.main;
+    // Text others added right after this span is not part of it.
+    if (tr.annotation(Transaction.remote) === true) return reveal(tr.newDoc.toString(), selection);
     let outside = false;
     tr.changes.iterChangedRanges((start, end) => {
       if (start < previous.from || end > previous.to) outside = true;

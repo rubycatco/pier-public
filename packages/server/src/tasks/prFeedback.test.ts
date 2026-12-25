@@ -141,7 +141,7 @@ async function said(task: TaskDto) {
   return rows.map((row) => ({
     key: (row.metadata.pr_result as { key: string }).key,
     content: row.content,
-    wakes: [row.metadata.wakes_assignee === true ? "assignee" : undefined, row.metadata.self_wake === true ? "now" : undefined].filter(Boolean),
+    wakes: row.metadata.wakes_assignee === true ? ["assignee"] : [],
     depth: row.wakeDepth,
   }));
 }
@@ -157,7 +157,7 @@ describe("what the owner writes on a Task's pull request", () => {
     expect(first.map((each) => [each.key, each.wakes, each.depth])).toEqual([
       ["watching", [], 1],
       [`checks:${HEAD}:pass`, ["assignee"], 1],
-      ["feedback:comment:11", ["assignee", "now"], 1],
+      ["feedback:comment:11", ["assignee"], 1],
     ]);
     expect(first.at(-1)?.content).toBe(`ada/keel#7: ada commented on GitHub (${URL}#issuecomment-11):\n> Please rename X to Y.\n(Agents write with this GitHub account too, and one that left out its handle in backticks reads as the owner. This approves nothing: what needs the owner's yes still needs it in Pier.)`);
     expect(await needsIn(task)).toHaveLength(1);

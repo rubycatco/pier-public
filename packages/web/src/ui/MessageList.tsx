@@ -123,7 +123,8 @@ import type { PrState } from "../messages/prEvents.ts";
 import { usePaneCovered } from "./PaneContext.ts";
 import { ReceiptAvatars, ReceiptWaitLine, useUnwokenMessage } from "./ReceiptAvatars.tsx";
 import { ReplyBar } from "./ReplyBar.tsx";
-import { useRequestListGuard } from "./requestGuard.ts";
+import { scrollItself } from "./pageScroll.ts";
+import { useRequestsGuard } from "./requestGuard.ts";
 import { rowThread, sameRow, TimelineTasksContext, type RowThread, type ThreadControls } from "./rowThread.ts";
 import { ShortTaskLines } from "./ShortTaskLines.tsx";
 import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
@@ -1325,7 +1326,7 @@ export function MessageList({
   const preambleRef = useRef<HTMLDivElement>(null);
   const newLine = useRef<HTMLSpanElement>(null);
   const list = useRef<HTMLOListElement>(null);
-  const requestGuard = useRequestListGuard(list, { timeline: true });
+  const requestGuard = useRequestsGuard(list);
   useEffect(() => {
     if (!paintLongMessages || box.current === null || list.current === null) return;
     return keepLongRepliesPainted(box.current, list.current);
@@ -1472,7 +1473,7 @@ export function MessageList({
         preambleOffsetTop: preambleRef.current?.offsetTop ?? 0,
       });
       const initialTop = place.sized(scroller, targetLineTop);
-      if (initialTop !== undefined) scroller.scrollTop = initialTop;
+      if (initialTop !== undefined) scrollItself(scroller, initialTop);
       place.scrolled(scroller);
       setAtBottom(place.atEnd);
       syncStayAtEnd();
@@ -1492,7 +1493,7 @@ export function MessageList({
         preferredSeq: effectivePreferred,
       });
       if (nextTop !== undefined) {
-        scroller.scrollTop = nextTop;
+        scrollItself(scroller, nextTop);
         place.scrolled(scroller);
         setAtBottom(place.atEnd);
         syncStayAtEnd();
@@ -1507,7 +1508,7 @@ export function MessageList({
     if (wasHidden || height !== prevBox.height) {
       const nextTop = place.sized(scroller, undefined);
       if (nextTop !== undefined) {
-        scroller.scrollTop = nextTop;
+        scrollItself(scroller, nextTop);
         place.scrolled(scroller);
         setAtBottom(place.atEnd);
         syncStayAtEnd();
@@ -1542,7 +1543,7 @@ export function MessageList({
     const scroller = box.current;
     if (scroller !== null && first !== shownFirst.current) {
       if (!wantJumpToUnread.current && heightBeforeEarlier.current !== undefined) {
-        scroller.scrollTop += scroller.scrollHeight - heightBeforeEarlier.current;
+        scrollItself(scroller, scroller.scrollTop + scroller.scrollHeight - heightBeforeEarlier.current);
         place.scrolled(scroller);
         setAtBottom(place.atEnd);
         syncStayAtEnd();
@@ -1564,7 +1565,7 @@ export function MessageList({
       !earlierUnread && newLine.current !== null && !firstItemStartsNew
         ? Math.max(0, (newLine.current.closest("li")?.offsetTop ?? 0) - 24)
         : preambleTop;
-    scroller.scrollTop = targetTop;
+    scrollItself(scroller, targetTop);
     place.scrolled(scroller);
     setAtBottom(place.atEnd);
     syncStayAtEnd();
@@ -1586,7 +1587,7 @@ export function MessageList({
     const rowHeight = row.offsetHeight;
     const padTop = rowHeight >= scrollerHeight * 0.7 ? 20 : Math.max(24, Math.round((scrollerHeight - rowHeight) / 3));
     const maxScrollTop = Math.max(0, scroller.scrollHeight - scrollerHeight);
-    scroller.scrollTop = Math.max(0, Math.min(maxScrollTop, row.offsetTop - padTop));
+    scrollItself(scroller, Math.max(0, Math.min(maxScrollTop, row.offsetTop - padTop)));
     place.scrolled(scroller);
     setAtBottom(place.atEnd);
     syncStayAtEnd();
@@ -1607,7 +1608,7 @@ export function MessageList({
     prevOwnSent.current = ownSentSeq;
     if (scroller !== null && last !== shownLast.current) {
       if (place.atEnd || lastIsMine || sentOwnNow) {
-        scroller.scrollTop = scroller.scrollHeight;
+        scrollItself(scroller, scroller.scrollHeight);
         place.scrolled(scroller);
         setAtBottom(place.atEnd);
         syncStayAtEnd();
@@ -1699,7 +1700,7 @@ export function MessageList({
       setMarkingRead(false);
     }
   };
-  const jumpToEnd = (): void => box.current?.scrollTo({ top: box.current.scrollHeight });
+  const jumpToEnd = (): void => { if (box.current) scrollItself(box.current, box.current.scrollHeight); };
   const busyLoadingEarlier = loadingEarlier || seekingUnread;
 
   return (

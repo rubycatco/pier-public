@@ -491,7 +491,7 @@ export function archivedMentionNotice(
 }
 
 /** An actor's names: the handle it has, and those a renamed agent had, which still name it (`ActorDto.former_handles`). */
-interface Named {
+export interface Named {
   readonly handle: string;
   readonly former_handles?: readonly string[] | undefined;
 }
@@ -499,7 +499,7 @@ interface Named {
 const namesOf = (actor: Named): string[] => [actor.handle, ...(actor.former_handles ?? [])].map((name) => name.toLowerCase());
 
 /** Each actor under every name it has or had. */
-const byEveryName = <A extends Named>(actors: readonly A[]): Map<string, A> => new Map(actors.flatMap((actor) => namesOf(actor).map((name) => [name, actor] as const)));
+export const byEveryName = <A extends Named>(actors: readonly A[]): Map<string, A> => new Map(actors.flatMap((actor) => namesOf(actor).map((name) => [name, actor] as const)));
 
 export function channelMentionNotice(draftHandles: readonly string[], context: ChannelMentionContext): MentionNotice | undefined {
   const me = context.myHandle.toLowerCase();

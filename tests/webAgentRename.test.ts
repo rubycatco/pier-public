@@ -110,4 +110,45 @@ describeWeb("a renamed agent's direct conversation (T-752)", () => {
       await context.close();
     }
   });
+
+  it("refreshes cached Board Tasks after an agent is renamed while the tab is hidden (T-1743)", async ({
+    web: { api, browser, database, server, signIn, workspace },
+  }) => {
+    const assignee = await database.db.transaction((tx) =>
+      createActor(tx, "agent", { defaultRunnerId: workspace.runnerId, runtime: "claude" }),
+    );
+    await api("POST", "/api/tasks", { title: "Follow renamed assignee", assignee: assignee.handle, home: `#${workspace.channelName}` });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/board`, { waitUntil: "domcontentloaded" });
+      await page.getByText("Follow renamed assignee").first().waitFor({ timeout: 5_000 });
+
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      const renamed = `${assignee.handle}-next`;
+      await api("PATCH", `/api/agents/${assignee.handle}`, { handle: renamed });
+      await page.waitForTimeout(1_100);
+      const tasksRefreshed = page.waitForResponse(
+        (res) => new URL(res.url()).pathname === "/api/tasks" && res.url().includes("todo") && res.ok(),
+        { timeout: 5_000 },
+      );
+      await page.evaluate(`(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      })()`);
+      await tasksRefreshed;
+
+      const filter = page.getByRole("combobox", { name: "Filter Tasks by assignee" });
+      await filter.click();
+      await page.getByRole("option", { name: `@${renamed} (agent)` }).click();
+      await page.locator("main").getByText("Follow renamed assignee").first().waitFor({ timeout: 5_000 });
+      expect(await page.locator("main").getByText("No Task matches these filters.").count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
 });

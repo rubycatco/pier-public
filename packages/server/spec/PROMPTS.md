@@ -48,7 +48,7 @@ In a session that works on a Task, also:
 
 > Add `--on approval` when you need a yes before you act, and say in that first line what a yes lets you do, such as "May I merge PR #81 (`<link>`)? Approve and I merge it".
 
-(Pier's agents end their turn after that without being told. If yours wait in a loop, add: "Then end your turn: the answer comes to you in a new one.")
+(Pier's agents end their turn after that without being told. If yours wait in a loop, add: "When you have asked all you need, end your turn: each answer comes to you in a new one.")
 
 > When you finish, close it with `pier task done T-42 "what you found or changed"`. Lead the result with one short sentence on what the reader can now do or what you found. Include any action they need to take or limit that matters.
 
@@ -102,17 +102,25 @@ With the question:
 
 > You are asked. Answer with: pier task answer `<Task>` "..." — what you say here otherwise is a question back and leaves the Task waiting.
 
+When the Task asks it several things, the command names one of them, `<Task>`:`<number>`, and this follows:
+
+> It asks you `<n>` things: name each one you answer (`<Task>`:`<number>`, `<Task>`:`<number>`).
+
 When it has not answered some hours later, once:
 
 > `<asked>`, `<Task>` still waits for your answer to [`<number>`]: `<question>`. Read it with pier read `<Task>` --after `<number - 1>` --limit 1, and answer it with pier task answer `<Task>`.
 
+When the Task asks it several things, the command at the end names this one, `<Task>`:`<number>`.
+
 And when that changes nothing, to the assignee, once:
 
-> `<asked>` has not answered [`<number>`], though it was given the question twice. `<Task>` still waits on it: ask again, ask someone else, or go on without it.
+> `<asked>` has not answered [`<number>`], though it was given the question twice. `<Task>` still waits on it: ask again, ask someone else in its place (pier task block `<Task>`:`<number>` --for `<@handle>`), or go on without it.
 
 To the assignee, when the person it asked wrote an ordinary message instead of an answer:
 
 > `<person>` wrote [`<number>`] after `<Task>` asked them. A message is not an answer: `<Task>` still shows as waiting on them. If what they wrote lets you go on, run pier task update `<Task>` --status in_progress before you go on; if it asks you something, reply and leave it waiting.
+
+When the Task asks other things too, "before you go on" is followed by ", which ends everything it asks (`<what is open>`)".
 
 ## 5. While it is at work
 

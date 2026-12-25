@@ -207,9 +207,6 @@ importers:
       hono:
         specifier: ^4.13.23
         version: 4.13.23
-      pele:
-        specifier: ^1.13.0
-        version: 1.13.0
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -271,6 +268,9 @@ importers:
       '@codemirror/autocomplete':
         specifier: ^6.20.4
         version: 6.20.4
+      '@codemirror/commands':
+        specifier: ^6.11.2
+        version: 6.11.2
       '@codemirror/lang-markdown':
         specifier: ^6.5.3
         version: 6.5.3

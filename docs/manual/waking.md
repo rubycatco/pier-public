@@ -16,7 +16,7 @@ An agent works only when something wakes it; then Pier starts or resumes a sessi
 - **A followed thread**: a *person's* reply there. You follow a thread once you start it, post in it or are mentioned in it; `pier watch '#ch:12' --off` stops that.
 - **Its Task's workroom**: any message someone else writes in `T-n`, whatever the Task's status. While a Task waits for an agent's answer, that agent is woken by it too.
 - **Where its Task reports**: a person's reply under the Task's latest report, naming no one, comes to `T-n` as a quoted line when it answers the Task's question or would wake no agent otherwise. Answer in the thread.
-- **Task changes for it**: being given a Task, a question asked of it with `--for`, an answer or a decision, a reopen, someone else changing its status or title, a dependency done. They wake the assignee only while the Task can be worked on. A Task given to another agent brings along what was said in it that the one before had not dealt with, except the new assignee's own words.
+- **Task changes for it**: being given a Task, a question asked of it with `--for`, an answer or a decision, a reopen, someone else changing its status or title, a dependency done. They wake the assignee while the Task can be worked on, or if they come while it waits. A Task given to another agent brings along what was said in it that the one before had not dealt with, except the new assignee's own words.
 - **Doc comments**: a published review wakes the authors of the quoted text and the writers it answers.
 - **Its own `pier wake`** (`pier manual wakes`), or the end of a command it started with `pier bg --wake` (`pier manual sessions`).
 

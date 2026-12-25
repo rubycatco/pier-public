@@ -1,11 +1,11 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { paletteItems, paletteSections, type PaletteActionId, type PaletteItem } from "../commandPalette.ts";
 import { readRecentPlaces, recentKeyForPlace } from "../recentPlaces.ts";
 import { openShortcut } from "../tasks/boardNavigation.ts";
 import { DOCS_HASH, navigateHash, type Place } from "../routes.ts";
+import { queryPrefix } from "../sync/queryRefresh.ts";
 import { ChannelIcon, Icon, GROUP_LABEL } from "./bits.tsx";
 import { Keycap, useCompositionTracker, useShowShortcuts } from "./KeyboardShortcuts.tsx";
 import { BACKDROP, MENU_ITEM, reportFailure, SURFACE, toasts } from "./kit.tsx";
@@ -118,8 +118,7 @@ function PaletteBody({
   onNewTask(): void;
   onOpenShortcuts(): void;
 }) {
-  const { api, me, boardView } = useSession();
-  const queries = useQueryClient();
+  const { api, me, boardView, refreshAfterMutation } = useSession();
   // Mounted only while the palette is on screen, so these are read (and kept fresh) only then. They are the Board's,
   // the Docs page's and the sidebar's own queries.
   const channels = useChannels().data?.channels;
@@ -168,7 +167,7 @@ function PaletteBody({
     const noun = kind === "task" ? "Tasks" : "Docs";
     try {
       const { marked } = await api.markAllRead(kind);
-      await queries.invalidateQueries({ queryKey: ["inbox"] });
+      await refreshAfterMutation(queryPrefix("inbox"));
       toasts.add({ title: marked === 0 ? `No unread ${noun}` : `Marked ${noun} read`, timeout: 2500 });
     } catch (error) {
       reportFailure(`Could not mark ${noun} as read`, messageOf(error));

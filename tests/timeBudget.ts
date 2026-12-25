@@ -15,6 +15,12 @@ import { git, sizeBase } from "./targetBranch.ts";
 /** What a commit message calls the time of the tests when it says why it may grow. */
 export const TEST_TIME = "test-time";
 
+/**
+ * The room a raised cap leaves over what the tests take. Caps raised by just what one change needed failed the next one:
+ * 29 of 74 failed runs of `check` from 2026-12-22 to 2026-12-24 had no failing test, 26 of them less than 2% over (T-1878).
+ */
+const ROOM_SECONDS = 60;
+
 /** A test file's number of tests, and the seconds they and their hooks take. */
 export type Timing = readonly [tests: number, seconds: number];
 export type Timings = Readonly<Record<string, Timing>>;
@@ -152,7 +158,8 @@ export class TimeBudgetReporter implements Reporter {
     }
     console.log(
       `::error title=The tests take too long::${over} Test files of this change take more than in the baseline: ${listed(own)}. Make them faster, or raise "cap" in ` +
-        `tests/timeBaseline.json, with the new baseline printed above, and say why on a line of a commit message: "Size-Grows: ${TEST_TIME}: <why>".`,
+        `tests/timeBaseline.json to ${Math.ceil(seconds) + ROOM_SECONDS} s, what they take now and ${ROOM_SECONDS} s of room so that the next change does not fail too, ` +
+        `with the new baseline printed above, and say why on a line of a commit message: "Size-Grows: ${TEST_TIME}: <why>".`,
     );
     process.exitCode = 1;
   }
