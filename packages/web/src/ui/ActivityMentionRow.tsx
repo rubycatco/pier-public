@@ -1,6 +1,9 @@
+import { ChannelIcon, Icon, UnreadBadge, Working } from "@pier/design/bits";
+
 import type { ActivityRowView } from "../activityFeed.ts";
 import { isPlainLeftClick } from "../routes.ts";
-import { Avatar, ChannelIcon, formatTime, Icon, UnreadBadge, Working } from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
+import { formatTime } from "../time.ts";
 import { LaterMenuSlot } from "./LazyLater.tsx";
 import { RefStub } from "./RefStub.tsx";
 

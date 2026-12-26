@@ -1,6 +1,7 @@
 /** The status tabs above the Docs list (`#/docs`), each with the mark its Docs carry in the list. */
+import { SEGMENT_GROUP, segmentClass } from "@pier/design/bits";
+
 import type { DocIndexStatusFilter } from "../docs/docsIndex.ts";
-import { SEGMENT_GROUP, segmentClass } from "./bits.tsx";
 import { DocStatusMark } from "./DocsRow.tsx";
 
 export interface DocStatusTab {

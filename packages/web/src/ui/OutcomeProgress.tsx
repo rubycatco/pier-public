@@ -8,12 +8,13 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 
 import { decisionsLabel, outcomeSummary, type OutcomePr, type OutcomeRow } from "@pier/shared/protocol";
+import { CHIP_BUTTON, GROUP_LABEL, Icon, LINK, LINK_BUTTON, routeStubClass, TASK_ROUTE, YouDot } from "@pier/design/bits";
+import type { IconName } from "@pier/design/icons";
+
 import { hashForBoard } from "../routes.ts";
 import { statusLabel, waitsOnMeNow } from "../tasks/board.ts";
 import { doneLeads, isUnderWay, outcomeRoute, routeView, standing, type OutcomeRoute, type RouteChain, type RouteView } from "../tasks/outcomeRoute.ts";
 import { formatFullDateTime } from "../time.ts";
-import { CHIP_BUTTON, GROUP_LABEL, Icon, LINK, LINK_BUTTON, routeStubClass, TASK_ROUTE, YouDot } from "./bits.tsx";
-import type { IconName } from "./icons.ts";
 import { useDisplayTimeZone, useOutcomeTasks, useSession } from "./session.ts";
 import { PlaceLink, TaskLink } from "./TaskLink.tsx";
 import { Who, WhoText } from "./Who.tsx";

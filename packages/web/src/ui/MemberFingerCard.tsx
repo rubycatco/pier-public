@@ -2,22 +2,22 @@ import { Popover } from "@base-ui/react/popover";
 import { useCallback, useContext, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 import type { ActorDto, ActorKind } from "@pier/shared/protocol";
-
-import { buildFingerCardViewModel, hasTimedFingerState, type FingerDuty } from "../agents/fingerCard.ts";
-import { isPlainLeftClick } from "../routes.ts";
 import {
-  Avatar,
   CHIP,
   Icon,
   ICON_BUTTON_SM,
   OUTLINE_BUTTON,
   QUIET_BUTTON,
-  RuntimeIcon,
   TONE,
   Working,
-} from "./bits.tsx";
+} from "@pier/design/bits";
+import { POP, reportFailure, SURFACE, toasts } from "@pier/design/kit";
+
+import { buildFingerCardViewModel, hasTimedFingerState, type FingerDuty } from "../agents/fingerCard.ts";
+import { isPlainLeftClick } from "../routes.ts";
+import { Avatar } from "./Avatar.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { POP, reportFailure, SURFACE, toasts } from "./kit.tsx";
 import {
   messageOf,
   SessionContext,

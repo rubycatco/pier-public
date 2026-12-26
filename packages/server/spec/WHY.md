@@ -126,6 +126,16 @@ A later reader found the same hole in a turn that goes on. If what an agent wrot
 
 *WAKING 8.* Without a word, the sender believes the other was called and waits for it, and the other knows of nothing. Both wait until a person looks.
 
+## An agent that comes back by itself spends hops
+
+*WAKING 5.4.* An agent that has to wait for something has two ways without this: to wait in its turn, which costs money and holds its seat, or to end the turn and not come back. The timers that agent programs have of their own are no third way: they end with the session, and the system knows nothing of them.
+
+A return that started over at hop 0 would undo the limit. An agent could call itself again after every turn, forever, and give others work each time. So a return counts as one more hop. At first its limit was that of chat. Then an agent at the end of a chain of Tasks, just when there was a build to look at, could not come back to it. A return calls on one agent only, the one that asked, so it now goes as far as a change to a Task. Without a person, a chain still ends, after fifteen returns.
+
+A rule is different: it says how often, whatever came of the last time. Counting each return would have stopped a daily report in its third week, for no reason a person would understand. So its hop stays the same.
+
+And an agent does not remember what it has asked for. One was woken by a person before its return was due and asked for a second, because nothing it was given said that it had one. Now it is shown them.
+
 ## A question is an act, and so is the answer
 
 *WAKING 6.3.* People often answer in a plain message. But if any message ended the wait, a question back would count as an answer. So a message wakes the assignee, who can judge it, and the Task goes on waiting until someone answers or the assignee decides it can go on.

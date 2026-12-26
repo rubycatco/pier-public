@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 
 import type { LoginBody, LoginResponse } from "@pier/shared/protocol";
+import { ALERT, FIELD_LABEL, NOTICE, SHEET_BUTTON, SHEET_FIELD, SHEET_LINK_BUTTON } from "@pier/design/bits";
 
 import { ApiError, withRequestDeadline } from "../api/client.ts";
 import { signIn } from "../api/signIn.ts";
 import { asksForCode, codeProblem, codeReady, typedCode } from "../twoFactor.ts";
 import { AuthCard } from "./AuthCard.tsx";
-import { ALERT, FIELD_LABEL, NOTICE, SHEET_BUTTON, SHEET_FIELD, SHEET_LINK_BUTTON } from "./bits.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { SecondFactorInput } from "./SecondFactorInput.tsx";
 import { messageOf } from "./session.ts";

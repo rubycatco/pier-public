@@ -30,6 +30,7 @@ import {
   CHANNELS_HASH,
   COMPUTERS_HASH,
   USAGE_HASH,
+  SCHEDULED_HASH,
   dmParentOfThread,
   hashForTarget,
   isDmThreadConversation,
@@ -558,12 +559,12 @@ export function channelBareName(
 
 // --- Workspace destinations: the desktop row above the account and the phone's More menu ---
 
-export type SidebarFooterPlaceKind = "saved" | "runs" | "computers" | "usage" | "manage" | "settings";
+export type SidebarFooterPlaceKind = "saved" | "runs" | "scheduled" | "computers" | "usage" | "manage" | "settings";
 
 export interface SidebarFooterPlaceItem {
   readonly kind: SidebarFooterPlaceKind;
   readonly href: string;
-  readonly label: "Saved" | "Runs" | "Computers" | "Token usage" | "Manage" | "Settings";
+  readonly label: "Saved" | "Runs" | "Scheduled" | "Computers" | "Token usage" | "Manage" | "Settings";
   readonly open: boolean;
   readonly working?: string | undefined;
   readonly workingCount?: number | undefined;
@@ -585,6 +586,7 @@ export function sidebarFooterPlaces(options: {
       working: count === 0 ? undefined : `${count} at work`,
       workingCount: count === 0 ? undefined : count,
     },
+    { kind: "scheduled", href: SCHEDULED_HASH, label: "Scheduled", open: place?.kind === "scheduled" },
     { kind: "computers", href: COMPUTERS_HASH, label: "Computers", open: place?.kind === "computers" },
     { kind: "usage", href: USAGE_HASH, label: "Token usage", open: place?.kind === "usage" },
     { kind: "manage", href: MANAGE_HASH, label: "Manage", open: place?.kind === "manage" },
@@ -682,6 +684,7 @@ export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId | u
     case "manage":
     case "computers":
     case "usage":
+    case "scheduled":
       return "more";
     case "conversation":
     // Phones reach search from the Channels list's filter.

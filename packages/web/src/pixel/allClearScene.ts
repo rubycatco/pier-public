@@ -174,20 +174,37 @@ function inTheLight(sprites: HTMLImageElement, scheme: Scheme): HTMLCanvasElemen
   return canvas;
 }
 
+/** Draws the hills, the headland and the pier over the light of a scene. */
+export type Things = (context: CanvasRenderingContext2D, scene: Scene, scheme: Scheme) => void;
+
+/** Fetches the picture of them. Rejects when this browser cannot read it. */
+export async function loadThings(): Promise<Things> {
+  const sprites = new Image();
+  sprites.src = spritesUrl;
+  await sprites.decode();
+  const lit = new Map<Scheme, HTMLCanvasElement>();
+  return (context, scene, scheme) => {
+    let things = lit.get(scheme);
+    if (things === undefined) lit.set(scheme, things = inTheLight(sprites, scheme));
+    for (const [[x, y, w, h], at] of [[HILLS, scene.hills], [HEADLAND, scene.headland], [PIER, scene.pier]] as const) {
+      context.drawImage(things, x, y, w, h, at.x, at.y, w, h);
+    }
+  };
+}
+
 /** Paints the scene to fill `pane`, with no cloud behind `words`. False when this browser cannot draw "All clear". */
 export type Painter = (canvas: HTMLCanvasElement, pane: HTMLElement, words: readonly HTMLElement[], scheme: Scheme) => boolean;
 
 /** Fetches what the picture is made of. Without all of it there is no picture. */
 export async function loadPainter(): Promise<Painter | undefined> {
-  const sprites = new Image();
-  sprites.src = spritesUrl;
+  let drawThings: Things;
   try {
-    const [faces] = await Promise.all([document.fonts.load(fontOf(80), WORDS), sprites.decode()]);
+    const [faces, things] = await Promise.all([document.fonts.load(fontOf(80), WORDS), loadThings()]);
     if (faces.length === 0) return undefined;
+    drawThings = things;
   } catch {
     return undefined;
   }
-  const lit = new Map<Scheme, HTMLCanvasElement>();
   return (canvas, pane, words, scheme) => {
     const context = canvas.getContext("2d", { willReadFrequently: true });
     if (context === null) return false;
@@ -224,11 +241,7 @@ export async function loadPainter(): Promise<Painter | undefined> {
     }));
     const glow = glowOf(letters, width, horizon, Math.max(4, Math.round(size * 0.11)));
     context.putImageData(new ImageData(paintLight(scene, glow, scheme, calm), width, height), 0, 0);
-    let things = lit.get(scheme);
-    if (things === undefined) lit.set(scheme, things = inTheLight(sprites, scheme));
-    for (const [[x, y, w, h], at] of [[HILLS, scene.hills], [HEADLAND, scene.headland], [PIER, scene.pier]] as const) {
-      context.drawImage(things, x, y, w, h, at.x, at.y, w, h);
-    }
+    drawThings(context, scene, scheme);
     return true;
   };
 }

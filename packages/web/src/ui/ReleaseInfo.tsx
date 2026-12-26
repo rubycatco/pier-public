@@ -1,6 +1,9 @@
 import type { Dialog } from "@base-ui/react/dialog";
 import { useEffect } from "react";
 
+import { AgentTag, ALERT, CHIP, GROUP_LABEL, LINK, NOTICE_BAR, OUTLINE_BUTTON, PRIMARY_BUTTON, TONE } from "@pier/design/bits";
+import { ModalDialog } from "@pier/design/kit";
+
 import { reloadFromNetwork } from "../pwa/serviceWorker.ts";
 import {
   formatBuildSummary,
@@ -14,8 +17,6 @@ import {
 import { BOARD_HASH, isPlainLeftClick, navigateHash } from "../routes.ts";
 import { summarizeUndeployedPrs } from "../tasks/mergedPrs.ts";
 import { BOARD_VIEW_FOR_NOT_IN_BUILD } from "../tasks/taskFormDrafts.ts";
-import { AgentTag, ALERT, CHIP, GROUP_LABEL, LINK, NOTICE_BAR, OUTLINE_BUTTON, PRIMARY_BUTTON, TONE } from "./bits.tsx";
-import { ModalDialog } from "./kit.tsx";
 import {
   messageOf,
   useChangelog,

@@ -17,6 +17,29 @@ import {
   type DocCommentsResponse,
   type DocDto,
 } from "@pier/shared/protocol";
+import {
+  AgentTag,
+  ALERT,
+  BackLink,
+  CHIP,
+  CHIP_BUTTON,
+  FIELD,
+  Icon,
+  ICON_BUTTON,
+  ICON_LABEL_BUTTON,
+  INLINE_QUIET_BUTTON,
+  NOTICE,
+  NOTICE_BAR,
+  OUTLINE_BUTTON,
+  PAGE_NOTICE,
+  PinIcon,
+  PRESSED_BUTTON,
+  PRIMARY_BUTTON,
+  QUIET_BUTTON,
+  TONE,
+  UnreadBadge,
+} from "@pier/design/bits";
+import { BOTTOM_SHEET, MoreMenu, reportFailure, toasts, type MenuAction } from "@pier/design/kit";
 
 import { ApiError } from "../api/client.ts";
 import { discussionOf, openDiscussion } from "../docs/discussion.ts";
@@ -65,29 +88,7 @@ import { detailHash, paneRoute } from "../paneRoute.ts";
 import { InsidePane, usePaneCovered } from "./PaneContext.ts";
 import { ACTIVITY_HASH, DOCS_HASH, INBOX_HASH, hashForDoc, hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
 import { patchQueryData, queryPrefix } from "../sync/queryRefresh.ts";
-import {
-  AgentTag,
-  ALERT,
-  BackLink,
-  CHIP,
-  CHIP_BUTTON,
-  FIELD,
-  formatTime,
-  Icon,
-  ICON_BUTTON,
-  ICON_LABEL_BUTTON,
-  INLINE_QUIET_BUTTON,
-  NOTICE,
-  NOTICE_BAR,
-  OUTLINE_BUTTON,
-  PAGE_NOTICE,
-  PinIcon,
-  PRESSED_BUTTON,
-  PRIMARY_BUTTON,
-  QUIET_BUTTON,
-  TONE,
-  UnreadBadge,
-} from "./bits.tsx";
+import { formatTime } from "../time.ts";
 import { PageHeader, PageSkyAhead } from "./PageSky.tsx";
 import { docBlocks, firstVisibleBlock, type EditPoint, type Span } from "../docs/docBlocks.ts";
 import { Editing, prepareDocEditor } from "./DocEditing.tsx";
@@ -106,7 +107,6 @@ import { RenameDocDialog } from "./DocRename.tsx";
 import { DocUnderPlaces, useDocUnder } from "./DocUnder.tsx";
 import { DocSideToc, DocTopToc } from "./DocToc.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { BOTTOM_SHEET, MoreMenu, reportFailure, toasts, type MenuAction } from "./kit.tsx";
 import { OutcomeProgress } from "./OutcomeProgress.tsx";
 import { scrollItself, showItself } from "./pageScroll.ts";
 import { ReferencedIn } from "./References.tsx";
@@ -271,10 +271,14 @@ export function DocPage({
   const savedVersion = useQuery<number>({ queryKey: savedKey, queryFn: skipToken, initialData: 0 });
   const awaitingText = (savedVersion.data ?? 0) > (doc.data?.doc.version ?? 0);
   const reading = !awaitingText && (editing === undefined || (!dirty && editing.base === doc.data?.doc.version));
-  const readingShownOnScreen = pageVisible && reading && doc.data !== undefined;
-  // While Changes show, a new version counts as seen once its changes are drawn, not while they load or fail.
-  const shownDoc = readingShownOnScreen ? (changesFrom === undefined ? doc.data.doc : changesShown) : undefined;
-  const commentsShownOnScreen = readingShownOnScreen && commentsVisible;
+  const commentsShownOnScreen = pageVisible && !awaitingText && doc.data !== undefined && commentsVisible;
+  const shownDoc = useMemo(() => {
+    if (!pageVisible || doc.data === undefined) return undefined;
+    // While Changes show, a new version counts as seen once its changes are drawn, not while they load or fail.
+    if (reading) return changesFrom === undefined ? doc.data.doc : changesShown;
+    // Comments opened beside unsaved words are read too, with the version those words lie on (T-1970).
+    return editing !== undefined && commentsShownOnScreen ? { ...doc.data.doc, version: editing.base } : undefined;
+  }, [pageVisible, doc.data, reading, changesFrom, changesShown, editing, commentsShownOnScreen]);
   const comments = useDocComments(docRef);
   const waitingForAutoOpen = sideBySide && !savedCollapsed && !showForVisit && wideOpen === undefined && !comments.isError;
   const shownPublishedCommentSeq = useMemo(() => {

@@ -1,8 +1,9 @@
 import { type ReactNode } from "react";
 
+import { CHIP, FIELD, Icon, ICON_BUTTON_SM, TONE, LIST_PANEL, FIELD_LABEL, PANEL, SECTION_TITLE } from "@pier/design/bits";
+
 import { isImeComposing } from "../keyboard.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
-import { CHIP, FIELD, Icon, ICON_BUTTON_SM, TONE, LIST_PANEL, FIELD_LABEL, PANEL, SECTION_TITLE } from "./bits.tsx";
 import { useSession } from "./session.ts";
 
 export const NOTE = "text-xs text-ink-500 dark:text-ink-400";

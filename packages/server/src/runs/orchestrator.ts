@@ -29,6 +29,8 @@ import {
   ACTIVE_RUN_STATUSES,
   AT_WORK_RUN_STATUSES,
   DEFAULT_TASK_SLOTS,
+  formatDuration,
+  IDLE_REPORT_MS,
   isRunAtWork,
   RUN_LEASE_MS,
   type ActiveRunStatus,
@@ -110,7 +112,7 @@ import {
 } from "./runLifecycle.ts";
 import { recordFailure, waitsAfterFailures, type FailurePolicy } from "./failures.ts";
 import { runsToEnd } from "./runsToEnd.ts";
-import { IDLE_REPORT_MS, signOfLife } from "./runLease.ts";
+import { signOfLife } from "./runLease.ts";
 import { workspaceSettled, workspacesToSettle } from "../tasks/workspaces.ts";
 import { CURRENT_PRICE_VERSION } from "../usage/prices.ts";
 import { fireDueWakes } from "../wakes/wakes.ts";
@@ -129,7 +131,7 @@ import { withActiveTarget } from "./activeTarget.ts";
 import { letSteerGo, steerNamed } from "./namedSteer.ts";
 
 export interface OrchestratorConfig extends FailurePolicy, LimitPolicy {
-  /** A Run whose daemon reports nothing for this long is ended as failed. */
+  /** A Run that nothing is heard of for this long is ended as failed. */
   readonly leaseMs: number;
   /** How often a pass runs when nothing asks for one sooner. */
   readonly reconcileIntervalMs: number;
@@ -967,8 +969,10 @@ export function createOrchestrator({
   }
 
   async function endRunsNoLongerWanted(): Promise<void> {
+    // Not that its daemon stopped, which nobody knows: a Run in a turn is reported only when its runtime does something.
+    const unheard = `no update arrived for this Run by its deadline, normally at least ${formatDuration(config.leaseMs / 1_000)}`;
     for (const { id, reason } of await runsToEnd(db, config.now())) {
-      if (reason === "lease_expired") await failRun(id, "its daemon stopped reporting", { countsAsFailure: true, code: reason, by: "server" });
+      if (reason === "lease_expired") await failRun(id, unheard, { countsAsFailure: true, code: reason, by: "server" });
       else await stopRun(id, reason === "task_closed" ? "stopped" : "fenced", { reason });
     }
   }

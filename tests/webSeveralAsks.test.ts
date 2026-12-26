@@ -306,4 +306,44 @@ describeWeb("A Task that asks several things (T-1155)", () => {
       await context.close();
     }
   });
+
+  it("leaves the requests where the reader scrolled them as a note closes, and puts them back where only the note moved them", { timeout: 60_000 }, async ({ web }) => {
+    const { browser, server, signIn, workspace: { owner } } = web;
+    const first = await asking(web, { waiting_on: "approval", waiting_note: long("Merge the reader?") });
+    const task = await askBeside(web, first, { of: owner, on: "approval", note: long("Merge the writer?") });
+    const [reader, writer] = task.asks!;
+    const context = await browser.newContext({ viewport: { width: 390, height: 700 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(10_000);
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${task.ref}`, { waitUntil: "networkidle" });
+      for (const ask of [writer, reader]) await cardOf(page, ask).getByRole("button", { name: "Decide…" }).tap();
+      const card = cardOf(page, reader);
+      /** Scrolls the list as the reader does, by a script that also sends the event. */
+      const list = (then: string) => page.evaluate<number>(`(() => {
+        const view = document.querySelector("[data-task-requests]");
+        ${then}
+        return view.scrollTop;
+      })()`);
+      const scrolled = (by: string) => list(`view.scrollTop ${by}; view.dispatchEvent(new Event("scroll"));`);
+      for (const further of [0, 90]) {
+        // Beside another request a note folds its own, and stands under the text once that is shown again.
+        await card.getByRole("button", { name: "With note…" }).dispatchEvent("click");
+        const from = await scrolled("= 20");
+        await card.getByRole("button", { name: "Show full request" }).dispatchEvent("click");
+        await card.getByText("Point 12").waitFor();
+        const to = await list("");
+        expect(to).toBeGreaterThan(from + 200);
+        const left = further === 0 ? from : await scrolled(`+= ${further}`);
+        if (further > 0) expect(left).toBe(to + further);
+        await page.keyboard.press("Escape");
+        await card.getByRole("textbox").waitFor({ state: "detached" });
+        await page.waitForTimeout(100);
+        expect(Math.abs(await list("") - left)).toBeLessThanOrEqual(1);
+      }
+    } finally {
+      await context.close();
+    }
+  });
 });

@@ -7,6 +7,9 @@ import {
   type QueuedWakeDto,
   type RunDto,
 } from "@pier/shared/protocol";
+import { ALERT_TEXT, ALERT, BackLink, CHIP, FIELD, PAGE_TITLE, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, EMPTY_LIST, INSET } from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
+
 import { buildComputersSectionSummary, normalizePairCode, suggestedName } from "../manage/manageView.ts";
 import {
   cliFileName,
@@ -15,10 +18,9 @@ import {
   installScriptCommand,
 } from "../manage/cliInstall.ts";
 import { COMPUTERS_HASH, navigateHash } from "../routes.ts";
-import { ALERT_TEXT, ALERT, BackLink, CHIP, FIELD, PAGE_TITLE, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, EMPTY_LIST, INSET } from "./bits.tsx";
+import { TO_CHANNELS } from "./ReturningBackLink.tsx";
 import { PageHeader } from "./PageSky.tsx";
 import { saveBlobAs } from "./ImagePreview.tsx";
-import { reportFailure } from "./kit.tsx";
 import { messageOf, useRunners, useSession } from "./session.ts";
 import { FORM_CARD, LABEL, NAME_RULE, NOTE, useRefresh } from "./ManageShared.tsx";
 import { ComputerCards } from "./ComputerCard.tsx";
@@ -66,7 +68,7 @@ export function Computers({
   return (
     <div ref={keepScroll} className={`@container min-h-0 min-w-0 flex-col ${sidePaneMainClass(open)}`}>
       <PageHeader>
-        <BackLink />
+        <BackLink {...TO_CHANNELS} />
         <h1 className={PAGE_TITLE} id="computers-heading">Computers</h1>
         {runnersList && <span className={`${CHIP} font-mono tabular-nums ${TONE.neutral}`}>{runnersList.length}</span>}
         {

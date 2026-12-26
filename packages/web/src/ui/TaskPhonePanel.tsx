@@ -6,9 +6,10 @@
  */
 import { useState } from "react";
 
+import { CHIP, TONE } from "@pier/design/bits";
+
 import { asksAnAgent, statusLabel } from "../tasks/board.ts";
 import { mayReply } from "./askActions.ts";
-import { CHIP, TONE } from "./bits.tsx";
 import { ReferencesChip } from "./References.tsx";
 import { useSession } from "./session.ts";
 import { TASK_STATUS_TONE, TaskOverview, useTaskActions } from "./TaskPanel.tsx";

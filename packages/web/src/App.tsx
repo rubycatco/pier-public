@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { LoginResponse, MeResponse } from "@pier/shared/protocol";
+import { ALERT, PRIMARY_BUTTON } from "@pier/design/bits";
 
 import { ApiError, createApi } from "./api/client.ts";
 import { endSignIn, rememberSignIn, signIn } from "./api/signIn.ts";
@@ -12,7 +13,6 @@ import { serverClock } from "./serverClock.ts";
 import {
   clearToken, loadSessionActor, loadSessionKey, loadToken, SESSION_KEY, type SessionActorHint,
 } from "./session.ts";
-import { ALERT, PRIMARY_BUTTON } from "./ui/bits.tsx";
 import { createLazyComponent, LazySlot } from "./ui/LazySlot.tsx";
 import { OfflineDraftShell } from "./ui/OfflineDraftShell.tsx";
 import { Workspace } from "./ui/Workspace.tsx";

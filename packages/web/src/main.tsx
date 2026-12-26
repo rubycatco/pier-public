@@ -4,6 +4,8 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { installAppearance } from "./appearance.ts";
 import "./index.css";
+import "@pier/design/theme.css";
+import "@pier/design/brand.css";
 import "./pixel/theme.css";
 import { installPreloadErrorRecovery, registerServiceWorker, stripNetworkShellParam } from "./pwa/serviceWorker.ts";
 import { installVisualViewportSync } from "./pwa/viewport.ts";

@@ -1,10 +1,11 @@
-import { existsSync, globSync, readFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 import { parseSync } from "oxc-parser";
 import { parse, type AtRule, type Declaration, type Node as Node_, type Rule } from "postcss";
 
 import { metric, outsideScale, paints, utility } from "./styleScale.ts";
+import { readWebSource, repoPathOf, webSources } from "./webSources.ts";
 
 /**
  * Finds what packages/web/AGENTS.md (Look) rules out (T-1149): a font size, line height or spacing off the scales in
@@ -17,16 +18,17 @@ export interface Finding {
 }
 
 /**
- * How ui/bits.tsx, ui/kit.tsx and ui/kitSelect.tsx name a shared control's class preset: `…_BUTTON` (also `…_BUTTON_SM`), `…_FIELD`, `…_SELECT`,
+ * How bits.tsx, kit.tsx and kitSelect.tsx of packages/design name a shared control's class preset: `…_BUTTON` (also `…_BUTTON_SM`), `…_FIELD`, `…_SELECT`,
  * `MENU_ITEM`, or a function `…Class`. A preset added under such a name is checked at once, and the target branch without it
  * still scans. A call site may add width and placement to a preset, not look.
  */
 const PRESET_NAME = /^(?:[A-Z][A-Z\d]*_)*(?:BUTTON(?:_SM)?|FIELD|SELECT|MENU_ITEM)$|^[a-z]\w*Class$/;
 /** Kit components whose control takes its whole look from the page's classes. Those that add them to a preset are found. */
 const BARE_CONTROLS: Readonly<Record<string, string>> = { Select: "className", SuggestInput: "className" };
-const SHARED_FILES = new Set(["ui/bits.tsx", "ui/kit.tsx", "ui/kitSelect.tsx"]);
+/** The last three are where the controls were before the package, in the target branch of the change that moves them (T-1974). */
+const SHARED_FILES = new Set(["design/bits.tsx", "design/brand.tsx", "design/kit.tsx", "design/kitSelect.tsx", "ui/bits.tsx", "ui/kit.tsx", "ui/kitSelect.tsx"]);
 /** The theme may style controls. */
-const THEME_FILES = new Set(["pixel/theme.css"]);
+const THEME_FILES = new Set(["design/theme.css", "design/brand.css", "pixel/theme.css"]);
 
 /** A shared control as a page uses it: its name in findings, and the classes certain to be on it already. */
 interface Control {
@@ -470,15 +472,16 @@ export function stylesheet(path: string, source: string, context: Context): Find
   return findings;
 }
 
-/** Scan the web page's sources under `root` (packages/web/src): scripts first, for the classes put on controls. */
-export function scan(root: string): Map<string, Finding[]> {
-  const read = (path: string) => readFileSync(join(root, path), "utf8");
-  // A tree from before a shared file was added has no such file.
-  const shared = controlContext((path) => (existsSync(join(root, path)) ? read(path) : ""));
+/** The shared controls of the checkout `repo`. A tree from before or after a shared file was there has no such file. */
+export const sharedControls = (repo: string): Context =>
+  controlContext((path) => (existsSync(join(repo, repoPathOf(path))) ? readWebSource(repo, path) : ""));
+
+/** Scan the web page's sources in the checkout `repo` (webSources.ts): scripts first, for the classes put on controls. */
+export function scan(repo: string): Map<string, Finding[]> {
+  const shared = sharedControls(repo);
   const result = new Map<string, Finding[]>();
-  const files = (pattern: string) => globSync(pattern, { cwd: root, exclude: ["**/*.test.*"] }).map((f) => f.split(sep).join("/")).toSorted();
-  for (const path of files("**/*.{ts,tsx,js,jsx}")) result.set(path, component(path, read(path), shared));
-  for (const path of files("**/*.css")) result.set(path, stylesheet(path, read(path), shared));
+  for (const path of webSources(repo, "**/*.{ts,tsx,js,jsx}")) result.set(path, component(path, readWebSource(repo, path), shared));
+  for (const path of webSources(repo, "**/*.css")) result.set(path, stylesheet(path, readWebSource(repo, path), shared));
   // Also count the JSX uses. A second button taking its look from an existing CSS rule changes no stylesheet.
   for (const { path, line, control, styled } of shared.nativeHooks) {
     for (const name of styled) result.get(path)!.push({ rule: "kit", line, key: `${control} .${name}` });

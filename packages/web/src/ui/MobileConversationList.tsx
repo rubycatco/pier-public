@@ -2,6 +2,18 @@ import { useQueries } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useState, type MouseEvent } from "react";
 
 import type { ActorDto, ChannelsResponse, DocDto } from "@pier/shared/protocol";
+import {
+  ALERT_TEXT,
+  ChannelIcon,
+  Icon,
+  ICON_BUTTON,
+  ICON_LABEL_BUTTON,
+  LINK,
+  PRIMARY_BUTTON,
+  QUIET_BUTTON,
+  SEARCH_FIELD,
+} from "@pier/design/bits";
+import { PierMark } from "@pier/design/brand";
 
 import {
   buildMobileConversationListModel,
@@ -24,19 +36,7 @@ import {
   type SidebarSectionId,
 } from "../sidebar.ts";
 import type { Liveness } from "../sync/eventSocket.ts";
-import {
-  ALERT_TEXT,
-  Avatar,
-  ChannelIcon,
-  Icon,
-  ICON_BUTTON,
-  ICON_LABEL_BUTTON,
-  LINK,
-  PierMark,
-  PRIMARY_BUTTON,
-  QUIET_BUTTON,
-  SEARCH_FIELD,
-} from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { MobileUnreadBadge } from "./MobileCount.tsx";

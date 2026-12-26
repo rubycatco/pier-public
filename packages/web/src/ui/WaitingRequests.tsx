@@ -1,8 +1,8 @@
 import type { InboxRequest } from "@pier/shared/protocol";
+import { AskedOfYou, GROUP_LABEL, QUESTION_BOX } from "@pier/design/bits";
 
 import { requestHeadline, requestValueLines } from "../messages/ownerRequests.ts";
 import { hashForTarget } from "../routes.ts";
-import { AskedOfYou, GROUP_LABEL, QUESTION_BOX } from "./bits.tsx";
 import { RequestButtons } from "./RequestCard.tsx";
 
 /** A message approval in the Board's decision queue. */

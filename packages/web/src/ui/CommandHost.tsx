@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { SURFACE } from "@pier/design/kit";
+
 import { paneRoute } from "../paneRoute.ts";
 import { recentKeyForPlace, rememberRecentPlace } from "../recentPlaces.ts";
 import type { Place } from "../routes.ts";
-import { SURFACE } from "./kit.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { leavePageIntent, runPageIntent } from "./pageIntents.ts";
 import { type TaskDialogRequest, useActors, useChannels, useSession } from "./session.ts";

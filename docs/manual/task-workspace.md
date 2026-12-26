@@ -34,7 +34,7 @@ A Task made with `--label repo=<name>` has its sessions start in its worktree of
 
 ## Done means merged
 
-Commit before the Task is closed, and push. Closing it removes a clean worktree, along with the files git ignores there, such as build output or notes: first copy out or `pier attach` what should last. The branch stays on the machine, and so does a worktree with uncommitted changes or commits on no branch.
+Commit before the Task is closed, and push. Closing it removes a clean worktree, along with the files git ignores there, such as build output or notes: first copy out or `pier attach` what should last. The branch stays on the machine, and so does a worktree with uncommitted changes. One on no branch (a detached HEAD) is removed only when a remote-tracking branch on the machine has its commit, no rebase, merge or bisect is unfinished in it, and no commit it was at before would be left without a branch or tag.
 
 A pull request counts as the Task's when its head is the Task's branch (or where it is pushed), a commit carries the trailer `Pier-Task: T-n`, or its head is the branch's commit. While the Task is open, Pier watches it (`pier manual wakes`), and `pier task done` is refused until it is merged:
 

@@ -1,10 +1,10 @@
 import { useState, type CSSProperties } from "react";
 
 import type { TaskDto, TaskLinkDto } from "@pier/shared/protocol";
+import { CHIP, EMPTY_LIST, GROUP_LABEL, Icon, LIST_PANEL, PANEL, TONE } from "@pier/design/bits";
 
 import { hashForTarget } from "../routes.ts";
 import { dependencyStatus, type Dependencies } from "../tasks/boardDependencies.ts";
-import { CHIP, EMPTY_LIST, GROUP_LABEL, Icon, LIST_PANEL, PANEL, TONE } from "./bits.tsx";
 import { PlaceLink, TaskLink } from "./TaskLink.tsx";
 import { Who, WhoText } from "./Who.tsx";
 import { RefStub } from "./RefStub.tsx";

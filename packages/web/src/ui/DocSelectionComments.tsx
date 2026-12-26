@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
+import { DANGER_BUTTON, Icon, ICON_BUTTON_SM, NOTICE, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
+import { BOTTOM_SHEET, SURFACE } from "@pier/design/kit";
+
 import { hasDocCommentText } from "../docs/docCommentDrafts.ts";
 import { docSelectionOffer, placeBesideAnchor, placeBlockComment, type Box, type PopoverPlacement } from "../docs/docCommentPopup.ts";
 import { checkQuote, type QuoteCheck } from "../docs/docPage.ts";
 import type { DocOutline } from "../docs/toc.ts";
 import type { DocPassage } from "../tasks/docTaskSource.ts";
-import { DANGER_BUTTON, Icon, ICON_BUTTON_SM, NOTICE, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { DocBlockActions, type BlockControls } from "./DocBlockActions.tsx";
 import { DocCommentComposer } from "./DocCommentComposer.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { BOTTOM_SHEET, SURFACE } from "./kit.tsx";
 import type { DocCommentDraftState } from "./useDocCommentDraft.ts";
 
 interface DocSelectionCommentsProps extends BlockControls {

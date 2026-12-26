@@ -6,11 +6,12 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 
 import { parseRef } from "@pier/shared/protocol";
+import { ALERT_TEXT, Icon, LINK, REF_STUB, YouDot } from "@pier/design/bits";
+import type { IconName } from "@pier/design/icons";
 
 import type { RefMark, RefMarks } from "../tasks/refMarks.ts";
 import type { ShortLineMark } from "../tasks/shortLine.ts";
-import { ALERT_TEXT, Avatar, Icon, LINK, REF_STUB, YouDot } from "./bits.tsx";
-import type { IconName } from "./icons.ts";
+import { Avatar } from "./Avatar.tsx";
 import { SessionContext } from "./session.ts";
 import { PlaceLink } from "./TaskLink.tsx";
 import { WhoFace } from "./Who.tsx";

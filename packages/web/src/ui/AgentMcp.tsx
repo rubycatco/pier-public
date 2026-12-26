@@ -1,11 +1,12 @@
 import { useState } from "react";
 
 import type { AgentMcpServerDto } from "@pier/shared/protocol";
+import { ALERT, LINK, PANEL, SECTION_TITLE } from "@pier/design/bits";
 
 import { exactCount } from "../agents/agentDetails.ts";
 import { agentMcpView, serverCounts } from "../agents/agentMcp.ts";
 import { hashForConversation } from "../routes.ts";
-import { ALERT, formatTime, LINK, PANEL, SECTION_TITLE } from "./bits.tsx";
+import { formatTime } from "../time.ts";
 import { messageOf, useAgentMcp, useSession } from "./session.ts";
 
 const NOTE = "text-xs leading-relaxed text-ink-500 dark:text-ink-400";

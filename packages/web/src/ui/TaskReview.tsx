@@ -9,6 +9,9 @@ import { Popover } from "@base-ui/react/popover";
 import { useId, useState, type FormEvent } from "react";
 
 import type { TaskDto, UpdateTaskBody } from "@pier/shared/protocol";
+import { ALERT_TEXT, FIELD, FIELD_HELP, GROUP_LABEL, INLINE_QUIET_BUTTON, PRIMARY_BUTTON, Working } from "@pier/design/bits";
+import { POP, SURFACE } from "@pier/design/kit";
+import { Select } from "@pier/design/kitSelect";
 
 import { panelRequestKey } from "../panels/livePanels.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
@@ -25,9 +28,6 @@ import {
   taskRepos,
   type ReviewSubject,
 } from "../panels/reviewRequest.ts";
-import { ALERT_TEXT, FIELD, FIELD_HELP, GROUP_LABEL, INLINE_QUIET_BUTTON, PRIMARY_BUTTON, Working } from "./bits.tsx";
-import { POP, SURFACE } from "./kit.tsx";
-import { Select } from "./kitSelect.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 export function TaskReview({

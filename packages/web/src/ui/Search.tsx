@@ -2,13 +2,15 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { UUID_PATTERN, type SearchDocResult, type SearchResult } from "@pier/shared/protocol";
+import { ALERT, BackLink, CHIP, FIELD, Icon, ICON_BUTTON_SM, LINK, TONE, PAGE_TITLE, SEGMENT_GROUP, segmentClass, EMPTY_LIST, SECTION_TITLE } from "@pier/design/bits";
 
 import { messageText } from "../messages/docReview.ts";
 import { pageFocusHold } from "../keyboard.ts";
 import { withMessage } from "../routeHash.ts";
 import { hashForDoc, hashForSearch, hashForTarget, navigateHash, type SearchSort } from "../routes.ts";
 import { searchContent, searchDocLine, searchExcerpt, searchHighlights, searchWords, type FoundImage } from "../search.ts";
-import { ALERT, BackLink, CHIP, FIELD, formatTime, Icon, ICON_BUTTON_SM, LINK, TONE, PAGE_TITLE, SEGMENT_GROUP, segmentClass, EMPTY_LIST, SECTION_TITLE } from "./bits.tsx";
+import { formatTime } from "../time.ts";
+import { TO_CHANNELS } from "./ReturningBackLink.tsx";
 import { PageHeader } from "./PageSky.tsx";
 import { useAttachmentObjectUrl, useNearby } from "./ImagePreview.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
@@ -190,7 +192,7 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
   return (
     <>
       <PageHeader>
-        <BackLink />
+        <BackLink {...TO_CHANNELS} />
         <h1 className={PAGE_TITLE}>Search</h1>
         {found.isFetching && q !== "" && <span className="text-xs text-ink-400">Searching…</span>}
       </PageHeader>

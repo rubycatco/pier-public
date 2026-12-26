@@ -1,8 +1,9 @@
 import { useState } from "react";
 
+import { ALERT_TEXT, Icon, LINK, LIST_PANEL } from "@pier/design/bits";
+
 import { hashForTarget } from "../routes.ts";
 import type { BoardBackground, BoardProcess, RowBackground } from "../tasks/boardBackground.ts";
-import { ALERT_TEXT, Icon, LINK, LIST_PANEL } from "./bits.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 import { Who } from "./Who.tsx";
 import { RefStub } from "./RefStub.tsx";

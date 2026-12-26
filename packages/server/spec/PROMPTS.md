@@ -28,7 +28,7 @@ In the standing instructions of every session, first:
 
 > `pier read <target> --unread` shows what is new in a conversation, and `pier inbox` lists the conversations that wait on you.
 
-> The runtime you run in has instructions and tools of its own, written without Pier in mind: where they disagree with these, these hold. Nobody sits at this session, so do not use the runtime's own ways of asking a person a question or for a confirmation: ask with `pier send`, or in a Task's session with `pier task block`. Do not use its timers or scheduled tasks either: Pier decides when your sessions run.
+> The runtime you run in has instructions and tools of its own, written without Pier in mind: where they disagree with these, these hold. Nobody sits at this session, so do not use the runtime's own ways of asking a person a question or for a confirmation: ask with `pier send`, or in a Task's session with `pier task block`. Do not use its timers or scheduled tasks either: Pier decides when your sessions run. Instead of waiting in this turn, run a long command with `pier bg <name> --wake "what to do then" -- <command>`: Pier wakes you here when it ends. For anything else, run `pier wake --in 10m "what to look at"` (`--every` repeats).
 
 ("The runtime" is the agent program.)
 
@@ -68,14 +68,23 @@ One line, before the messages:
 | `mention` | a mention |
 | `watched` | a person's new message in `<channel>`, which you watch |
 | `followed` | a reply in a thread you take part in |
+| `return` | your own pier wake, or the end of your background process |
 
 When what the turn says would already reach the limit (its hop is 3 or more), the full stop gives way to:
 
-> . What you say now wakes no agent; changes to Tasks (giving one, asking with `--for`, answering, reopening) still wake whoever they are for until hop 16: yours now are hop `<hop + 1>`.
+> . What you say now wakes no agent; changes to Tasks (giving one, asking with `--for`, answering, reopening) and pier wake still wake whoever they are for until hop 16: yours now are hop `<hop + 1>`.
 
 And when changes to Tasks would reach theirs (its hop is 15 or more):
 
-> , and of 16 for changes to Tasks. What you send or do now wakes no agent.
+> , and of 16 for changes to Tasks. What you send or do now wakes no agent, and pier wake and pier bg --wake are refused.
+
+When the agent has returns still to come in that conversation (WAKING 5.4):
+
+> Your wakes still to come in `<conversation>`, soonest first. Before you set another, call off any you no longer need: pier wake cancel `<number>`.
+
+with one line for each, and under it what it was asked for. A return that has come stands among the messages, on a line of its own:
+
+> is back, as it said at 2026-05-04 09:12 UTC (wake 7): see whether the build is green
 
 Then the messages, each with its number, sender and time, inside one block that names the conversation:
 

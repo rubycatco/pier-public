@@ -1,7 +1,8 @@
 import { useState } from "react";
 
+import { ALERT, FIELD_HELP, FIELD_LABEL, SHEET_BUTTON, SHEET_FIELD, SHEET_LINK_BUTTON } from "@pier/design/bits";
+
 import { forgotPassword } from "../api/email.ts";
-import { ALERT, FIELD_HELP, FIELD_LABEL, SHEET_BUTTON, SHEET_FIELD, SHEET_LINK_BUTTON } from "./bits.tsx";
 import { AuthCard } from "./AuthCard.tsx";
 import { messageOf } from "./session.ts";
 

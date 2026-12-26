@@ -54,9 +54,9 @@ What a change wakes is in WAKING 6.
 
 ## 4. Waiting for an answer
 
-**Several at once.** A Task can ask several people and agents, and request the owner's approval (5) beside that. Each is a question by itself: it is asked, answered and replaced alone, and the others stay as they are. The Task waits while one of them is open. A question is never put to the Task's own assignee.
+**Several at once.** A Task can ask several people and agents, and request the owner's approval (5) beside what it asks others. Each is a question by itself: it is asked, answered and replaced alone, and the others stay as they are. The Task waits while one of them is open. A question is never put to the Task's own assignee.
 
-**Asking the same one again** takes the place of what was asked of them before, a request for approval included. You MAY let the assignee keep both open when it says so, such as two requests for approval. Once several are open to the same one, asking them again has to say which it replaces, or that it stands beside them, and is refused when it does not: nothing open is dropped on a guess.
+**Asking the same one again** takes the place of what was asked of them before, also when one of the two is a question and the other a request for approval. You MAY let the assignee keep both open when it says so, such as two requests for approval. Once several are open to the same one, asking them again has to say which it replaces, or that it stands beside them, and is refused when it does not: nothing open is dropped on a guess.
 
 **An answer belongs to one question.** Every question and every request for approval has an id of its own, which is **never used again**: not when it is asked anew in the same words, not after the Task was reopened. An answer or a decision says which one it is for, and is refused when that is no longer open. Otherwise a card that has been on someone's phone for an hour approves something they never read. The id MUST come from what the one answering was shown. A command that looks up the latest one at the moment of answering defeats this. For an agent that is asked one thing, what its turn has seen will do (CONVERSATIONS 4): in Pier it answers without an id, and is refused and shown the question when that turn has not seen it. Asked several, it has to name one.
 

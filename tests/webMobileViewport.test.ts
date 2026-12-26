@@ -768,7 +768,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       const desktopSidebar = page.locator('nav[aria-label="Conversations"]');
       const desktopPlaces = desktopSidebar.getByRole("navigation", { name: "Workspace tools" });
       expect(await desktopSidebar.getByRole("link", { name: "Debug", exact: true }).count()).toBe(0);
-      expect(await desktopPlaces.getByRole("link").count()).toBe(5);
+      expect(await desktopPlaces.getByRole("link").count()).toBe(6);
       const desktopAccountButton = desktopSidebar.getByRole("button", { name: `@${workspace.owner.handle}` });
       await desktopAccountButton.click();
       expect(await page.getByRole("menuitem", { name: "Debug", exact: true }).count()).toBe(0);

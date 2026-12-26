@@ -1,5 +1,5 @@
 import type { HarbourWatchLog } from "../harbourWatch.ts";
-import { Avatar } from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
 
 /** How many agents at work a page header shows before `+N`. */
 export const MAX_AVATARS = 4;

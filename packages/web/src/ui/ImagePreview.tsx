@@ -15,6 +15,8 @@ import {
 } from "react";
 
 import { attachmentIdOf, attachmentPreviewPath } from "@pier/shared/protocol";
+import { Icon, ICON_BUTTON, ICON_LABEL_BUTTON, OUTLINE_BUTTON, PICTURE_CHOICE } from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
 
 import type { Api } from "../api/client.ts";
 import {
@@ -22,9 +24,7 @@ import {
   stepPreviewIndex,
   type PreviewImage,
 } from "../messages/imagePreview.ts";
-import { Icon, ICON_BUTTON, ICON_LABEL_BUTTON, OUTLINE_BUTTON, PICTURE_CHOICE } from "./bits.tsx";
 import { useImageZoom } from "./useImageZoom.ts";
-import { reportFailure } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 /** Room for a finger: the bar of a picture is close to the edge of the screen. */

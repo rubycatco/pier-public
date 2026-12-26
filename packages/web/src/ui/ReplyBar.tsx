@@ -1,6 +1,7 @@
 import { useContext, type ReactNode } from "react";
 
 import { withoutTldrLabel, type ActorDto, type InboxEntry, type TaskDto, type TaskReportDto } from "@pier/shared/protocol";
+import { Icon, MESSAGE_ROW } from "@pier/design/bits";
 
 import { waitsForMe } from "../messages/activity.ts";
 import { reportSentence, reportsToShow, withoutReopenedReports } from "../messages/taskReports.ts";
@@ -12,7 +13,7 @@ import {
 } from "../messages/threadSignals.ts";
 import { shortAge } from "../runs/activity.ts";
 import { sameCalendarDay } from "../time.ts";
-import { Avatar, Icon, MESSAGE_ROW } from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
 import { useDisplayTimeZone, useNow, useSession } from "./session.ts";
 import { TimelineTasksContext } from "./rowThread.ts";
 import { SharedProgress } from "./ShortTaskLines.tsx";

@@ -1,7 +1,10 @@
+import { Icon, CHIP, TONE } from "@pier/design/bits";
+
 import type { ComputerAttention } from "../manage/computerSummary.ts";
 import type { summarizeComputerSlotGroups } from "../manage/manageView.ts";
 import { limitNote } from "../agents/agentDetails.ts";
-import { Icon, CHIP, formatTime, RuntimeIcon, TONE } from "./bits.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 
 export function Warning() {
   return <Icon name="warning" className="size-3.5" />;

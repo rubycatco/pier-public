@@ -2,10 +2,11 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { BACKGROUND_OUTPUT_LIMITS, type BackgroundOutputResponse, type ConversationBackgroundDto } from "@pier/shared/protocol";
+import { ALERT_TEXT, Icon, QUIET_BUTTON, INSET } from "@pier/design/bits";
 
 import { ApiError } from "../api/client.ts";
 import { backgroundStrip, isRunning, standingOf, type BackgroundTone } from "../runs/backgroundStrip.ts";
-import { ALERT_TEXT, Icon, formatTime, QUIET_BUTTON, INSET } from "./bits.tsx";
+import { formatTime } from "../time.ts";
 import { usePaneCovered } from "./PaneContext.ts";
 import { messageOf, useDisplayTimeZone, useNow, usePageVisible, useRuns, useSession } from "./session.ts";
 import { Who } from "./Who.tsx";

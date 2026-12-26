@@ -13,7 +13,8 @@ export function Segmented<Value extends string>({
   readonly labels: Readonly<Record<Value, string>>;
   readonly shortLabels?: Readonly<Record<Value, string>> | undefined;
   readonly value: Value;
-  onChange(next: Value): void;
+  /** The options say what the values are. From the setter of a state, TypeScript would take them for any text. */
+  onChange(next: NoInfer<Value>): void;
 }) {
   return (
     <div

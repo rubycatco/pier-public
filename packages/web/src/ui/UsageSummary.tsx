@@ -1,9 +1,9 @@
 import type { UsageCost, UsageSummaryDto, UsageValue } from "@pier/shared/protocol";
+import { PANEL } from "@pier/design/bits";
 
 import { exactCount } from "../agents/agentDetails.ts";
 import { costParts, describeInputComposition, exactCost, exactTokenValue, formatCacheHitRate, tokenParts } from "../agents/agentUsage.ts";
 import { metricValue, trendPoints, type ChartDayBar, type BarSwatch } from "../usage/workspaceUsage.ts";
-import { PANEL } from "./bits.tsx";
 
 export const NOTE = "text-xs text-ink-500 dark:text-ink-400";
 export const SWATCH_BG: Readonly<Record<BarSwatch, string>> = {

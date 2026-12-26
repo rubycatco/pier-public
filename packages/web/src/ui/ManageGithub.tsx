@@ -2,14 +2,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import type { GithubSecretResponse, GithubSetupResponse } from "@pier/shared/protocol";
+import { ALERT, CHIP, DANGER_BUTTON, FIELD, FIELD_HELP, Icon, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, INSET, PANEL } from "@pier/design/bits";
+import { reportFailure, toasts } from "@pier/design/kit";
 
 import {
   APP_EVENTS, APP_PERMISSIONS, appsUrl, githubStatus, REACHABLE_GUIDE_URL, registrationUrl, unreachableReason, validOrganization, type GithubAccount,
 } from "../manage/githubSetup.ts";
 import { hashForManageSection } from "../routes.ts";
 import { formatFullDateTime } from "../time.ts";
-import { ALERT, CHIP, DANGER_BUTTON, FIELD, FIELD_HELP, Icon, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, INSET, PANEL } from "./bits.tsx";
-import { reportFailure, toasts } from "./kit.tsx";
 import { NOTE, SectionHead } from "./ManageShared.tsx";
 import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
 

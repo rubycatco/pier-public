@@ -186,13 +186,13 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       expect(await sidebar.locator('a[href="#/docs"]').isVisible()).toBe(false);
       await assertMobileFit("Explicit #/ conversation list");
 
-      // 4. More lists all five workspace tools, including the live Runs count.
+      // 4. More lists all six workspace tools, including the live Runs count.
       await bottomNav.getByRole("button", { name: /^More\b/ }).click();
       await page.getByRole("menu").waitFor();
       await page.getByRole("menuitem", { name: /^Runs\b/ }).waitFor();
       expect(await page.getByRole("menuitem", { name: "Debug", exact: true }).count()).toBe(0);
       expect(await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).count()).toBe(0);
-      for (const name of ["Computers", "Token usage", "Manage", "Settings"]) {
+      for (const name of ["Scheduled", "Computers", "Token usage", "Manage", "Settings"]) {
         await page.getByRole("menuitem", { name, exact: true }).waitFor();
       }
       await page.keyboard.press("Escape");

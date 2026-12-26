@@ -1,6 +1,8 @@
 import { useQueries } from "@tanstack/react-query";
 import { useLayoutEffect, useMemo, useState } from "react";
 
+import { ALERT, Icon, INLINE_QUIET_BUTTON, LINK } from "@pier/design/bits";
+
 import { briefDiff, hunksOf } from "../docs/briefDiff.ts";
 import { docBlocks } from "../docs/docBlocks.ts";
 import { spanLabel, type ComparedSpan } from "../docs/docChangeLine.ts";
@@ -8,7 +10,6 @@ import { diffDocVersions, docVersionQuery, linkIntoText } from "../docs/docVersi
 import { followPassage } from "../docs/passageLink.ts";
 import { extractDocOutline, parseDoc } from "../docs/toc.ts";
 import { hashForDoc, isPlainLeftClick } from "../routes.ts";
-import { ALERT, Icon, INLINE_QUIET_BUTTON, LINK } from "./bits.tsx";
 import { DocHunk, sectionName } from "./DocHunk.tsx";
 import { messageOf, useSession } from "./session.ts";
 import { PlaceLink } from "./TaskLink.tsx";

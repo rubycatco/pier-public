@@ -12,6 +12,24 @@ import {
   type RunDto,
   type RunnerDto,
 } from "@pier/shared/protocol";
+import {
+  ALERT,
+  CHIP,
+  CHIP_BUTTON,
+  EMPTY_LIST,
+  FIELD,
+  FILTER_SELECT,
+  LINK,
+  OUTLINE_BUTTON,
+  PRESSED_BUTTON,
+  PRIMARY_BUTTON,
+  QUIET_BUTTON,
+  SEGMENT_GROUP,
+  segmentClass,
+  TONE,
+} from "@pier/design/bits";
+import { Select } from "@pier/design/kitSelect";
+
 import { type ChannelWithAttention } from "../channels/channelDetails.ts";
 import {
   ALL_COMPUTERS_FILTER,
@@ -25,24 +43,7 @@ import {
 } from "../manage/manageView.ts";
 import { COMPUTERS_HASH } from "../routes.ts";
 import { orderAgentViews } from "../manage/agentRows.ts";
-import {
-  ALERT,
-  CHIP,
-  CHIP_BUTTON,
-  EMPTY_LIST,
-  FIELD,
-  FILTER_SELECT,
-  LINK,
-  OUTLINE_BUTTON,
-  PRESSED_BUTTON,
-  PRIMARY_BUTTON,
-  QUIET_BUTTON,
-  RuntimeIcon,
-  SEGMENT_GROUP,
-  segmentClass,
-  TONE,
-} from "./bits.tsx";
-import { Select } from "./kitSelect.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { ArchivedAgents } from "./ManageAgentArchive.tsx";
 import { FORM_FIELD, FORM_GRID, ModelFields, RUNTIME_OPTIONS } from "./AgentSettingsForm.tsx";
 import { AgentRow } from "./ManageAgentRow.tsx";

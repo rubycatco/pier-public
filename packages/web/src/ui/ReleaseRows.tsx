@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 
 import type { MessageDto } from "@pier/shared/protocol";
+import { Icon, MESSAGE_ROW } from "@pier/design/bits";
 
 import { releaseCount, type ReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
 import { formatFullDateTime, formatHourMinute } from "../time.ts";
-import { Icon, MESSAGE_ROW } from "./bits.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 import { useActivityFold } from "./TaskUpdates.tsx";

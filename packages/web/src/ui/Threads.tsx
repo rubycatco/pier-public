@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 
+import { BackLink, EMPTY_LIST, GROUP_ROWS, OUTLINE_BUTTON, PAGE_TITLE, PRIMARY_BUTTON, SEGMENT_GROUP, segmentClass } from "@pier/design/bits";
+
 import { activityStepForKey, stepActivityTarget } from "../activityFeed.ts";
 import { rememberActivityVisit, returningActivity, returnTarget } from "../activityReturn.ts";
 import { openFrom } from "../backTo.ts";
@@ -15,7 +17,7 @@ import {
   type ThreadsPageItem,
 } from "../messages/threadsPage.ts";
 import { ALL_THREADS_HASH, isPlainLeftClick, THREADS_HASH, threadsViewHash } from "../routes.ts";
-import { BackLink, EMPTY_LIST, GROUP_ROWS, OUTLINE_BUTTON, PAGE_TITLE, PRIMARY_BUTTON, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
+import { TO_CHANNELS } from "./ReturningBackLink.tsx";
 import { PageHeader } from "./PageSky.tsx";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
 import { messageOf, useActors, useChannels, useRuns, useSession, useThreadHistory, useThreadInbox } from "./session.ts";
@@ -206,7 +208,7 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
   return (
     <div className="@container/page flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <PageHeader>
-        <BackLink />
+        <BackLink {...TO_CHANNELS} />
         <h1 className={PAGE_TITLE}>Threads</h1>
         <ThreadsViews all={all} />
         {/* No width of its own on the line: it shortens rather than push who is at work onto a second line on a phone. */}

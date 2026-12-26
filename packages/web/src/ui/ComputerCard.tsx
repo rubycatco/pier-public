@@ -9,6 +9,9 @@ import type {
   RunDto,
   RunnerDto,
 } from "@pier/shared/protocol";
+import { CHIP, ComputerIcon, Icon, INLINE_QUIET_BUTTON, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "@pier/design/bits";
+import { ModalDialog, reportFailure } from "@pier/design/kit";
+
 import { assignedAgents, buildComputerMap, cardMarks, runtimeRows, placeAttention, type MapAgent, type MapRuntime } from "../manage/computerMap.ts";
 import { runtimeName } from "../agents/agentDetails.ts";
 import { computerDevice } from "../manage/computerDevice.ts";
@@ -17,10 +20,11 @@ import { comparisonRows, computerAttention, type ComputerAttention } from "../ma
 import { describeComputerStatus, drainWaitingFor, summarizeComputerSlotGroups } from "../manage/manageView.ts";
 import { managePaneHash } from "../paneRoute.ts";
 import { buildComputerRuntimeSlots } from "../runs/slots.ts";
-import { Avatar, CHIP, ComputerIcon, formatTime, Icon, INLINE_QUIET_BUTTON, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 import { useAgentChanges } from "./ComputerPane.tsx";
 import { Warning } from "./ComputerAttention.tsx";
-import { ModalDialog, reportFailure } from "./kit.tsx";
 import { useRefresh } from "./ManageShared.tsx";
 import { usePane } from "./PaneContext.ts";
 import { messageOf, useActors, useSession } from "./session.ts";

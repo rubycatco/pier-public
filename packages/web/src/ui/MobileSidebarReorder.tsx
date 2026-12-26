@@ -2,11 +2,11 @@ import { Menu } from "@base-ui/react/menu";
 import { useRef, useState } from "react";
 
 import { SIDEBAR_SECTIONS, type SidebarSection } from "@pier/shared/protocol";
+import { Icon, ICON_BUTTON } from "@pier/design/bits";
+import { MENU_ITEM, POP, SURFACE } from "@pier/design/kit";
 
 import { SIDEBAR_SECTION_TITLES } from "../sidebarOrder.ts";
 import { SECTION_HEADING } from "./SidebarSection.tsx";
-import { Icon, ICON_BUTTON } from "./bits.tsx";
-import { MENU_ITEM, POP, SURFACE } from "./kit.tsx";
 import { SORTABLE_ROW, SortableRows, type SidebarSections, type SortRow } from "./SidebarOrder.tsx";
 import type { SortableItemProps } from "./useSortableList.ts";
 

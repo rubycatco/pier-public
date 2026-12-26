@@ -1,0 +1,80 @@
+/* The colors, type, corners, lines and shadows of the look, as Tailwind theme variables. The dark colors are in theme.css. */
+
+/* Follow the same resolved scheme in utilities, portals and native controls. */
+@custom-variant dark (&:where([data-scheme="dark"], [data-scheme="dark"] *));
+
+@theme static {
+  --font-mono: "Ioskeley Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-reading-mono: "Ioskeley Mono", ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", "Noto Sans CJK SC", monospace;
+  --font-sans: "Pier Sans", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-reading: "Pier Sans", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: "Young Serif", "Title Figures", "Songti SC", "PingFang SC", system-ui, sans-serif;
+  /* Above this width a reply preview can sit beside its count. */
+  --container-line: 34rem;
+  --font-weight-medium: 545;
+  --font-weight-semibold: 650;
+  --font-weight-bold: 700;
+
+  --color-ink-50: #f8f4ed;
+  --color-ink-100: #f0eae0;
+  --color-ink-200: #ddd5c9;
+  --color-ink-300: #b9afa2;
+  --color-ink-400: #736a60;
+  --color-ink-500: #69625a;
+  --color-ink-600: #544d45;
+  --color-ink-700: #423b34;
+  --color-ink-800: #2e2822;
+  --color-ink-900: #1f1a15;
+  --color-ink-950: #17130f;
+  --color-signal-50: #dceef9;
+  --color-signal-100: #c6e6ff;
+  --color-signal-200: #ade7ff;
+  --color-signal-300: #8dd5ff;
+  --color-signal-400: #62c5ff;
+  --color-signal-500: #117abb;
+  --color-signal-600: #096597;
+  --color-signal-700: #0b5488;
+  --color-signal-800: #0a486e;
+  --color-signal-900: #073955;
+  --color-signal-950: #06304d;
+  /* Something went wrong or needs care. Moved toward yellow, so that small words never read as `you`. */
+  --color-amber-600: #b87400;
+  --color-amber-700: #8a5a00;
+  --color-amber-800: #7a4a00;
+  --color-amber-900: #633c00;
+  /* Waits on the reader, or mentions them: words and marks, and the fill of a count. Nothing else is red. */
+  --color-you: #c01f35;
+  --color-on-you: #ffffff;
+  /* A sheet laid on the harbor: sign-in, and what is new in the phone's list. */
+  --color-paper: #fffdf6;
+  --color-brand: var(--color-ink-950);
+  --color-working: #694bad;
+  --color-beacon: #ee573c;
+  /* Paper has square corners. Only what is round by nature stays round: a portrait, a dot, a radio. */
+  --radius: 0px;
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  /* The dark line is what can be pressed, typed in or laid on top. The hairline separates what is read. */
+  --color-line: light-dark(var(--color-ink-950), var(--color-ink-300));
+  --color-hairline: light-dark(var(--color-ink-200), var(--color-ink-700));
+  --shadow-tab: inset 0 -2px 0 0 currentColor;
+  /* Keyboard focus. Blue is left for what is unread and for links. */
+  --color-focus: light-dark(var(--color-ink-950), var(--color-ink-50));
+  /* A sheet stands a little above the picture; its button has a lower edge to press. */
+  --shadow-sheet: 0 8px 0 0 rgb(10 18 58 / 0.27);
+  /* The one shadow of the app: under what floats over a page. */
+  --shadow-sheet-sm: 0 6px 0 0 light-dark(rgb(66 40 30 / 0.16), rgb(0 0 0 / 0.5));
+  --shadow-press: inset 0 -4px 0 0 light-dark(rgb(255 255 255 / 0.16), rgb(0 0 0 / 0.2));
+}
+
+/* One face for headings. Numbers, counts and controls beside a heading keep their own type. */
+@utility title-type {
+  font-family: var(--font-serif);
+  font-weight: 900;
+  font-synthesis: none;
+  letter-spacing: -.012em;
+}

@@ -296,7 +296,7 @@ try {
   if (keep) console.log(`Kept ${scratch}`);
 } finally {
   if (child && child.exitCode === null && !child.signalCode) child.kill("SIGKILL");
-  // Before its records go with the directory: a Run's process outlives its daemon, by about ten minutes.
+  // Before its records go with the directory: a Run's process outlives its daemon.
   const ended = await endRunProcesses(pierHome);
   if (ended > 0) console.log(`Ended ${ended} Run process${ended === 1 ? "" : "es"} this check left running.\n${await readFile(join(pierHome, "daemon.log"), "utf8").catch(() => "")}`);
   for (const server of servers) await server.close();

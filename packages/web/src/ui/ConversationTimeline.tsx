@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { ActorDto, ConversationRunDto } from "@pier/shared/protocol";
+import { Icon, SEGMENT_GROUP, segmentClass, PANEL } from "@pier/design/bits";
 
 import { calendarDayKey, formatDayDivider, formatHourMinute, formatTime } from "../time.ts";
 import {
@@ -22,7 +23,7 @@ import {
   type SourceKind,
   type TimelineLayout,
 } from "../usage/runTimeline.ts";
-import { Icon, RuntimeIcon, SEGMENT_GROUP, segmentClass, PANEL } from "./bits.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { useDisplayTimeZone } from "./session.ts";
 
 const AXIS_H = 40;

@@ -1,14 +1,14 @@
 import { useCallback, useState, useSyncExternalStore, type MouseEvent } from "react";
 
 import { MAX_TASK_RESULT_LENGTH } from "@pier/shared/protocol";
+import { DANGER_BUTTON, FIELD, GROUP_HEADING, GROUP_ROWS, OUTLINE_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
 
 import { hashForTarget } from "../routeHash.ts";
 import { isPlainLeftClick } from "../routes.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
 import type { Review, ReviewAction, ReviewRow, ReviewSection } from "../tasks/boardReview.ts";
-import { DANGER_BUTTON, FIELD, GROUP_HEADING, GROUP_ROWS, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { reportFailure } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 import { Who } from "./Who.tsx";
 import { RefStub } from "./RefStub.tsx";

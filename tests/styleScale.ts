@@ -17,9 +17,10 @@ const heights = new Set<string>(LINE_HEIGHTS);
 const spacing = new Set<string>(SPACING);
 
 // Read the same theme as the web build, including Tailwind's names for sizes and leading.
-const base = parse(readFileSync(new URL("../packages/web/src/index.css", import.meta.url), "utf8"));
 const theme = parse(readFileSync(new URL(import.meta.resolve("tailwindcss/theme.css")), "utf8"));
-base.walkAtRules("theme", (rule) => { theme.append(rule.clone()); });
+for (const path of ["design/src/tokens.css", "web/src/index.css"]) {
+  parse(readFileSync(new URL(`../packages/${path}`, import.meta.url), "utf8")).walkAtRules("theme", (rule) => { theme.append(rule.clone()); });
+}
 const design = await __unstable__loadDesignSystem(theme.toString());
 const variables = new Map<string, string>();
 theme.walkDecls((decl) => { variables.set(decl.prop, decl.value); });

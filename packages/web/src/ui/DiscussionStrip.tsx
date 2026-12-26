@@ -3,9 +3,12 @@
  * since when, until their one card lands in the thread (T-1231). Stopping one, or reading its transcript, is on Runs.
  */
 
+import { LINK, Working } from "@pier/design/bits";
+
 import { discussingSentence, livePanelRunsIn, panelRuntimeName } from "../panels/livePanels.ts";
 import { RUNS_HASH } from "../routes.ts";
-import { formatTime, LINK, RuntimeIcon, Working } from "./bits.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 import { useRuns } from "./session.ts";
 
 export function DiscussionStrip({ conversationId }: { readonly conversationId: string }) {

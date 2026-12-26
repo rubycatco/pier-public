@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { Icon, QUIET_BUTTON } from "@pier/design/bits";
+
 import type { BoardColumn, BoardColumnId } from "../tasks/board.ts";
 import {
   BOOKMARKS_MEDIA_QUERY,
@@ -13,7 +15,6 @@ import {
   writeKeptBookmarks,
   type BookmarkColumnId,
 } from "../tasks/boardBookmarks.ts";
-import { Icon, QUIET_BUTTON } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { useMediaQuery } from "./useMediaQuery.ts";
 

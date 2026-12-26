@@ -1,10 +1,10 @@
 import { useState } from "react";
 
 import type { RunnerDto, RuntimeAccountDto, RuntimeAccountsResponse } from "@pier/shared/protocol";
+import { ALERT, CHIP, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, INSET } from "@pier/design/bits";
 
 import { runtimeName } from "../agents/agentDetails.ts";
 import { ACCOUNTS_GUIDE_URL, accountCommands, accountLabel, accountsSay, needsSetup } from "../agents/runtimeAccounts.ts";
-import { ALERT, CHIP, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, INSET } from "./bits.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";

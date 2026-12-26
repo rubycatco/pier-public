@@ -1,14 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 import type { DocContentResponse } from "@pier/shared/protocol";
+import { ALERT } from "@pier/design/bits";
+import { toasts } from "@pier/design/kit";
 
 import type { DocEditDraft } from "../docs/docEditDrafts.ts";
 import { AttachButton, useAttach } from "./Attachments.tsx";
-import { ALERT } from "./bits.tsx";
 import type { EditorHands, LiveDocProps } from "./DocEditor.tsx";
 import { CancelButton, SaveButton, SaveProblem, useDocSave } from "./docSave.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { toasts } from "./kit.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 
 const DocEditor = createLazyComponent(async () => (await import("./DocEditor.tsx")).DocEditor);

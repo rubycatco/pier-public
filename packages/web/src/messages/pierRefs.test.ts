@@ -2,8 +2,9 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { REF_STUB } from "@pier/design/bits";
+
 import { INLINE_MENTION_LINK, INLINE_MENTION_SELF, Markdown, PierRefsContext } from "./Markdown.tsx";
-import { REF_STUB } from "../ui/bits.tsx";
 import {
   channelNamesFromList,
   everyoneMentionOf,

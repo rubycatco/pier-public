@@ -1,0 +1,65 @@
+/* What the controls need of a page: their own small rules, the page's ground and text, focus, selection and scrollbars. */
+
+@layer components {
+  /* The red diamond that ends the site's headlines: this waits on the reader. */
+  .you-dot, .asked-end::after {
+    display: inline-block;
+    height: max(10px, .5em);
+    aspect-ratio: 1;
+    background: var(--color-you);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect x='1.5' y='1.5' width='7' height='7' rx='1.4' transform='rotate(45 5 5)'/%3E%3C/svg%3E") left / auto 100% no-repeat;
+  }
+  /* The last letter of a question put to the reader, and the dot. Together, so that the dot never starts a line. */
+  .asked-end {
+    white-space: nowrap;
+    &::after {
+      content: "";
+      /* Wider than the dot, or the ellipsis of a folded request runs into it. */
+      aspect-ratio: 5 / 3;
+      margin-left: .25rem;
+      vertical-align: -.08em;
+    }
+  }
+
+  h2.group-heading, .group-heading > h2 {
+    @apply title-type text-lg leading-[1.35];
+    > span { @apply font-sans tracking-normal; }
+  }
+}
+
+@layer base {
+  time { @apply font-mono tracking-[-0.02em]; }
+  :root {
+    color-scheme: light;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+  }
+  :root:where([data-scheme="dark"]) { color-scheme: dark; }
+  body {
+    @apply bg-paper text-ink-900 antialiased dark:bg-ink-900 dark:text-ink-100;
+  }
+  /* Tailwind leaves buttons with the arrow; anything clickable shows it is. */
+  button:not(:disabled),
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-signal-500) 25%, transparent);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-ink-300) transparent;
+  }
+  :where([data-scheme="dark"]) {
+    * {
+      scrollbar-color: var(--color-ink-700) transparent;
+    }
+  }
+}

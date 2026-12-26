@@ -8,12 +8,6 @@
 import { useState } from "react";
 
 import type { ConversationContextResponse, ConversationRunDto, ConversationWakeMessageDto } from "@pier/shared/protocol";
-
-import { exactCount, lasted } from "../agents/agentDetails.ts";
-import { formatTokenValue, tokensInFull } from "../agents/agentUsage.ts";
-import { calendarDayKey, formatDayDivider, formatHourMinute, formatTime } from "../time.ts";
-import { contextRows, missingLabel, rowText, runContextOf, startLabel, type ContextRow } from "../usage/conversationUsage.ts";
-import { SOURCE_LABEL, spanLabel, workedOf, type ChainRow, type SourceKind } from "../usage/runTimeline.ts";
 import {
   CHIP,
   Fact,
@@ -23,9 +17,15 @@ import {
   LIST_CHOICE,
   LIST_PANEL,
   METER_FILL,
-  RuntimeIcon,
   TONE,
-} from "./bits.tsx";
+} from "@pier/design/bits";
+
+import { exactCount, lasted } from "../agents/agentDetails.ts";
+import { formatTokenValue, tokensInFull } from "../agents/agentUsage.ts";
+import { calendarDayKey, formatDayDivider, formatHourMinute, formatTime } from "../time.ts";
+import { contextRows, missingLabel, rowText, runContextOf, startLabel, type ContextRow } from "../usage/conversationUsage.ts";
+import { SOURCE_LABEL, spanLabel, workedOf, type ChainRow, type SourceKind } from "../usage/runTimeline.ts";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { useDisplayTimeZone } from "./session.ts";
 import { CostText, NOTE } from "./UsageSummary.tsx";
 

@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 
+import { Icon, navRowClass, UnreadBadge, Working } from "@pier/design/bits";
+
 import type { CollapsedSectionSummary, SidebarSectionId } from "../sidebar.ts";
 import { SIDEBAR_SECTION_TITLES } from "../sidebarOrder.ts";
-import { Icon, navRowClass, UnreadBadge, Working } from "./bits.tsx";
 
 export const SECTION_HEADING = "flex min-h-7.5 items-center gap-1.5 px-1 title-type text-[13px] text-ink-500 dark:text-ink-400";
 

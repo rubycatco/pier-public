@@ -1,6 +1,7 @@
 import { createContext, Fragment, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { MessageDto, TaskWaitingQuestion } from "@pier/shared/protocol";
+import { ALERT_TEXT, Icon, MESSAGE_ROW, TEXT_BUTTON } from "@pier/design/bits";
 
 import { groupedRemovals, groupedTaskUpdates, type ActivityEntry, type ProjectionEntry } from "../messages/activity.ts";
 import { releaseLabel } from "../tasks/mergedPrs.ts";
@@ -11,7 +12,6 @@ import { repeatsPinnedRequest, requestSettled, roughSpan, type Handoff, type Han
 import type { QuestionAnswer, TaskWait } from "../messages/taskWait.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { formatFullDateTime } from "../time.ts";
-import { ALERT_TEXT, Icon, MESSAGE_ROW, TEXT_BUTTON } from "./bits.tsx";
 import { DocChangeLines } from "./DocChangeLines.tsx";
 import { TaskStatusText } from "./TaskStatusText.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";

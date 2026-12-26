@@ -197,6 +197,26 @@ describe("web bundle size and SW font precache budget", () => {
     ).toBeLessThanOrEqual(MAX_FIRST_LOAD_GROWTH);
   });
 
+  it("loads the shared controls before the page's own code, whichever the entry names first (T-1974)", async () => {
+    const distDir = inject("webBuild");
+    const chunks = new Map<string, string>();
+    for (const file of await readdir(join(distDir, "assets"))) {
+      if (file.endsWith(".js")) chunks.set(file, await readFile(join(distDir, "assets", file), "utf8"));
+    }
+    const controls = [...chunks.keys()].filter((file) => file.startsWith("bits-"));
+    expect(controls, "the chunk with bits.tsx of packages/design").toHaveLength(1);
+    const reached = new Set<string>();
+    const follow = (file: string) => {
+      for (const [, next] of chunks.get(file)!.matchAll(/\b(?:from|import)\s*"\.\/([\w.-]+\.js)"/g)) {
+        if (!reached.has(next!)) follow((reached.add(next!), next!));
+      }
+    };
+    follow(controls[0]!);
+    expect(reached.size).toBeGreaterThan(0);
+    expect([...reached].filter((file) => /^(?:shared-ui|index|bits)-/.test(file)),
+      "This chunk imports the page's and so itself: leave what bits.tsx imports out of SHARED_APP_UI_MODULES (packages/web/src/pwa/webBundle.ts)").toEqual([]);
+  });
+
   it("leaves the UI Kit's samples (packages/web/kit.html, T-1250) to the dev server", async () => {
     const distDir = inject("webBuild");
     await expect(access(join(distDir, "kit.html"))).rejects.toThrow();

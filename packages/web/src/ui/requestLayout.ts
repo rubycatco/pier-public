@@ -5,7 +5,7 @@
  */
 import { useLayoutEffect, type RefObject } from "react";
 
-import { showItself } from "./pageScroll.ts";
+import { scrollItself, showItself } from "./pageScroll.ts";
 
 const SEND_ROW = "[data-question-actions]:has([data-question-send])";
 
@@ -27,6 +27,70 @@ export function observeReplyLayout(card: HTMLElement | null, fit: (card: HTMLEle
   // What scrolls can grow while its view cannot.
   for (const each of new Set([view, card, ...view.children])) observer.observe(each);
   return () => observer.disconnect();
+}
+
+/** What is asked, in the title face. */
+const QUESTION = "[data-question-title], .ask-note > p:first-child > b:first-child";
+/** The paper above and below what stays at the bottom. */
+const PAPER = 20;
+
+/**
+ * Where a reply stands while it is written (T-1970). Like the buttons it takes the place of, it stays in view under the
+ * request's text, as long as the whole question shows above it: nothing has to scroll for it then. Where the window is too
+ * short for both, as over a phone's keyboard, or other requests scroll with it (`alone`), the reply comes into view whole
+ * and the question leaves it whole, with room added under the reply if need be, rather than be cut in half. Once there is
+ * room again, or the reply is gone, the text is back where it was, unless the reader has scrolled it. Elsewhere than
+ * above a Task's messages (`pinned`) the reply only comes into view.
+ */
+export function keepReply(reply: HTMLElement | null, { pinned, alone }: { readonly pinned: boolean; readonly alone: boolean }) {
+  let opening = true;
+  let moved: { readonly view: HTMLElement; readonly from: number; readonly to: number } | undefined;
+  /** Where the text was, as long as it still stands where the reply put it, or at the end where that is now out of reach. */
+  const before = (): number | undefined => {
+    if (!moved) return undefined;
+    const { view, from, to } = moved;
+    return Math.abs(view.scrollTop - Math.min(to, view.scrollHeight - view.clientHeight)) <= 1 ? from : undefined;
+  };
+  const moveBack = (): boolean => {
+    const from = before();
+    if (moved && from !== undefined) scrollItself(moved.view, from);
+    moved = undefined;
+    return from !== undefined;
+  };
+  const stop = observeReplyLayout(reply, (form, view) => {
+    const question = pinned ? form.closest("[data-request-card]")?.querySelector(QUESTION) : undefined;
+    const top = view.getBoundingClientRect().top + view.clientTop;
+    const end = question ? question.getBoundingClientRect().bottom - top + view.scrollTop : view.clientHeight / 2;
+    if (pinned && alone && end + form.offsetHeight + PAPER <= view.clientHeight) {
+      form.style.marginBottom = "";
+      form.toggleAttribute("data-in-view", view.scrollHeight > view.clientHeight);
+      // Opened over a question scrolled halfway out, it brings that back.
+      if ((moveBack() || opening) && question && view.scrollTop > 0 && view.scrollTop < end) scrollItself(view, 0);
+      opening = false;
+      return;
+    }
+    opening = false;
+    form.removeAttribute("data-in-view");
+    const field = document.activeElement;
+    if (!form.contains(field)) return;
+    const from = before() ?? view.scrollTop;
+    form.style.marginBottom = "";
+    // The heading goes too, and with it the room kept for it.
+    view.style.scrollPaddingTop = "";
+    const whole = form.offsetHeight <= view.clientHeight;
+    showItself(whole ? form : field);
+    const cut = question?.getBoundingClientRect();
+    if (whole && cut && cut.top < top - 1 && cut.bottom > top + 1) {
+      const to = Math.ceil(view.scrollTop + cut.bottom - top);
+      form.style.marginBottom = `${Math.max(0, to - (view.scrollHeight - view.clientHeight))}px`;
+      scrollItself(view, to);
+    }
+    if (pinned) moved = { view, from, to: view.scrollTop };
+  });
+  return () => {
+    stop?.();
+    moveBack();
+  };
 }
 
 /** Brings the field being written in into view, and with it the row that sends where both fit. */
@@ -99,7 +163,9 @@ export function usePinnedRequest(heading: RefObject<HTMLElement | null>, enabled
       const about = card ?? view;
       rows = [...about.querySelectorAll<HTMLElement>("[data-request-actions]")];
       for (const row of rows) row.toggleAttribute("data-in-view", row.offsetHeight <= half);
-      let below = tallest(rows);
+      // A reply takes the place of the buttons. Where it does not stay in view, neither does the heading (`keepReply`).
+      const reply = about.querySelector<HTMLElement>("[data-request-reply]");
+      let below = reply === null ? tallest(rows) : reply.hasAttribute("data-in-view") ? reply.offsetHeight : Infinity;
       for (const each of about.querySelectorAll<HTMLElement>(`${SEND_ROW}, [data-answers-under-details][data-in-view]`)) below += each.offsetHeight;
       top.toggleAttribute("data-in-view", top.offsetHeight + below <= half);
       // What is brought into view stops beside what sticks.

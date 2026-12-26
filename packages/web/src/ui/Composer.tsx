@@ -12,6 +12,9 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { ALERT, INSET, NOTICE, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
+import { reportFailure, toasts } from "@pier/design/kit";
+
 import { ApiError, RequestTimeout } from "../api/client.ts";
 import { enterKeyAction, pageFocusHold } from "../keyboard.ts";
 import { canSubmitDraft, draftContent, type Upload } from "../messages/draftFiles.ts";
@@ -23,9 +26,8 @@ import { computeComposerMaxHeightPx } from "../pwa/viewport.ts";
 import { hashForTarget } from "../routeHash.ts";
 import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import { AttachButton } from "./Attachments.tsx";
-import { ALERT, formatTime, INSET, NOTICE, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { formatTime } from "../time.ts";
 import { DraftFiles } from "./DraftFiles.tsx";
-import { reportFailure, toasts } from "./kit.tsx";
 import { useMentions } from "./Mentions.tsx";
 import { messageOf, useActors, useActorsIn, useChannels, useCoarsePointer, useKeyboardViewport, useSession } from "./session.ts";
 

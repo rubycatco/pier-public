@@ -1,4 +1,4 @@
-import { OUTLINE_BUTTON, PRESSED_BUTTON } from "./bits.tsx";
+import { OUTLINE_BUTTON, PRESSED_BUTTON } from "@pier/design/bits";
 
 /**
  * The Docs list's Unread toggle, with how many unread Docs the status tab holds. On a phone it sits beside the search

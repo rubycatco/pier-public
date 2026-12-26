@@ -1,6 +1,8 @@
 import type { MouseEventHandler } from "react";
+
+import { ActionBadge, Icon, UnreadBadge, type Unread } from "@pier/design/bits";
+
 import type { SidebarActionIndicator } from "../messages/inboxSummary.ts";
-import { ActionBadge, Icon, UnreadBadge, type Unread } from "./bits.tsx";
 
 export const rowTone = (open: boolean, hasAttention: boolean, quiet = false): string =>
   open

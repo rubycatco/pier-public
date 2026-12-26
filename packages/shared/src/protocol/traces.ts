@@ -24,8 +24,8 @@
  *   `turn_seq` numbers it, where the daemon says. A `turn_end`'s `delivery_seq` is how far the Run's turns were given.
  * - `received`: the runtime took the messages into a turn, shown in full (`run:received`). A message the delivery
  *   left out for its length caused the delivery and is not received.
- * - `failed`: the Run ended as failed. `detail.by` says who decided: `server` (its daemon stopped reporting,
- *   restarted, or lost a delivery) or `runtime`.
+ * - `failed`: the Run ended as failed. `detail.by` says who decided: `server` (its lease ran out, its daemon
+ *   restarted, or a delivery to it was lost) or `runtime`.
  */
 export const WAKE_TRACE_STEPS = [
   "waiting",

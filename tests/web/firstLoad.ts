@@ -11,7 +11,7 @@ import { git } from "../targetBranch.ts";
 const run = promisify(execFile);
 
 /** What the built page is made from. */
-const WEB_SOURCES = ["packages/web", "packages/shared", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.base.json", ":(exclude)*.md", ":(exclude)*.test.ts"];
+const WEB_SOURCES = ["packages/web", "packages/design", "packages/shared", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.base.json", ":(exclude)*.md", ":(exclude)*.test.ts"];
 
 const sizesOf = async (distDir: string, paths: readonly string[]) => {
   let bytes = 0;

@@ -1,12 +1,12 @@
 import { useCallback } from "react";
 
 import { summarizeThreadTopic, withoutTldrLabel, type InboxEntry, type MessageDto, type TaskDto } from "@pier/shared/protocol";
+import { ChannelIcon, CHIP, Icon, LIST_CHOICE, TONE, UnreadBadge, Working } from "@pier/design/bits";
 
 import { unreadThreadHref } from "../messages/threadInbox.ts";
 import type { ThreadsPageRow } from "../messages/threadsPage.ts";
 import { oneLineTopic } from "../messages/threadTopic.ts";
 import { formatCompactSidebarTime } from "../time.ts";
-import { ChannelIcon, CHIP, Icon, LIST_CHOICE, TONE, UnreadBadge, Working } from "./bits.tsx";
 import { ShortTaskLines } from "./ShortTaskLines.tsx";
 import { TaskReportLines } from "./TaskReports.tsx";
 import { useDisplayTimeZone, useSession } from "./session.ts";

@@ -10,6 +10,8 @@ import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, 
 import { flushSync } from "react-dom";
 
 import type { ConversationDto, MessageDto, RefSourceDto } from "@pier/shared/protocol";
+import { ALERT, COUNT_BUTTON, Icon, ICON_LABEL_BUTTON, OUTLINE_BUTTON } from "@pier/design/bits";
+import { type MenuAction, ModalDialog, Tip } from "@pier/design/kit";
 
 import type { RefsView } from "../api/client.ts";
 import { Markdown } from "../messages/Markdown.tsx";
@@ -17,9 +19,7 @@ import { hashForRefSource, messageRefFor, nextRefsOffset } from "../messages/mes
 import { excerptPieces } from "../messages/refExcerpt.ts";
 import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import { formatCompactSidebarTime, formatFullDateTime } from "../time.ts";
-import { ALERT, COUNT_BUTTON, Icon, ICON_LABEL_BUTTON, OUTLINE_BUTTON } from "./bits.tsx";
 import { FoldToggle } from "./FoldToggle.tsx";
-import { type MenuAction, ModalDialog, Tip } from "./kit.tsx";
 import { scrollItself, showItself } from "./pageScroll.ts";
 import { messageOf, NewTaskContext, useDisplayTimeZone, useSession } from "./session.ts";
 import { RefStub } from "./RefStub.tsx";

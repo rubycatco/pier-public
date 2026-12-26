@@ -9,6 +9,7 @@
 
 import { docNumberOf, normalizeDocFolder, type ConversationDto, type DocDto, type DocStatus, type InboxEntry } from "@pier/shared/protocol";
 
+import { marksMention } from "../messages/inboxSummary.ts";
 import type { DocsStatusTab } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 
@@ -373,8 +374,7 @@ function toRowView(
   const refUpper = doc.ref.toUpperCase();
   const pinned = doc.status !== "archived" && isPinnedTimestamp(doc.pinned_at);
   const unreadCount = inboxEntry?.unread ?? 0;
-  const mentioned = inboxEntry?.mentioned === true;
-  const needsMe = inboxEntry?.doc?.needs_me === true || mentioned;
+  const needsMe = inboxEntry !== undefined && marksMention(inboxEntry, true);
   const hasUnread = unreadCount > 0 || needsMe;
   return {
     doc,
@@ -385,7 +385,7 @@ function toRowView(
         ? {
             count: unreadCount,
             capped: inboxEntry?.unread_capped === true,
-            mentioned,
+            mentioned: needsMe,
           }
         : undefined,
     needsMe,

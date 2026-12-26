@@ -2,13 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import type { DocContentResponse, DocDto } from "@pier/shared/protocol";
+import { ALERT, FILTER_SELECT, INLINE_QUIET_BUTTON } from "@pier/design/bits";
+import { Select } from "@pier/design/kitSelect";
 
 import { diffDocVersions, docVersionQuery, type VersionOutline } from "../docs/docVersions.ts";
 import { extractDocOutline } from "../docs/toc.ts";
 import type { VersionDiffGap } from "../docs/versionDiff.ts";
-import { ALERT, FILTER_SELECT, INLINE_QUIET_BUTTON } from "./bits.tsx";
 import { DocDiffRow, DocHunk, sectionName } from "./DocHunk.tsx";
-import { Select } from "./kitSelect.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 /**

@@ -2,7 +2,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { Avatar, ChannelIcon, channelSigil } from "./bits.tsx";
+import { ChannelIcon, channelSigil } from "@pier/design/bits";
+
+import { Avatar } from "./Avatar.tsx";
 
 describe("Avatar rendering", () => {
   it("shows round portraits for people and square portraits for agents", () => {

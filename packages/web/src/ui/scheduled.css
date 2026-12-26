@@ -1,0 +1,34 @@
+/* The Scheduled page's own layout (T-1904). It loads with the page: classes used only here would grow the first load. */
+
+/* Seven days side by side need more than the width of a list. */
+.scheduled-wide {
+  max-width: 80rem;
+}
+
+/* The time stands in a column of its own here, so on a phone the text beside Call off gets by with less. */
+.scheduled-list [data-wake] > div > div:first-child {
+  flex-basis: 10rem;
+}
+
+.scheduled-interval > :last-child {
+  margin-top: 2px;
+}
+
+@container (min-width: 56rem) {
+  .scheduled-interval {
+    display: flex;
+    align-items: baseline;
+    column-gap: 8px;
+  }
+  .scheduled-interval > :last-child {
+    margin-top: 0;
+    -webkit-line-clamp: 1;
+  }
+  .scheduled-days {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+  .scheduled-days > li:not(:last-child) {
+    border-width: 0 1px 0 0;
+    border-style: solid;
+  }
+}

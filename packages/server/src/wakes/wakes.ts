@@ -31,8 +31,8 @@
  * Calling one off (`pier wake cancel <N>`, or Call off above the conversation page's input box) is for the agent that
  * set it or any person who sees the conversation, never another agent, and leaves a line. `pier wake list [target]`
  * and `GET /api/wakes` list wakes still to come, with the rule of those that have one (`WakeDto.every`): an agent
- * sees its own, a person those of every agent in the conversations the person sees. Manage lists every wake with a
- * rule the owner can see, under Repeating wakes, each with Call off.
+ * sees its own, a person those of every agent in the conversations the person sees. The page shows a person all of
+ * these on Scheduled, as a list and as a calendar, and an agent's wakes with a rule in its Details, each with Call off.
  *
  * A wake counts as a hop of agents waking agents, and goes by the limit for changes to Tasks rather than that for
  * chat: it wakes only the agent that set it, so a Run may set one while the wake would be below that limit (four

@@ -28,7 +28,7 @@ Whoever acts is given as `"by": "<handle of a person>"` or `"turn": "<id of a tu
 
 ## Requests
 
-`by` or `turn` says who acts. Where the table shows one of them, the other may stand instead, except for `ask` and `request`, which are always a turn's, and `new` and `waiting_for`, which are always a person's. `end`, `lose` and `forget` are what happens on the machine, and nobody's act. What stands in brackets may be left out; everything else is always there.
+`by` or `turn` says who acts. Where the table shows one of them, the other may stand instead, except for `ask`, `request` and `come_back`, which are always a turn's, and `new` and `waiting_for`, which are always a person's. `end`, `lose` and `forget` are what happens on the machine, and nobody's act. What stands in brackets may be left out; everything else is always there.
 
 **Setting up**
 
@@ -64,6 +64,16 @@ Whoever acts is given as `"by": "<handle of a person>"` or `"turn": "<id of a tu
 | `{"op":"drop_need","by":"alice","task":"<id>","need":"<task id>"}` | `not_woken` |
 | `{"op":"task","by":"alice","task":"<id>"}` How the Task stands. | see below |
 | `{"op":"waiting_for","by":"alice"}` The Tasks that wait for that person. | `tasks`: their ids |
+
+**Coming back later** (WAKING 5.4)
+
+| Request | Answer, besides `ok` |
+|---|---|
+| `{"op":"come_back","turn":"<id>","minutes":60,"text":"…",["again":true]}` The turn asks for a return in so many minutes. `text` is what it is for. `again`: by a rule, every so many minutes, counted from now, until it is called off. No check asks for a rule shorter than an hour. | `id` of the return |
+| `{"op":"call_off","by":"alice","return":"<id>"}` | |
+| `{"op":"pass","minutes":60}` So much time goes by, and nothing else happens: machines and turns stay as they are, and no turn starts before the next `wakes`. | |
+
+So your implementation needs a clock that the driver can move. It stays moved when the process is killed. Everything else that depends on time, such as how long a turn may be silent, has to leave a turn under way alone: its machine has been heard of all the while.
 
 **Turns**
 

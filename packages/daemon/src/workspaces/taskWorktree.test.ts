@@ -34,6 +34,8 @@ const ensure = (taskRef: string, path: string) => ensureTaskWorktree({ pierHome,
 const settle = (taskRef: string, path: string, repoPath = repo) => settleTaskWorktree({ pierHome, taskRef, repoPath, path });
 /** Where a worktree made again on the Task's existing branch says it starts. */
 const continued = (at: string) => ({ from: "branch", name: "pier/T-42", commit: at, subject: "change src/clock.ts", remote_skipped: null, local_ahead: 0 });
+/** Makes `refs/remotes/origin/main` name the commit, as a push or a fetch does. */
+const onRemote = (at: string) => git(repo, "update-ref", "refs/remotes/origin/main", at);
 const branches = (directory: string) => git(directory, "branch", "--format", "%(refname:short)");
 
 describe("a Task's worktree", () => {
@@ -390,16 +392,92 @@ describe("the worktree of a closed Task", () => {
     expect(await exists(workspace.path)).toBe(false);
   });
 
-  it("is left as it is when its commits are on no branch", async () => {
-    const { workspace } = await ensure("T-42", repo);
-    await git(workspace.path, "checkout", "--quiet", "--detach");
-    await commit(workspace.path, "src/clock.ts", "export const now = () => 1;\n");
-
-    expect(await settle("T-42", workspace.path)).toEqual({
-      outcome: "kept",
-      reason: "it is on no branch, so the commits made in it would be lost",
+  describe("on no branch", () => {
+    const NOT_ON_A_REMOTE = "it is on no branch, and no remote-tracking branch here has its commit, which could be lost";
+    let path: string;
+    beforeEach(async () => {
+      path = (await ensure("T-42", repo)).workspace.path;
+      await git(path, "checkout", "--quiet", "--detach");
     });
-    expect(await exists(workspace.path)).toBe(true);
+
+    it("is removed when a remote-tracking branch has its commits", async () => {
+      await commit(path, "src/clock.ts", "export const now = () => 1;\n");
+      const pushed = await commit(path, "src/clock.ts", "export const now = () => 2;\n");
+      await onRemote(pushed);
+      await git(path, "checkout", "--quiet", "HEAD~1");
+
+      expect(await settle("T-42", path)).toEqual({ outcome: "removed" });
+      expect(await exists(path)).toBe(false);
+      expect(await git(repo, "rev-parse", "origin/main")).toBe(pushed);
+    });
+
+    it.each([
+      ["nowhere else", async () => undefined],
+      ["on a local branch only", (at: string) => git(repo, "branch", "kept-here", at)],
+    ])("is left as it is when its commits are %s", async (_where, keep) => {
+      await onRemote(await git(repo, "rev-parse", "main"));
+      await keep(await commit(path, "src/clock.ts", "export const now = () => 1;\n"));
+
+      expect(await settle("T-42", path)).toEqual({ outcome: "kept", reason: NOT_ON_A_REMOTE });
+      expect(await exists(path)).toBe(true);
+    });
+
+    it("is left as it is when a commit made in it was left for one the remote has", async () => {
+      await onRemote(await git(repo, "rev-parse", "main"));
+      const made = await commit(path, "src/clock.ts", "export const now = () => 1;\n");
+      await git(path, "checkout", "--quiet", "origin/main");
+
+      expect(await settle("T-42", path)).toEqual({
+        outcome: "kept",
+        reason: `it is on no branch, and commit ${made.slice(0, 12)}, which it was at before, is on no branch or tag either and could be lost`,
+      });
+      // Once something else names it, nothing would be lost.
+      await git(repo, "tag", "kept", made);
+      expect(await settle("T-42", path)).toEqual({ outcome: "removed" });
+    });
+
+    it.each([
+      ["rebase", "rebase-merge", ["-c", "sequence.editor=printf 'break\\n' >", "rebase", "--interactive", "origin/main"]],
+      ["bisect", "BISECT_LOG", ["bisect", "start", "HEAD", "HEAD~2"]],
+      ["merge", "MERGE_HEAD", ["merge", "--quiet", "--no-ff", "--no-commit", "made"]],
+    ])("is left as it is while a %s is not finished in it, even with HEAD where the remote is", async (what, file, command) => {
+      const first = await git(repo, "rev-parse", "main");
+      await onRemote(first);
+      await git(path, "commit", "--quiet", "--allow-empty", "-m", "one");
+      const middle = await git(path, "rev-parse", "HEAD");
+      await git(path, "commit", "--quiet", "--allow-empty", "-m", "two");
+      // Named by a tag, so that only the operation under way is what keeps the worktree.
+      await git(repo, "tag", "made", await git(path, "rev-parse", "HEAD"));
+      if (what === "bisect") await onRemote(middle);
+      if (what === "merge") await git(path, "checkout", "--quiet", "origin/main");
+      await git(path, ...command);
+      expect(await git(path, "status", "--porcelain")).toBe("");
+      expect(await git(path, "rev-parse", "HEAD")).toBe(await git(repo, "rev-parse", "origin/main"));
+
+      expect(await settle("T-42", path)).toEqual({ outcome: "kept", reason: `a git operation in it is not finished (${file})` });
+      expect(await exists(path)).toBe(true);
+    });
+
+    it.each(["symbolic-ref", "rev-parse", "for-each-ref", "reflog", "rev-list"])("is left as it is when `git %s` fails", async (command) => {
+      await onRemote(await git(repo, "rev-parse", "main"));
+      const fakeBin = join(root, "fake-bin");
+      await mkdir(fakeBin);
+      await writeFile(
+        join(fakeBin, "git"),
+        `#!/bin/sh\n[ "$1" = "${command}" ] && { echo "fatal: no answer" >&2; exit 128; }\nPATH="$PIER_TEST_REAL_PATH" exec git "$@"\n`,
+      );
+      await chmod(join(fakeBin, "git"), 0o755);
+      vi.stubEnv("PIER_TEST_REAL_PATH", process.env.PATH ?? "");
+      vi.stubEnv("PATH", `${fakeBin}:${process.env.PATH ?? ""}`);
+
+      const settled = await settle("T-42", path);
+
+      expect(settled).toEqual({ outcome: "kept", reason: expect.stringMatching(/could not .*\(no answer\)$/) });
+      vi.unstubAllEnvs();
+      expect(await exists(path)).toBe(true);
+      // The same worktree goes once git answers.
+      expect(await settle("T-42", path)).toEqual({ outcome: "removed" });
+    });
   });
 
   it("is left as it is, with git's reason, when git will not remove it", async () => {

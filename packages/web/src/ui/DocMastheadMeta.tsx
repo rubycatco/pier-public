@@ -1,14 +1,16 @@
 import { useMemo } from "react";
 
 import type { ActorDto, DocBlockDto, DocDto } from "@pier/shared/protocol";
+import { ChannelIcon, CHIP, TONE } from "@pier/design/bits";
+import { Segmented } from "@pier/design/Segmented";
 
 import { docContributors, formatDocContributorsLabel } from "../docs/docPage.ts";
 import { hashForTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
-import { Avatar, ChannelIcon, CHIP, formatTime, TONE } from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
+import { formatTime } from "../time.ts";
 import { DocFolderBreadcrumb } from "./DocFolder.tsx";
 import { ReferencesChip } from "./References.tsx";
-import { Segmented } from "./Segmented.tsx";
 
 const STATUS_TONE = { working: TONE.active, settled: TONE.emerald, archived: TONE.neutral } as const;
 

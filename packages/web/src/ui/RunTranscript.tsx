@@ -11,10 +11,10 @@ import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
 import type { RunLogEntry, RunLogsResponse } from "@pier/shared/protocol";
+import { ALERT_TEXT, CHIP, Icon, TONE, INSET } from "@pier/design/bits";
 
 import { cleanToolOutput, describeToolCall, lineCount, needsFold } from "../runs/transcriptView.ts";
 import { formatClockSeconds, formatHourMinute } from "../time.ts";
-import { ALERT_TEXT, CHIP, Icon, TONE, INSET } from "./bits.tsx";
 import { messageOf, usePageVisible, useSession } from "./session.ts";
 
 const FOLD_BUTTON =

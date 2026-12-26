@@ -46,6 +46,7 @@ How many processes that makes is yours to decide. The checks see one.
 - **Conversation**: a channel, a thread under one of its messages, a direct conversation between two, or the workroom of a Task.
 - **Task**: a piece of work with at most one assignee, a state, and a workroom.
 - **Call**: a message or change is owed a turn by an agent, for a reason (WAKING 3).
+- **Return**: a call that an agent has asked for itself, for a later time (WAKING 5.4).
 - **Turn**: one stretch of an agent's work, from being handed its calls to its end.
 - **Session**: what the model remembers while it works. It may span several turns, and may be lost at any time (SESSIONS 6).
 - **Memory**: files of the agent's own that outlive its sessions (SESSIONS 9).
@@ -77,9 +78,35 @@ sequenceDiagram
 
 If the server dies at any point, it goes on from what is stored. If the agent program or its machine dies, the calls of its turn are given to a new one (SESSIONS 2).
 
+And this is how a piece of work goes, from what a person wants to the result. `ada` has a question on the way, and may not finish without a yes.
+
+```mermaid
+sequenceDiagram
+  actor P as Person
+  participant S as Server
+  participant A as ada, in the Task's sessions
+  P->>S: Task for ada: what is wanted
+  S->>A: turn: the Task and its brief
+  A->>S: question to the person: v1 or v2?
+  S-->>P: the question, reported where the Task came from
+  Note over S,A: The Task waits, and the turn ends.<br/>Nothing runs, and nothing costs money.
+  P->>S: answer: v2
+  S->>A: turn: the answer, and how the Task stands
+  Note over A: does the work
+  A->>S: request for approval: May I publish it?
+  S-->>P: the request, reported there
+  Note over S,A: The Task waits again
+  P->>S: approved
+  S->>A: turn: approved, with the words of the request
+  A->>S: done, with the result
+  S-->>P: the result, reported there
+```
+
+Each arrow from server to agent is a new turn, and may be a new session: hours can lie between them, and the machine may have been restarted. What carries the work from one to the next is the Task and its workroom (TASKS 8). When `ada` has to wait for something that no person or agent will tell it of, it asks to be called again later (WAKING 5.4).
+
 ## 4. What is stored and what is worked out
 
-**Stored, because nothing else could bring it back:** messages, Tasks and the changes made to them, decisions on approvals, calls and what became of them, turns, how each ended and what it has seen, the versions of each agent's memory, who watches and follows what, how far each person has read.
+**Stored, because nothing else could bring it back:** messages, Tasks and the changes made to them, decisions on approvals, calls and what became of them, turns, how each ended and what it has seen, the versions of each agent's memory, returns still to come, who watches and follows what, how far each person has read.
 
 **Worked out from that whenever it is needed, and SHOULD NOT be stored as a fact of its own:** which turn starts next, whether a Task is held up by another, what is new to someone, which Tasks wait for someone, whose move it is.
 
@@ -102,6 +129,5 @@ Pier has these too. They are left out because you can build the rest without the
 - **The page**: what it looks like is yours.
 - **Notifications** to a person's phone. Nothing here depends on them.
 - **Watching pull requests**, so that a finished check wakes whoever has the Task. A convenience for one kind of work.
-- **An agent's own timers.** How to wake it at a time it chose; its hop counts as a change to a Task does.
 - **Several machines.** Each agent belongs to one, and each machine has places of its own (SESSIONS 4).
 - **Deployment, accounts and sign-in.** They change nothing in these rules.

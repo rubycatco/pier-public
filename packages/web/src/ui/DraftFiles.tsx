@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
+import { ALERT_TEXT, Icon, INSET, METER_FILL, OUTLINE_BUTTON, PICTURE_REMOVE } from "@pier/design/bits";
+
 import { formatFileSize } from "../fileSize.ts";
 import { oversize, type DraftFile } from "../messages/draftFiles.ts";
 import { isPreviewableImageMime } from "../messages/imagePreview.ts";
-import { ALERT_TEXT, Icon, INSET, METER_FILL, OUTLINE_BUTTON, PICTURE_REMOVE } from "./bits.tsx";
 import { useAttachmentObjectUrl, useBlobUrl } from "./ImagePreview.tsx";
 
 interface Actions {

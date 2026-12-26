@@ -1,31 +1,11 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef } from "react";
 
-import { FIELD_HELP, LIST_PANEL, PAGE_TITLE, QUIET_BUTTON } from "../ui/bits.tsx";
-import { CHANNEL_SECTION } from "./channelSamples.tsx";
-import { CONTROL_SECTIONS } from "./controlSamples.tsx";
-import { SHEET_SECTION } from "./sheetSamples.tsx";
-import { STATUS_SECTIONS } from "./statusSamples.tsx";
+import { FIELD_HELP, LIST_PANEL, PAGE_TITLE, QUIET_BUTTON } from "@pier/design/bits";
+import { KIT_SECTIONS, type KitSample } from "@pier/design/samples";
 
-/** One shared control, by the name it is exported under, working as a page uses it. */
-export interface KitSample {
-  /** The export, as a page imports it. `tests/uiKitSamples.test.ts` wants one sample for each. */
-  readonly name: string;
-  readonly from: "ui/bits.tsx" | "ui/kit.tsx" | "ui/PageSky.tsx" | "ui/Segmented.tsx" | "ui/ChannelViewSwitch.tsx";
-  /** When to reach for it. */
-  readonly use: string;
-  /** How a page writes it. */
-  readonly code: string;
-  readonly sample: ReactNode;
-}
+import { PAGE_SECTION, type PageSample } from "./pageSamples.tsx";
 
-/** A need a page has, as D-239 §1 groups them. */
-export interface KitSection {
-  readonly id: string;
-  readonly title: string;
-  readonly samples: readonly KitSample[];
-}
-
-const SECTIONS: readonly KitSection[] = [...CONTROL_SECTIONS, SHEET_SECTION, CHANNEL_SECTION, ...STATUS_SECTIONS];
+const SECTIONS = [...KIT_SECTIONS, PAGE_SECTION];
 
 /** Every sample, grouped by need: what it is for, how to write it, and the real thing to hover, Tab to and click. */
 export function KitSamples() {
@@ -71,7 +51,7 @@ export function KitSamples() {
   );
 }
 
-function SampleRow({ sample }: { readonly sample: KitSample }) {
+function SampleRow({ sample }: { readonly sample: KitSample | PageSample }) {
   return (
     <article id={sample.name} data-kit-sample={sample.name} className="grid gap-3 px-4 py-3 sm:grid-cols-2">
       <div className="min-w-0">

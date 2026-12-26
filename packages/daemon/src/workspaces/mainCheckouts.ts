@@ -20,7 +20,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
 import { keptRepositories, keptRepositoryAt, signalSandboxAvailable, type KeptRepository } from "../runtime/signalSandbox.ts";
-import { REMOTE_TIMEOUT_MS, WORKTREE_SETUP_FILE } from "./taskWorktree.ts";
+import { BUSY, REMOTE_TIMEOUT_MS, WORKTREE_SETUP_FILE } from "./taskWorktree.ts";
 
 export const MAIN_CHECKOUTS_INTERVAL_MS = 6 * 60 * 60_000;
 
@@ -56,9 +56,6 @@ export type CaughtUp =
   | { readonly outcome: "failed"; readonly why: string };
 
 const left = (why: string): CaughtUp => ({ outcome: "left", why });
-
-/** What git keeps in a git directory while it works there, or holds while it changes something: with any, git is busy. */
-const BUSY = ["index.lock", "HEAD.lock", "packed-refs.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"];
 
 const present = (path: string): Promise<boolean> =>
   lstat(path).then(

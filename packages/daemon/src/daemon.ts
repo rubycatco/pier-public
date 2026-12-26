@@ -7,6 +7,7 @@
  */
 
 import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -40,6 +41,7 @@ import {
 import { startBackgroundProcesses, startMarkOf } from "./background/backgroundProcesses.ts";
 import { createWakeReports } from "./background/wakeReports.ts";
 import { connectToServer, type ServerLinkOptions } from "./link/serverLink.ts";
+import { timeLogLines } from "./logTimes.ts";
 import { createPanelRunner } from "./panels/panelRunner.ts";
 import { loadRuntimeDriver } from "./runtime/oarAdapter.ts";
 import { createRuntimeAccounts, signInChecks, type Exec } from "./runtime/runtimeAccounts.ts";
@@ -64,6 +66,9 @@ import { answerReleaseWatch } from "./workspaces/releaseWatch.ts";
 import { answerRepoPulls } from "./workspaces/repoPulls.ts";
 import { extractReviewMaterial } from "./workspaces/reviewMaterial.ts";
 import { readPullRequests } from "./workspaces/taskPrs.ts";
+
+// As this loads, not in `startDaemon`: why `pier daemon run` refuses to start is in the service's log too.
+timeLogLines(process.env.PIER_HOME || join(homedir(), ".pier"));
 
 export interface DaemonOptions {
   /** Base URL of the Pier server. */

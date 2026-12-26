@@ -1,11 +1,11 @@
 import { useId, useSyncExternalStore, type KeyboardEvent } from "react";
 
 import { SIDE_QUESTION_LIMITS } from "@pier/shared/protocol";
+import { ALERT, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, Working, INSET } from "@pier/design/bits";
 
 import type { Api } from "../api/client.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { ASK_COST_NOTE, askedView, SideQuestionStore, type AskEntry, type Asked } from "../runs/sideQuestion.ts";
-import { ALERT, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, Working, INSET } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { messageOf, useSession } from "./session.ts";
 

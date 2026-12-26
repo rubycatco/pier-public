@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, it } from "vitest";
 
 import { createRealPgDatabase, type RealPgDatabase } from "../src/db/testing.ts";
 import { SCENARIOS, type Scenario, type Step } from "./checks/scenarios.ts";
+import { NOT_YET } from "./notYet.ts";
 import { openPierDriver } from "./pierDriver.ts";
 
 interface Driver {
@@ -37,9 +38,6 @@ const PARTS = 3;
 
 /** Whether it kills the server. Starting a process to kill makes it take far longer than the others. */
 const kills = (scenario: Scenario): boolean => scenario.steps.some((step) => step.crash === true);
-
-/** Rules that Pier does not keep yet, each with the Task that mends it. Its check has to fail, so that nobody forgets to take it off this list. */
-const NOT_YET: Readonly<Record<string, string>> = {};
 
 /** `TASKS 4` → `4. Waiting for an answer`, as TASKS.md has it. */
 function sectionOf(scenario: Scenario): { readonly file: string; readonly heading: string } {

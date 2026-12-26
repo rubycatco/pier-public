@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { InboxEntry, TaskDto, TaskReportDto } from "@pier/shared/protocol";
+import { YouDot } from "@pier/design/bits";
 
 import { waitsForMe } from "../messages/activity.ts";
 import { keepRead, readThrough, REPORT_SEEN_AFTER_MS, reportLead, reportSentence, type ReadReports } from "../messages/taskReports.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
 import { waitsOnMeNow } from "../tasks/board.ts";
-import { YouDot } from "./bits.tsx";
 import { usePaneCovered } from "./PaneContext.ts";
 import { usePageVisible, useSession } from "./session.ts";
 import { RefStub } from "./RefStub.tsx";

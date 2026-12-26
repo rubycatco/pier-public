@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import type { TaskDto } from "@pier/shared/protocol";
+import { Icon, INLINE_QUIET_BUTTON, LINK, QUIET_BUTTON } from "@pier/design/bits";
 
 import { Markdown } from "../messages/Markdown.tsx";
 import { addSent, loadEarlier, openTimeline, timelineKey } from "../messages/timelineStore.ts";
@@ -10,7 +11,6 @@ import { queryPrefix } from "../sync/queryRefresh.ts";
 import { ASKING_PAGE, askingSeq, discussionAfter, discussionDraft, discussPlace, withDiscussion } from "../tasks/discussRequest.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
 import { Composer } from "./Composer.tsx";
-import { Icon, INLINE_QUIET_BUTTON, LINK, QUIET_BUTTON } from "./bits.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { showItself } from "./pageScroll.ts";
 import { useKeyboardViewport, useSession } from "./session.ts";

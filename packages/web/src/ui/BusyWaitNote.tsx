@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 
 import { DOC_REF_PATTERN } from "@pier/shared/protocol";
+import { LINK } from "@pier/design/bits";
 
 import { hashForDoc, hashForTarget } from "../routes.ts";
-import { LINK } from "./bits.tsx";
 import { RefStub } from "./RefStub.tsx";
 import { PlaceLink } from "./TaskLink.tsx";
 

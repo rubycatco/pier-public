@@ -6,9 +6,11 @@
 import type { ReactNode, Ref } from "react";
 
 import type { AgentDetailsResponse, RunnerDto } from "@pier/shared/protocol";
+import { OUTLINE_BUTTON, LIST_PANEL, PANEL, SECTION_TITLE } from "@pier/design/bits";
 
 import { runtimeName, type AgentRunnerState } from "../agents/agentDetails.ts";
-import { formatTime, OUTLINE_BUTTON, RuntimeIcon, LIST_PANEL, PANEL, SECTION_TITLE } from "./bits.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 import { AgentSettingsForm, PANE_FORM_GRID } from "./AgentSettingsForm.tsx";
 import { useManagedAgents, useSession } from "./session.ts";
 

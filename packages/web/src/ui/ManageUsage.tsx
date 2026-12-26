@@ -8,6 +8,20 @@ import {
   type WorkspaceUsagePeriod,
   type WorkspaceUsageSeriesDto,
 } from "@pier/shared/protocol";
+import {
+  ALERT,
+  BackLink,
+  Icon,
+  LINK,
+  OUTLINE_BUTTON,
+  PRIMARY_BUTTON,
+  QUIET_BUTTON,
+  PAGE_TITLE,
+  SECTION_TITLE,
+  LIST_PANEL,
+  PANEL,
+} from "@pier/design/bits";
+import { Segmented } from "@pier/design/Segmented";
 
 import { exactCount, runtimeName } from "../agents/agentDetails.ts";
 import { costParts, estimateNote, exactCost, formatCacheHitRate, tokensInFull } from "../agents/agentUsage.ts";
@@ -40,24 +54,11 @@ import {
   type ChartMetric,
   type RankedBreakdownRow,
 } from "../usage/workspaceUsage.ts";
-import {
-  ALERT,
-  Avatar,
-  BackLink,
-  Icon,
-  LINK,
-  OUTLINE_BUTTON,
-  PRIMARY_BUTTON,
-  QUIET_BUTTON,
-  RuntimeIcon,
-  PAGE_TITLE,
-  SECTION_TITLE,
-  LIST_PANEL,
-  PANEL,
-} from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { TO_CHANNELS } from "./ReturningBackLink.tsx";
 import { PageHeader } from "./PageSky.tsx";
 import { DailyUsageChart } from "./DailyUsageChart.tsx";
-import { Segmented } from "./Segmented.tsx";
 import { NOTE, SWATCH_BG, TokenText, UsageSummary } from "./UsageSummary.tsx";
 import { messageOf, useDisplayTimeZone, useManagedAgents, useRunners, useWorkspaceUsage } from "./session.ts";
 
@@ -173,7 +174,7 @@ export function ManageUsage({ filters }: ManageUsageProps) {
   return (
     <>
       <PageHeader>
-        <BackLink />
+        <BackLink {...TO_CHANNELS} />
         <h1 className={PAGE_TITLE}>Token usage</h1>
 
         <div className="ml-auto flex flex-wrap items-center gap-2">

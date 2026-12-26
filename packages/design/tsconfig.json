@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "types": ["vite/client"],
+    "jsx": "react-jsx",
+    // The package's types are written from the sources, those of the portraits too (scripts/pack.ts). Found through
+    // node_modules, the protocol would be a library, for which TypeScript writes none.
+    "paths": { "@pier/shared/protocol": ["../shared/src/protocol/index.ts"] }
+  },
+  "include": ["src", "samples", "site", "scripts"]
+}

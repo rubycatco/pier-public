@@ -7,10 +7,11 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
 import type { MessageDto } from "@pier/shared/protocol";
+import { toasts } from "@pier/design/kit";
+
 import type { Api } from "../api/client.ts";
 import { lastSeq, type Timeline } from "../messages/timeline.ts";
 import { distantDeletedRoot, loadEarlierToSeq, timelineKey } from "../messages/timelineStore.ts";
-import { toasts } from "./kit.tsx";
 import { useSession } from "./session.ts";
 
 /** The `conv_seq` to scroll to: `seq` once it is loaded, else the earliest loaded message; undefined when there is none. */

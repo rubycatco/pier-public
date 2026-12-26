@@ -1,5 +1,6 @@
+import { lastLetterAt } from "@pier/design/lastLetter";
+
 import type { HastNode } from "./imagePreview.ts";
-import { lastLetterAt } from "./lastLetter.ts";
 import { media } from "./messageAttachments.ts";
 import type { MdastNode } from "./pierRefs.ts";
 

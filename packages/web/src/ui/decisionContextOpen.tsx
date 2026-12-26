@@ -7,8 +7,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import type { TaskDto } from "@pier/shared/protocol";
+import { Icon, QUIET_BUTTON } from "@pier/design/bits";
 
-import { Icon, QUIET_BUTTON } from "./bits.tsx";
 import { LazyDecisionContextSlot } from "./LazyPanels.tsx";
 
 /** One thing a Task asks, by the event that asked it: null for a Task that waits since before that was kept. */

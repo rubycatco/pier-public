@@ -2,6 +2,21 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ActorDto, InboxResponse, MessageDto, TaskDto } from "@pier/shared/protocol";
+import {
+  ALERT,
+  ChannelIcon,
+  CHIP,
+  type ChannelVisibilityKind,
+  Icon,
+  ICON_BUTTON,
+  LINK,
+  MESSAGE_ROW,
+  TONE,
+  Working,
+  PAGE_NOTICE,
+} from "@pier/design/bits";
+import { PierMark } from "@pier/design/brand";
+import { Tip, type MenuAction } from "@pier/design/kit";
 
 import { ApiError } from "../api/client.ts";
 import { fingerTriggerTitle } from "../agents/fingerCard.ts";
@@ -37,27 +52,12 @@ import { isPlainLeftClick, navigateHash, threadTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 import { LIVE_QUERY_STALE_TIME, patchQueryData, queryPrefix } from "../sync/queryRefresh.ts";
 import { threadsKey } from "./useThreadPreviews.ts";
-import {
-  ALERT,
-  Avatar,
-  ChannelIcon,
-  CHIP,
-  type ChannelVisibilityKind,
-  Icon,
-  ICON_BUTTON,
-  LINK,
-  MESSAGE_ROW,
-  PierMark,
-  TONE,
-  Working,
-  PAGE_NOTICE,
-} from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
 import { ImageSizesContext } from "./Attachments.tsx";
 import { AboveComposer } from "./AboveComposer.tsx";
 import { MemberFingerPopover } from "./MemberFingerCard.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
-import { Tip, type MenuAction } from "./kit.tsx";
 import { bringIntoView } from "./focusMessage.ts";
 import {
   copySelfMentionHandle,

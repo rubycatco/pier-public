@@ -28,6 +28,7 @@ export * from "./avatar.ts";
 export * from "./background.ts";
 export * from "./commands.ts";
 export * from "./daemonFrames.ts";
+export * from "./runLease.ts";
 export * from "./prFeedback.ts";
 export * from "./releaseWatch.ts";
 export * from "./repoPulls.ts";

@@ -1,4 +1,4 @@
-import type { InboxGroupSummary, InboxResponse } from "@pier/shared/protocol";
+import type { InboxEntry, InboxGroupSummary, InboxResponse } from "@pier/shared/protocol";
 
 export type SidebarActionIndicator =
   | { readonly kind: "none" }
@@ -12,6 +12,14 @@ export type SidebarActionIndicator =
 export function sidebarActionIndicator(summary: Pick<InboxGroupSummary, "needs_me" | "needs_me_capped"> | undefined): SidebarActionIndicator {
   if (summary === undefined || summary.needs_me === 0) return { kind: "none" };
   return { kind: "count", count: summary.needs_me, capped: summary.needs_me_capped };
+}
+
+/**
+ * True where the unread count of a conversation says `@` in red. A Doc's review also mentions whoever wrote the text it
+ * is about, which is news to them and no more: a Doc says it only for what the count beside `Docs` counts (T-1970).
+ */
+export function marksMention(entry: Pick<InboxEntry, "mentioned" | "needs_me" | "later_until">, isDoc: boolean): boolean {
+  return isDoc ? entry.needs_me === true && entry.later_until === undefined : entry.mentioned;
 }
 
 /**

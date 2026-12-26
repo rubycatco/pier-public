@@ -25,6 +25,11 @@ const CLI_HOME = "packages/cli/";
 const WEB_HOME = "packages/web/";
 const WEB_SRC_HOME = "packages/web/src/";
 const WEB_TIME_HOME = WEB_SRC_HOME + "time.ts";
+const DESIGN_HOME = "packages/design/";
+const DESIGN_SRC_HOME = DESIGN_HOME + "src/";
+const DESIGN_SAMPLES_HOME = DESIGN_HOME + "samples/";
+/** What the controls and their samples may import beside their own files. */
+const DESIGN_IMPORT = /^(?:react(?:\/.+)?|@base-ui\/react(?:\/.+)?|@pier\/shared\/protocol)$/;
 
 const RAW_WEB_DATE_TIME =
   /\bIntl\.DateTimeFormat\b|\.(?:toLocaleDateString|toLocaleTimeString|toDateString|toTimeString|getFullYear|getMonth|getDate|getDay|getHours|getMinutes|getSeconds)\s*\(|(?:new\s+Date\s*\([^)]*\)|\b(?:at|date|now|parsed|when|createdAt|updatedAt|startedAt|endedAt)\b)\s*\.toLocaleString\s*\(|\btoLocaleString\s*\(\s*undefined\b|\.toLocaleString\s*\([^)]*\b(?:hour|minute|second|month|day|year|weekday|dateStyle|timeStyle|timeZone)\s*:/;
@@ -82,12 +87,24 @@ function findBoundaryViolations(files: readonly SourceFile[]): string[] {
     }
 
     // The core entry brings Zod along, into every browser that opens the page.
-    if (path.startsWith(WEB_HOME) && SHARED_ENTRY_OTHER_THAN_PROTOCOL.test(source)) {
-      violations.push(`${path}: the web page may import only @pier/shared/protocol`);
+    if ((path.startsWith(WEB_HOME) || path.startsWith(DESIGN_HOME)) && SHARED_ENTRY_OTHER_THAN_PROTOCOL.test(source)) {
+      violations.push(`${path}: the web page and its controls may import only @pier/shared/protocol`);
+    }
+
+    // The controls are to work in a page that is not Pier's, so nothing of the page comes into them (T-1974). A sample
+    // shows no more than that, or a reader would try something the package does not have.
+    const sample = path.startsWith(DESIGN_SAMPLES_HOME);
+    if ((sample || path.startsWith(DESIGN_SRC_HOME)) && !path.endsWith(".test.ts")) {
+      for (const [, , specifier] of source.matchAll(MODULE_SPECIFIER)) {
+        if (specifier === undefined || SHARED_ENTRY_OTHER_THAN_PROTOCOL.test(specifier)) continue;
+        const target = specifier.startsWith(".") ? posix.join(posix.dirname(path), specifier) : "";
+        const own = target.startsWith(DESIGN_SRC_HOME) || (sample && target.startsWith(DESIGN_SAMPLES_HOME));
+        if (!own && !DESIGN_IMPORT.test(specifier)) violations.push(`${path}: a control or its sample may not import "${specifier}"`);
+      }
     }
 
     if (
-      path.startsWith(WEB_SRC_HOME) &&
+      (path.startsWith(WEB_SRC_HOME) || path.startsWith(DESIGN_SRC_HOME)) &&
       !path.endsWith(".test.ts") &&
       !path.endsWith(".test.tsx") &&
       path !== WEB_TIME_HOME &&
@@ -142,6 +159,17 @@ describe("source boundary detector", () => {
     [
       "the web page importing the protocol entry",
       { path: "packages/web/src/api/client.ts", source: 'import type { MeResponse } from "@pier/shared/protocol";' },
+    ],
+    [
+      "a control importing React, Base UI, the protocol and its own files",
+      {
+        path: "packages/design/src/kit.tsx",
+        source: 'import { useId } from "react";\nimport { Tooltip } from "@base-ui/react/tooltip";\nimport { portraitOf } from "@pier/shared/protocol";\nimport { Icon } from "./bits.tsx";',
+      },
+    ],
+    [
+      "a sample importing the controls and another sample",
+      { path: "packages/design/samples/controlSamples.tsx", source: 'import { FIELD } from "../src/bits.tsx";\nimport { ANSWER_SECTION } from "./answerSamples.tsx";' },
     ],
     [
       "the server importing the core entry",
@@ -237,6 +265,30 @@ describe("source boundary detector", () => {
       { path: "packages/web/src/ui/Login.tsx", source: 'import { parseFrame } from "@pier/shared/core";' },
     ],
     [
+      "a control importing the core entry",
+      { path: "packages/design/src/bits.tsx", source: 'import { parseFrame } from "@pier/shared/core";' },
+    ],
+    [
+      "a control importing a file of the page",
+      { path: "packages/design/src/bits.tsx", source: 'import { formatTime } from "../../web/src/time.ts";' },
+    ],
+    [
+      "a control importing another package",
+      { path: "packages/design/src/kit.tsx", source: 'import { micromark } from "micromark";' },
+    ],
+    [
+      "a sample importing a file of the page",
+      { path: "packages/design/samples/statusSamples.tsx", source: 'import { Avatar } from "../../web/src/ui/Avatar.tsx";' },
+    ],
+    [
+      "a control importing a sample",
+      { path: "packages/design/src/kit.tsx", source: 'import { KIT_SECTIONS } from "../samples/sections.ts";' },
+    ],
+    [
+      "raw toLocaleTimeString in a control",
+      { path: "packages/design/src/bits.tsx", source: "const t = new Date(at).toLocaleTimeString();" },
+    ],
+    [
       "the CLI lazily importing the core entry",
       { path: "packages/cli/src/commands/send.ts", source: "const core = await import('@pier/shared/core');" },
     ],
@@ -280,7 +332,7 @@ describe("repository source boundaries", () => {
   const files = readPackageSources(repositoryRoot);
 
   it("scans the package sources", () => {
-    expect(files.map((file) => file.path)).toContain("packages/shared/src/protocol/index.ts");
+    expect(files.map((file) => file.path)).toEqual(expect.arrayContaining(["packages/shared/src/protocol/index.ts", "packages/design/src/bits.tsx"]));
   });
 
   it("has no violations", () => {

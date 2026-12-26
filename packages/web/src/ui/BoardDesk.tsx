@@ -1,6 +1,10 @@
 import { useEffect, useMemo, type ReactNode, type Ref } from "react";
 
 import { DOC_REF_PATTERN, type DocDto, type MeResponse, type RunDto } from "@pier/shared/protocol";
+import type { IconName } from "@pier/design/icons";
+import { ALERT_TEXT, CONTENT_TITLE, GROUP_HEADING, GROUP_ROWS, ICON_BUTTON_SM, Icon, LINK, QUIET_BUTTON, UnreadBadge, Working, YouDot } from "@pier/design/bits";
+import { SURFACE } from "@pier/design/kit";
+import { Segmented } from "@pier/design/Segmented";
 
 import { hashForDoc, hashForTarget, isPlainLeftClick } from "../routes.ts";
 import { LIVE_STATE, type Ball, type BallKind } from "../tasks/ball.ts";
@@ -10,8 +14,6 @@ import type { BookmarkColumnId } from "../tasks/boardBookmarks.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import { phoneStep, waitingOnYou, type Desk, type DeskRow, type WorkGroup } from "../tasks/desk.ts";
 import { askLines } from "../tasks/taskLine.ts";
-import type { IconName } from "./icons.ts";
-import { ALERT_TEXT, CONTENT_TITLE, GROUP_HEADING, GROUP_ROWS, ICON_BUTTON_SM, Icon, LINK, QUIET_BUTTON, UnreadBadge, Working, YouDot } from "./bits.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { PlaceLink } from "./TaskLink.tsx";
 import type { QueueProps } from "./BoardDecisions.tsx";
@@ -21,14 +23,13 @@ import type { WaitingFigure } from "../tasks/boardMetrics.ts";
 import type { Review } from "../tasks/boardReview.ts";
 import { AllClear } from "./DecisionsSky.tsx";
 import { SomedayList } from "./SomedayList.tsx";
-import { SURFACE } from "./kit.tsx";
 import { BoardDependencies, DependencySummary } from "./BoardDependencies.tsx";
 import type { Dependencies } from "../tasks/boardDependencies.ts";
-import { Segmented } from "./Segmented.tsx";
 import { BackgroundFold, ProcessHint } from "./BoardBackground.tsx";
 import { Card } from "./BoardCard.tsx";
 import { LineAsks } from "./CardAsks.tsx";
 import { BackLaterFold, LaterFold } from "./BoardFolds.tsx";
+import { StillWhileScrolled } from "./StillWhileScrolled.tsx";
 import { Who, WhoText } from "./Who.tsx";
 import { useDoneCounts, WorkHeading } from "./BoardByWork.tsx";
 import { RefStub } from "./RefStub.tsx";
@@ -79,6 +80,8 @@ export interface DeskProps {
   /** What to say when no open Task shows, when filters or folded columns are why. */
   readonly emptyNote?: string | undefined;
   readonly scrollerRef: Ref<HTMLDivElement>;
+  /** What the reader chose to see: a change to it shows at once, also while they scroll. */
+  readonly chosen: string;
   readonly me: MeResponse["actor"];
   readonly agents: ReadonlySet<string> | undefined;
   readonly runs: readonly RunDto[] | undefined;
@@ -427,8 +430,8 @@ export function BoardDesk(props: DeskProps) {
   const nothingElse = desk.nobody.length === 0 && desk.work.length === 0 && desk.backLater.length === 0;
   return (
     // A floating Task pane lies over the desk, which keeps its width and layout (T-512); side by side, the desk narrows.
-    <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : props.review ? "review" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 max-sm:data-[board-view=overview]:px-2 @min-[40rem]:px-5 bg-paper data-[board-view=decisions]:bg-transparent dark:bg-ink-900 dark:data-[board-view=decisions]:bg-ink-900">
-      <div className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
+    <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : props.review ? "review" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 max-sm:data-[board-view=overview]:px-2 data-[board-view=overview]:[overflow-anchor:none] @min-[40rem]:px-5 bg-paper data-[board-view=decisions]:bg-transparent dark:bg-ink-900 dark:data-[board-view=decisions]:bg-ink-900">
+      <StillWhileScrolled on={props.overview !== undefined} own={props.chosen} className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
         {props.overview ? (
           <>
             <BoardOverview phone={props.phone} settings={{ ...props, decide: props.decisions.select }} groups={props.overview} metrics={props.metrics} oldest={props.oldest} empty={empty}>
@@ -604,7 +607,7 @@ export function BoardDesk(props: DeskProps) {
             ))}
           </p>
         )}
-      </div>
+      </StillWhileScrolled>
     </div>
   );
 }

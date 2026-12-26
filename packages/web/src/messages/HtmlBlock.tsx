@@ -1,7 +1,8 @@
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
+import { segmentClass, SEGMENT_GROUP } from "@pier/design/bits";
+
 import { getScheme, subscribeAppearance } from "../appearance.ts";
-import { segmentClass, SEGMENT_GROUP } from "../ui/bits.tsx";
 import { htmlFrameDocument, inertHtml } from "./htmlBlock.ts";
 import { frameTheme } from "./htmlBlockTheme.ts";
 

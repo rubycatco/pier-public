@@ -297,11 +297,12 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       await page.getByText(/lower bound.*lowest rate/).waitFor();
       for (const width of [1440, 1193, 632, 375, 320]) {
         await page.setViewportSize({ width, height: 812 });
+        // A phone has a strip of its own, drawn a moment after the width changes.
+        await expect.poll(() => usage.isVisible()).toBe(width >= 640);
         expect((await strip.boundingBox())!.height).toBeLessThanOrEqual(36);
         expect(await strip.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
         // A phone's line has room for what got done, and a tap shows the rest (T-1774).
         const phone = width < 640;
-        expect(await usage.isVisible()).toBe(!phone);
         if (phone) expect(await strip.innerText()).toMatch(/90 done\s+89 PRs/);
         expect(await today.getAttribute("aria-expanded")).toBe("false");
         await today.press("Enter");

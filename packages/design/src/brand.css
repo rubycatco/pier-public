@@ -1,0 +1,35 @@
+/* Pier's wordmark and the cat in it (brand.tsx). Not in the public package. */
+
+/* The beacon over the i still flashes the name in Morse code. */
+.pixel-wordmark {
+  position: relative;
+  aspect-ratio: 46 / 16;
+  background: url("./cat.svg") left / auto 100% no-repeat;
+}
+.pixel-wordmark[data-compact] {
+  aspect-ratio: 1;
+  &::before { display: none; }
+  &::after { top: 0; left: 100%; }
+}
+.pixel-wordmark::before,
+.pixel-wordmark::after {
+  content: "";
+  position: absolute;
+}
+.pixel-wordmark::before {
+  inset: 0;
+  background: var(--color-brand);
+  mask: url("./wordmark.svg") center / contain no-repeat;
+}
+.pixel-wordmark::after {
+  top: 18.75%;
+  left: 60.87%;
+  height: 12.5%;
+  aspect-ratio: 1;
+  background: var(--color-beacon);
+}
+.pixel-wordmark[data-beacon-phase="off"]::after { opacity: .2; }
+.pixel-wordmark[data-beacon-phase="acknowledged"]::after,
+.pixel-wordmark[data-beacon-phase="on"]::after { outline: 2px solid var(--color-beacon); }
+
+html[data-theme="pixel-pier"] [data-pier-mark] { background: url("./cat.svg") center / contain no-repeat; }

@@ -1,13 +1,13 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 
 import { DOC_REF_PATTERN } from "@pier/shared/protocol";
+import type { MenuAction } from "@pier/design/kit";
 
 import { loadSidePaneDocked, saveSidePaneDocked } from "../sidePane.ts";
 import { withMessage } from "../routeHash.ts";
 import { paneHref, paneRoute, samePaneSource } from "../paneRoute.ts";
 import { currentPushedFrom, goBackFromPage, keptDepth } from "../backTo.ts";
 import { hashForDoc, hashForTarget, isPlainLeftClick, navigateHash, placeFromHash, threadOf } from "../routes.ts";
-import type { MenuAction } from "./kit.tsx";
 import { DiscussionDocLink } from "./DiscussionDocLink.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { LazyTaskPaneSlot } from "./LazyPanels.tsx";

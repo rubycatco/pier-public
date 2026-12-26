@@ -1,11 +1,13 @@
 import { useId, useState } from "react";
 
 import type { ConversationDto, QueuedWakeDto } from "@pier/shared/protocol";
+import { CHIP, Icon, QUIET_BUTTON, TONE } from "@pier/design/bits";
 
 import { runtimeName } from "../agents/agentDetails.ts";
 import { hashForConversation } from "../routes.ts";
 import { slotWaitLead, type OfflineMachine, type RunsQueuedItemView, type WakeSlotHolder } from "../runs/runsView.ts";
-import { CHIP, formatTime, Icon, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { Who } from "./Who.tsx";
 import { RefStub } from "./RefStub.tsx";

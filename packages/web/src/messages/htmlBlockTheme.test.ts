@@ -5,14 +5,15 @@ import { describe, expect, it } from "vitest";
 import { FRAME_ROLES, FRAME_TOKENS, frameStyle, frameTheme } from "./htmlBlockTheme.ts";
 
 const INDEX_CSS = readFileSync(new URL("../index.css", import.meta.url), "utf8");
-const THEME_CSS = readFileSync(new URL("../pixel/theme.css", import.meta.url), "utf8");
+const TOKENS_CSS = readFileSync(new URL("../../../design/src/tokens.css", import.meta.url), "utf8");
+const THEME_CSS = readFileSync(new URL("../../../design/src/theme.css", import.meta.url), "utf8");
 
 /** A page root that has every token, each named after itself, as `getPropertyValue` gives them. */
 const page = (name: string): string => ` value-of${name}`;
 
 describe("an html block's frame in the page's look (T-1268)", () => {
   it("is given every token Pixel Pier always declares, by the page's names, as the page has them", () => {
-    const declared = /@theme static \{([\s\S]*?)\n\}/.exec(INDEX_CSS)?.[1] ?? "";
+    const declared = /@theme static \{([\s\S]*?)\n\}/.exec(TOKENS_CSS)?.[1] ?? "";
     for (const name of FRAME_TOKENS) expect(declared, name).toMatch(new RegExp(`^\\s*${name}:`, "m"));
     const { tokens } = frameTheme(page, false);
     expect(tokens).toEqual(FRAME_TOKENS.map((name) => [name, `value-of${name}`]));
@@ -40,7 +41,7 @@ describe("an html block's frame in the page's look (T-1268)", () => {
     expect(outline).toContain("dark:bg-ink-950");
     // The frame and its outline both use the page's resolved scheme.
     expect(THEME_CSS).toContain('[data-scheme="dark"]');
-    expect(INDEX_CSS).toMatch(/@custom-variant\s+dark.*data-scheme/);
+    expect(TOKENS_CSS).toMatch(/@custom-variant\s+dark.*data-scheme/);
   });
 
   it("leaves out what the page does not have, and anything that could end a declaration or the frame's style", () => {

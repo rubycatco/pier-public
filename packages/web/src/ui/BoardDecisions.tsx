@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 
 import type { TaskDto } from "@pier/shared/protocol";
+import { Icon, ICON_BUTTON_SM, LIST_CHOICE, OUTLINE_BUTTON, QUESTION_BOX, YouDot } from "@pier/design/bits";
 
 import { Markdown } from "../messages/Markdown.tsx";
 import { hashForTarget, withMessage } from "../routeHash.ts";
@@ -10,7 +11,6 @@ import {
 } from "../tasks/decisionSplit.ts";
 import { waitAge } from "../tasks/liveLabels.ts";
 import { linkNamedPullRequests } from "../tasks/waitingPrompt.ts";
-import { Icon, ICON_BUTTON_SM, LIST_CHOICE, OUTLINE_BUTTON, QUESTION_BOX, YouDot } from "./bits.tsx";
 import { BoardDecisionSources } from "./BoardDecisionSources.tsx";
 import { DecisionDiscuss } from "./DiscussRequest.tsx";
 import { QuestionTitle } from "./QuestionCardForm.tsx";

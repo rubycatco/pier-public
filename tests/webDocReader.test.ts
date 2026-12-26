@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 
-import type { DocCommentResponse, DocContentResponse, DocResponse } from "../packages/shared/src/protocol/index.ts";
+import type { DocCommentResponse, DocContentResponse, DocResponse, InboxResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const hash = "a19c20e6".repeat(5);
@@ -141,6 +141,41 @@ describeWeb("Reading a long Doc", () => {
       await context.close();
     }
   }, 90_000);
+
+  it("counts comments opened beside unsaved words as read, and marks no mention where none is (T-1970)", async ({ web }) => {
+    const { api, browser, server, signIn, workspace } = web;
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Rollout", content: "First step.\n\nSecond step." });
+    await api("POST", `/api/docs/${doc.ref}/comments`, { body: "Who decides the window?" }, workspace.agent.token);
+    const unread = async () => (await api<InboxResponse>("GET", "/api/inbox")).entries.find((entry) => entry.conversation.target === doc.ref)?.unread;
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/docs`);
+      const row = page.locator(`[data-doc-row="${doc.ref}"]`);
+      await row.getByLabel("1 unread", { exact: true }).waitFor();
+      await row.tap();
+      const toggle = page.locator('button[aria-controls="doc-comments"]').first();
+      const save = page.locator("[data-save-bar]");
+      await page.getByRole("button", { name: "Edit", exact: true }).tap();
+      await page.locator(".cm-content").waitFor();
+      await page.keyboard.insertText("New: ");
+      await save.getByText("Unsaved changes").waitFor();
+      expect(await unread()).toBe(1);
+      await toggle.tap();
+      const comments = page.locator("#doc-comments");
+      await comments.getByText("Who decides the window?").waitFor();
+      await expect.poll(unread).toBeUndefined();
+      await comments.getByRole("button", { name: "Hide comments" }).tap();
+      await save.getByRole("button", { name: "Save", exact: true }).tap();
+      await save.waitFor({ state: "detached" });
+      await page.goto(`${server.url}/#/docs`);
+      await row.waitFor();
+      expect(await row.getByLabel(/unread/).count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
 
   it("opens comments next to Contents on a phone without losing a draft or the reading position", async ({ web }) => {
     const { api, browser, server, signIn } = web;

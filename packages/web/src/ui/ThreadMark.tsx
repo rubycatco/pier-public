@@ -1,5 +1,6 @@
+import { Icon } from "@pier/design/bits";
+
 import { describeThreadUnreadMark, type ThreadUnreadMark } from "../messages/threadInbox.ts";
-import { Icon } from "./bits.tsx";
 
 /**
  * Beside a channel or direct conversation in the sidebar: threads under it have new replies (T-655). Kept apart from

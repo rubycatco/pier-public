@@ -33,7 +33,7 @@ const UI_PACKAGES: ReadonlySet<string> = new Set([
   "tabbable",
 ]);
 
-/** What only the Kit's `Select` and `SuggestInput` need of Base UI (`ui/kitSelect.tsx`): no first screen shows either. */
+/** What only the Kit's `Select` and `SuggestInput` need of Base UI (`@pier/design/kitSelect`): no first screen shows either. */
 const LATER_UI_PARTS = /\/@base-ui\/react\/(?:autocomplete|combobox|select)\//;
 
 const QUERY_PACKAGES: ReadonlySet<string> = new Set([
@@ -135,10 +135,16 @@ export function packageNameFromModuleId(moduleId: string): string | null {
  * Leave session dependencies (queryRefresh, receipts, taskReports, threadInbox, mergedPrs and the protocol's tldr)
  * to the bundler. Pulling any of them into shared-ui creates a cycle that can read the session's
  * routes and board filters before they initialize.
+ * Leave what `bits.tsx` of `packages/design` imports to the bundler too. Its presets are read while shared-ui loads, so
+ * with one of its imports in shared-ui, whichever chunk the entry names first decides whether the page opens (T-1974).
  */
 const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   // Keep shared panel constants out of a separate chunk too small for gzip.
   "packages/shared/src/protocol/panels.ts",
+  "packages/design/src/brand.tsx",
+  "packages/design/src/kit.tsx",
+  "packages/design/src/wordmarkMorse.ts",
+  "packages/web/src/agents/agentDetails.ts",
   "packages/web/src/agents/agentUsage.ts",
   "packages/web/src/api/signIn.ts",
   "packages/web/src/appearance.ts",
@@ -154,13 +160,13 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/messages/draftFiles.ts",
   "packages/web/src/messages/drafts.ts",
   "packages/web/src/messages/imagePreview.ts",
-  "packages/web/src/messages/lastLetter.ts",
   "packages/web/src/messages/listEnd.ts",
   "packages/web/src/messages/messageRef.ts",
   "packages/web/src/messages/ownerRequests.ts",
   "packages/web/src/messages/paintGroups.ts",
   "packages/web/src/messages/receiptWaits.ts",
   "packages/web/src/messages/refExcerpt.ts",
+  "packages/web/src/messages/refPreview.ts",
   "packages/web/src/messages/repoPullLine.ts",
   "packages/web/src/messages/sendAttempt.ts",
   "packages/web/src/messages/sendPreview.ts",
@@ -188,6 +194,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/tasks/waitingOptions.ts",
   "packages/web/src/usage/conversationUsage.ts",
   "packages/web/src/ui/AboveComposer.tsx",
+  "packages/web/src/ui/Avatar.tsx",
   "packages/web/src/ui/BusyWaitNote.tsx",
   "packages/web/src/ui/ChannelViewSwitch.tsx",
   "packages/web/src/ui/Composer.tsx",
@@ -215,7 +222,9 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/RequestCard.tsx",
   "packages/web/src/ui/ResizeHandle.tsx",
   "packages/web/src/ui/ReplyBar.tsx",
+  "packages/web/src/ui/ReturningBackLink.tsx",
   "packages/web/src/ui/rowThread.ts",
+  "packages/web/src/ui/RuntimeIcon.tsx",
   "packages/web/src/ui/sameValue.ts",
   "packages/web/src/ui/ShortTaskLines.tsx",
   "packages/web/src/ui/SidePane.tsx",
@@ -233,7 +242,6 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/announce.ts",
   "packages/web/src/ui/askDraft.ts",
   "packages/web/src/ui/focusMessage.ts",
-  "packages/web/src/ui/kit.tsx",
   "packages/web/src/ui/pageIntents.ts",
   "packages/web/src/ui/requestGuard.ts",
   "packages/web/src/ui/savedActions.ts",

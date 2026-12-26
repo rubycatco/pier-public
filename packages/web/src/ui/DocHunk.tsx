@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 
+import { INSET } from "@pier/design/bits";
+
 import type { VersionOutline } from "../docs/docVersions.ts";
 import type { DocHeading } from "../docs/toc.ts";
 import type { VersionDiffHunk, VersionDiffRow } from "../docs/versionDiff.ts";
-import { INSET } from "./bits.tsx";
 import { PassageDiffText } from "./PassageDiffText.tsx";
 
 /** The section a change is in, by its heading's text in that version's outline; the opening before the first section. */

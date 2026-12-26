@@ -1,7 +1,7 @@
 import type { ChannelsResponse } from "@pier/shared/protocol";
+import { ChannelIcon, Icon, PAGE_TITLE, QUIET_BUTTON } from "@pier/design/bits";
 
 import type { ChannelView } from "../routes.ts";
-import { ChannelIcon, Icon, PAGE_TITLE, QUIET_BUTTON } from "./bits.tsx";
 import { ChannelCells, ChannelViewPhoneRow } from "./ChannelViewSwitch.tsx";
 
 export { CHANNEL_STRIP } from "./ChannelViewSwitch.tsx";

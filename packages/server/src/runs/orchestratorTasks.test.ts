@@ -760,11 +760,11 @@ describe("a session gone cold with a large context (T-26)", () => {
     }
     // Two hours on, a message is delivered into the live Run, and its daemon goes silent mid-turn.
     await say(channel, `${mention} again`);
-    advance(10 * MINUTE + 1);
+    advance(30 * MINUTE + 1);
     await orchestrator.reconcile();
     expect((await allRuns())[0]).toMatchObject({ status: "failed", lastContextTokens: null, lastTurnEndedAt: now });
     // Reconnecting, the daemon repeats its report of the turn before: older than the Run's end, it changes nothing.
-    await turnEnds(first?.id ?? "", "ok", { session: "the-session", context: { tokens: LARGE, endedAt: ago(2 * 60 + 11) } });
+    await turnEnds(first?.id ?? "", "ok", { session: "the-session", context: { tokens: LARGE, endedAt: ago(2 * 60 + 31) } });
     expect((await allRuns())[0]).toMatchObject({ lastContextTokens: null, lastTurnEndedAt: now });
     forgetSent();
 
@@ -784,8 +784,8 @@ describe("a session gone cold with a large context (T-26)", () => {
     await say(channel, `${mention} again`);
     const resumed = (await allRuns()).find((run) => run.endedAt === null);
     expect(resumed).toMatchObject({ runtimeSessionId: "the-session", sessionStart: "resumed" });
-    // Its daemon goes silent before the turn ends: an hour has passed since the first Run's last turn.
-    advance(10 * MINUTE + 1);
+    // Its daemon goes silent before the turn ends: more than an hour has passed since the first Run's last turn.
+    advance(30 * MINUTE + 1);
     await orchestrator.reconcile();
     forgetSent();
 

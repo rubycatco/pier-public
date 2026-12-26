@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { Icon } from "@pier/design/bits";
+
 import { passageDiff } from "../docs/passageDiff.ts";
-import { Icon } from "./bits.tsx";
 import { PassageDiffText } from "./PassageDiffText.tsx";
 import { useSession } from "./session.ts";
 import { Who } from "./Who.tsx";

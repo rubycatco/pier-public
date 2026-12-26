@@ -2,6 +2,26 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { taskNumberOf } from "@pier/shared/protocol";
+import {
+  ALERT,
+  AgentTag,
+  ChannelIcon,
+  CHIP,
+  HEADER,
+  Icon,
+  ICON_LABEL_BUTTON,
+  ICON_TOGGLE_BUTTON,
+  PinIcon,
+  PRIMARY_BUTTON,
+  TONE,
+  Working,
+  PAGE_REF,
+  PAGE_TITLE,
+  PAGE_NOTICE,
+  INSET,
+  PANEL,
+} from "@pier/design/bits";
+import { Tip, toasts } from "@pier/design/kit";
 
 import { actorCalled } from "../agents/firstHandles.ts";
 import { ApiError } from "../api/client.ts";
@@ -38,33 +58,13 @@ import { discussionsBySeq } from "../panels/livePanels.ts";
 import { channelBareName } from "../sidebar.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
-import {
-  ALERT,
-  AgentTag,
-  ChannelIcon,
-  CHIP,
-  HEADER,
-  Icon,
-  ICON_LABEL_BUTTON,
-  ICON_TOGGLE_BUTTON,
-  PinIcon,
-  PRIMARY_BUTTON,
-  TONE,
-  Working,
-  PAGE_REF,
-  PAGE_TITLE,
-  PAGE_NOTICE,
-  ReturningBackLink,
-  INSET,
-  PANEL,
-} from "./bits.tsx";
+import { ReturningBackLink } from "./ReturningBackLink.tsx";
 import { AboveComposer } from "./AboveComposer.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { DiscussionDocLink } from "./DiscussionDocLink.tsx";
 import { CalmSky } from "./PageSky.tsx";
 import { ConversationUsageBadge } from "./ConversationUsage.tsx";
 import { UnreadThreadsMenu } from "./UnreadThreads.tsx";
-import { Tip, toasts } from "./kit.tsx";
 import { useFocusMessage } from "./focusMessage.ts";
 import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyTaskOverviewSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
 import { AGENT_DETAILS_ID, CHANNEL_DETAILS_ID } from "./LazySlot.tsx";

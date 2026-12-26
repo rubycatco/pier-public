@@ -5,10 +5,10 @@
 import { useRef, useState, type FormEvent } from "react";
 
 import { MAX_DOC_TITLE_LENGTH, type DocDto } from "@pier/shared/protocol";
+import { ALERT, FIELD, FIELD_HELP, FIELD_LABEL, INLINE_QUIET_BUTTON, LINK_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
+import { ModalDialog } from "@pier/design/kit";
 
-import { ALERT, FIELD, FIELD_HELP, FIELD_LABEL, INLINE_QUIET_BUTTON, LINK_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
-import { ModalDialog } from "./kit.tsx";
 import { messageOf } from "./session.ts";
 
 /** The name, small beside the heading under it, so the page has one large title. */

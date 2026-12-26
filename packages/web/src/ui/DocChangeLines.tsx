@@ -5,10 +5,10 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
 
 import type { DocChangeDto, TaskDocChangeDto } from "@pier/shared/protocol";
+import { Icon, INLINE_QUIET_BUTTON, INSET_ROW_BUTTON } from "@pier/design/bits";
 
 import { comparedSpans, spansLabel } from "../docs/docChangeLine.ts";
 import { hashForDoc } from "../routes.ts";
-import { Icon, INLINE_QUIET_BUTTON, INSET_ROW_BUTTON } from "./bits.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { showItself } from "./pageScroll.ts";
 import { RefStub } from "./RefStub.tsx";

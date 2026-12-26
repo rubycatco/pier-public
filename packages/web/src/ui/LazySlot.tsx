@@ -10,9 +10,10 @@ import {
   type ReactNode,
 } from "react";
 
+import { ALERT_TEXT, OUTLINE_BUTTON, PRIMARY_BUTTON, PAGE_NOTICE } from "@pier/design/bits";
+
 import { createRetryableLoader, describeLazyLoadFailure } from "../pwa/lazyChunk.ts";
 import { reloadFromNetwork } from "../pwa/serviceWorker.ts";
-import { ALERT_TEXT, OUTLINE_BUTTON, PRIMARY_BUTTON, PAGE_NOTICE } from "./bits.tsx";
 import { SidePane } from "./SidePane.tsx";
 
 /** DOM id of the Agent Details panel body, referenced by the DM header `Details` toggle. */

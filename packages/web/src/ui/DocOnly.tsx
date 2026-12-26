@@ -7,10 +7,11 @@
 
 import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 
+import { OUTLINE_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
+
 import { headingPath, sectionEnd } from "../docs/docSection.ts";
 import type { DocHeading, DocReadingScope } from "../docs/toc.ts";
 import { hashForDoc } from "../routes.ts";
-import { OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { foldAway, revealFold } from "./DocFolds.tsx";
 
 interface DocOnlyOptions {

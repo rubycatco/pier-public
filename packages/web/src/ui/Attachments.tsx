@@ -2,6 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 
 import { attachmentIdOf, MAX_ATTACHMENT_BYTES } from "@pier/shared/protocol";
+import { ALERT_TEXT, Icon, ICON_BUTTON } from "@pier/design/bits";
+import { Tip } from "@pier/design/kit";
 
 import {
   attachmentFilename,
@@ -12,7 +14,6 @@ import {
 } from "../messages/imagePreview.ts";
 import type { Timeline } from "../messages/timeline.ts";
 import { attachmentType } from "../messages/messageAttachments.ts";
-import { ALERT_TEXT, Icon, ICON_BUTTON } from "./bits.tsx";
 import {
   attachmentQueryKey,
   cachedAttachmentMime,
@@ -23,7 +24,6 @@ import {
   useImagePreview,
   useNearby,
 } from "./ImagePreview.tsx";
-import { Tip } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 export { isAttachmentPath };

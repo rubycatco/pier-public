@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { LoginResponse } from "@pier/shared/protocol";
+import { Icon, FIELD, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
+import { Wordmark } from "@pier/design/brand";
 
 import type { LeavePage } from "../App.tsx";
 import { createApi } from "../api/client.ts";
@@ -10,7 +12,7 @@ import { isCoarsePointer } from "../pwa/viewport.ts";
 import { hashForTarget, navigateHash, targetFromHash } from "../routes.ts";
 import { loadSessionKey, type SessionActorHint } from "../session.ts";
 import { useSessionDeadline } from "./useSessionDeadline.ts";
-import { Icon, Avatar, FIELD, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, Wordmark } from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
 import { PageHeader } from "./PageSky.tsx";
 
 export interface OfflineDraftShellProps {

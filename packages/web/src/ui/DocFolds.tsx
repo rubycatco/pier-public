@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-import { Icon, ICON_BUTTON_SM } from "./bits.tsx";
+import { Icon, ICON_BUTTON_SM } from "@pier/design/bits";
 
 const owners = new WeakMap<Element, Set<() => void>>();
 

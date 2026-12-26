@@ -3,12 +3,14 @@
  * on standard input. In the npm package it is `dist/run.js` beside the daemon's bundle.
  */
 
+import { timeLogLines } from "../../logTimes.ts";
 import { startRunProcess } from "./runProcess.ts";
 import type { RunProcessConfig } from "./hostProtocol.ts";
 
 const chunks: Buffer[] = [];
 for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
 const config = JSON.parse(Buffer.concat(chunks).toString("utf8")) as RunProcessConfig;
+timeLogLines(config.pierHome);
 // No `process.title`: on macOS it hides the environment from `ps eww`, where the sweep finds a Run's processes by
 // their `PIER_RUN_ID` (runs/processSweep.ts).
 

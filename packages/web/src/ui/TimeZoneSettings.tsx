@@ -1,10 +1,11 @@
 import { Popover } from "@base-ui/react/popover";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
+import { FIELD, FIELD_HELP, Icon, ICON_BUTTON_SM } from "@pier/design/bits";
+import { MENU_ITEM, POP, SURFACE } from "@pier/design/kit";
+
 import { isImeComposing } from "../keyboard.ts";
 import { filterTimeZoneOptions, listTimeZoneOptions, type TimeZoneOption } from "../time.ts";
-import { FIELD, FIELD_HELP, Icon, ICON_BUTTON_SM } from "./bits.tsx";
-import { MENU_ITEM, POP, SURFACE } from "./kit.tsx";
 import { SearchIcon } from "./ManageShared.tsx";
 import { useDisplayTimeZone } from "./session.ts";
 

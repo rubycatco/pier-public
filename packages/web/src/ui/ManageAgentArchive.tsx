@@ -7,12 +7,14 @@
 import { useState } from "react";
 
 import type { ManagedAgentDto } from "@pier/shared/protocol";
+import { ALERT, DANGER_BUTTON, LINK, OUTLINE_BUTTON, PRESSED_BUTTON, QUIET_BUTTON, PANEL, GROUP_LABEL } from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
 
 import { runtimeName } from "../agents/agentDetails.ts";
 import { splitTaskRefs } from "../agents/archived.ts";
 import { hashForAgentDetails, hashForTarget } from "../routes.ts";
-import { ALERT, Avatar, DANGER_BUTTON, formatTime, LINK, OUTLINE_BUTTON, PRESSED_BUTTON, QUIET_BUTTON, PANEL, GROUP_LABEL } from "./bits.tsx";
-import { reportFailure } from "./kit.tsx";
+import { Avatar } from "./Avatar.tsx";
+import { formatTime } from "../time.ts";
 import { LIST, NOTE, useRefresh } from "./ManageShared.tsx";
 import { messageOf, useSession } from "./session.ts";
 

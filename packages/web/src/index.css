@@ -1,130 +1,23 @@
 @import "tailwindcss";
-/* The UI Kit's samples (kit.html, T-1250) take only classes the app already has: nothing of theirs reaches this stylesheet. */
+/* The UI Kit's samples (kit.html, T-1250; also packages/design/samples) take only classes the app already has: nothing of theirs reaches this stylesheet. */
 @source not "./kit";
+/* The shared controls, in their own package. */
+@source "../../design/src";
+@import "@pier/design/tokens.css";
 @import "./ui/channelPhone.css";
-@import "./ui/messageBranches.css";
+@import "@pier/design/messageRows.css";
+@import "@pier/design/controls.css";
 
-/* Follow the same resolved scheme in utilities, portals and native controls. */
-@custom-variant dark (&:where([data-scheme="dark"], [data-scheme="dark"] *));
-
+/* What only Pier's own pages use. The rest of the theme is in packages/design/src/tokens.css. */
 @theme static {
-  --font-mono: "Ioskeley Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --font-reading-mono: "Ioskeley Mono", ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", "Noto Sans CJK SC", monospace;
-  --font-sans: "Pier Sans", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --font-reading: "Pier Sans", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
-  --font-serif: "Young Serif", "Title Figures", "Songti SC", "PingFang SC", system-ui, sans-serif;
-  /* Above this width a reply preview can sit beside its count. */
-  --container-line: 34rem;
-  --font-weight-medium: 545;
-  --font-weight-semibold: 650;
-  --font-weight-bold: 700;
-
-  --color-ink-50: #f8f4ed;
-  --color-ink-100: #f0eae0;
-  --color-ink-200: #ddd5c9;
-  --color-ink-300: #b9afa2;
-  --color-ink-400: #736a60;
-  --color-ink-500: #69625a;
-  --color-ink-600: #544d45;
-  --color-ink-700: #423b34;
-  --color-ink-800: #2e2822;
-  --color-ink-900: #1f1a15;
-  --color-ink-950: #17130f;
-  --color-signal-50: #dceef9;
-  --color-signal-100: #c6e6ff;
-  --color-signal-200: #ade7ff;
-  --color-signal-300: #8dd5ff;
-  --color-signal-400: #62c5ff;
-  --color-signal-500: #117abb;
-  --color-signal-600: #096597;
-  --color-signal-700: #0b5488;
-  --color-signal-800: #0a486e;
-  --color-signal-900: #073955;
-  --color-signal-950: #06304d;
-  /* Something went wrong or needs care. Moved toward yellow, so that small words never read as `you`. */
-  --color-amber-600: #b87400;
-  --color-amber-700: #8a5a00;
-  --color-amber-800: #7a4a00;
-  --color-amber-900: #633c00;
-  /* Waits on the reader, or mentions them: words and marks, and the fill of a count. Nothing else is red. */
-  --color-you: #c01f35;
-  --color-on-you: #ffffff;
   /* The sidebar and the phone's list: the sky over the harbor, what is open there, and the water below (the rail, the phone's bottom bar). */
   --color-sidebar: #f3d9c8;
   --color-sidebar-open: #fffdf6;
   --color-sidebar-line: #c9a591;
   --color-sidebar-water: #27235a;
-  /* A sheet laid on the harbor: sign-in, and what is new in the phone's list. */
-  --color-paper: #fffdf6;
-  --color-brand: var(--color-ink-950);
-  --color-working: #694bad;
-  --color-beacon: #ee573c;
-  /* Paper has square corners. Only what is round by nature stays round: a portrait, a dot, a radio. */
-  --radius: 0px;
-  --radius-xs: 0px;
-  --radius-sm: 0px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
-  --radius-xl: 0px;
-  --radius-2xl: 0px;
-  /* The dark line is what can be pressed, typed in or laid on top. The hairline separates what is read. */
-  --color-line: light-dark(var(--color-ink-950), var(--color-ink-300));
-  --color-hairline: light-dark(var(--color-ink-200), var(--color-ink-700));
-  --shadow-tab: inset 0 -2px 0 0 currentColor;
-  /* Keyboard focus. Blue is left for what is unread and for links. */
-  --color-focus: light-dark(var(--color-ink-950), var(--color-ink-50));
-  /* A sheet stands a little above the picture; its button has a lower edge to press. */
-  --shadow-sheet: 0 8px 0 0 rgb(10 18 58 / 0.27);
-  /* The one shadow of the app: under what floats over a page. */
-  --shadow-sheet-sm: 0 6px 0 0 light-dark(rgb(66 40 30 / 0.16), rgb(0 0 0 / 0.5));
-  --shadow-press: inset 0 -4px 0 0 light-dark(rgb(255 255 255 / 0.16), rgb(0 0 0 / 0.2));
-}
-
-/* One face for headings. Numbers, counts and controls beside a heading keep their own type. */
-@utility title-type {
-  font-family: var(--font-serif);
-  font-weight: 900;
-  font-synthesis: none;
-  letter-spacing: -.012em;
-}
-
-@layer components {
-  /* The red diamond that ends the site's headlines: this waits on the reader. */
-  .you-dot, .asked-end::after {
-    display: inline-block;
-    height: max(10px, .5em);
-    aspect-ratio: 1;
-    background: var(--color-you);
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect x='1.5' y='1.5' width='7' height='7' rx='1.4' transform='rotate(45 5 5)'/%3E%3C/svg%3E") left / auto 100% no-repeat;
-  }
-  /* The last letter of a question put to the reader, and the dot. Together, so that the dot never starts a line. */
-  .asked-end {
-    white-space: nowrap;
-    &::after {
-      content: "";
-      /* Wider than the dot, or the ellipsis of a folded request runs into it. */
-      aspect-ratio: 5 / 3;
-      margin-left: .25rem;
-      vertical-align: -.08em;
-    }
-  }
-
-  h2.group-heading, .group-heading > h2 {
-    @apply title-type text-lg leading-[1.35];
-    > span { @apply font-sans tracking-normal; }
-  }
 }
 
 @layer base {
-  time { @apply font-mono tracking-[-0.02em]; }
-  :root {
-    color-scheme: light;
-    --safe-top: env(safe-area-inset-top, 0px);
-    --safe-right: env(safe-area-inset-right, 0px);
-    --safe-bottom: env(safe-area-inset-bottom, 0px);
-    --safe-left: env(safe-area-inset-left, 0px);
-  }
-  :root:where([data-scheme="dark"]) { color-scheme: dark; }
   html[data-keyboard-open="true"] {
     --safe-bottom: 0px;
   }
@@ -147,22 +40,6 @@
     padding-left: var(--safe-left);
     padding-right: var(--safe-right);
   }
-  body {
-    @apply bg-paper text-ink-900 antialiased dark:bg-ink-900 dark:text-ink-100;
-  }
-  /* Tailwind leaves buttons with the arrow; anything clickable shows it is. */
-  button:not(:disabled),
-  select:not(:disabled),
-  summary {
-    cursor: pointer;
-  }
-  :focus-visible {
-    outline: 2px solid var(--color-focus);
-    outline-offset: 2px;
-  }
-  ::selection {
-    background: color-mix(in oklab, var(--color-signal-500) 25%, transparent);
-  }
   /* The passage a comment popup quotes, still marked once its field has the focus (DocSelectionComments). */
   ::highlight(doc-pending-quote) {
     background: color-mix(in oklab, var(--color-signal-500) 25%, transparent);
@@ -177,15 +54,6 @@
     background: color-mix(in oklab, var(--color-signal-500) 24%, transparent);
     text-decoration: underline 2px var(--color-signal-500);
     text-underline-offset: 4px;
-  }
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-ink-300) transparent;
-  }
-  :where([data-scheme="dark"]) {
-    * {
-      scrollbar-color: var(--color-ink-700) transparent;
-    }
   }
 }
 
@@ -224,42 +92,6 @@
 }
 .message-prose .markdown blockquote > * + * {
   margin-top: 0.375rem;
-}
-
-/* A reply and its Task may share a branch. Each row draws its own elbow so a wrapped preview or a folded list
-   needs no height measurement. The last row of closed Tasks can render empty. */
-.message-branches {
-  --arm: 8px;
-  padding-left: 12px;
-  @container messages (width >= 34rem) {
-    --arm: 12px;
-    padding-left: 20px;
-  }
-  > :not(:empty) {
-    position: relative;
-    &::before, &::after {
-      content: "";
-      position: absolute;
-      pointer-events: none;
-      left: calc(-1 * var(--arm));
-      top: 0;
-      border-left: 1px solid light-dark(var(--color-ink-300), var(--color-ink-600));
-    }
-    &::before {
-      width: var(--arm);
-      height: 50%;
-      border-bottom: 1px solid light-dark(var(--color-ink-300), var(--color-ink-600));
-      border-bottom-left-radius: 4px;
-    }
-    /* A reply is met at its first line, however far its preview wraps. */
-    &[data-reply-bar-row]::before { height: 14px; }
-    /* A branch with its own details connects at the heading. Sibling timeline rows can share the stem. */
-    &[data-branch]::before {
-      height: 13px;
-      @media (pointer: coarse) { height: 19px; }
-    }
-    &:has(+ :not(:empty))::after, &[data-branch="middle"]::after { bottom: 0; }
-  }
 }
 
 /* Separate table headers and alternate rows with a quiet fill. */
@@ -1171,9 +1003,9 @@ li[data-handoff-flash="true"] {
   background: var(--surface);
   &[data-in-view] { position: sticky; bottom: calc(-1 * var(--scroller-pad)); }
 }
-/* So are the buttons under a request that has to scroll. They stay where they stand at its end: paper covers the text
- * around them, and a line parts it from them. */
-[data-request-actions][data-in-view] {
+/* So are the buttons under a request that has to scroll, and the reply written in their place. They stay where they
+ * stand at its end: paper covers the text around them, and a line parts it from them. */
+:is([data-request-actions], [data-request-reply])[data-in-view] {
   position: sticky;
   bottom: 0;
   z-index: 1;

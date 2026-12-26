@@ -8,6 +8,7 @@
 import { createContext, use, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { consultRunLine, type ConsultSubjectDto, type PanelConclusionDto, type PanelFindingDto, type PanelModelRunDto } from "@pier/shared/protocol";
+import { ALERT_TEXT, CHIP, Icon, QUIET_BUTTON, TONE, INSET, PANEL } from "@pier/design/bits";
 
 import { Markdown } from "../messages/Markdown.tsx";
 import { panelRuntimeName } from "../panels/livePanels.ts";
@@ -25,7 +26,7 @@ import {
   type SourceRef,
   type SourceView,
 } from "../panels/panelCard.ts";
-import { ALERT_TEXT, CHIP, Icon, QUIET_BUTTON, RuntimeIcon, TONE, INSET, PANEL } from "./bits.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 import { useSession } from "./session.ts";
 import { RefStub } from "./RefStub.tsx";

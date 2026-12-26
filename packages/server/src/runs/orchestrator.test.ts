@@ -132,7 +132,7 @@ describe("what wakes an agent", () => {
       wakeDepth: 0,
       pendingDeliveries: { [workspace.channelId]: { delivered: 1 } },
     });
-    expect(run?.leaseExpiresAt).toEqual(new Date(now.getTime() + 10 * MINUTE));
+    expect(run?.leaseExpiresAt).toEqual(new Date(now.getTime() + 30 * MINUTE));
     expect(sent).toEqual([
       { type: "runner:welcome", live_run_ids: [], idle_report_ms: 120_000 },
       { type: "run:start", run_id: run?.id, agent_handle: workspace.agent.handle, runtime: "claude" },
@@ -798,7 +798,7 @@ describe("a Run that is live when more arrives", () => {
     expect(deliveries()[0]?.text).toContain("second");
     expect(deliveries()[0]?.text).not.toContain("first");
     expect(await allRuns()).toMatchObject([
-      { id: run?.id, status: "running", leaseExpiresAt: new Date(now.getTime() + 10 * MINUTE) },
+      { id: run?.id, status: "running", leaseExpiresAt: new Date(now.getTime() + 30 * MINUTE) },
     ]);
   });
 
@@ -904,7 +904,7 @@ describe("a turn that ends well", () => {
       cacheWriteTokens: 400,
       outputTokens: 50,
       lastEventAt: now,
-      leaseExpiresAt: new Date(now.getTime() + 10 * MINUTE),
+      leaseExpiresAt: new Date(now.getTime() + 30 * MINUTE),
       endedAt: null,
     });
     expect((await allRuns())[0]?.pendingDeliveries).toEqual({});
@@ -959,7 +959,7 @@ describe("a turn that ends well", () => {
           status: "running",
           pendingDeliveries: { [direct]: { delivered: 2 } },
           lastEventAt: now,
-          leaseExpiresAt: new Date(now.getTime() + 10 * MINUTE),
+          leaseExpiresAt: new Date(now.getTime() + 30 * MINUTE),
         },
       ]);
       expect(await readStatesOf(database.db, workspace.agentId)).toMatchObject([{ lastDeliveredSeq: 1, lastReadSeq: 1 }]);
@@ -1050,7 +1050,7 @@ describe("a turn that ends well", () => {
     await orchestrator.handleFrame(stranger.runnerId, { type: "run:turn_start", run_id: run?.id ?? "" });
     expect(await allRuns()).toMatchObject([{ status: "idle" }]);
     await orchestrator.handleFrame(workspace.runnerId, { type: "run:turn_start", run_id: run?.id ?? "" });
-    expect(await allRuns()).toMatchObject([{ status: "running", lastEventAt: now, leaseExpiresAt: new Date(now.getTime() + 10 * MINUTE) }]);
+    expect(await allRuns()).toMatchObject([{ status: "running", lastEventAt: now, leaseExpiresAt: new Date(now.getTime() + 30 * MINUTE) }]);
 
     await turnEnds(run?.id ?? "", "ok", { deliveredThrough: through });
     expect(await allRuns()).toMatchObject([{ status: "idle", pendingDeliveries: {} }]);

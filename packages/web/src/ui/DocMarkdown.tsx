@@ -1,13 +1,14 @@
 import { Children, createContext, isValidElement, useContext, type CSSProperties, type ReactNode } from "react";
 import type { Components } from "react-markdown";
 
+import { CHIP_BUTTON, Icon, ICON_BUTTON_SM } from "@pier/design/bits";
+import { Tip } from "@pier/design/kit";
+
 import { isLongHash } from "../messages/codeBlock.ts";
 import type { MarkdownNode } from "../messages/diagram.ts";
 import { DocReadingContext, MarkdownPreBlock } from "../messages/Markdown.tsx";
-import { CHIP_BUTTON, Icon, ICON_BUTTON_SM } from "./bits.tsx";
 import { DocFold } from "./DocFolds.tsx";
 import { Under } from "./DocUnder.tsx";
-import { Tip } from "./kit.tsx";
 
 const SHOW_ONLY = "Show only this section";
 

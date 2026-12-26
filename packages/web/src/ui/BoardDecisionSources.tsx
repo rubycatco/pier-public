@@ -2,10 +2,11 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 
 import type { MessageDto, TaskDto } from "@pier/shared/protocol";
+import { Icon, SEGMENT_GROUP, segmentClass } from "@pier/design/bits";
+
 import { previewedMessage } from "../messages/refPreview.ts";
 import { decisionPrs, nestedSources, sourcesInOrder, type requestSources } from "../tasks/boardDecisions.ts";
 import type { CitedItem } from "../tasks/decisionContext.ts";
-import { Icon, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
 import { CitedDocCard, CitedMessageCard, CitedTaskCard, ExcerptCards, messageQuery } from "./DecisionContextCards.tsx";
 import { useSession } from "./session.ts";
 

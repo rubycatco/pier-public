@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { inboxAttention, inboxAttentionCount, type ConversationKind, type InboxEntry, type InboxGroupSummary, type InboxRequest, type InboxResponse } from "@pier/shared/protocol";
 
-import { hasActivityAttention, hasUnreadThreads, sidebarActionIndicator } from "./inboxSummary.ts";
+import { hasActivityAttention, hasUnreadThreads, marksMention, sidebarActionIndicator } from "./inboxSummary.ts";
 
 function entry(kind: ConversationKind, target: string, unread: number, mentioned = false): InboxEntry {
   return {
@@ -32,6 +32,14 @@ describe("sidebarActionIndicator", () => {
     expect(sidebarActionIndicator({ needs_me: 3, needs_me_capped: false })).toEqual({ kind: "count", count: 3, capped: false });
     expect(sidebarActionIndicator({ needs_me: 99, needs_me_capped: true })).toEqual({ kind: "count", count: 99, capped: true });
   });
+});
+
+it("marks a Doc as mentioning the reader only where the count beside Docs has it (T-1970)", () => {
+  const review = entry("doc", "D-1", 1, true);
+  expect(marksMention(review, true)).toBe(false);
+  expect(marksMention({ ...review, needs_me: true }, true)).toBe(true);
+  expect(marksMention({ ...review, needs_me: true, later_until: "2026-12-09T09:00:00.000Z" }, true)).toBe(false);
+  expect(marksMention(entry("channel", "#dev", 1, true), false)).toBe(true);
 });
 
 function needing(kind: ConversationKind, target: string, more: Partial<InboxEntry> = {}): InboxEntry {

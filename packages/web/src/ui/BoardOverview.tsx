@@ -1,13 +1,14 @@
 import { Fragment, type MouseEvent, type ReactNode } from "react";
 
 import { DOC_REF_PATTERN, SOMEDAY } from "@pier/shared/protocol";
+import { ActionBadge, GROUP_HEADING, GROUP_LABEL, GROUP_ROWS, Icon, UnreadBadge } from "@pier/design/bits";
+
 import { hashForTarget } from "../routeHash.ts";
 import { decisionBadge } from "../tasks/boardNavigation.ts";
 import { LIVE_STATE } from "../tasks/ball.ts";
 import { hashForDoc, isPlainLeftClick } from "../routes.ts";
 import type { OverviewMessage, OverviewRow, OverviewSection } from "../tasks/boardOverview.ts";
 import { waitText, type WaitingFigure } from "../tasks/boardMetrics.ts";
-import { ActionBadge, GROUP_HEADING, GROUP_LABEL, GROUP_ROWS, Icon, UnreadBadge } from "./bits.tsx";
 import { BackgroundFold, ProcessHint } from "./BoardBackground.tsx";
 import type { DeskProps } from "./BoardDesk.tsx";
 import { LaterBackSlot } from "./LazyLater.tsx";

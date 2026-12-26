@@ -1,11 +1,14 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+
+import { BackLink, PAGE_TITLE, tabClass } from "@pier/design/bits";
+
 import {
   computerFilterValue,
   DEFAULT_AGENT_LIST_FILTER,
   type AgentListFilter,
 } from "../manage/manageView.ts";
 import { hashForManageSection, isPlainLeftClick, navigateHash, type ManageSection, type Place } from "../routes.ts";
-import { BackLink, PAGE_TITLE, tabClass } from "./bits.tsx";
+import { TO_CHANNELS } from "./ReturningBackLink.tsx";
 import { PageHeader } from "./PageSky.tsx";
 import {
   useActors,
@@ -131,7 +134,7 @@ function Manage({
     <div ref={keepScroll} className={`@container min-h-0 min-w-0 flex-col ${sidePaneMainClass(open)}`}>
       <PageHeader className="gap-y-0! py-0!">
         <div className="flex min-h-11 items-center gap-2">
-          <BackLink />
+          <BackLink {...TO_CHANNELS} />
           <h1 className={PAGE_TITLE}>Manage</h1>
         </div>
         <nav

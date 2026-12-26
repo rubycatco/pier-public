@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
+import { ALERT, FIELD_HELP, FIELD_LABEL, SHEET_BUTTON, SHEET_FIELD } from "@pier/design/bits";
+
 import { resetPassword, verifyEmail } from "../api/email.ts";
 import type { EmailLink } from "../emailLink.ts";
 import { AuthCard } from "./AuthCard.tsx";
-import { ALERT, FIELD_HELP, FIELD_LABEL, SHEET_BUTTON, SHEET_FIELD } from "./bits.tsx";
 import { messageOf } from "./session.ts";
 
 const INPUT = `${SHEET_FIELD} mt-1.5 w-full`;

@@ -11,6 +11,8 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
 
 import type { LinkPrDto, MessageDto, TaskDto } from "@pier/shared/protocol";
+import { GROUP_LABEL, Icon, ICON_BUTTON, OUTLINE_BUTTON, QUESTION_BOX } from "@pier/design/bits";
+import { BACKDROP, DIALOG_TITLE, SURFACE } from "@pier/design/kit";
 
 import { Markdown } from "../messages/Markdown.tsx";
 import { previewedMessage } from "../messages/refPreview.ts";
@@ -20,9 +22,7 @@ import { citedItems, type CitedItem } from "../tasks/decisionContext.ts";
 import { decisionExcerpts, otherCitations } from "../tasks/decisionExcerpts.ts";
 import { waitingHeading } from "../tasks/waitingPrompt.ts";
 import { mayReply } from "./askActions.ts";
-import { GROUP_LABEL, Icon, ICON_BUTTON, OUTLINE_BUTTON, QUESTION_BOX } from "./bits.tsx";
 import { CitedMessageCard, CitedOtherCard, ExcerptCards, messageQuery, MUTED } from "./DecisionContextCards.tsx";
-import { BACKDROP, DIALOG_TITLE, SURFACE } from "./kit.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { useSession, useTask } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";

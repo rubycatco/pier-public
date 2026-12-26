@@ -1,6 +1,22 @@
 import { useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { formatWakeWait, type ActorDto, type AgentDetailsResponse } from "@pier/shared/protocol";
+import {
+  AgentTag,
+  ALERT,
+  CHIP,
+  LINK,
+  OUTLINE_BUTTON,
+  PRESSED_BUTTON,
+  PRIMARY_BUTTON,
+  QUIET_BUTTON,
+  TONE,
+  Working,
+  tabClass,
+  NOTICE,
+  PANEL,
+  SECTION_TITLE,
+} from "@pier/design/bits";
 
 import {
   AGENT_DETAIL_TAB_LABEL,
@@ -22,25 +38,9 @@ import { AgentMemory } from "./AgentMemory.tsx";
 import { AgentAvatarButton } from "./AgentSettingsForm.tsx";
 import { AgentRunsSection, AgentUsageSection, useAgentUsageController } from "./AgentUsage.tsx";
 import { AgentWakes } from "./AgentWakes.tsx";
-import {
-  AgentTag,
-  ALERT,
-  Avatar,
-  CHIP,
-  formatTime,
-  LINK,
-  OUTLINE_BUTTON,
-  PRESSED_BUTTON,
-  PRIMARY_BUTTON,
-  QUIET_BUTTON,
-  RuntimeIcon,
-  TONE,
-  Working,
-  tabClass,
-  NOTICE,
-  PANEL,
-  SECTION_TITLE,
-} from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { AGENT_DETAILS_ID } from "./LazySlot.tsx";
 import { AgentArchiveSection } from "./ManageAgentArchive.tsx";

@@ -1,6 +1,15 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 
 import { MAX_TASK_NOTE_LENGTH, MAX_TASK_RESULT_LENGTH, type TaskDto } from "@pier/shared/protocol";
+import {
+  ANSWER_BUTTON,
+  DECLINE_BUTTON,
+  FIELD,
+  Icon,
+  LINK_BUTTON,
+  QUESTION_BOX,
+  QUIET_BUTTON,
+} from "@pier/design/bits";
 
 import { enterKeyAction } from "../keyboard.ts";
 import { Markdown } from "../messages/Markdown.tsx";
@@ -10,23 +19,13 @@ import { answerButtonLabel } from "../tasks/questionCard.ts";
 import { approvesImmediately } from "../tasks/approval.ts";
 import { foldsOnPhone, offeredOptions } from "../tasks/waitingOptions.ts";
 import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
-import {
-  ANSWER_BUTTON,
-  DECLINE_BUTTON,
-  FIELD,
-  formatTime,
-  Icon,
-  LINK_BUTTON,
-  QUESTION_BOX,
-  QUIET_BUTTON,
-} from "./bits.tsx";
+import { formatTime } from "../time.ts";
 import { mayReply, useAskActions } from "./askActions.ts";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { QuestionCardForm, QuestionTitle } from "./QuestionCardForm.tsx";
 import { ReferencesChip } from "./References.tsx";
-import { showItself } from "./pageScroll.ts";
 import { useReaderChanges, useRequestGuard, useRequestsGuard } from "./requestGuard.ts";
-import { observeReplyLayout, PINNED_HEADING, usePinnedRequest } from "./requestLayout.ts";
+import { keepReply, PINNED_HEADING, usePinnedRequest } from "./requestLayout.ts";
 import { AllContextButton } from "./decisionContextOpen.tsx";
 import { DecisionDiscuss, useDiscussElsewhere } from "./DiscussRequest.tsx";
 import { useCoarsePointer, useSession } from "./session.ts";
@@ -55,6 +54,8 @@ function TaskDecisionForm({
   note,
   busy,
   eitherDecision = false,
+  pinned,
+  alone,
   onChangeNote,
   onSubmit,
   onCancel,
@@ -64,6 +65,9 @@ function TaskDecisionForm({
   readonly busy: boolean;
   /** Approve and Decline both, for a note written after "Other…": the person chooses which with it. */
   readonly eitherDecision?: boolean;
+  /** Above a Task's messages, on its own or among others it asks (`keepReply`). */
+  readonly pinned: boolean;
+  readonly alone: boolean;
   onChangeNote(next: string): void;
   onSubmit(choice: TaskReplyChoice): void;
   onCancel(): void;
@@ -72,13 +76,10 @@ function TaskDecisionForm({
   const coarsePointer = useCoarsePointer();
   const composition = useCompositionTracker();
   const form = useRef<HTMLDivElement>(null);
-  // Keep the field and its confirmation together as the keyboard opens. A taller form can scroll from the focused field.
-  useLayoutEffect(() => observeReplyLayout(form.current, (reply, view) => {
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement && reply.contains(focused)) {
-      showItself(reply.offsetHeight <= view.clientHeight ? reply : focused);
-    }
-  }), []);
+  const field = useRef<HTMLTextAreaElement>(null);
+  // Focused without the browser's own scrolling, which would come before it is settled where the reply stands.
+  useLayoutEffect(() => field.current?.focus({ preventScroll: true }), []);
+  useLayoutEffect(() => keepReply(form.current, { pinned, alone }), [pinned, alone]);
   // An answer, or a discussion, is its words: empty, it withdraws nothing.
   const canSubmit = !busy && ((deciding !== "answer" && deciding !== "discuss") || note.trim() !== "");
 
@@ -92,10 +93,10 @@ function TaskDecisionForm({
   };
 
   return (
-    <div ref={form} className="scroll-my-3">
+    <div ref={form} data-request-reply className="mt-2.5 scroll-my-3">
       <textarea
+        ref={field}
         rows={2}
-        autoFocus
         enterKeyHint={coarsePointer ? "enter" : "send"}
         value={note}
         readOnly={busy}
@@ -234,9 +235,8 @@ export function TaskWaitingBox({
   const board = variant === "board";
   const controlsOnly = board || variant === "dock";
   const isBanner = variant === "banner" || phone;
-  // While a reply is written its field and its button take the room of the heading.
   const headRef = useRef<HTMLDivElement>(null);
-  usePinnedRequest(headRef, isBanner && deciding === undefined && stacked?.writing !== true, request);
+  usePinnedRequest(headRef, isBanner && stacked?.writing !== true, `${request} ${deciding ?? ""}`);
   const setPinned = useContext(SetPinnedRequest);
   useLayoutEffect(() => {
     if (!setPinned || controlsOnly || !hasDecisionControls || folded || !task.waiting_event_id ||
@@ -332,17 +332,17 @@ export function TaskWaitingBox({
   );
 
   const form = deciding !== undefined && (
-    <div className="mt-2.5">
-      <TaskDecisionForm
-        deciding={deciding}
-        note={note}
-        busy={busy}
-        eitherDecision={mayDecide && options.length > 0}
-        onChangeNote={setNote}
-        onSubmit={onSubmitDecision}
-        onCancel={cancelDecision}
-      />
-    </div>
+    <TaskDecisionForm
+      deciding={deciding}
+      note={note}
+      busy={busy}
+      eitherDecision={mayDecide && options.length > 0}
+      pinned={isBanner || variant === "card"}
+      alone={!stacked}
+      onChangeNote={setNote}
+      onSubmit={onSubmitDecision}
+      onCancel={cancelDecision}
+    />
   );
 
   const body = folded ? (

@@ -6,10 +6,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { Icon, ICON_LABEL_BUTTON } from "@pier/design/bits";
+import { ModalDialog, Tip, type MenuAction } from "@pier/design/kit";
+
 import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import { badgeLabel, badgeParts, conversationUsageKey } from "../usage/conversationUsage.ts";
-import { Icon, ICON_LABEL_BUTTON } from "./bits.tsx";
-import { ModalDialog, Tip, type MenuAction } from "./kit.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { useSession } from "./session.ts";
 

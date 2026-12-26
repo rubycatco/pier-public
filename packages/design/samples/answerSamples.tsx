@@ -1,8 +1,9 @@
 /** Ready answers, choices and decisions in the UI Kit. */
 import { useState } from "react";
 
-import { ANSWER_BUTTON, ANSWER_GRID, AskedOfYou, DECLINE_BUTTON, Icon, OptionRow, QUESTION_BOX, SendsAtOnce, stepClass } from "../ui/bits.tsx";
-import type { KitSection } from "./KitSamples.tsx";
+import { ANSWER_BUTTON, ANSWER_GRID, AskedOfYou, DECLINE_BUTTON, Icon, OptionRow, QUESTION_BOX, SendsAtOnce, stepClass } from "../src/bits.tsx";
+
+import type { KitSection } from "./sections.ts";
 
 const ANSWERS: readonly { readonly text: string; readonly detail?: string }[] = [
   { text: "Deploy now" },
@@ -71,7 +72,7 @@ export const ANSWER_SECTION: KitSection = {
   samples: [
     {
       name: "QUESTION_BOX",
-      from: "ui/bits.tsx",
+      from: "@pier/design/bits",
       use: "Use yours around the current reader's request. Use frame when the heading and answers scroll separately. Keep others quiet.",
       code: `<div className={QUESTION_BOX.yours}><p className={QUESTION_BOX.title}><AskedOfYou text="Ready to ship?" /></p></div>`,
       sample: (
@@ -86,14 +87,14 @@ export const ANSWER_SECTION: KitSection = {
     },
     {
       name: "AskedOfYou",
-      from: "ui/bits.tsx",
+      from: "@pier/design/bits",
       use: "A question that waits on the reader ends in the red dot, which stays with its last letter. Leave it off a question to someone else or one put off with Later.",
       code: `<p className={QUESTION_BOX.title}><AskedOfYou text={question.text} /></p>`,
       sample: <p className={QUESTION_BOX.title}><AskedOfYou text="May I publish the release?" /></p>,
     },
     {
       name: "ANSWER_BUTTON",
-      from: "ui/bits.tsx",
+      from: "@pier/design/bits",
       use: "A solid button approves a request or sends an answer. It is as wide as its words, without an icon. Put it in a wrapping row with gap-2 beside what else can be done.",
       code: `<button type="button" className={ANSWER_BUTTON} onClick={approve}>Approve</button>`,
       sample: (
@@ -106,21 +107,21 @@ export const ANSWER_SECTION: KitSection = {
     },
     {
       name: "DECLINE_BUTTON",
-      from: "ui/bits.tsx",
+      from: "@pier/design/bits",
       use: "An outlined button declines a request, or goes on to the next question without sending. Keep the action in its label.",
       code: `<button type="button" className={DECLINE_BUTTON} onClick={decline}>Decline</button>`,
       sample: <button type="button" className={DECLINE_BUTTON}>Decline…</button>,
     },
     {
       name: "ANSWER_GRID",
-      from: "ui/bits.tsx",
+      from: "@pier/design/bits",
       use: "Two columns share the width between choices, which are OptionRows. A group with long explanations can stack in a narrow pane.",
       code: `<div role="radiogroup" aria-label={question} className={ANSWER_GRID}>…</div>`,
       sample: <OptionsSample multi={false} />,
     },
     {
       name: "OptionRow",
-      from: "ui/bits.tsx",
+      from: "@pier/design/bits",
       use: "Use one for a radio choice and any for multiple choices. Keep the group named by the question. The whole option is clickable.",
       code: `<OptionRow tap={multi ? "any" : "one"} chosen={on} text={option.text} detail={option.detail} onClick={choose} />`,
       sample: (
@@ -132,14 +133,14 @@ export const ANSWER_SECTION: KitSection = {
     },
     {
       name: "stepClass",
-      from: "ui/bits.tsx",
+      from: "@pier/design/bits",
       use: "Three or more questions of a card, gone through one at a time. A step says its question, then the answer given with a check. Where the card is narrow it keeps the number and the check.",
       code: `<button type="button" aria-current={open ? "step" : undefined} className={stepClass(open)}>…</button>`,
       sample: <StepsSample />,
     },
     {
       name: "SendsAtOnce",
-      from: "ui/bits.tsx",
+      from: "@pier/design/bits",
       use: "Say when a tap sends the answer. Other… opens a field instead. The sample uses it to start over.",
       code: `<SendsAtOnce />\n<OptionRow tap="send" text={option.text} onClick={answer} />\n<OptionRow tap="open" chosen={writing} text="Other…" onClick={write} />`,
       sample: <SendingOptionsSample />,

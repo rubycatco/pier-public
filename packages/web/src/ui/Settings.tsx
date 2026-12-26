@@ -2,21 +2,33 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 
 import { MAX_IDLE_STOP_MINUTES, type RunnerDto, type RunnersResponse } from "@pier/shared/protocol";
+import {
+  ALERT,
+  BackLink,
+  FIELD,
+  FIELD_HELP,
+  FIELD_LABEL,
+  Icon,
+  OUTLINE_BUTTON,
+  PAGE_TITLE,
+  PRESSED_BUTTON,
+  PRIMARY_BUTTON,
+  SECTION_TITLE,
+} from "@pier/design/bits";
+import { NativeSelect, toasts } from "@pier/design/kit";
+import { Segmented } from "@pier/design/Segmented";
+
 import { getAppearance, setAppearance, subscribeAppearance } from "../appearance.ts";
 import { idleDefaultNote, parseIdleMinutes } from "../manage/idleStop.ts";
 import { pushOutcomeText } from "../pwa/pushOutcomeText.ts";
 import { COMPUTERS_HASH, hashForManageSection } from "../routes.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
-import {
-  ALERT, Avatar, BackLink, FIELD, FIELD_HELP, FIELD_LABEL, Icon, OUTLINE_BUTTON, PAGE_TITLE, PRESSED_BUTTON, PRIMARY_BUTTON,
-  SECTION_TITLE,
-} from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
+import { TO_CHANNELS } from "./ReturningBackLink.tsx";
 import { PageHeader } from "./PageSky.tsx";
-import { NativeSelect, toasts } from "./kit.tsx";
 import { NOTE } from "./ManageShared.tsx";
 import type { DeviceNotificationsState } from "./PushSettings.tsx";
-import { Segmented } from "./Segmented.tsx";
 import { messageOf, useRunners, useSession } from "./session.ts";
 import { DisplayTimeZoneSection } from "./TimeZoneSettings.tsx";
 import { TwoFactorSettings } from "./TwoFactorSettings.tsx";
@@ -32,7 +44,7 @@ export function Settings({ notifications }: { readonly notifications: DeviceNoti
   return (
     <>
       <PageHeader>
-        <BackLink />
+        <BackLink {...TO_CHANNELS} />
         <h1 className={PAGE_TITLE}>Settings</h1>
       </PageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">

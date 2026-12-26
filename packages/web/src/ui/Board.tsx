@@ -10,6 +10,9 @@ import {
 } from "react";
 
 import { outcomeLine, outcomeOf, outcomeSummary } from "@pier/shared/protocol";
+import { ALERT, Icon, PAGE_TITLE, PRIMARY_BUTTON, QUIET_BUTTON, QUIET_SELECT } from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
+import { Select, type SelectOption } from "@pier/design/kitSelect";
 
 import { currentPushedFrom, openFrom } from "../backTo.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
@@ -34,9 +37,7 @@ import { boardDependencies } from "../tasks/boardDependencies.ts";
 import { boardBackground } from "../tasks/boardBackground.ts";
 import { boardHome } from "../tasks/newTask.ts";
 import { outcomeOptionLabel, outcomeOptions } from "../tasks/outcome.ts";
-import { ALERT, ReturningBackLink, Icon, PAGE_TITLE, PRIMARY_BUTTON, QUIET_BUTTON, QUIET_SELECT } from "./bits.tsx";
-import { reportFailure } from "./kit.tsx";
-import { Select, type SelectOption } from "./kitSelect.tsx";
+import { ReturningBackLink } from "./ReturningBackLink.tsx";
 import {
   messageOf,
   NewTaskContext,
@@ -701,6 +702,7 @@ export function Board({
                 closedNote={closedNote}
                 emptyNote={folded > 0 || hasDropdownFilters || outcome !== undefined || onlyNotInBuild ? emptyBoard : undefined}
                 scrollerRef={boardScroller}
+                chosen={[openTaskRef, assignee, homeFilter, byWork, phone, ...out].join(" ")}
                 me={me}
                 agents={sources.agents}
                 runs={runs}

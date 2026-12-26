@@ -10,6 +10,27 @@ import {
 } from "react";
 
 import { DOCS_LISTED_CAP, MAX_DOC_TITLE_LENGTH, type ConversationDto } from "@pier/shared/protocol";
+import {
+  ALERT,
+  BackLink,
+  FIELD,
+  HEADER,
+  Icon,
+  ICON_BUTTON_SM,
+  OUTLINE_BUTTON,
+  PinIcon,
+  PRESSED_BUTTON,
+  PRIMARY_BUTTON,
+  QUIET_BUTTON,
+  PAGE_TITLE,
+  FILTER_SELECT,
+  GROUP_ROWS,
+  EMPTY_LIST,
+  PANEL,
+  GROUP_LABEL,
+} from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
+import { Select, type SelectOption } from "@pier/design/kitSelect";
 
 import {
   arrangeDocsIndex,
@@ -34,25 +55,7 @@ import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { channelBareName } from "../sidebar.ts";
 import { hashForDoc, hashForDocs, navigateHash, type DocsStatusTab } from "../routes.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
-import {
-  ALERT,
-  BackLink,
-  FIELD,
-  HEADER,
-  Icon,
-  ICON_BUTTON_SM,
-  OUTLINE_BUTTON,
-  PinIcon,
-  PRESSED_BUTTON,
-  PRIMARY_BUTTON,
-  QUIET_BUTTON,
-  PAGE_TITLE,
-  FILTER_SELECT,
-  GROUP_ROWS,
-  EMPTY_LIST,
-  PANEL,
-  GROUP_LABEL,
-} from "./bits.tsx";
+import { TO_CHANNELS } from "./ReturningBackLink.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import {
   DocFolderBreadcrumb,
@@ -68,8 +71,6 @@ import { DocStatusTabs, type DocStatusTab } from "./DocsStatusTabs.tsx";
 import { DocsUnreadPill } from "./DocsUnreadPill.tsx";
 import { CHANNEL_STRIP, ChannelViewHeading, ChannelViewPhoneLine } from "./ChannelViewHeading.tsx";
 import { CalmSky } from "./PageSky.tsx";
-import { reportFailure } from "./kit.tsx";
-import { Select, type SelectOption } from "./kitSelect.tsx";
 import {
   messageOf,
   useChannels,
@@ -483,7 +484,7 @@ export function Docs({
     <>
       <div className={home === undefined ? "contents" : "channel-top shrink-0"}>
       <header className={home === undefined ? HEADER : CHANNEL_STRIP}>
-        <BackLink />
+        <BackLink {...TO_CHANNELS} />
         {home === undefined ? <h1 className={PAGE_TITLE}>Docs</h1> : <ChannelViewHeading channel={home} current="docs" info={homeChannel} allHref={hashForDocs({ folder, status })} />}
         {summary !== "" && <span className={`text-xs text-ink-500 tabular-nums dark:text-ink-400 ${home === undefined ? "" : "sm:hidden"}`}>{summary}</span>}
         <div className="ml-auto flex items-center gap-1.5">

@@ -16,15 +16,17 @@ import {
   type ManagedAgentsResponse,
   type RunnerDto,
 } from "@pier/shared/protocol";
+import { ALERT_TEXT, Icon, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, type AvatarSize } from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
+import { Select } from "@pier/design/kitSelect";
 
 import { runtimeCaveat, runtimeName } from "../agents/agentDetails.ts";
 import { effortAfterModelChange, effortChoices, modelChoices } from "../agents/modelChoices.ts";
 import { agentChange, agentSettings } from "../manage/agentSettings.ts";
 import { descriptionLength, descriptionTooLong } from "../manage/agentDescription.ts";
 import { patchQueryData } from "../sync/queryRefresh.ts";
-import { ALERT_TEXT, Icon, Avatar, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, type AvatarSize } from "./bits.tsx";
-import { reportFailure } from "./kit.tsx";
-import { Select } from "./kitSelect.tsx";
+import { Avatar } from "./Avatar.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { LABEL, NOTE, useRefresh } from "./ManageShared.tsx";

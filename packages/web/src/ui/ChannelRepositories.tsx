@@ -1,10 +1,10 @@
 import { useId, useState } from "react";
 
 import { CHANNEL_REPOS_MAX } from "@pier/shared/protocol";
+import { ALERT, Disclosure, FIELD, FIELD_HELP, PRIMARY_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
 
 import { changeChannelRepo, type RepoChange } from "../channels/channelRepos.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
-import { ALERT, Disclosure, FIELD, FIELD_HELP, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 export function ChannelRepositories({ channelId, repos }: {

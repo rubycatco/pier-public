@@ -34,7 +34,7 @@ You need no more than these. (Pier also keeps the program running between the tu
 
 - **The first end that is recorded holds.** It, what becomes of the calls, and that the seat is free again are stored in one step. Whatever is reported of the turn afterwards changes nothing, "it ended well" included.
 - **A turn that did not end well can change nothing any more**, in whichever of the four ways it ended. Its program may still be at work, on a machine that cannot be reached, and know nothing of it. So every change a turn wants to make MUST be refused when the turn has ended so, and that has to be looked at in the same step that stores the change. Otherwise two turns do the same work, and the one that was given up speaks last.
-- The refusal tells the agent to stop. A runner that hears that a turn of its has ended so ends the program, with everything the program started. It SHOULD have done so before the next turn in that seat begins on the machine: what is left over could still change files there.
+- The refusal tells the agent to stop. A runner that hears that a turn of its has ended so ends the program, with everything the program started, but for a command that the runner was asked to keep going (WAKING 5.4). It SHOULD have done so before the next turn in that seat begins on the machine: what is left over could still change files there.
 
 **What counts as a failure.** Only what may be the turn's own fault counts toward giving up (WAKING 7): that it failed, or that nothing was heard of it for too long. A message that makes the program hang every time would otherwise be tried forever. A turn that was lost or ran out does not count. Otherwise one restart of a machine, or one evening without usage left, gives up on everything that was going on.
 
@@ -171,7 +171,7 @@ Nothing about memory makes a turn fail. When it cannot be stored just now, what 
 
 ## 10. Yours to decide
 
-- How long without a sign of life is too long. (Pier: ten minutes.)
+- How long without a sign of life is too long. (Pier: thirty minutes.)
 - Whether a command that a turn left running may still say something after the turn ended well.
 - Whether a turn that runs too long is ended, and whether a session goes on after a turn that failed, was lost or was stopped.
 - Whether a new session is begun although there is one to go on with. Pier does so when it is both large and old, 128,000 tokens and an hour: going on would cost more than reading up.

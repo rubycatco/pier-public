@@ -13,6 +13,9 @@ import {
 } from "react";
 
 import type { DocDto } from "@pier/shared/protocol";
+import { ALERT, ALERT_TEXT, FIELD, Icon, PRIMARY_BUTTON, QUIET_BUTTON, GROUP_LABEL } from "@pier/design/bits";
+import { ModalDialog } from "@pier/design/kit";
+import { SuggestInput } from "@pier/design/kitSelect";
 
 import {
   checkDocFolderInput,
@@ -24,9 +27,6 @@ import {
   type DocFolderTree,
 } from "../docs/docsIndex.ts";
 import { hashForDocs, type DocsStatusTab } from "../routes.ts";
-import { ALERT, ALERT_TEXT, FIELD, Icon, PRIMARY_BUTTON, QUIET_BUTTON, GROUP_LABEL } from "./bits.tsx";
-import { ModalDialog } from "./kit.tsx";
-import { SuggestInput } from "./kitSelect.tsx";
 import { messageOf, useDocs } from "./session.ts";
 
 const CRUMB_LINK =

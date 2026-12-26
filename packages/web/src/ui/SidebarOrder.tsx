@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import type { SidebarSection } from "@pier/shared/protocol";
+import { reportFailure } from "@pier/design/kit";
 
 import { isArchived } from "../agents/archived.ts";
 import { buildPinnedSidebarEntries, channelBareName, splitSidebarChannels } from "../sidebar.ts";
@@ -14,7 +15,6 @@ import {
   type SidebarPlace,
 } from "../sidebarOrder.ts";
 import { announce } from "./announce.ts";
-import { reportFailure } from "./kit.tsx";
 import { messageOf, useActors, useChannelPins, useChannels, useDmPins, useDocPins, useSession } from "./session.ts";
 import { useSortableList, type SortableList } from "./useSortableList.ts";
 

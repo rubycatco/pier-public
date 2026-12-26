@@ -10,6 +10,8 @@ import type {
   RuntimeUsageWindowDto,
 } from "@pier/shared/protocol";
 import { SWITCHABLE_RUNTIMES } from "@pier/shared/protocol";
+import { ALERT, ALERT_TEXT, CHIP, DANGER_BUTTON, METER_FILL, OUTLINE_BUTTON, QUIET_BUTTON, TONE, INSET, PANEL } from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
 
 import { ApiError } from "../api/client.ts";
 import { runtimeName } from "../agents/agentDetails.ts";
@@ -27,8 +29,8 @@ import {
   usageLevel,
   usageRuntimes,
 } from "../agents/runtimeUsage.ts";
-import { ALERT, ALERT_TEXT, CHIP, DANGER_BUTTON, formatTime, METER_FILL, OUTLINE_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE, INSET, PANEL } from "./bits.tsx";
-import { reportFailure } from "./kit.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 import { RuntimeAccounts } from "./RuntimeAccounts.tsx";
 import { LimitNotice } from "./Runs.tsx";
 import { COMPUTERS_QUERY, messageOf, useNow, useSession } from "./session.ts";

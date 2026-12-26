@@ -3,6 +3,8 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import { useCallback, useContext, useMemo, useState } from "react";
 
 import type { MessageDto, ReceiptDto } from "@pier/shared/protocol";
+import { Icon, LINK, MESSAGE_ROW } from "@pier/design/bits";
+import { POP, SURFACE } from "@pier/design/kit";
 
 import {
   broadcastDecision,
@@ -18,10 +20,10 @@ import {
 } from "../messages/receipts.ts";
 import { busyPlaceName, receiptWaits, type ReceiptWait } from "../messages/receiptWaits.ts";
 import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
-import { Icon, Avatar, formatTime, LINK, MESSAGE_ROW } from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
+import { formatTime } from "../time.ts";
 import { BusyPlace, BusyWaitNote } from "./BusyWaitNote.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { POP, SURFACE } from "./kit.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { useActors, useDisplayTimeZone, useRuns, useSession } from "./session.ts";
 import { ThreadSidebarContext } from "./TaskLink.tsx";

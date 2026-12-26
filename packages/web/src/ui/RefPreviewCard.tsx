@@ -9,6 +9,9 @@ import { PreviewCard } from "@base-ui/react/preview-card";
 import { useQuery } from "@tanstack/react-query";
 import { useContext, useRef, useState, type ReactNode } from "react";
 
+import { LINK, OUTLINE_BUTTON } from "@pier/design/bits";
+import { POP, SURFACE } from "@pier/design/kit";
+
 import { DocUnderContext, type UnderItem } from "../docs/docUnder.ts";
 import { messageText } from "../messages/docReview.ts";
 import {
@@ -20,8 +23,6 @@ import {
 } from "../messages/refPreview.ts";
 import { isPlainLeftClick } from "../routes.ts";
 import { statusLabel } from "../tasks/board.ts";
-import { LINK, OUTLINE_BUTTON } from "./bits.tsx";
-import { POP, SURFACE } from "./kit.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { SessionContext, useDoc, useSession, useTask } from "./session.ts";
 import { PlaceLink } from "./TaskLink.tsx";

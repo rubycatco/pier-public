@@ -6,11 +6,11 @@
 import { useState, type ReactNode } from "react";
 
 import type { TaskDto } from "@pier/shared/protocol";
+import { LINK, OUTLINE_BUTTON } from "@pier/design/bits";
 
 import { asksOf } from "../tasks/asks.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { mayReply } from "./askActions.ts";
-import { LINK, OUTLINE_BUTTON } from "./bits.tsx";
 import { useRequestGuard } from "./requestGuard.ts";
 import { useSession, useTask } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";

@@ -20,7 +20,7 @@ import {
 
 import type { ActivityRequest } from "./activityRequests.ts";
 import { soonestBackFirst, type LaterTarget } from "./later.ts";
-import { hasActivityAttention } from "./messages/inboxSummary.ts";
+import { hasActivityAttention, marksMention } from "./messages/inboxSummary.ts";
 import { reportsToShow, type ReadReports } from "./messages/taskReports.ts";
 import { unreadThreadEntries } from "./messages/threadInbox.ts";
 import { withMessage } from "./routeHash.ts";
@@ -384,7 +384,7 @@ function describeEntry(entry: InboxEntry, options: DescribeActivityRowOptions): 
       : {
           count: entry.unread,
           capped: entry.unread_capped,
-          mentioned: entry.mentioned,
+          mentioned: marksMention(entry, kind === "doc"),
         };
   const workingLabel = options.workingByConversationId.get(conversation.id);
   const timestamp = entry.last_activity_at ?? entry.last_chat_at;

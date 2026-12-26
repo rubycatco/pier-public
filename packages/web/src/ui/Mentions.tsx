@@ -15,6 +15,8 @@ import {
 } from "react";
 
 import { MENTION_ALL } from "@pier/shared/protocol";
+import { AgentTag, ChannelIcon, CHIP, TONE } from "@pier/design/bits";
+import { MENU_ITEM, SURFACE } from "@pier/design/kit";
 
 import {
   buildMentionSections,
@@ -29,8 +31,7 @@ import {
   type CompletionQuery,
 } from "../messages/mention.ts";
 import { computeMentionListMaxHeightPx } from "../pwa/viewport.ts";
-import { AgentTag, Avatar, ChannelIcon, CHIP, TONE } from "./bits.tsx";
-import { MENU_ITEM, SURFACE } from "./kit.tsx";
+import { Avatar } from "./Avatar.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { useActorsIn, useChannels, useKeyboardViewport, useRunners, useSession } from "./session.ts";
 

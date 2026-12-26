@@ -12,7 +12,7 @@ import type { DbPool } from "../db/client.ts";
 import { conversations, runs, tasks } from "../db/schema.ts";
 
 /**
- * - `lease_expired`: its daemon stopped reporting.
+ * - `lease_expired`: nothing was heard of it for the length of its lease (runLease.ts). Its daemon may be there all the same.
  * - `task_reassigned`: a Run for a Task serves the agent that has the Task. Changing a Task ends its Run in the same
  *   transaction, and this catches a Run that was being started at that moment.
  * - `task_closed`: it waits between turns, and its Task is closed.

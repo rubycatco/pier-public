@@ -1,6 +1,21 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
 
 import type { CredentialLimitDto } from "@pier/shared/protocol";
+import {
+  ALERT,
+  CHIP,
+  Icon,
+  INSET,
+  LINK,
+  LIST_PANEL,
+  NOTICE,
+  PAGE_TITLE,
+  PRESSED_BUTTON,
+  QUIET_BUTTON,
+  SECTION_TITLE,
+  TONE,
+  Working,
+} from "@pier/design/bits";
 
 import { limitNote, runtimeName } from "../agents/agentDetails.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
@@ -19,24 +34,9 @@ import {
   type RunsLiveItemView,
 } from "../runs/runsView.ts";
 import { askEntry } from "../runs/sideQuestion.ts";
-import {
-  ALERT,
-  CHIP,
-  formatTime,
-  Icon,
-  INSET,
-  LINK,
-  LIST_PANEL,
-  NOTICE,
-  PAGE_TITLE,
-  PRESSED_BUTTON,
-  QUIET_BUTTON,
-  ReturningBackLink,
-  RuntimeIcon,
-  SECTION_TITLE,
-  TONE,
-  Working,
-} from "./bits.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { ReturningBackLink } from "./ReturningBackLink.tsx";
+import { formatTime } from "../time.ts";
 import { PageHeader } from "./PageSky.tsx";
 import { StopButton } from "./StopButton.tsx";
 import { PanelRunsSection } from "./PanelRuns.tsx";

@@ -8,6 +8,8 @@ import {
   type ChannelsResponse,
   type MeResponse,
 } from "@pier/shared/protocol";
+import { ALERT, NOTICE_BAR, PRIMARY_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
+import { KitProvider, reportFailure } from "@pier/design/kit";
 
 import type { LeavePage, SignOutReason } from "../App.tsx";
 import { createApi, type Api } from "../api/client.ts";
@@ -71,11 +73,9 @@ import {
 } from "../tasks/taskFormDrafts.ts";
 import { WorkspacePanes } from "./WorkspacePanes.tsx";
 import { useCommandSurfaces } from "./CommandHost.tsx";
-import { ALERT, NOTICE_BAR, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { ImagePreviewProvider } from "./ImagePreview.tsx";
 import { KeyboardShortcutsProvider, ShortcutsDialog } from "./KeyboardShortcuts.tsx";
-import { KitProvider, reportFailure } from "./kit.tsx";
 import { LazyActivityPage, LazyPlaceView, LazyThreadsPage, preloadActivity } from "./LazyRoutes.tsx";
 import { MobileBottomNav } from "./MobileBottomNav.tsx";
 import { PageSkyAhead } from "./PageSky.tsx";

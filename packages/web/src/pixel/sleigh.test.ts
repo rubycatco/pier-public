@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import { sleigh, SLEIGH_PAINT } from "./sleigh.ts";
@@ -10,6 +12,12 @@ const has = (letter: string) => ({ sprite }: Drawn[number]) => sprite.join("").i
 const isPresent = has("y");
 const reindeer = (sprites: Drawn) => sprites.filter(has("D")).length;
 const presents = (sprites: Drawn) => sprites.filter(isPresent).length;
+const redOfNose = (scheme: keyof typeof SLEIGH_PAINT) => `#${SLEIGH_PAINT[scheme].N!.map((part) => part.toString(16).padStart(2, "0")).join("")}`;
+/** Every value a stylesheet of the design package gives `--color-you`. */
+const you = (stylesheet: string) => {
+  const css = readFileSync(new URL(`../../../design/src/${stylesheet}`, import.meta.url), "utf8");
+  return [...css.matchAll(/--color-you: (#[\da-f]{6});/g)].map(([, hex]) => hex);
+};
 
 describe("the sleigh", () => {
   it("has a reindeer for every agent at work and a present for everything that waits", () => {
@@ -51,6 +59,11 @@ describe("the sleigh", () => {
     expect(drawn(12, 3, [0, 100])).toEqual([]);
     expect(drawn(1, 1, WIDE, 11)).toEqual([]);
     expect(drawn(0, 0)).toEqual([]);
+  });
+
+  it("has the red of what waits on the reader on its nose, in light and in dark", () => {
+    expect(you("tokens.css")).toEqual([redOfNose("light")]);
+    expect(you("theme.css")).toEqual([redOfNose("dark")]);
   });
 
   it("has a color for every letter", () => {

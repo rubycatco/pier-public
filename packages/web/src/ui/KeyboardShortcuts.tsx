@@ -11,6 +11,8 @@ import {
   type ReactNode,
 } from "react";
 
+import { ModalDialog } from "@pier/design/kit";
+
 import {
   createCompositionTracker,
   createEscapeStack,
@@ -36,7 +38,6 @@ import { openShortcut } from "../tasks/boardNavigation.ts";
 import { useSession } from "./session.ts";
 import { navigateHash, placeFromHash, SEARCH_HASH } from "../routes.ts";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
-import { ModalDialog } from "./kit.tsx";
 
 const ShowShortcuts = createContext(true);
 export const useShowShortcuts = () => useContext(ShowShortcuts);

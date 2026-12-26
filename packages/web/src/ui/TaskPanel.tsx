@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
   type Ref,
+  type RefObject,
 } from "react";
 
 import {
@@ -18,6 +19,9 @@ import {
   type TaskResponse,
   type UpdateTaskBody,
 } from "@pier/shared/protocol";
+import { ALERT_TEXT, Icon, ChannelIcon, CHIP, CONTENT_TITLE, DANGER_BUTTON, FIELD, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working, PANEL } from "@pier/design/bits";
+import { MoreMenu, reportFailure } from "@pier/design/kit";
+import { Select } from "@pier/design/kitSelect";
 
 import { ApiError } from "../api/client.ts";
 import { keepingDocChanges } from "../docs/docChangeLine.ts";
@@ -32,12 +36,10 @@ import { asksAnAgent, statusLabel } from "../tasks/board.ts";
 import { movesFrom, type TaskMove } from "../tasks/taskMoves.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { mayReply } from "./askActions.ts";
-import { ALERT_TEXT, Icon, ChannelIcon, CHIP, CONTENT_TITLE, DANGER_BUTTON, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working, PANEL } from "./bits.tsx";
+import { formatTime } from "../time.ts";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { DocChangeLines } from "./DocChangeLines.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { MoreMenu, reportFailure } from "./kit.tsx";
-import { Select } from "./kitSelect.tsx";
 import { ReferencesChip } from "./References.tsx";
 import { PINNED_HEADING, usePinnedRequest } from "./requestLayout.ts";
 import { messageOf, useActors, useNow, useRuns, useSession, useTask } from "./session.ts";
@@ -196,6 +198,16 @@ export function useTaskActions(taskRef: string): TaskActionController {
 }
 
 /**
+ * `usePinnedRequest` for the Task's title, drawn right before `TaskRequests`: as a reply closes, the buttons that come
+ * back stand at the edge before `useRequestsGuard` looks. Put there after it, they would have moved without the reader,
+ * and send nothing for a moment.
+ */
+function PinnedRequests({ heading, enabled, requests }: { readonly heading: RefObject<HTMLElement | null>; readonly enabled: boolean; readonly requests: string }) {
+  usePinnedRequest(heading, enabled, requests);
+  return null;
+}
+
+/**
  * Details and controls for a Task: rendered pinned above the conversation on `#/t/T-n`
  * (`inSidebar = false`), or inside `MessageList` as `<TaskOverview>` so it scrolls away
  * cleanly with the workroom messages in the right sidebar (`inSidebar = true`).
@@ -262,7 +274,6 @@ export function TaskOverview({
   }, [closing, replying]);
 
   const headRef = useRef<HTMLDivElement>(null);
-  usePinnedRequest(headRef, !inSidebar && answering && !replying, asks.map(requestKeyForTask).join("\n"));
 
   if (task === undefined) return null;
 
@@ -412,6 +423,7 @@ export function TaskOverview({
           />
         </div>
       )}
+      <PinnedRequests heading={headRef} enabled={!inSidebar && answering && !replying} requests={asks.map(requestKeyForTask).join("\n")} />
       {asksHere.length > 0 && <TaskRequests asks={asksHere} variant="card" />}
       <DocChangeLines changes={task.doc_changes} label="Docs this Task changed" first={3} />
       {task.result !== null && (

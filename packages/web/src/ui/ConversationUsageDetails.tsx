@@ -10,6 +10,18 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import type { ActorDto, ConversationContextResponse, ConversationPeersResponse, ConversationRunDto, ConversationUsageResponse } from "@pier/shared/protocol";
+import {
+  ALERT,
+  CHIP,
+  Fact,
+  Facts,
+  LIST_PANEL,
+  NOTICE,
+  PANEL,
+  SEGMENT_GROUP,
+  segmentClass,
+  TONE,
+} from "@pier/design/bits";
 
 import { exactCount, lasted } from "../agents/agentDetails.ts";
 import { estimateNote, formatTokenValue, tokensInFull } from "../agents/agentUsage.ts";
@@ -28,20 +40,8 @@ import {
 } from "../usage/conversationUsage.ts";
 import { comparePeers, contextWithin, type PeerComparison } from "../usage/peerAdvice.ts";
 import { chainRows, coverageNotes, sourceKind } from "../usage/runTimeline.ts";
-import {
-  ALERT,
-  CHIP,
-  Fact,
-  Facts,
-  formatTime,
-  LIST_PANEL,
-  NOTICE,
-  PANEL,
-  RuntimeIcon,
-  SEGMENT_GROUP,
-  segmentClass,
-  TONE,
-} from "./bits.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 import { Chain, Rows, RunPanel, START_TONE } from "./ConversationRunPanel.tsx";
 import { ConversationTimeline } from "./ConversationTimeline.tsx";
 import { CostText, NOTE, UsageSummary } from "./UsageSummary.tsx";

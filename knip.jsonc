@@ -19,6 +19,11 @@
       // Vite compiles the service worker in a second build that Knip does not see (vite.config.ts).
       "entry": ["src/sw/sw.ts"]
     },
+    "packages/design": {
+      // The public page: the package's scripts run Vite in `site/`, where Knip does not look by itself.
+      "entry": ["site/src/main.tsx"],
+      "vite": { "config": ["site/vite.config.ts"] }
+    },
     "packages/runner": {
       // tsdown.config.ts bundles `packages/cli` and `packages/daemon` by path, which Knip does not follow. The bundle
       // imports `diff` and `ws`, which npm installs with the package.

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
-import { HEADER, PAGE_TITLE } from "../ui/bits.tsx";
-import { Segmented } from "../ui/Segmented.tsx";
+import { HEADER, PAGE_TITLE } from "@pier/design/bits";
+import { Segmented } from "@pier/design/Segmented";
 
 const SCHEMES = ["light", "dark", "both"] as const;
 type Scheme = (typeof SCHEMES)[number];

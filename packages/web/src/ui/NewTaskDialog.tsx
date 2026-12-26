@@ -3,6 +3,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { MAX_TASK_TITLE_LENGTH, OUTCOME_LABEL, type TaskResponse } from "@pier/shared/protocol";
+import { ALERT, CHIP, FIELD, FIELD_HELP, FIELD_LABEL, Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, LINK, PRIMARY_BUTTON, TONE } from "@pier/design/bits";
+import { ModalDialog, toasts } from "@pier/design/kit";
+import { Select } from "@pier/design/kitSelect";
 
 import { ApiError } from "../api/client.ts";
 import type { Timeline } from "../messages/timeline.ts";
@@ -12,10 +15,7 @@ import { hashForTarget } from "../routes.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
 import { newTaskAssigneeOptions, newTaskHomeOptions, resolveNewTaskChoice, resolveNewTaskHome } from "../tasks/board.ts";
 import { channelOnScreen, creationBody, creationContext, draftFor, newDraft, resolveStart, type CreationDraft, type TaskStart } from "../tasks/newTask.ts";
-import { ALERT, CHIP, FIELD, FIELD_HELP, FIELD_LABEL, Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, LINK, PRIMARY_BUTTON, TONE } from "./bits.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
-import { ModalDialog, toasts } from "./kit.tsx";
-import { Select } from "./kitSelect.tsx";
 import { messageOf, type TaskDialogRequest, useActors, useChannels, useDoc, useSession } from "./session.ts";
 import { WhoFace } from "./Who.tsx";
 

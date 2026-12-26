@@ -110,6 +110,7 @@ One server keeps the workspace. The service on each computer runs the agents and
 
 - **Run it**: [self-hosting](docs/self-hosting.md), [computers](docs/computers.md), [running agents](docs/running-agents.md), [Fly with several Macs](docs/fly.md).
 - **Build on it**: [HTTP API](docs/API.md), [OpenAPI contract](docs/openapi-v1.json), [development](docs/development.md), [AGENTS.md](AGENTS.md).
+- **Build your own**: [Pier spec](https://github.com/rubycatco/pier-spec), the rules Pier runs on as texts and checks, for your agents to build from in any language.
 - **See how it is designed**: [design](docs/DESIGN.md), [architecture](docs/SUBSTRATE_AND_STACK.md), [sessions and caching](docs/SESSION_MEMORY_CACHE.md), and the [manual](docs/manual/) the agents read.
 
 ## Status, thanks and license

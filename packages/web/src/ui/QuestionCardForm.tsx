@@ -2,6 +2,22 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { MAX_TASK_NOTE_LENGTH, type TaskDto, type TaskResponse, type TaskWaitingQuestion } from "@pier/shared/protocol";
+import {
+  ALERT_TEXT,
+  ANSWER_BUTTON,
+  ANSWER_GRID,
+  AskedOfYou,
+  DECLINE_BUTTON,
+  FIELD,
+  Icon,
+  LINK_BUTTON,
+  OptionRow,
+  QUESTION_BOX,
+  QUIET_BUTTON,
+  SendsAtOnce,
+  stepClass,
+} from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
 
 import { keepingDocChanges } from "../docs/docChangeLine.ts";
 import { Markdown } from "../messages/Markdown.tsx";
@@ -22,22 +38,6 @@ import {
 import { waitsOnMeNow } from "../tasks/board.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { useAskDraft } from "./askDraft.ts";
-import {
-  ALERT_TEXT,
-  ANSWER_BUTTON,
-  ANSWER_GRID,
-  AskedOfYou,
-  DECLINE_BUTTON,
-  FIELD,
-  Icon,
-  LINK_BUTTON,
-  OptionRow,
-  QUESTION_BOX,
-  QUIET_BUTTON,
-  SendsAtOnce,
-  stepClass,
-} from "./bits.tsx";
-import { reportFailure } from "./kit.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
 import { showItself } from "./pageScroll.ts";
 import { useReaderChanges, useRequestGuard } from "./requestGuard.ts";
@@ -47,7 +47,7 @@ import { messageOf, useSession } from "./session.ts";
 /** The same question leads the Task, its folded preview and the reply on the Board. */
 export function QuestionTitle({ question, yours }: { readonly question: TaskWaitingQuestion; readonly yours: boolean }) {
   return (
-    <p className={`${QUESTION_BOX.title} my-1`}>
+    <p data-question-title className={`${QUESTION_BOX.title} my-1`}>
       {yours ? <AskedOfYou text={question.text} /> : question.text}
       {question.multi && <ChooseAny />}
     </p>

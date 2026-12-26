@@ -16,6 +16,7 @@ import {
   hashForChannelTask,
   hashForChannelView,
   hashForDoc,
+  hashForScheduled,
   hashForUsage,
   hashForManageSection,
   hashForSearch,
@@ -257,6 +258,16 @@ describe("the place in the URL", () => {
     expect(placeFromHash("#/pair/abcd-efgh")).toEqual({ kind: "computers", pairCode: "ABCD-EFGH" });
     expect(placeFromHash("#/pair/")).toBeUndefined();
     expect(placeFromHash("#/pair/<script>")).toBeUndefined();
+  });
+
+  it("keeps the Scheduled page's view, agent and first day in the address, and drops what it cannot read", () => {
+    expect(placeFromHash("#/scheduled")).toEqual({ kind: "scheduled", filters: {} });
+    expect(hashForScheduled()).toBe("#/scheduled");
+    const filters = { view: "calendar", agent: "keel", from: "2027-01-08" } as const;
+    expect(hashForScheduled(filters)).toBe("#/scheduled?view=calendar&agent=keel&from=2027-01-08");
+    expect(placeFromHash(hashForScheduled(filters))).toEqual({ kind: "scheduled", filters });
+    expect(placeFromHash("#/scheduled?agent=@keel")).toEqual({ kind: "scheduled", filters: { agent: "keel" } });
+    expect(placeFromHash("#/scheduled?view=month&agent=a/b&from=2027-02-30")).toEqual({ kind: "scheduled", filters: {} });
   });
 
   it("names the search page with its words and order, so a search can be shared and Back returns to it", () => {

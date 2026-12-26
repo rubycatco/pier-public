@@ -570,6 +570,16 @@ export function formatDateKeyShort(dateKey: string): string {
   }).format(parseDateKeyAsUtcNoon(dateKey));
 }
 
+/** The `YYYY-MM-DD` key `days` later: counted on the calendar, so a day of 23 or 25 hours is one day. */
+export function dateKeyPlus(dateKey: string, days: number): string {
+  return new Date(parseDateKeyAsUtcNoon(dateKey).getTime() + days * MS_PER_DAY).toISOString().slice(0, 10);
+}
+
+/** Day of the week and date (`Fri, Dec 25`) for a `YYYY-MM-DD` key. */
+export function formatDateKeyDay(dateKey: string): string {
+  return cachedDateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(parseDateKeyAsUtcNoon(dateKey));
+}
+
 /**
  * Full calendar date heading (`Tue, Dec 8, 2026`) for a server-bucketed `YYYY-MM-DD` key.
  * Anchored to UTC noon so extreme time zones (e.g. `Pacific/Kiritimati`, UTC+14) never shift the day.

@@ -118,3 +118,11 @@
     overflow-wrap: anywhere;
   }
 }
+
+/* Words said in a channel have the most room around them. Leave some more where a branch ends, whoever speaks next. */
+[data-in-channel] {
+  &[data-chat-row="first"] { padding-top: 20px; }
+  &[data-chat-row="more"] { padding-top: 6px; }
+  &:has([data-reply-bar-row], .message-branches) { padding-bottom: 14px; }
+}
+[data-day-divider] + [data-in-channel][data-chat-row="first"] { padding-top: 12px; }

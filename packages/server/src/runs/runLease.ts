@@ -3,27 +3,16 @@
  *
  * A Run at work gives a sign of life every few seconds, and most of the rows ever updated in the database were these
  * renewals (T-1742). So the lease is written ahead: a sign of life leaves it at least as long as it has to be, and only
- * when it is shorter is it written, a fifth longer than that. Until that fifth is used up, the next ones only read.
+ * when it is shorter is it written, a fifth longer than that (`RUN_LEASE_AHEAD`). Until that fifth is used up, the next
+ * ones only read. A Run stuck in a turn is ended up to that much later.
  */
 
 import { and, eq, inArray, sql } from "drizzle-orm";
 
-import { ACTIVE_RUN_STATUSES, type RunStatus } from "@pier/shared/protocol";
+import { ACTIVE_RUN_STATUSES, IDLE_REPORT_MS, RUN_LEASE_AHEAD, type RunStatus } from "@pier/shared/protocol";
 
 import type { DbPool } from "../db/client.ts";
 import { runs } from "../db/schema.ts";
-
-/**
- * How often a daemon reports a Run between turns, as `runner:welcome` tells it to. The lease of an idle Run is that
- * much longer, so that one whose daemon loses its connection just before the next report lasts no shorter for it.
- */
-export const IDLE_REPORT_MS = 2 * 60_000;
-
-/**
- * How much longer than it has to be a renewed lease is, as a share of the lease: 2 min of its 10. A Run stuck in a turn
- * is ended up to this much later.
- */
-const AHEAD = 1 / 5;
 
 export interface SignOfLife {
   /** The Run was `starting`: it is at work from now on. */
@@ -51,7 +40,7 @@ export async function signOfLife(db: DbPool, runnerId: string, runId: string, no
     .update(runs)
     .set({
       status: sql`CASE WHEN ${runs.status} = 'starting' THEN 'running' ELSE ${runs.status} END`,
-      leaseExpiresAt: new Date(least + leaseMs * AHEAD),
+      leaseExpiresAt: new Date(least + leaseMs * RUN_LEASE_AHEAD),
       lastEventAt: now,
     })
     .where(alive)

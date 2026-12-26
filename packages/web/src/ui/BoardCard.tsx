@@ -1,6 +1,15 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { formatWakeWait, outcomeOf, type MeResponse, type RunDto, type TaskView } from "@pier/shared/protocol";
+import {
+  ChannelIcon,
+  CHIP,
+  Icon,
+  QUIET_BUTTON,
+  TONE,
+  UnreadBadge,
+  Working,
+} from "@pier/design/bits";
 
 import { Markdown } from "../messages/Markdown.tsx";
 import { LaterMenuSlot } from "./LazyLater.tsx";
@@ -18,16 +27,7 @@ import { agentsAsked, asksOf } from "../tasks/asks.ts";
 import { commandLabel, handoffLabel, returnLabel, waitAge, waitLabel, wakePreview } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import { requestKeyForTask, shortenPullRequestLinks, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
-import {
-  ChannelIcon,
-  CHIP,
-  formatTime,
-  Icon,
-    QUIET_BUTTON,
-  TONE,
-  UnreadBadge,
-  Working,
-} from "./bits.tsx";
+import { formatTime } from "../time.ts";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { CardAsks } from "./CardAsks.tsx";
 import { OutcomeDocLink } from "./TaskLabels.tsx";

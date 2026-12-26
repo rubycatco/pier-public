@@ -1,10 +1,11 @@
 import type { MouseEvent } from "react";
 
 import type { InboxEntry, TaskDto } from "@pier/shared/protocol";
+import { ChannelIcon, CHIP, Icon, TONE, UnreadBadge, Working } from "@pier/design/bits";
 
 import { activityByline, type ActivityKind, type ActivityRowView } from "../activityFeed.ts";
 import { isPlainLeftClick } from "../routes.ts";
-import { ChannelIcon, CHIP, formatTime, Icon, TONE, UnreadBadge, Working } from "./bits.tsx";
+import { formatTime } from "../time.ts";
 import { TaskReportLines } from "./TaskReports.tsx";
 import { Who } from "./Who.tsx";
 import { RefStub } from "./RefStub.tsx";

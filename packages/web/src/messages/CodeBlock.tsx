@@ -2,9 +2,10 @@ import { toJsxRuntime } from "hast-util-to-jsx-runtime";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
-import { Icon, ICON_BUTTON_SM } from "../ui/bits.tsx";
+import { Icon, ICON_BUTTON_SM } from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
+
 import { FoldToggle, keepReadingPlace, type PendingFold } from "../ui/FoldToggle.tsx";
-import { reportFailure } from "../ui/kit.tsx";
 import { alignedColumns, foldedCodeLines, type CodeBlockInfo } from "./codeBlock.ts";
 
 /**

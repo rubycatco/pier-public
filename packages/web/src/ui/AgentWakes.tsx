@@ -1,138 +1,11 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
-import { useId, useMemo, useState } from "react";
+import { useMemo } from "react";
 
-import { parseRef, type WakeDto } from "@pier/shared/protocol";
+import { ALERT, LINK, LIST_PANEL, OUTLINE_BUTTON, SECTION_TITLE } from "@pier/design/bits";
 
-import { previewedMessage, previewLine } from "../messages/refPreview.ts";
-import { hashForConversation } from "../routes.ts";
-import { LONG_REASON, placeLabel, repeatingWakesFor, ruleWords, untilDue, wakePlace, type WakePlace } from "../runs/repeatingWakes.ts";
-import { formatFullDateTime } from "../time.ts";
-import { ALERT, Icon, INLINE_QUIET_BUTTON, LIST_PANEL, OUTLINE_BUTTON, SECTION_TITLE } from "./bits.tsx";
-import { queryPrefix } from "../sync/queryRefresh.ts";
-import { useDisplayTimeZone, useNow, useSession, useWakes } from "./session.ts";
-import { StopButton } from "./StopButton.tsx";
-import { RefStub } from "./RefStub.tsx";
-
-/** Titles change seldom, and a wrong one for a few minutes misleads no one: read them at most this often. */
-const TITLE_STALE_MS = 5 * 60_000;
-
-/**
- * The titles of the Tasks, Docs and threads the wakes come back to, read with the owner's own requests, so it names
- * nothing the owner could not open. Under keys of their own: the Task and Doc lists refresh on every change anywhere.
- */
-function usePlaceTitles(places: readonly WakePlace[]): (place: WakePlace) => string | undefined {
-  const { api } = useSession();
-  const taskRefs = [...new Set(places.flatMap((place) => (place.kind === "task" ? [place.ref] : [])))].toSorted();
-  const docRefs = [...new Set(places.flatMap((place) => (place.kind === "doc" ? [place.ref] : [])))].toSorted();
-  const threads = [...new Map(places.flatMap((place) => (place.kind === "thread" ? [[`${place.parent}:${place.seq}`, place] as const] : []))).values()];
-  const tasks = useQuery({
-    queryKey: ["wakeTitles", "tasks", taskRefs.join(",")],
-    queryFn: () => api.tasksByRefs(taskRefs),
-    enabled: taskRefs.length > 0,
-    staleTime: TITLE_STALE_MS,
-  });
-  const docs = useQueries({
-    queries: docRefs.map((ref) => ({ queryKey: ["wakeTitles", "doc", ref], queryFn: () => api.doc(ref), retry: false, staleTime: TITLE_STALE_MS })),
-  });
-  const roots = useQueries({
-    queries: threads.map(({ parent, seq }) => ({
-      // The same read as the card over `#dev:12`, so either fills the other's cache. `peek`: it marks nothing read.
-      queryKey: ["refPreview", "message", parent, seq],
-      queryFn: () => api.messages(parent, { after: seq - 1, limit: 1 }),
-      retry: false,
-      staleTime: TITLE_STALE_MS,
-    })),
-  });
-  return (place) => {
-    if (place.kind === "task") return tasks.data?.tasks.find((task) => task.ref === place.ref)?.title;
-    if (place.kind === "doc") return docs[docRefs.indexOf(place.ref)]?.data?.doc.title;
-    if (place.kind === "thread") {
-      const index = threads.findIndex(({ parent, seq }) => parent === place.parent && seq === place.seq);
-      const root = previewedMessage(roots[index]?.data?.messages, place.seq);
-      return root === undefined ? undefined : previewLine(root.content);
-    }
-    return undefined;
-  };
-}
-
-const PLACE_ICON = { task: "task", doc: "docs", thread: "thread", channel: "hash", dm: "at", other: "hash" } as const;
-
-/** Where the wake comes back to: the Task's, Doc's or thread's title after its reference, one line, a link there. */
-function Place({ wake, place, title }: { readonly wake: WakeDto; readonly place: WakePlace; readonly title: string | undefined }) {
-  const label = placeLabel(place);
-  return (
-    <a
-      href={hashForConversation(wake.conversation)}
-      data-wake-place={place.kind}
-      title={title === undefined ? label : `${label} · ${title}`}
-      className="group/place flex min-w-0 items-center gap-1.5 text-xs text-ink-600 hover:text-ink-900 dark:text-ink-300 dark:hover:text-ink-50"
-    >
-      {parseRef(label) === undefined && <Icon name={PLACE_ICON[place.kind]} className="size-3.5 text-ink-400 dark:text-ink-500" />}
-      <RefStub text={label} live cut />
-      {title !== undefined && <span className="min-w-0 flex-1 truncate">{title}</span>}
-    </a>
-  );
-}
-
-/** What the agent comes back for, the row's main text; a long one folds to two lines. */
-function Reason({ text }: { readonly text: string }) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const long = [...text].length >= LONG_REASON;
-  return (
-    <div>
-      <p id={id} data-wake-reason="" className={`text-sm leading-snug break-words whitespace-pre-line text-ink-900 dark:text-ink-50 ${long && !open ? "line-clamp-2" : ""}`}>
-        {text}
-      </p>
-      {long && (
-        <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className={`-ml-1.5 mt-0.5 ${INLINE_QUIET_BUTTON}`}>
-          {open ? "Show less" : "Show all"}
-        </button>
-      )}
-    </div>
-  );
-}
-
-function WakeRow({ wake, title, nowMs, timeZone }: { readonly wake: WakeDto; readonly title: string | undefined; readonly nowMs: number; readonly timeZone: string }) {
-  const { api, refreshAfterMutation } = useSession();
-  const rule = ruleWords(wake.every ?? "", wake.due_at, timeZone);
-  const place = wakePlace(wake.conversation);
-  const where = place.kind === "other" ? "its conversation" : placeLabel(place);
-  return (
-    // Let the confirmation buttons wrap below the text in a narrow pane.
-    <li data-wake={wake.number} className="flex flex-wrap items-start gap-x-3 gap-y-2 px-3 py-2.5 [&>div:first-child]:basis-56 [&>div:last-child]:ml-auto">
-      <StopButton
-        label="Call off"
-        ariaLabel={`Call off wake ${wake.number}: ${rule.text.toLowerCase()} in ${where}`}
-        confirm="Call it off"
-        busy="Calling off…"
-        confirmNote={`Only the agent can set this wake for ${where} again.`}
-        stop={() => api.cancelWake(wake.number).then(() => refreshAfterMutation(queryPrefix("wakes")))}
-      >
-        <Reason text={wake.reason} />
-        <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-ink-500 dark:text-ink-400">
-          <span className="inline-flex items-center gap-1 font-medium text-ink-700 dark:text-ink-200" title={rule.utc}>
-            <Icon name="clock" className="size-3.5 text-ink-400 dark:text-ink-500" />
-            {rule.text}
-          </span>
-          <span aria-hidden="true">·</span>
-          <span className="whitespace-nowrap">
-            next{" "}
-            <time dateTime={wake.due_at} title={`${formatFullDateTime(wake.due_at, timeZone)} · ${formatFullDateTime(wake.due_at, "UTC")}`} className="tabular-nums">
-              {untilDue(wake.due_at, nowMs)}
-            </time>
-          </span>
-        </p>
-        <div className="mt-1 flex min-w-0 items-center gap-2">
-          <Place wake={wake} place={place} title={title} />
-          <span className="ml-auto shrink-0 font-mono text-xs text-ink-500 max-sm:hidden dark:text-ink-400" title={`pier wake cancel ${wake.number}`}>
-            wake {wake.number}
-          </span>
-        </div>
-      </StopButton>
-    </li>
-  );
-}
+import { hashForScheduled } from "../routes.ts";
+import { repeatingWakesFor, wakePlace } from "../runs/repeatingWakes.ts";
+import { useDisplayTimeZone, useNow, useWakes } from "./session.ts";
+import { usePlaceTitles, WakeRow } from "./WakeRow.tsx";
 
 /** Resolve titles only for the repeating wakes shown in this agent's Overview. */
 export function AgentWakes({ handle }: { readonly handle: string }) {
@@ -148,7 +21,10 @@ export function AgentWakes({ handle }: { readonly handle: string }) {
     <section aria-label="Repeating wakes" className="px-4 py-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className={SECTION_TITLE}>Repeating wakes</h2>
-        <span className="text-xs text-ink-500 dark:text-ink-400">{timeZone}</span>
+        <span className="flex items-baseline gap-2 text-xs text-ink-500 dark:text-ink-400">
+          {timeZone}
+          <a href={hashForScheduled({ agent: handle })} className={LINK}>All its wakes</a>
+        </span>
       </div>
       {query.isError && (
         <div role="alert" className={`mt-2.5 flex flex-wrap items-center gap-2 ${ALERT}`}>

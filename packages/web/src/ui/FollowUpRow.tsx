@@ -1,11 +1,11 @@
 import { Fragment, type ReactNode } from "react";
 
 import type { MessageDto } from "@pier/shared/protocol";
+import { Icon, MESSAGE_ROW, INSET } from "@pier/design/bits";
 
 import { outcomeRowText, type canceledReminder, type FollowEnd, type FollowOutcome, type FollowStart, type FollowUp } from "../messages/followUps.ts";
 import { roughSpan } from "../messages/handoff.ts";
 import { formatFullDateTime, formatMessageTime } from "../time.ts";
-import { Icon, MESSAGE_ROW, INSET } from "./bits.tsx";
 import { MessageTime, RowTime } from "./MessageBody.tsx";
 import { ChannelActivityButton, HandoffJump, JumpDown, later } from "./TaskUpdates.tsx";
 import { Who, WhoText } from "./Who.tsx";

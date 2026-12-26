@@ -1,0 +1,28 @@
+/* Only what this page and the package use: no class of Pier's own pages. */
+@import "@pier/design/styles.css";
+@import "@pier/design/brand.css";
+@source "./";
+
+/* What the reader goes to stays clear of the row of filters. */
+html { scroll-padding-top: 4rem; }
+
+/* The first screen: the harbor behind everything, with light words in both schemes. */
+.site-harbor {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  height: 100svh;
+  min-height: 40rem;
+  max-height: 75rem;
+  /* The middle of the evening sky, until the picture is there. */
+  background: #5a3e92;
+  color: #fff8d8;
+  > canvas { position: absolute; inset: 0 auto auto 0; z-index: -1; image-rendering: pixelated; }
+  .pixel-wordmark { --color-brand: #fff8d8; }
+}
+
+.site-sky { position: relative; overflow: hidden; }
+.site-sky > canvas { display: block; image-rendering: pixelated; }
+
+/* What is typed in a specimen of a typeface has no box: the letters are what is shown. */
+.site-type { width: 100%; background: transparent; outline-offset: 6px; }

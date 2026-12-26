@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { parseRef, type LinkPrDto, type MessageDto, type TaskStatus } from "@pier/shared/protocol";
+import { CHIP, Icon, INLINE_QUIET_BUTTON, INSET, LINK, LINK_BUTTON, PANEL, TONE } from "@pier/design/bits";
 
 import { Markdown } from "../messages/Markdown.tsx";
 import { previewedMessage, REF_PREVIEW_UNAVAILABLE, type PreviewMessage } from "../messages/refPreview.ts";
@@ -16,7 +17,7 @@ import { hashForDoc, hashForRef, hashForTarget } from "../routeHash.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { citedDocBody, type CitedItem } from "../tasks/decisionContext.ts";
 import { matchesExcerpt, type DecisionExcerpt } from "../tasks/decisionExcerpts.ts";
-import { Avatar, CHIP, Icon, INLINE_QUIET_BUTTON, INSET, LINK, LINK_BUTTON, PANEL, TONE } from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { useActors, useDoc, useSession, useTask } from "./session.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";

@@ -7,23 +7,12 @@ import {
   type KeyboardEvent,
 } from "react";
 import { HANDLE_PATTERN, type ManagedAgentDto } from "@pier/shared/protocol";
-import { channelVisibilityCopy } from "../channels/channelDetails.ts";
-import {
-  buildChannelsSectionSummary,
-  DEFAULT_CHANNEL_LIST_FILTER,
-  filterManagedChannels,
-  type ChannelListFilter,
-  type ChannelVisibilityFilter,
-  type ManagedChannelView,
-} from "../manage/manageView.ts";
-import { hashForDoc, hashForTarget } from "../routes.ts";
 import {
   ALERT,
   ChannelIcon,
   CHIP,
   DANGER_BUTTON,
   FIELD,
-  formatTime,
   Icon,
   OUTLINE_BUTTON,
   PRESSED_BUTTON,
@@ -36,7 +25,19 @@ import {
   INSET,
   PANEL,
   SECTION_TITLE,
-} from "./bits.tsx";
+} from "@pier/design/bits";
+
+import { channelVisibilityCopy } from "../channels/channelDetails.ts";
+import {
+  buildChannelsSectionSummary,
+  DEFAULT_CHANNEL_LIST_FILTER,
+  filterManagedChannels,
+  type ChannelListFilter,
+  type ChannelVisibilityFilter,
+  type ManagedChannelView,
+} from "../manage/manageView.ts";
+import { hashForDoc, hashForTarget } from "../routes.ts";
+import { formatTime } from "../time.ts";
 import {
   ChannelGuideControl,
   ChannelJoinedRoster,

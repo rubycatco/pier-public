@@ -1,10 +1,11 @@
 import { useId, useMemo, useState } from "react";
 
 import type { WakeDto } from "@pier/shared/protocol";
+import { Icon } from "@pier/design/bits";
 
 import { summarizeWakes, thenEvery } from "../runs/wakesSummary.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
-import { Icon, formatTime } from "./bits.tsx";
+import { formatTime } from "../time.ts";
 import { StopButton } from "./StopButton.tsx";
 import { useDisplayTimeZone, useSession, useWakes } from "./session.ts";
 import { Who } from "./Who.tsx";

@@ -57,7 +57,7 @@ const NOT_DRAWN = "The diagram could not be drawn.";
 
 /**
  * How the frame looks. It is a document of its own, so it has none of the
- * page's styles: the inks are the ones of `index.css`, written out. Nor can it
+ * page's styles: the inks are the ones of `@pier/design/tokens.css`, written out. Nor can it
  * load the page's fonts (a frame without an origin is refused them), so text is
  * measured and drawn in the reader's own.
  */

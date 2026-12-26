@@ -7,8 +7,10 @@
 
 import { Fragment, useMemo } from "react";
 
+import { type AvatarSize } from "@pier/design/bits";
+
 import { splitHandles } from "../messages/handleParts.ts";
-import { Avatar, type AvatarSize } from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
 import { useActors } from "./session.ts";
 
 /** The avatar alone, sized to sit in a line of text; round for people, square for agents. */

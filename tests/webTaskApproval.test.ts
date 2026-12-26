@@ -273,6 +273,69 @@ describeWeb("Task approval (T-1375)", () => {
     }
   });
 
+  it("keeps the heading and the whole question above a note on a phone, and never cuts the question in half (T-1970)", { timeout: 45_000 }, async ({
+    web: { api, browser, server, signIn, workspace: { agent } },
+  }) => {
+    const { ref } = await ask(api, agent);
+    const context = await browser.newContext({ isMobile: true, hasTouch: true, viewport: { width: 375, height: 812 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${ref}`);
+      const card = page.locator(`[data-task-waiting="${ref}"]`);
+      /** Whether the heading, the field and the button can be tapped at both their edges, and how much of the question shows. */
+      const seen = () => page.evaluate(`(() => {
+        const card = document.querySelector('[data-task-waiting="${ref}"]');
+        const less = [...card.querySelectorAll("button")].find((each) => each.textContent === "Show less");
+        const shows = (each, inset) => {
+          const { left, top, bottom } = each.getBoundingClientRect();
+          return [top + inset, bottom - inset].map((y) => each.contains(document.elementFromPoint(left + 12, y)));
+        };
+        const question = shows(card.querySelector(".ask-note b"), 6);
+        return {
+          usable: [card.querySelector("textarea"), card.querySelector("[data-send-decision]")].every((each) => shows(each, 2).every(Boolean)),
+          heading: shows(less, 2).every(Boolean),
+          question: question.every(Boolean) ? "whole" : question.some(Boolean) ? "cut" : "out",
+        };
+      })()`);
+      // Just too long for the card, and far too long.
+      for (const points of [7, 12]) {
+        await page.setViewportSize({ width: 375, height: 812 });
+        const start = `Release ${points}: may I merge this and deploy it to production?`;
+        await api("PATCH", `/api/tasks/${ref}`, {
+          status: "waiting", waiting_on: "approval",
+          waiting_note: [start, "", ...Array(points).fill("- One of the changes in this release, with what it does.")].join("\n"),
+        }, agent.token);
+        await card.getByText(start).waitFor();
+        await card.getByRole("button", { name: "Decide…" }).tap();
+        // Playwright's own tap may first scroll to the end of the card, which a finger does not.
+        await card.getByRole("button", { name: "With note…" }).dispatchEvent("click");
+        await expect.poll(seen).toEqual({ usable: true, heading: true, question: "whole" });
+        // Over the keyboard there is no room for all of it, and after it there is again.
+        await page.setViewportSize({ width: 375, height: 374 });
+        await expect.poll(seen).toEqual({ usable: true, heading: false, question: "out" });
+        await page.setViewportSize({ width: 375, height: 812 });
+        await expect.poll(seen).toEqual({ usable: true, heading: true, question: "whole" });
+        // Folded with a note begun, and unfolded.
+        await card.locator("textarea").fill("After lunch");
+        await card.getByRole("button", { name: "Show less" }).tap();
+        await card.locator("textarea").waitFor({ state: "detached" });
+        await card.getByRole("button", { name: "Decide…" }).dispatchEvent("click");
+        await expect.poll(seen).toEqual({ usable: true, heading: true, question: "whole" });
+        // Opened again over a question scrolled halfway out, it brings that back.
+        await card.locator("textarea").fill("");
+        await card.getByRole("button", { name: "Not yet" }).tap();
+        await card.evaluate((each) => { each.scrollTop = 30; each.dispatchEvent(new Event("scroll")); });
+        await card.getByRole("button", { name: "With note…" }).dispatchEvent("click");
+        await expect.poll(seen).toEqual({ usable: true, heading: true, question: "whole" });
+        await card.getByRole("button", { name: "Not yet" }).tap();
+      }
+    } finally {
+      await context.close();
+      await api("PATCH", `/api/tasks/${ref}`, { status: "in_progress" }, agent.token);
+    }
+  });
+
   it("shows a request whole where it fits, and past that scrolls only its text (T-1707)", { timeout: 45_000 }, async ({
     web: { api, browser, server, signIn, workspace: { agent, channelName } },
   }) => {

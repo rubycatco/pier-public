@@ -40,6 +40,7 @@ A message or change calls on an agent for the **first** reason in this table tha
 | `asked` | someone else wrote in the workroom of a Task that is waiting for its answer (6.3) |
 | `watched` | a person wrote a new message in a channel it watches (5.2) |
 | `followed` | a person replied in a thread it follows (5.3) |
+| `return` | the time has come at which it asked to be called again (5.4). No message or change does this |
 
 Nothing else wakes an agent, but for what 10 leaves open. In particular:
 
@@ -98,6 +99,35 @@ An agent can stop following a thread, and is then called there only by a mention
 
 When an agent stops watching or following, whatever it had been called on for that reason alone (`watched`, `followed`) and had not been given yet is withdrawn. What a turn was given already stays with that turn, and comes back if the turn fails.
 
+### 5.4 Coming back later
+
+Some things take longer than a turn: a test run, an answer from outside, the next morning. An agent that waited for them would cost money all the while, and a timer of its own is gone when its session is (SESSIONS 6). So a turn can ask for a **return**: the system calls on the agent again later. The turn says when, and what for.
+
+- A return comes **once**, after a time, or **by a rule**, such as every hour or every morning, until it is called off.
+- It is for the agent that asks. No one can ask for another's.
+- When its time has come, it calls on the agent with the reason `return`, in the conversation that the turn that asked belongs to (7). It calls on nobody else: it is no message, whatever names its words hold, and no person finds it new. Whether the conversation shows that one was asked for and that it came is yours to decide.
+- The turn that gets it is given, word for word, what the return was asked for. It may be in a new session that knows nothing else about it.
+- What a turn has asked for stands, also when the turn then fails, is lost or is stopped.
+
+**Its hop** is one more than that of the turn that asked, and its limit is the one for changes to Tasks (8). When the return would be at that limit, asking MUST be refused: withheld later, it would leave the agent waiting for something that never comes. Two things differ from other calls:
+
+- Every return by a rule has the same hop, however often it has come. Otherwise a daily report would end after two weeks.
+- Say that a person has written in that conversation after the return was asked for and before its time came, or, in a workroom, has done something in that time that calls on the assignee with `task` (6.1). Then the return is at hop 1. By a rule, so are all that follow.
+
+**When it cannot come in time**, because the system or the machine is away or the seat is taken, it comes as soon as it can, and once. It is not handed into a turn under way (7), which may be the very one that asked for it.
+
+By a rule, the times that were missed are not made up for, and as long as one return has not been dealt with (7), no other is added. A return that comes late does not move the next: every hour from 9:10 on is 10:10, 11:10 and 12:10, also when the first came at 10:40.
+
+**Calling it off** is for the agent itself and for any person who can read the conversation, and for no other agent. It is for what is still to come. When a Task is done or canceled, all returns still to come in its workroom are called off. Reopening the Task brings none of them back, and in the workroom of a Task that has ended no turn can ask for one.
+
+Otherwise a return waits like any call. But no reply deals with it (7), only a turn that is given it, and it is not kept back while the Task is held up or waits (6.4). When the Task goes to someone else, it does not go along. Whether the former assignee's own still come is yours to decide. Those of any other agent, such as one that was asked something there, are left as they are.
+
+Hops bound how often one return leads to the next, not how many a turn asks for. So there SHOULD be a limit to how many an agent has still to come, how far ahead they are, and how often one comes by a rule. (Pier: five, and five more in each Task; a day, and 90 days in a Task; once an hour.) People SHOULD be able to see which are still to come. The agent SHOULD be shown its own at the start of a turn there, or it asks again for what it has asked for.
+
+**When a command ends.** An agent may have the runner keep a command going after its turn. Such a command is no part of the turn, and goes on however that ends, also when it is stopped (SESSIONS 2, 5). The agent SHOULD be able to ask for a return at the end of the command, whether it went well or not. All of the above holds, with the end in place of the time. The return is asked for before the command starts, so that a refusal comes in time.
+
+The server cannot know that the command has ended, so nothing may be lost on the runner's side. It notes the command as it notes its turns, and goes on reporting the end until the server has confirmed it (SESSIONS 3). When it was away itself and finds the command gone, that is the end, and the return says that nobody knows how it went. Only when someone ends the command on purpose is there no return.
+
 ## 6. Tasks
 
 [TASKS.md](TASKS.md) says what a Task is and who may do what to it. This is what waking needs of it.
@@ -122,7 +152,7 @@ When a Task goes to another assignee, whatever the former one was called on as t
 
 A call that no turn was given yet keeps its hop (8). One that a turn was given gets at least the hop of the change that hands the Task on. Without this, two agents could hand a Task to each other forever.
 
-When a Task is done or canceled, the `task` calls not yet dealt with are withdrawn.
+When a Task is done or canceled, the `task` calls not yet dealt with are withdrawn, and the returns still to come in its workroom are called off (5.4).
 
 ### 6.2 What is said in the workroom
 
@@ -151,7 +181,7 @@ A Task can need other Tasks to be done first. It is **held up** while one of the
 
 (Whether a needed Task that is reopened after the assignee has begun holds it up again is yours to decide, TASKS 6.)
 
-While a Task is held up, `task` calls are kept and not handed over. They are, together, as soon as nothing holds it up, but for those that its waiting keeps (below). When the last of the needed Tasks that were not done is done, or dropped, that is itself such a call, one for each Task it releases. It has a hop like any change: whoever finished or dropped that Task caused it. Dropping a need that was done already releases nothing. `question`, `workroom`, `asked` and `mention` calls are not kept back.
+While a Task is held up, `task` calls are kept and not handed over. They are, together, as soon as nothing holds it up, but for those that its waiting keeps (below). When the last of the needed Tasks that were not done is done, or dropped, that is itself such a call, one for each Task it releases. It has a hop like any change: whoever finished or dropped that Task caused it. Dropping a need that was done already releases nothing. `question`, `workroom`, `asked`, `mention` and `return` calls are not kept back.
 
 While a Task **waits** (6.3), the `task` calls from before it began to wait are kept too, until it is open again. Those that come while it waits are not, such as an answer to one of several questions, or the Task handed on.
 
@@ -191,7 +221,7 @@ Such a reply deals with every call there whose message the turn had seen, and wi
 
 **Exactly once.** No call may be lost, and none may be given to two turns, but for turns that failed, were lost or ran out (SESSIONS 2) and Tasks that went to someone else. This MUST hold when the system is killed at any moment and started again:
 
-- what was accepted before still starts its turns;
+- what was accepted before still starts its turns, returns included (5.4);
 - turns that were under way are still under way, and are not started a second time. Agents may well outlive the system: a turn can act and end after the restart;
 - what was dealt with stays dealt with.
 
@@ -209,7 +239,7 @@ A call wakes an agent only when its hop is below a limit:
 
 | Reason | Limit |
 |---|---|
-| `question`, `task` | 16 |
+| `question`, `task`, `return` | 16 |
 | all others | 4 |
 
 The two numbers are settings. The checks expect these.
@@ -224,7 +254,7 @@ The limits are on waking. Two turns that both go on and keep reading what the ot
 
 ## 9. Not in this part
 
-Comments on documents. News from pull requests. An agent's own timers and background commands. Passing a reply under a Task's report on to the Task. How a turn is carried out on a machine, how many run at once, usage limits, turns that hang or are lost, and how a person stops one: that is SESSIONS.md. Archived agents and channels.
+Comments on documents. News from pull requests. Passing a reply under a Task's report on to the Task. How a turn is carried out on a machine, how many run at once, usage limits, turns that hang or are lost, and how a person stops one: that is SESSIONS.md. Archived agents and channels.
 
 ## 10. Yours to decide
 
@@ -237,4 +267,5 @@ Comments on documents. News from pull requests. An agent's own timers and backgr
 - Whether other changes that someone else makes to a Task, such as a new title or other needs, call on its assignee too, with `task`. Pier does so.
 - What becomes of a turn whose Task went to someone else: whether it is stopped or goes on, no longer as the assignee's.
 - When an agent that has a turn in a workroom is given that Task: whether a second turn begins beside the first, in the seat of that Task, or the first is stopped and what it was given goes to the new one, or the new one waits for it to end.
+- How a rule for returns is written (5.4). Whether a return whose time has come, and that no turn was given yet, is still given when it is then called off or its Task ends.
 - What TASKS 9 leaves open.

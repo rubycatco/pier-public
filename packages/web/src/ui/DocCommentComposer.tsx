@@ -1,12 +1,12 @@
 import { useRef, type FormEvent, type ReactNode, type RefObject } from "react";
 
 import { MAX_DOC_COMMENT_LENGTH } from "@pier/shared/protocol";
+import { ALERT, FIELD, Icon, ICON_BUTTON_SM, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, INSET, NOTICE } from "@pier/design/bits";
 
 import { commentReaches } from "../docs/commentReach.ts";
 import { isCommentSubmitChord } from "../docs/docPage.ts";
 import type { DocOutline } from "../docs/toc.ts";
 import { notifiesLine } from "../messages/sendPreview.ts";
-import { ALERT, FIELD, Icon, ICON_BUTTON_SM, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, INSET, NOTICE } from "./bits.tsx";
 import { useMentions } from "./Mentions.tsx";
 import { useActorsIn, useDoc, useSession } from "./session.ts";
 import type { DocCommentDraftState } from "./useDocCommentDraft.ts";

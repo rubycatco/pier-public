@@ -1,15 +1,15 @@
-import { globSync, readFileSync } from "node:fs";
-import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
 
-const root = fileURLToPath(new URL("../packages/web/src/", import.meta.url));
+import { readWebSource, webSources } from "./webSources.ts";
 
-// Pixel Pier defines its Tailwind tokens in index.css and its dark mode and icon colors in pixel/. What only the sign-in
-// page needs of it loads with that page.
-const paletteFiles = new Set(["index.css", "pixel/theme.css", "pixel/signIn.css"]);
-const themeSelectorFiles = new Set(["pixel/theme.css", "pixel/signIn.css"]);
+const repo = fileURLToPath(new URL("..", import.meta.url));
+
+// Pixel Pier defines its Tailwind tokens in tokens.css of packages/design, and its dark mode and icon colors in theme.css
+// there. What only Pier's own pages add is in index.css and pixel/, where what only the sign-in page needs loads with it.
+const paletteFiles = new Set(["design/tokens.css", "design/theme.css", "index.css", "pixel/theme.css", "pixel/signIn.css"]);
+const themeSelectorFiles = new Set(["design/theme.css", "design/brand.css", "pixel/theme.css", "pixel/signIn.css"]);
 
 // These documents render outside the page and cannot inherit its CSS variables.
 const standaloneDocuments = new Set(["messages/diagram.ts", "pwa/beaconFavicon.ts"]);
@@ -60,11 +60,11 @@ it("allows theme variables, references and prose", () => {
 });
 
 it("keeps theme selectors and literal colors out of pages and controls", () => {
-  const files = globSync("**/*.{css,ts,tsx,js,jsx}", { cwd: root, exclude: ["**/*.test.*"] });
+  const files = webSources(repo, "**/*.{css,ts,tsx,js,jsx}");
+  expect(files).toEqual(expect.arrayContaining(["design/bits.tsx", "index.css", "ui/Board.tsx"]));
   const unscanned = new Set(Object.keys(existing));
-  for (const file of files) {
-    const path = file.split(sep).join("/");
-    const matches = localStyles(path, readFileSync(join(root, file), "utf8"));
+  for (const path of files) {
+    const matches = localStyles(path, readWebSource(repo, path));
     unscanned.delete(path);
     expect(matches.toSorted(), path + ": Use the theme variables and shared controls in packages/web/AGENTS.md. Remove obsolete exceptions.")
       .toEqual((existing[path] ?? []).toSorted());
@@ -74,13 +74,12 @@ it("keeps theme selectors and literal colors out of pages and controls", () => {
 
 // Red says one thing: this waits on the reader, or mentions them (`text-you`, `bg-you`). What went wrong is amber.
 // Removed text is content, and an icon's coral is a tint of its drawing.
-const redContent = new Set(["ui/PassageDiffText.tsx", "ui/AgentMemory.tsx", "pixel/theme.css"]);
+const redContent = new Set(["ui/PassageDiffText.tsx", "ui/AgentMemory.tsx", "design/theme.css"]);
 const redShade = /\b(?:red|rose)-\d{2,3}\b/g;
 
 it("keeps red for what waits on the reader", () => {
-  for (const file of globSync("**/*.{css,ts,tsx}", { cwd: root, exclude: ["**/*.test.*"] })) {
-    const path = file.split(sep).join("/");
-    const shades = readFileSync(join(root, file), "utf8").match(redShade) ?? [];
+  for (const path of webSources(repo, "**/*.{css,ts,tsx}")) {
+    const shades = readWebSource(repo, path).match(redShade) ?? [];
     if (redContent.has(path)) expect(shades, `${path} no longer uses a red: remove it here.`).not.toEqual([]);
     else expect(shades, `${path}: use ALERT_TEXT or TONE.amber for a failure, and text-you for what waits on the reader.`).toEqual([]);
   }

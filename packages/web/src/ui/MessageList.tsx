@@ -14,6 +14,25 @@ import {
 } from "react";
 
 import type { ActorDto, ConversationDto, MessageDto, ReceiptDto, TaskDto, TaskReportDto } from "@pier/shared/protocol";
+import {
+  AgentTag,
+  ALERT_TEXT,
+  ANSWER_BUTTON,
+  AskedOfYou,
+  DECLINE_BUTTON,
+  CHIP,
+  Icon,
+  LINK,
+  MESSAGE_ROW,
+  OUTLINE_BUTTON,
+  PRIMARY_BUTTON,
+  QUESTION_BOX,
+  QUIET_BUTTON,
+  TONE,
+  Working,
+} from "@pier/design/bits";
+import { PierMark } from "@pier/design/brand";
+import { type MenuAction, ModalDialog, MoreMenu, reportFailure, Tip, toasts } from "@pier/design/kit";
 
 import { fingerTriggerTitle } from "../agents/fingerCard.ts";
 import { isUnauthenticatedError } from "../api/client.ts";
@@ -42,7 +61,7 @@ import { messageText } from "../messages/docReview.ts";
 import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
 import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
 import { PaintGroupsContext } from "../messages/paintGroups.ts";
-import { calendarDayKey, formatFullDateTime } from "../time.ts";
+import { calendarDayKey, formatFullDateTime, formatTime } from "../time.ts";
 import {
   buildReceiptDetails,
   latestOwnReceiptMessageId,
@@ -73,29 +92,9 @@ import { LiveRequestsContext, RequestFooter } from "./RequestCard.tsx";
 import { mayAnswer, mayDecideApproval, waitsOnMeNow } from "../tasks/board.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
-import {
-  AgentTag,
-  ALERT_TEXT,
-  ANSWER_BUTTON,
-  AskedOfYou,
-  DECLINE_BUTTON,
-  Avatar,
-  CHIP,
-  formatTime,
-  Icon,
-  LINK,
-  MESSAGE_ROW,
-  OUTLINE_BUTTON,
-  PRIMARY_BUTTON,
-  PierMark,
-  QUESTION_BOX,
-  QUIET_BUTTON,
-  TONE,
-  Working,
-} from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
 import { DiscussionDocLink } from "./DiscussionDocLink.tsx";
 import { Who, WhoText } from "./Who.tsx";
-import { type MenuAction, ModalDialog, MoreMenu, reportFailure, Tip, toasts } from "./kit.tsx";
 import { MemberFingerPopover } from "./MemberFingerCard.tsx";
 import { MessageRefsProvider, useReferenceActions } from "./References.tsx";
 import { SavedIdsContext, useSavedIds, useSaveActions } from "./savedActions.ts";

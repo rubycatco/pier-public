@@ -1,8 +1,10 @@
 import type { RefObject } from "react";
+
+import { Icon, PRIMARY_BUTTON, PRESSED_BUTTON, QUIET_BUTTON, SEGMENT_GROUP, segmentClass } from "@pier/design/bits";
+import { MoreMenu, type MenuAction } from "@pier/design/kit";
+
 import { decisionBadge } from "../tasks/boardNavigation.ts";
 import type { BoardFocus } from "../tasks/board.ts";
-import { Icon, PRIMARY_BUTTON, PRESSED_BUTTON, QUIET_BUTTON, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
-import { MoreMenu, type MenuAction } from "./kit.tsx";
 import { useMediaQuery } from "./useMediaQuery.ts";
 
 /**

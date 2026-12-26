@@ -1,5 +1,7 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 
+import { Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, PRESSED_BUTTON } from "@pier/design/bits";
+
 import { exactCount } from "../agents/agentDetails.ts";
 import { exactCost, exactTokenValue, formatTokenValue, tokensInFull } from "../agents/agentUsage.ts";
 import {
@@ -9,7 +11,7 @@ import {
   type BuiltDailyChart,
   type ChartMetric,
 } from "../usage/workspaceUsage.ts";
-import { Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, PRESSED_BUTTON, RuntimeIcon } from "./bits.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { CostText, NOTE, SWATCH_BG } from "./UsageSummary.tsx";
 
 export function DailyUsageChart({

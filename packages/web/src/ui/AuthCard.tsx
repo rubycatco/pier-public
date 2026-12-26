@@ -1,7 +1,9 @@
 import type { FormEvent, ReactNode } from "react";
 
+import { SHEET, SHEET_TITLE } from "@pier/design/bits";
+import { Wordmark } from "@pier/design/brand";
+
 import "../pixel/signIn.css";
-import { SHEET, SHEET_TITLE, Wordmark } from "./bits.tsx";
 
 /** Sign-in and email links share the same form over the harbor. */
 export function AuthCard({ title, children, onSubmit }: { readonly title: string; readonly children: ReactNode; onSubmit?(event: FormEvent): void }) {

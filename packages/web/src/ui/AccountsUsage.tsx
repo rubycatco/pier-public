@@ -1,12 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import { readAgo, SWITCHABLE_RUNTIMES, type RunnerDto, type RuntimeAccountDto, type RuntimeAccountWindowDto } from "@pier/shared/protocol";
+import { ALERT, ALERT_TEXT, CHIP, METER_FILL, QUIET_BUTTON, TONE, INSET } from "@pier/design/bits";
+import { ModalDialog } from "@pier/design/kit";
 
 import { blockOf, computersToAsk, noUsage, staleRead, waited, windowView, type AccountsBlock } from "../agents/accountsUsage.ts";
 import { runtimeName } from "../agents/agentDetails.ts";
 import { accountLabel } from "../agents/runtimeAccounts.ts";
-import { ALERT, ALERT_TEXT, CHIP, formatTime, METER_FILL, QUIET_BUTTON, RuntimeIcon, TONE, INSET } from "./bits.tsx";
-import { ModalDialog } from "./kit.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 import { messageOf, useNow, useRunners, useSession } from "./session.ts";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";

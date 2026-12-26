@@ -7,10 +7,10 @@ import { useQuery } from "@tanstack/react-query";
 import { Fragment, useMemo, type ReactNode } from "react";
 
 import type { TaskDto } from "@pier/shared/protocol";
+import { ALERT_TEXT, Icon } from "@pier/design/bits";
 
 import { openTimeline, timelineKey } from "../messages/timelineStore.ts";
 import { describeStage, prEventsOf, taskStage, type StageStep, type TaskStage } from "../tasks/stage.ts";
-import { ALERT_TEXT, Icon } from "./bits.tsx";
 import { useNow, useSession } from "./session.ts";
 
 const MUTED = "text-ink-500 dark:text-ink-400";

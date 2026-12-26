@@ -1,10 +1,4 @@
-/* Words said in a channel have the most room around them. Leave some more where a branch ends, whoever speaks next. */
-[data-in-channel] {
-  &[data-chat-row="first"] { padding-top: 20px; }
-  &[data-chat-row="more"] { padding-top: 6px; }
-  &:has([data-reply-bar-row], .message-branches) { padding-bottom: 14px; }
-}
-[data-day-divider] + [data-in-channel][data-chat-row="first"] { padding-top: 12px; }
+/* The rows of a conversation: replies, the ticket stubs of Tasks and references, and branches (`MESSAGE_ROW`, `REF_STUB` in bits.tsx). */
 
 /* The short preview and its count open the thread. Only the progress below opens the Task. */
 .reply-summary {
@@ -131,5 +125,41 @@
     row-gap: 2px;
     > [data-task-status] { grid-area: 2 / 1 / auto / -1; }
     &::before { height: 11px; }
+  }
+}
+
+/* A reply and its Task may share a branch. Each row draws its own elbow so a wrapped preview or a folded list
+   needs no height measurement. The last row of closed Tasks can render empty. */
+.message-branches {
+  --arm: 8px;
+  padding-left: 12px;
+  @container messages (width >= 34rem) {
+    --arm: 12px;
+    padding-left: 20px;
+  }
+  > :not(:empty) {
+    position: relative;
+    &::before, &::after {
+      content: "";
+      position: absolute;
+      pointer-events: none;
+      left: calc(-1 * var(--arm));
+      top: 0;
+      border-left: 1px solid light-dark(var(--color-ink-300), var(--color-ink-600));
+    }
+    &::before {
+      width: var(--arm);
+      height: 50%;
+      border-bottom: 1px solid light-dark(var(--color-ink-300), var(--color-ink-600));
+      border-bottom-left-radius: 4px;
+    }
+    /* A reply is met at its first line, however far its preview wraps. */
+    &[data-reply-bar-row]::before { height: 14px; }
+    /* A branch with its own details connects at the heading. Sibling timeline rows can share the stem. */
+    &[data-branch]::before {
+      height: 13px;
+      @media (pointer: coarse) { height: 19px; }
+    }
+    &:has(+ :not(:empty))::after, &[data-branch="middle"]::after { bottom: 0; }
   }
 }

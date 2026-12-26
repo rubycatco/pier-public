@@ -1,20 +1,9 @@
 /** Small pieces several screens share. */
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type MouseEventHandler, type ReactNode } from "react";
+import type { ComponentProps, MouseEventHandler, ReactNode } from "react";
 
-import { runtimeName } from "../agents/agentDetails.ts";
-import { avatarHandleOf, firstHandles, subscribeFirstHandles } from "../agents/firstHandles.ts";
-import { runtimeBrandIcons } from "../agents/runtimeBrand.ts";
-import type { SidebarActionIndicator } from "../messages/inboxSummary.ts";
-import { lastLetterAt } from "../messages/lastLetter.ts";
-import { portraitFor } from "../pixel/portraits.ts";
-import {
-  createWordmarkMorseController,
-  type MorseBeaconPhase,
-  type WordmarkMorseController,
-} from "../pwa/wordmarkMorse.ts";
-import { backLabelFor, currentPushedFrom, goBackFromPage } from "../backTo.ts";
-import { CHANNELS_HASH, isPlainLeftClick } from "../routes.ts";
+import { lastLetterAt } from "./lastLetter.ts";
+import { portraitFor } from "./portraits.ts";
 import { ICONS, type IconName } from "./icons.ts";
 
 export type AvatarSize = "icon-sm" | "icon" | "line" | "tiny" | "small" | "normal" | "message" | "medium" | "large";
@@ -32,7 +21,8 @@ const AVATAR_SIZE: Readonly<Record<AvatarSize, string>> = {
   large: "size-18",
 };
 
-const RUNTIME_BADGE: Readonly<Partial<Record<AvatarSize, string>>> = {
+/** The sizes with room for a badge, and where it sits. */
+const PORTRAIT_BADGE: Readonly<Partial<Record<AvatarSize, string>>> = {
   icon: "size-3 -bottom-1 p-px",
   tiny: "size-3.5 -bottom-1 p-px",
   small: "size-3.5 -bottom-0.5 p-px",
@@ -67,39 +57,36 @@ export function ComputerIcon({
   );
 }
 
-/** People have round portraits and agents have square ones. */
-export function Avatar({
+/** People have round portraits and agents have square ones. A page uses `Avatar` (Avatar.tsx), which knows Pier's agents. */
+export function Portrait({
   handle,
   agent,
   size = "normal",
   seed,
-  runtime,
+  badge,
 }: {
   readonly handle: string;
   readonly agent: boolean;
   readonly size?: AvatarSize;
   readonly seed?: string | null | undefined;
-  /** Pass the current runtime on an agent portrait that has room for its badge. */
-  readonly runtime?: string | null | undefined;
+  /** A mark on the lower corner, shown where the size has room for it. */
+  readonly badge?: { readonly title: string; readonly mark: ReactNode } | undefined;
 }) {
-  // A renamed agent looks as it did: its default is drawn from the handle it had first (agents/firstHandles.ts).
-  const known = useSyncExternalStore(subscribeFirstHandles, firstHandles, firstHandles);
-  const first = avatarHandleOf(known, handle);
-  const portrait = portraitFor(first, agent, seed);
+  const portrait = portraitFor(handle, agent, seed);
   const radius = agent ? agentRadius(size) : "rounded-full";
-  const badge = agent && runtime ? RUNTIME_BADGE[size] : undefined;
+  const place = badge && PORTRAIT_BADGE[size];
   return (
     <span
       aria-hidden="true"
       data-portrait={portrait}
-      className={`${badge ? "relative" : ""} block shrink-0 bg-cover ring-1 ring-ink-950/10 ring-inset select-none dark:ring-white/15 ${radius} ${AVATAR_SIZE[size]}`}
+      className={`${place ? "relative" : ""} block shrink-0 bg-cover ring-1 ring-ink-950/10 ring-inset select-none dark:ring-white/15 ${radius} ${AVATAR_SIZE[size]}`}
     >
-      {badge && runtime && (
+      {badge && place && (
         <span
-          title={runtimeName(runtime)}
-          className={`absolute -right-1 grid place-items-center rounded-full bg-paper ring-1 ring-ink-950/10 dark:bg-ink-950 dark:ring-white/20 ${badge}`}
+          title={badge.title}
+          className={`absolute -right-1 grid place-items-center rounded-full bg-paper ring-1 ring-ink-950/10 dark:bg-ink-950 dark:ring-white/20 ${place}`}
         >
-          <RuntimeIcon runtime={runtime} className="size-full" />
+          {badge.mark}
         </span>
       )}
     </span>
@@ -153,7 +140,7 @@ export function ActionBadge({
   compact = false,
 }: {
   readonly compact?: boolean;
-  readonly indicator: SidebarActionIndicator | undefined;
+  readonly indicator: { readonly kind: "none" } | { readonly kind: "count"; readonly count: number; readonly capped: boolean } | undefined;
   readonly label?: string;
 }) {
   if (indicator === undefined || indicator.kind === "none") return null;
@@ -200,8 +187,6 @@ export function Working({ label }: { readonly label: string }) {
     </span>
   );
 }
-
-export { formatTime } from "../time.ts";
 
 /** The main action on the screen. */
 export const PRIMARY_BUTTON =
@@ -504,50 +489,10 @@ export const QUESTION_BOX = {
 } as const;
 
 /**
- * A reference in a line of text, drawn like a ticket (`messageBranches.css`): put `RefParts` in it. It takes no height
+ * A reference in a line of text, drawn like a ticket (`messageRows.css`): put `RefParts` in it. It takes no height
  * from its line, and a long one breaks across two.
  */
 export const REF_STUB = "ref-stub text-ink-800 no-underline outline-focus hover:bg-ink-100 dark:text-ink-100 dark:hover:bg-ink-700";
-
-export function PierMark({ className }: { readonly className: string }) {
-  return <span aria-hidden="true" data-pier-mark="" className={`block shrink-0 ${className}`} />;
-}
-
-/** Clicking the beacon flashes `PIER` in Morse code. */
-export function Wordmark({ large = false, compact = false }: { readonly large?: boolean; readonly compact?: boolean }) {
-  const [beaconPhase, setBeaconPhase] = useState<MorseBeaconPhase>("idle");
-  const mountedRef = useRef(true);
-  const morseRef = useRef<WordmarkMorseController | undefined>(undefined);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      morseRef.current?.stop();
-      morseRef.current = undefined;
-    };
-  }, []);
-
-  const handleBeaconClick = useCallback(() => {
-    morseRef.current ??= createWordmarkMorseController({
-      onPhase: (phase) => {
-        if (mountedRef.current) setBeaconPhase(phase);
-      },
-    });
-    morseRef.current.trigger();
-  }, []);
-
-  return (
-    <button
-      type="button"
-      aria-label="Flash Pier in Morse code"
-      className={`pixel-wordmark ${compact ? "size-8" : large ? "w-[138px]" : "w-[92px]"}`}
-      data-compact={compact || undefined}
-      data-beacon-phase={beaconPhase}
-      onClick={handleBeaconClick}
-    />
-  );
-}
 
 /** Every screen's top bar: the same height, the title first. A page takes `PageHeader`, which has the sky in it. */
 export const HEADER =
@@ -618,16 +563,16 @@ export function segmentClass(active: boolean) {
 
 /** Back to the list a screen came from; on a wide window the sidebar is that list, unless `always`. */
 export function BackLink({
-  href = CHANNELS_HASH,
-  label = "Back to all conversations",
+  href,
+  label,
   always = false,
   until = "md",
   children = <Icon name="back" />,
   className = "",
   onClick,
 }: {
-  readonly href?: string;
-  readonly label?: string;
+  readonly href: string;
+  readonly label: string;
   readonly always?: boolean;
   readonly until?: "md" | "lg";
   readonly children?: ReactNode;
@@ -639,19 +584,6 @@ export function BackLink({
     <a href={href} onClick={onClick} aria-label={label} className={`${ICON_BUTTON} -ml-1.5 ${visibility} ${className}`}>
       {children}
     </a>
-  );
-}
-
-/** A `BackLink` that goes back to the list this page was opened from on a phone (`backTo.ts`), else to its usual parent. */
-export function ReturningBackLink(props: Parameters<typeof BackLink>[0]) {
-  const from = currentPushedFrom();
-  if (from === undefined) return <BackLink {...props} />;
-  return (
-    <BackLink {...props} href={from} label={backLabelFor(from)} onClick={(event) => {
-      if (!isPlainLeftClick(event)) return;
-      event.preventDefault();
-      goBackFromPage();
-    }} />
   );
 }
 
@@ -702,75 +634,6 @@ export function ChannelIcon({
   readonly className?: string;
 }) {
   return <Icon name={channelSigil(kind)} className={className} />;
-}
-
-/**
- * A runtime's own product icon (`Claude Code`, `Codex`, `Antigravity`), switching standalone
- * light/dark assets via Tailwind's `dark:` variant where a brand provides
- * them, and falling back to a neutral terminal mark for any runtime Pier does not know.
- */
-export function RuntimeIcon({
-  runtime,
-  className = "size-3.5",
-  title,
-}: {
-  readonly runtime: string;
-  readonly className?: string;
-  /** Optional tooltip when the icon appears without the runtime's name beside it. */
-  readonly title?: string | undefined;
-}) {
-  const icons = runtimeBrandIcons(runtime);
-  if (icons === null) {
-    return (
-      <span
-        title={title}
-        aria-hidden="true"
-        data-runtime-icon={runtime}
-        data-runtime-icon-kind="fallback"
-        className={`inline-block shrink-0 text-ink-400 dark:text-ink-500 ${className}`}
-      >
-        <Icon name="runs" className="size-full" monochrome />
-      </span>
-    );
-  }
-  if (icons.light !== icons.dark) {
-    return (
-      <span
-        aria-hidden="true"
-        data-runtime-icon={runtime}
-        data-runtime-icon-kind="brand"
-        title={title}
-        className={`inline-flex shrink-0 items-center justify-center select-none ${className}`}
-      >
-        <img
-          src={icons.light}
-          alt=""
-          draggable={false}
-          data-runtime-icon-variant="light"
-          className="size-full object-contain dark:hidden"
-        />
-        <img
-          src={icons.dark}
-          alt=""
-          draggable={false}
-          data-runtime-icon-variant="dark"
-          className="hidden size-full object-contain dark:block"
-        />
-      </span>
-    );
-  }
-  return (
-    <img
-      src={icons.light}
-      alt=""
-      aria-hidden="true"
-      data-runtime-icon={runtime}
-      data-runtime-icon-kind="brand"
-      title={title}
-      draggable={false}
-      className={`inline-block shrink-0 object-contain select-none ${className}`}
-    />
-  );
 }
 
 /** A push pin: outlined when unpinned, filled when pinned. */

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 
 import type { TaskDto, TaskResponse } from "@pier/shared/protocol";
+import { reportFailure } from "@pier/design/kit";
 
 import { ApiError } from "../api/client.ts";
 import { keepingDocChanges } from "../docs/docChangeLine.ts";
@@ -12,7 +13,6 @@ import { mayAnswer, mayDecideApproval } from "../tasks/board.ts";
 import { activeDecisionFor, type TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { useAskDraft } from "./askDraft.ts";
-import { reportFailure } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 /** Whether `me` can answer or decide what the Task asks: any of it, or the one thing of one of `asksOf`. */

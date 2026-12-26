@@ -7,11 +7,14 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
+import { KitProvider } from "@pier/design/kit";
+
 import { installAppearance } from "../appearance.ts";
 import "../index.css";
-import "../pixel/portraits.css";
+import "@pier/design/portraits.css";
+import "@pier/design/theme.css";
+import "@pier/design/brand.css";
 import "../pixel/theme.css";
-import { KitProvider } from "../ui/kit.tsx";
 import { KitFrames } from "./KitFrames.tsx";
 import { KitSamples } from "./KitSamples.tsx";
 

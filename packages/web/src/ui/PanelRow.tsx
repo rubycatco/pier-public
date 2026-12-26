@@ -6,8 +6,9 @@
 import type { ReactNode, Ref } from "react";
 
 import type { MessageDto, PanelConclusionDto } from "@pier/shared/protocol";
+import { MESSAGE_ROW } from "@pier/design/bits";
+import { PierMark } from "@pier/design/brand";
 
-import { MESSAGE_ROW, PierMark } from "./bits.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 

@@ -14,6 +14,7 @@ import type {
 } from "@pier/shared/protocol";
 
 import { messageText } from "./messages/docReview.ts";
+import { marksMention } from "./messages/inboxSummary.ts";
 import type { ThreadUnreadMark } from "./messages/threadInbox.ts";
 import { dmParentOfThread, isDmThreadConversation } from "./routes.ts";
 import { channelBareName, COLLAPSED_UNREAD_CAP, type PinnedSidebarEntry, type SidebarCollapsedState } from "./sidebar.ts";
@@ -82,7 +83,7 @@ export interface MobileActorCandidate {
 
 export type MobileInboxLookupEntry = Pick<
   InboxEntry,
-  "unread" | "unread_capped" | "mentioned" | "last_chat_at" | "last_message"
+  "unread" | "unread_capped" | "mentioned" | "needs_me" | "later_until" | "last_chat_at" | "last_message"
 >;
 
 export interface MobileRowDetails {
@@ -234,10 +235,10 @@ export function buildDmWorkingLabels(
   return labels;
 }
 
-const unreadOf = (entry: MobileInboxLookupEntry | undefined): MobileUnread | undefined =>
+const unreadOf = (entry: MobileInboxLookupEntry | undefined, isDoc = false): MobileUnread | undefined =>
   entry === undefined || entry.unread <= 0
     ? undefined
-    : { count: entry.unread, capped: entry.unread_capped, mentioned: entry.mentioned };
+    : { count: entry.unread, capped: entry.unread_capped, mentioned: marksMention(entry, isDoc) };
 
 const epochMs = (iso: string | null | undefined): number => {
   if (iso === null || iso === undefined || iso === "") return Number.NEGATIVE_INFINITY;
@@ -390,7 +391,7 @@ export function buildMobileConversationListModel<
         const inboxEntry = inboxByTarget.get(entry.doc.ref);
         filteredDocs.push({
           doc: entry.doc,
-          unread: unreadOf(inboxEntry),
+          unread: unreadOf(inboxEntry, true),
           working: channelWorking.get(entry.doc.conversation_id),
           ...inboxPreview(inboxEntry),
         });
@@ -470,7 +471,7 @@ export function buildMobileConversationListModel<
     } else if (entry.kind === "doc") {
       const { doc } = entry;
       const inboxEntry = inboxByTarget.get(doc.ref);
-      const unread = unreadOf(inboxEntry);
+      const unread = unreadOf(inboxEntry, true);
       const working = channelWorking.get(doc.conversation_id);
       if (unread !== undefined || working !== undefined) {
         active.push({

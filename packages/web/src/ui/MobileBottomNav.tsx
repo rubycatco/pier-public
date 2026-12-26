@@ -1,6 +1,9 @@
 import { Menu } from "@base-ui/react/menu";
 import { useMemo, useRef, useState, type MouseEventHandler, type ReactNode, type Ref } from "react";
 
+import { Icon } from "@pier/design/bits";
+import { POP, SURFACE } from "@pier/design/kit";
+
 import { sidebarActionIndicator, type SidebarActionIndicator } from "../messages/inboxSummary.ts";
 import { describeThreadUnreadMark, threadsEntryMark } from "../messages/threadInbox.ts";
 import { describeMobileUnread, mobileThreadsUnread } from "../mobileSidebar.ts";
@@ -17,9 +20,8 @@ import { savedFooterPlace } from "../saved/saved.ts";
 import { isArchived } from "../agents/archived.ts";
 import type { Liveness } from "../sync/eventSocket.ts";
 import type { BoardLink } from "../tasks/boardNavigation.ts";
-import { Avatar, Icon } from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
 import { MobileCount, MobileUnreadBadge } from "./MobileCount.tsx";
-import { POP, SURFACE } from "./kit.tsx";
 import { useUndeployedReleaseSummary } from "./ReleaseInfo.tsx";
 import {
   useActors,

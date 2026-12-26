@@ -1,12 +1,12 @@
 import { useLayoutEffect, useRef } from "react";
 
 import type { RunContextReading } from "@pier/shared/protocol";
+import { LINK, METER_FILL, Working } from "@pier/design/bits";
 
 import { RUNS_HASH } from "../routes.ts";
 import { describeRunActivity } from "../runs/activity.ts";
 import { describeContext } from "../runs/contextUsage.ts";
 import { formatHourMinute } from "../time.ts";
-import { LINK, METER_FILL, Working } from "./bits.tsx";
 import { TranscriptView, useRunLogs } from "./RunTranscript.tsx";
 import { useDisplayTimeZone, useNow, useRuns } from "./session.ts";
 

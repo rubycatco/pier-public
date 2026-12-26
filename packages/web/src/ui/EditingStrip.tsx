@@ -1,5 +1,6 @@
+import { Working } from "@pier/design/bits";
+
 import { hashForDoc } from "../routes.ts";
-import { Working } from "./bits.tsx";
 import { RefStub } from "./RefStub.tsx";
 import { useRuns } from "./session.ts";
 import { Who } from "./Who.tsx";

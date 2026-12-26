@@ -40,6 +40,8 @@ describeWeb("Diagrams and Task views wherever Markdown is shown (T-1177)", () =>
       await page.goto(`${server.url}/#/c/${channelName}`);
       const message = page.locator("[data-message-scroller]");
       await message.locator('.diagram-frame[data-drawn="true"]').waitFor();
+      // It runs scripts, so it must have no origin: with `allow-same-origin` it would be part of this page (DESIGN.md §6 rule 5).
+      expect(await message.locator('.diagram-frame[data-drawn="true"] iframe').getAttribute("sandbox"), "the diagram's sandbox").toBe("allow-scripts");
       await message.locator("[data-task-view-block] [data-task-card]").filter({ hasText: "Approve the plan" }).waitFor();
       await message.locator("pre code").getByText("<p>A mockup</p>").waitFor();
       expect(await message.locator("[data-html-block]").count()).toBe(0);

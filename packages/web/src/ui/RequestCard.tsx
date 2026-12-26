@@ -1,11 +1,11 @@
 import { createContext, useContext, useState } from "react";
 
 import type { MessageDto, MessageRequestDto } from "@pier/shared/protocol";
+import { ANSWER_BUTTON, DECLINE_BUTTON, INSET, QUESTION_BOX, YouDot } from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
 
 import { mayDecideRequest, requestStandingText } from "../messages/ownerRequests.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
-import { ANSWER_BUTTON, DECLINE_BUTTON, INSET, QUESTION_BOX, YouDot } from "./bits.tsx";
-import { reportFailure } from "./kit.tsx";
 import { messageOf, useInbox, useSession } from "./session.ts";
 
 /** How each request among the conversation's messages stands as the page holds it (messages/ownerRequests.ts). */

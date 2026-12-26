@@ -13,11 +13,12 @@ import {
   WORKSHOP_PORTRAITS,
   type MeResponse,
 } from "@pier/shared/protocol";
+import { ALERT, GROUP_LABEL, Icon, LIST_CHOICE, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
+import { PORTRAIT_NAMES } from "@pier/design/portraitNames";
+import { ModalDialog } from "@pier/design/kit";
 
-import { PORTRAIT_NAMES } from "../pixel/portraitNames.ts";
 import { queryRefresherOf, refreshActorQueries } from "../sync/queryRefresh.ts";
-import { ALERT, Avatar, GROUP_LABEL, Icon, LIST_CHOICE, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
-import { ModalDialog } from "./kit.tsx";
+import { Avatar } from "./Avatar.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 const AGENT_GROUPS = [

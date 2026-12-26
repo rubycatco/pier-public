@@ -8,13 +8,13 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import type { DocConflictDetails } from "@pier/shared/protocol";
+import { ALERT, DANGER_BUTTON, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
+import { reportFailure, toasts } from "@pier/design/kit";
 
 import { ApiError } from "../api/client.ts";
 import type { DocEditDraft } from "../docs/docEditDrafts.ts";
 import { resolutionsFor, withChoices, type ConflictChoice } from "../docs/docPage.ts";
-import { ALERT, DANGER_BUTTON, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { reportFailure, toasts } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 type Refusal =

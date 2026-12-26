@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { Icon } from "@pier/design/bits";
+
 import { loadSidebarWidth, MIN_SIDEBAR_WIDTH, saveSidebarWidth, sidebarSize } from "../sidebarWidth.ts";
-import { Icon } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 
 interface Drag {

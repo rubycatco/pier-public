@@ -3,10 +3,12 @@
 import { useState } from "react";
 
 import type { LivePanelRunDto } from "@pier/shared/protocol";
+import { CHIP, INLINE_QUIET_BUTTON, LINK, LIST_PANEL, TONE, Working, SECTION_TITLE } from "@pier/design/bits";
 
 import { byPanel, livePanelHeading, panelRunName, panelRuntimeName, stopNote } from "../panels/livePanels.ts";
 import { hashForConversation } from "../routes.ts";
-import { CHIP, formatTime, INLINE_QUIET_BUTTON, LINK, LIST_PANEL, RuntimeIcon, TONE, Working, SECTION_TITLE } from "./bits.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 import { Transcript } from "./RunTranscript.tsx";
 import { useSession } from "./session.ts";
 import { StopButton } from "./StopButton.tsx";

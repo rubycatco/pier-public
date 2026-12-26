@@ -7,12 +7,12 @@
 import { keepPreviousData, useQueries } from "@tanstack/react-query";
 
 import type { DocDto } from "@pier/shared/protocol";
+import type { IconName } from "@pier/design/icons";
+import { Icon } from "@pier/design/bits";
 
 import { openFrom } from "../backTo.ts";
 import { hashForBoard, isPlainLeftClick } from "../routes.ts";
 import { doneLabel, workStatus, type WorkBall, type WorkRow } from "../tasks/byWork.ts";
-import type { IconName } from "./icons.ts";
-import { Icon } from "./bits.tsx";
 import { useSession } from "./session.ts";
 import { RefStub } from "./RefStub.tsx";
 

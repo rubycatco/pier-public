@@ -8,7 +8,6 @@ import {
   AgentTag,
   ALERT,
   ALERT_TEXT,
-  Avatar,
   ChannelIcon,
   CHIP,
   CHIP_BUTTON,
@@ -32,26 +31,35 @@ import {
   PANEL,
   PICTURE_CHOICE,
   PICTURE_REMOVE,
-  PierMark,
   PinIcon,
+  Portrait,
   PRIMARY_BUTTON,
   QUIET_BUTTON,
   REF_STUB,
   routeStubClass,
-  RuntimeIcon,
   STATUS_ROW,
   TASK_ROUTE,
   TONE,
   UnreadBadge,
-  Wordmark,
   Working,
   YouDot,
-} from "../ui/bits.tsx";
-import { RowTime } from "../ui/MessageBody.tsx";
-import { BOTTOM_SHEET, MENU_ITEM, ModalDialog, MoreMenu, POP, reportFailure, SURFACE } from "../ui/kit.tsx";
-import { computerDevice } from "../manage/computerDevice.ts";
-import type { KitSection } from "./KitSamples.tsx";
-import { RefParts, RefStub } from "../ui/RefStub.tsx";
+} from "../src/bits.tsx";
+import { BOTTOM_SHEET, MENU_ITEM, ModalDialog, MoreMenu, POP, reportFailure, SURFACE } from "../src/kit.tsx";
+
+import type { KitSection } from "./sections.ts";
+
+const COMPUTER = new URL("./computer.svg", import.meta.url).href;
+
+/** A reference as a page draws it: the mark of what it leads to, and its number. */
+function Stub({ mark, text, href }: { readonly mark: "board" | "docs"; readonly text: string; readonly href?: string }) {
+  const parts = <><span data-ref-mark=""><Icon name={mark} monochrome className="size-3.5" /></span>{text}</>;
+  return href === undefined ? <span className={REF_STUB}>{parts}</span> : <a href={href} className={REF_STUB}>{parts}</a>;
+}
+
+/** The time beside a name in a list of messages. A page writes it for the reader's own clock. */
+function Time({ at, children }: { readonly at: string; readonly children: string }) {
+  return <time dateTime={at} className="ml-auto shrink-0 font-mono text-[11px] leading-4 tabular-nums text-ink-500 dark:text-ink-400">{children}</time>;
+}
 
 function MoreChipsSample() {
   const [showAll, setShowAll] = useState(false);
@@ -80,7 +88,7 @@ function StatusRowsSample() {
         <span className="text-[11px] font-semibold tabular-nums text-you">2h</span>
       </div>
       <div className={STATUS_ROW}>
-        <span className={MESSAGE_ROW.stub}><Icon name="working" monochrome className="size-3.5 text-working" /><span className="font-mono text-[11px] font-semibold tabular-nums">T-1536</span></span>
+        <span className={MESSAGE_ROW.stub}><Icon name="working" monochrome className="size-3.5 text-working" /><span className="font-mono text-[11px] font-semibold tabular-nums">T-1234</span></span>
         <span className="min-w-0 truncate font-semibold">release-captain</span>
         <span className="min-w-0 truncate">just now “The page is next: a progress bar, and a way to stop it.”</span>
         <span className="text-[11px] tabular-nums">12m</span>
@@ -133,7 +141,7 @@ function BuildSample({ label }: { readonly label: string }) {
       </button>
       {open && (
         <a href="#MESSAGE_ROW" className={MESSAGE_ROW.detail}>
-          <RefStub text="T-42" /><span>Phone screenshots</span><span>PR #28</span>
+          <span className="text-sm leading-4"><Stub mark="board" text="T-42" /></span><span>Phone screenshots</span><span>PR #28</span>
         </a>
       )}
     </div>
@@ -145,11 +153,11 @@ function MessageRowsSample() {
   return (
     <div className="@container/messages w-full space-y-2 text-xs">
       <div className={MESSAGE_ROW.row}>
-        <span className={MESSAGE_ROW.mark}><Avatar handle="bob" agent size="message" runtime="claude" /></span>
+        <span className={MESSAGE_ROW.mark}><Portrait handle="bob" agent size="message" /></span>
         <div className={MESSAGE_ROW.words}>
           <div className={MESSAGE_ROW.byline}>
             <span className={MESSAGE_ROW.name}>bob</span>
-            <RowTime at="2026-12-20T14:55:00Z" />
+            <Time at="2026-12-20T14:55:00Z">14:55</Time>
             <span className={MESSAGE_ROW.unread}>New</span>
           </div>
           <p className="text-sm">The phone screenshots are ready.</p>
@@ -157,7 +165,7 @@ function MessageRowsSample() {
             <div data-reply-bar-row className="@container/replies flex pb-1">
               <div className={MESSAGE_ROW.replyArea}><div className={`${MESSAGE_ROW.reply} ${MESSAGE_ROW.newReplies} ${MESSAGE_ROW.joined}`}>
                 <a href="#MESSAGE_ROW" className={`${MESSAGE_ROW.preview} col-span-full -mt-1 pt-1`}>
-                  <Avatar handle="ada" agent size="icon" />
+                  <Portrait handle="ada" agent size="icon" />
                   <span data-reply-preview className="min-w-0 truncate"><strong>ada</strong> I’ll check the narrowest screen in T-42.</span>
                   <span data-thread-caption className="flex min-w-0 items-center gap-1.5 text-signal-700 dark:text-signal-300">
                     1 reply · 1 new
@@ -196,7 +204,7 @@ function MessageRowsSample() {
         <span className={MESSAGE_ROW.mark}><Icon name="check" className="size-4" /></span>
         <div className={`${MESSAGE_ROW.words} flex items-baseline gap-2`}>
           <span className="min-w-0">T-42 is done</span>
-          <RowTime at="2026-12-20T15:31:00Z" />
+          <Time at="2026-12-20T15:31:00Z">15:31</Time>
         </div>
         <span className={MESSAGE_ROW.menu}><Icon name="more" /></span>
       </div>
@@ -240,10 +248,10 @@ function PopoverSample() {
         <Popover.Positioner className="z-50 outline-none" sideOffset={4} align="start">
           <Popover.Popup className={`${SURFACE} ${POP} w-64 p-3 text-sm`}>
             <span className="flex items-center gap-2">
-              <Avatar handle="alice" agent={false} size="tiny" /> alice
+              <Portrait handle="alice" agent={false} size="tiny" /> alice
             </span>
             <span className="mt-2 flex items-center gap-2">
-              <Avatar handle="bob" agent size="tiny" /> bob <AgentTag />
+              <Portrait handle="bob" agent size="tiny" /> bob <AgentTag />
             </span>
           </Popover.Popup>
         </Popover.Positioner>
@@ -286,7 +294,7 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
     samples: [
       {
         name: "LIST_PANEL",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "Rows on one panel, divided by hairlines. Give empty, loading and failed lists their own states below.",
         code: `<ul className={LIST_PANEL}>\n  <li className="px-3 py-2">…</li>\n</ul>`,
         sample: (
@@ -299,56 +307,56 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "PANEL",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "A card or a form that stands by itself. Add its padding.",
         code: `<div className={\`\${PANEL} p-3\`}>…</div>`,
         sample: <div className={`${PANEL} w-full p-3 text-sm`}>Wakes this week: 214</div>,
       },
       {
         name: "INSET",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "What is set inside a card or a message: a quote, code or a preview. Add its padding.",
         code: `<pre className={\`\${INSET} p-2.5\`}>…</pre>`,
         sample: <pre className={`${INSET} w-full p-2.5 font-mono text-xs`}>pier read T-42 --unread</pre>,
       },
       {
         name: "NOTICE",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "A box that says something went wrong or needs care. Add its padding and text size.",
         code: `<div role="alert" className={\`\${NOTICE} px-3 py-2 text-xs\`}>…</div>`,
         sample: <div className={`${NOTICE} w-full px-3 py-2 text-xs`}>This Run stopped before it answered.</div>,
       },
       {
         name: "NOTICE_BAR",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "The same across the whole width of a page or a pane, such as under its header.",
         code: `<p role="status" className={\`\${NOTICE_BAR} px-4 py-2 text-xs\`}>…</p>`,
         sample: <p className={`${NOTICE_BAR} w-full px-4 py-2 text-xs`}>Offline. What you send waits here.</p>,
       },
       {
         name: "EMPTY_LIST",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "What a list says when it has nothing, in its place.",
         code: `<p className={EMPTY_LIST}>Nothing waits on you.</p>`,
         sample: <p className={`${EMPTY_LIST} w-full`}>Nothing waits on you.</p>,
       },
       {
         name: "PAGE_NOTICE",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "A whole page's state, centered: not found, no access, still loading.",
         code: `<p className={PAGE_NOTICE}>This Doc was deleted.</p>`,
         sample: <p className={PAGE_NOTICE}>This Doc was deleted or you cannot see it.</p>,
       },
       {
         name: "ALERT_TEXT",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "The color of ALERT for words of another size, or for a mark beside them.",
         code: `<p role="alert" className={\`text-xs \${ALERT_TEXT}\`}>{why}</p>`,
         sample: <span className={`text-xs ${ALERT_TEXT}`}>Run failed, retrying at 18:40</span>,
       },
       {
         name: "ALERT",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "Why something failed, next to the form or list it is about. Keep the way to try again beside it.",
         code: `<p role="alert" className={ALERT}>Could not save: {why}</p>`,
         sample: (
@@ -360,7 +368,7 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "Facts",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "What is known about one thing, such as a Run, a computer or a decision: names and values in two columns. The names line up with no width given; a long name wraps at two fifths of the width, and values wrap beside it.",
         code: `<Facts className="mt-2">\n  <Fact name="Ran">14:02 – 14:09 · 7 min</Fact>\n  {model !== null && <Fact name="Model">{model}</Fact>}\n</Facts>`,
         sample: (
@@ -376,13 +384,13 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "Fact",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "One name and its value in Facts. The value may hold a reference, a chip or a link; the name may be words or a colored legend.",
-        code: `<Fact name="Task"><RefStub text="T-42" /></Fact>`,
+        code: `<Fact name="State"><span className={\`\${CHIP} \${TONE.active}\`}>in progress</span></Fact>`,
         sample: (
           <Facts className="w-full">
             <Fact name="Task">
-              <RefStub text="T-42" />
+              <Stub mark="board" text="T-42" />
             </Fact>
             <Fact name="State">
               <span className={`${CHIP} ${TONE.active}`}>in progress</span>
@@ -404,7 +412,7 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
     samples: [
       {
         name: "UnreadBadge",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "How much is unread, red when it mentions the reader. Nothing when nothing is unread. `unit` where a bare number could mislead.",
         code: `<UnreadBadge unread={{ count, capped, mentioned }} />`,
         sample: (
@@ -418,7 +426,7 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "ActionBadge",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "What waits on the reader on Board or Docs: a count.",
         code: `<ActionBadge indicator={{ kind: "count", count: 2, capped: false }} label="Decisions" />`,
         sample: (
@@ -430,21 +438,21 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "YouDot",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "One thing that waits on the reader, where its row has no red count or other red mark. Leave out the label where the words beside it say who is asked.",
         code: `<YouDot label="Waits on you" />`,
         sample: <YouDot label="Waits on you" />,
       },
       {
         name: "Working",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "An agent is working. The label is read out and shown on hover.",
         code: `<Working label="bob is working" />`,
         sample: <Working label="bob is working" />,
       },
       {
         name: "CHIP",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "A word about state. Always with a TONE.",
         code: `<span className={\`\${CHIP} \${TONE.active}\`}>In progress</span>`,
         sample: (
@@ -457,7 +465,7 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "LIST_CHOICE",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "Select an item to open beside a list. Mark the open item with aria-current.",
         code: '<a className={LIST_CHOICE} href={href} aria-current={selected || undefined}>…</a>',
         sample: (
@@ -469,7 +477,7 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "PICTURE_CHOICE",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "Pick one picture of several to show large. Mark the open one with aria-current and give each its size and a name.",
         code: `<button type="button" className={\`\${PICTURE_CHOICE} h-11 w-[54px]\`} aria-label="Show plan.png" aria-current={open || undefined}><img … /></button>`,
         sample: (
@@ -481,7 +489,7 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "PICTURE_REMOVE",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "Take a picture back out of a draft, from its corner. Give it a name and place it on the picture.",
         code: `<button type="button" className={\`\${PICTURE_REMOVE} absolute -top-1 -right-1\`} aria-label="Remove plan.png"><Icon name="close" className="size-3.5" /></button>`,
         sample: (
@@ -493,35 +501,35 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "STATUS_ROW",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "A short progress note under the message that led to the Task. Give it the stub with the mark and number, the assignee, the progress and the age.",
-        code: `<div className={STATUS_ROW}><span className={MESSAGE_ROW.stub}><Icon name="clock" />T-42</span><Who handle="bob" /><span className="min-w-0 truncate">back 15:25</span><span>12m</span></div>`,
+        code: `<div className={STATUS_ROW}><span className={MESSAGE_ROW.stub}><Icon name="clock" />T-42</span><span className="font-semibold">bob</span><span className="min-w-0 truncate">back 15:25</span><span>12m</span></div>`,
         sample: <StatusRowsSample />,
       },
       {
         name: "MESSAGE_ROW",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "Keep the name and time above the text. A new portrait starts a paragraph. Use `branches` to connect a reply’s bubble and progress links, each with its `stub`, to their source in an `@container/messages`. A release is a `line` across the list, whose `fold` button opens the group. Each `branchFold` opens its `detail` links.",
-        code: '<li className={MESSAGE_ROW.row}><span className={MESSAGE_ROW.mark}><Avatar handle="bob" agent size="message" /></span><div className={MESSAGE_ROW.words}><div className={MESSAGE_ROW.byline}><span className={MESSAGE_ROW.name}>bob</span><RowTime at={at} /></div>…</div></li>',
+        code: '<li className={MESSAGE_ROW.row}><span className={MESSAGE_ROW.mark}><Portrait handle="bob" agent size="message" /></span><div className={MESSAGE_ROW.words}><div className={MESSAGE_ROW.byline}><span className={MESSAGE_ROW.name}>bob</span><time dateTime={at}>14:55</time></div>…</div></li>',
         sample: <MessageRowsSample />,
       },
       {
         name: "TASK_ROUTE",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "A Doc's Tasks in the order they are done. A `chain` holds Tasks that depend on each other. Those that can be done at the same time touch in one `step`, with a `line` only before a step that needs the one on its left. Tasks with no order between them are chains of their own. In a list, `inList` lets the stubs of a step touch and `drop` leads down to the next row.",
         code: '<div className={TASK_ROUTE.chain}><span className={TASK_ROUTE.step}><span className={TASK_ROUTE.line} /><span className={TASK_ROUTE.stop}>…</span><span className={TASK_ROUTE.stop}>…</span></span></div>',
         sample: <RouteSample />,
       },
       {
         name: "routeStubClass",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "The stub of a stop on a `TASK_ROUTE`: a dark frame while its Task is in progress or waits, a faint one before and after.",
-        code: "<TaskLink taskRef={task.ref} className={routeStubClass(isUnderWay(row))}>…</TaskLink>",
+        code: "<a href={href} className={routeStubClass(underWay)}>…</a>",
         sample: <RouteSample />,
       },
       {
         name: "METER_FILL",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "The filled part of a bar that shows how much of a limit is used: normal, high, and full, the darkest.",
         code: '<div className={METER_FILL[level]} style={{ width: "82%" }} />',
         sample: (
@@ -534,14 +542,14 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "GROUP_HEADING",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "The title and count of a group of rows. The rows go under it in GROUP_ROWS.",
         code: `<h2 className={GROUP_HEADING}>Waiting <span className="text-[13px] font-medium">2</span></h2>`,
         sample: <h2 className={`${GROUP_HEADING} w-full`}>Waiting <span className="text-[13px] font-medium">2</span></h2>,
       },
       {
         name: "GROUP_ROWS",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "Space the rows under a GROUP_HEADING. A list that stands alone takes LIST_PANEL.",
         code: `<ul className={GROUP_ROWS}><li>…</li></ul>`,
         sample: (
@@ -553,14 +561,14 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "CHIP_BUTTON",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "Opens what a row of chips leaves out: say how many, and Show less once open. Or filters a list, with aria-pressed.",
         code: `<button type="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)} className={CHIP_BUTTON}>{showAll ? "Show less" : "+2"}</button>\n<button type="button" aria-pressed={on} onClick={() => setOn(!on)} className={CHIP_BUTTON}>4 working</button>`,
         sample: <><MoreChipsSample /><FilterChipSample /></>,
       },
       {
         name: "TONE",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "The few tones a CHIP comes in: active for what is in progress, amber for what went wrong, stopped or runs low, emerald for done. What waits on the reader has no chip: its words are `text-you`.",
         code: `TONE.neutral | TONE.signal | TONE.active | TONE.amber | TONE.emerald`,
         sample: (
@@ -573,18 +581,16 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "REF_STUB",
-        from: "ui/bits.tsx",
-        use: "A reference anywhere: a ticket with a mark, a dashed tear and the number. In a row use RefStub with the `text`, and `href` for a link. Its mark is a plain Task where the row says how the Task stands, and `live` shows how it stands now. In a line of text the words are RefParts, which Markdown does by itself. It adds no height to its line, and a long one breaks across two.",
-        code: `<RefStub text="T-42" href="#/t/T-42" />`,
+        from: "@pier/design/bits",
+        use: "A reference anywhere: a ticket with a mark, a dashed tear and the number. Put the mark in `data-ref-mark`. It adds no height to its line, and a long one breaks across two.",
+        code: `<a href={href} className={REF_STUB}>\n  <span data-ref-mark=""><Icon name="board" monochrome className="size-3.5" /></span>T-42\n</a>`,
         sample: (
           <>
-            <RefStub text="T-42" />
-            <RefStub text="D-239" href="#REF_STUB" />
-            <RefStub text="#general:12" />
-            <RefStub text="dm:alice+bob:7" />
+            <span className="text-sm leading-4"><Stub mark="board" text="T-42" /></span>
+            <span className="text-sm leading-4"><Stub mark="docs" text="D-12" href="#REF_STUB" /></span>
+            <span className="text-sm leading-4"><span className={REF_STUB}><span data-ref-mark="#">#</span>general:12</span></span>
             <p className="max-w-72 basis-full text-sm">
-              Done in <a href="#REF_STUB" className={REF_STUB}><RefParts text="T-42:5" viewer="alice" /></a>, as{" "}
-              <a href="#REF_STUB" className={REF_STUB}><RefParts text="D-12 §4「Before the release」" viewer="alice" /></a> asks.
+              Done in <Stub mark="board" text="T-42:5" href="#REF_STUB" />, as <Stub mark="docs" text="D-12 §4「Before the release」" href="#REF_STUB" /> asks.
             </p>
           </>
         ),
@@ -597,9 +603,9 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
     samples: [
       {
         name: "MoreMenu",
-        from: "ui/kit.tsx",
+        from: "@pier/design/kit",
         use: "What is less often wanted, behind a More button. handsOffFocus when the action opens a dialog or pane.",
-        code: `<MoreMenu label="More for D-239" actions={[{ label: "Copy link", onSelect: copy }]} />`,
+        code: `<MoreMenu label="More for this Doc" actions={[{ label: "Copy link", onSelect: copy }]} />`,
         sample: (
           <MoreMenu
             label="More for this sample"
@@ -613,14 +619,14 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "ModalDialog",
-        from: "ui/kit.tsx",
+        from: "@pier/design/kit",
         use: "A modal sheet. Give finalFocus the button that opened it; size medium or wide for figures or a timeline.",
         code: `<ModalDialog open={open} onClose={close} finalFocus={() => openerRef.current ?? true}\n  title="Rename the Doc" footer={…}>…</ModalDialog>`,
         sample: <DialogSample />,
       },
       {
         name: "reportFailure",
-        from: "ui/kit.tsx",
+        from: "@pier/design/kit",
         use: "An action failed where no form can say so beside it: a toast at the top right.",
         code: `reportFailure("Could not pin the message", why);`,
         sample: (
@@ -631,28 +637,28 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "SURFACE",
-        from: "ui/kit.tsx",
+        from: "@pier/design/kit",
         use: "The surface of a popup of one's own on Base UI. Reach for Select, MoreMenu or ModalDialog first.",
         code: `<Popover.Popup className={\`\${SURFACE} \${POP} w-64 p-3\`}>…</Popover.Popup>`,
         sample: <PopoverSample />,
       },
       {
         name: "BOTTOM_SHEET",
-        from: "ui/kit.tsx",
+        from: "@pier/design/kit",
         use: "What slides up from the bottom of a phone, such as a comment on a Doc. The line is on its open edge only.",
         code: `<div className={\`\${BOTTOM_SHEET} w-full px-3 pt-3\`}>…</div>`,
         sample: <div className={`${BOTTOM_SHEET} w-full px-3 pt-3 text-sm`}>Comment on the passage</div>,
       },
       {
         name: "POP",
-        from: "ui/kit.tsx",
+        from: "@pier/design/kit",
         use: "How every popup fades and settles in, and back out. Goes with SURFACE.",
         code: `className={\`\${SURFACE} \${POP}\`}`,
         sample: <PopoverSample />,
       },
       {
         name: "MENU_ITEM",
-        from: "ui/kit.tsx",
+        from: "@pier/design/kit",
         use: "A row of a menu or a list to pick from. Base UI highlights it as the pointer or the arrow keys reach it. A list of your own sets data-highlighted.",
         code: `<Menu.Item className={MENU_ITEM} onClick={choose}>UTC</Menu.Item>`,
         sample: <MenuItemSample />,
@@ -664,24 +670,21 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
     title: "People, places and marks",
     samples: [
       {
-        name: "Avatar",
-        from: "ui/bits.tsx",
-        use: "Name each person or agent beside their portrait. Pass an agent’s runtime for a badge with its name on hover. Omit it on stacked portraits and receipts.",
-        code: `<Avatar handle={actor.handle} agent={actor.kind === "agent"} seed={actor.avatar_seed} runtime={actor.runtime} />`,
+        name: "Portrait",
+        from: "@pier/design/bits",
+        use: "A person is round and an agent is square. An agent’s portrait follows from its handle, and `seed` picks another. Pass a badge of your own with a title.",
+        code: `<Portrait handle="ada" agent={false} />`,
         sample: (
           <>
-            <Avatar handle="ada" agent={false} size="small" />
-            <Avatar handle="alice" agent={false} size="normal" />
-            <Avatar handle="bob" agent size="tiny" runtime="claude" />
-            <Avatar handle="bob" agent size="small" runtime="codex" />
-            <Avatar handle="bob" agent size="normal" runtime="antigravity" />
-            <Avatar handle="bob" agent size="medium" runtime="scripted" />
+            <Portrait handle="ada" agent={false} />
+            <Portrait handle="bob" agent />
+            <Portrait handle="bob" agent badge={{ title: "On a break", mark: <Icon name="clock" className="size-full" /> }} />
           </>
         ),
       },
       {
         name: "AgentTag",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "After a name, where it matters that an agent wrote or did it.",
         code: `<AgentTag />`,
         sample: (
@@ -692,7 +695,7 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "ChannelIcon",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "A channel's visibility: # when the whole workspace can read it, a padlock when private.",
         code: `<ChannelIcon kind={isPrivate ? "private" : "channel"} />`,
         sample: (
@@ -704,35 +707,20 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "ComputerIcon",
-        from: "ui/bits.tsx",
-        use: "Show the device beside its name. Repeat the dot’s status in text and use the generic icon when the category is missing.",
-        code: `<ComputerIcon src={computerDevice(runner.machine.device).src} tone={status.dotTone} />`,
+        from: "@pier/design/bits",
+        use: "Show the device beside its name. Repeat the dot’s status in text.",
+        code: `<ComputerIcon src={picture} tone="emerald" />`,
         sample: (
           <>
-            <ComputerIcon src={computerDevice("mac_mini").src} tone="emerald" />
-            <ComputerIcon src={computerDevice("macbook_pro").src} tone="amber" />
-            <ComputerIcon src={computerDevice("linux_cloud").src} tone="emerald" />
-            <ComputerIcon src={computerDevice("linux").src} tone="muted" />
-            <ComputerIcon src={computerDevice(undefined).src} tone="muted" />
-          </>
-        ),
-      },
-      {
-        name: "RuntimeIcon",
-        from: "ui/bits.tsx",
-        use: "A runtime's own product icon, light and dark where the brand has both; a terminal for one Pier does not know.",
-        code: `<RuntimeIcon runtime={agent.runtime} />`,
-        sample: (
-          <>
-            <RuntimeIcon runtime="claude" title="claude" />
-            <RuntimeIcon runtime="codex" title="codex" />
-            <RuntimeIcon runtime="unknown" title="unknown" />
+            <ComputerIcon src={COMPUTER} tone="emerald" />
+            <ComputerIcon src={COMPUTER} tone="amber" />
+            <ComputerIcon src={COMPUTER} tone="muted" />
           </>
         ),
       },
       {
         name: "PinIcon",
-        from: "ui/bits.tsx",
+        from: "@pier/design/bits",
         use: "A push pin: outlined when unpinned, filled when pinned.",
         code: `<PinIcon pinned={pinned} />`,
         sample: (
@@ -741,26 +729,6 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
             <PinIcon pinned />
           </>
         ),
-      },
-      {
-        name: "Wordmark",
-        from: "ui/bits.tsx",
-        use: "Pier's name in pixels; clicking the beacon flashes PIER in Morse code.",
-        code: `<Wordmark />`,
-        sample: (
-          <>
-            <Wordmark compact />
-            <Wordmark />
-            <Wordmark large />
-          </>
-        ),
-      },
-      {
-        name: "PierMark",
-        from: "ui/bits.tsx",
-        use: "The lighthouse alone, where the name would not fit.",
-        code: `<PierMark className="size-6 text-brand" />`,
-        sample: <PierMark className="size-6.75 text-brand" />,
       },
     ],
   },

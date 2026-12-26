@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
+import { ALERT, FIELD, FIELD_HELP, FIELD_LABEL, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, PANEL } from "@pier/design/bits";
+import { toasts } from "@pier/design/kit";
+
 import { emailOffered } from "../api/email.ts";
-import { ALERT, FIELD, FIELD_HELP, FIELD_LABEL, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, PANEL } from "./bits.tsx";
-import { toasts } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 const FORM_PANEL = `${PANEL} mt-3 space-y-3 p-4`;

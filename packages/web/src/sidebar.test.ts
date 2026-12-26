@@ -271,6 +271,7 @@ describe("sidebarFooterPlaces", () => {
         working: "3 at work",
         workingCount: 3,
       },
+      { kind: "scheduled", href: "#/scheduled", label: "Scheduled", open: false },
       { kind: "computers", href: "#/computers", label: "Computers", open: false },
       { kind: "usage", href: "#/usage", label: "Token usage", open: false },
       { kind: "manage", href: "#/manage", label: "Manage", open: false },
@@ -642,6 +643,7 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
     expect(mobileNavActiveTab({ kind: "manage" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "computers" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "usage", filters: {} })).toBe("more");
+    expect(mobileNavActiveTab({ kind: "scheduled", filters: {} })).toBe("more");
   });
 
   it("summarizes unread counts, @mentions, and active Runs across channels and DMs while suppressing the open conversation", () => {

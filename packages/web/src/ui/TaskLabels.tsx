@@ -8,12 +8,12 @@ import { Popover } from "@base-ui/react/popover";
 import { useMemo, useState, type FormEvent } from "react";
 
 import { OUTCOME_LABEL, type TaskDto, type UpdateTaskBody } from "@pier/shared/protocol";
+import { ALERT_TEXT, FIELD, FIELD_HELP, GROUP_LABEL, Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, OUTLINE_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
+import { POP, SURFACE } from "@pier/design/kit";
+import { SuggestInput } from "@pier/design/kitSelect";
 
 import { hashForDoc } from "../routes.ts";
 import { docSuggestion, labelFromInput, outcomeFromInput, shownLabels } from "../tasks/labels.ts";
-import { ALERT_TEXT, FIELD, FIELD_HELP, GROUP_LABEL, Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
-import { POP, SURFACE } from "./kit.tsx";
-import { SuggestInput } from "./kitSelect.tsx";
 import { useCachedDocListTitle, useDoc, useDocs, usePinnedDocs } from "./session.ts";
 import { RefStub } from "./RefStub.tsx";
 

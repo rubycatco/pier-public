@@ -1,4 +1,4 @@
-import { Icon, navRowClass } from "./bits.tsx";
+import { Icon, navRowClass } from "@pier/design/bits";
 
 /** Desktop: the row under the listed direct messages that shows the rest (T-693), or folds them away again. */
 export function DmFoldRow({ label, unfolded, onToggle }: {

@@ -1,0 +1,48 @@
+{
+  "name": "@pier/design",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./bits": "./src/bits.tsx",
+    "./brand": "./src/brand.tsx",
+    "./brand.css": "./src/brand.css",
+    "./controls.css": "./src/controls.css",
+    "./icons": "./src/icons.ts",
+    "./kit": "./src/kit.tsx",
+    "./kitSelect": "./src/kitSelect.tsx",
+    "./lastLetter": "./src/lastLetter.ts",
+    "./messageRows.css": "./src/messageRows.css",
+    "./portraitNames": "./src/portraitNames.ts",
+    "./portraits": "./src/portraits.ts",
+    "./portraits.css": "./src/portraits.css",
+    "./samples": "./samples/sections.ts",
+    "./Segmented": "./src/Segmented.tsx",
+    "./styles.css": "./src/styles.css",
+    "./theme.css": "./src/theme.css",
+    "./tokens.css": "./src/tokens.css"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "dev": "vite site",
+    "build:site": "vite build site",
+    "build:package": "node scripts/pack.ts"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "react": "^19.3.1"
+  },
+  "devDependencies": {
+    "@pier/shared": "workspace:*",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "postcss": "^8.5.34",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "tsdown": "^0.23.8",
+    "vite": "^8.4.1"
+  }
+}

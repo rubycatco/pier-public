@@ -35,7 +35,7 @@ import { createWaitingWakesRegistry } from "../src/runs/waitingWakes.ts";
 const NO_USAGE: TokenUsage = { input_new: 0, cache_read: 0, cache_write: 0, output: 0 };
 /** What the spec calls Pier's reasons. */
 const WHY: Readonly<Record<string, string>> = {
-  question: "question", task_change: "task", workroom: "workroom", asked_chat: "asked", dm: "direct", mention: "mention", watched: "watched", follower: "followed",
+  question: "question", task_change: "task", workroom: "workroom", asked_chat: "asked", dm: "direct", mention: "mention", watched: "watched", follower: "followed", own_wake: "return",
 };
 
 const git = async (...args: readonly string[]): Promise<unknown> =>
@@ -78,6 +78,8 @@ interface Kept {
   /** Messages that came from `send`. */
   readonly sent: string[];
   readonly turns: Record<string, Turn>;
+  /** How far the clock is ahead of the computer's, in ms: `pass` moves it. */
+  ahead: number;
   /** What each Run saw, in order. */
   readonly seen: Record<string, ({ readonly delivered: DeliveredMessages } | { readonly read: string; readonly page: ReadMessagesResponse } | { readonly sent: string; readonly message: MessageDto } | { readonly held: string; readonly refusal: UnseenMessagesResponse })[]>;
 }
@@ -124,6 +126,7 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
   const directoryOf = (agent: string): string => path.join(filesAt, "agents", agent);
 
   let frames: ServerFrame[] = [];
+  const clock = (): Date => new Date(Date.now() + (kept?.ahead ?? 0));
   const database = connectDatabase(databaseUrl, { maxConnections: 4 });
   const waitingWakes = createWaitingWakesRegistry();
   const orchestrator = createOrchestrator({
@@ -132,11 +135,11 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
       frames.push(frame);
       return true;
     },
-    config: { backoffBaseMs: 1, backoffMaxMs: 1, defaultTaskSlots: 50 },
+    config: { backoffBaseMs: 1, backoffMaxMs: 1, defaultTaskSlots: 50, now: clock },
     waitingWakes,
   });
   // Nothing asks for a pass here: `wakes` alone does, so that what is under way does not depend on timing.
-  const api = apiClient(createApp({ db: database.db, isDraining: () => false, waitingWakes, isRunnerOnline: () => true, runnerPauses: orchestrator, defaultTaskSlots: 50, memoryRoot }));
+  const api = apiClient(createApp({ db: database.db, isDraining: () => false, waitingWakes, isRunnerOnline: () => true, runnerPauses: orchestrator, defaultTaskSlots: 50, memoryRoot, now: clock }));
 
   const liveRuns = async (): Promise<string[]> => (await database.db.select({ id: runs.id }).from(runs).where(inArray(runs.status, [...ACTIVE_RUN_STATUSES]))).map((run) => run.id);
   const ready = (active: readonly string[]): Promise<void> => orchestrator.handleFrame(world().runnerId, { type: "runner:ready", runner_version: "spec", active_run_ids: active });
@@ -280,7 +283,7 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
         }
         if (typeof request.slots === "number") await tx.update(runners).set({ config: { task_slots: request.slots } }).where(eq(runners.id, workspace.runnerId));
         return {
-          runnerId: workspace.runnerId, runnerToken: workspace.runnerToken, tokens, sent: [], turns: {}, seen: {}, late: [], runs: {}, sessions: {},
+          runnerId: workspace.runnerId, runnerToken: workspace.runnerToken, tokens, sent: [], turns: {}, seen: {}, late: [], runs: {}, sessions: {}, ahead: 0,
           agents: Object.fromEntries(agents.map((handle) => [handle, ids[handle] ?? ""])),
         };
       });
@@ -444,7 +447,7 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
       }
       turn.open = false;
       await orchestrator.handleFrame(world().runnerId, {
-        type: "run:turn_end", run_id: turn.runId, turn_seq: turn.number, outcome: request.ok === false ? "error" : "ok", usage: NO_USAGE, delivered_through: took.at(-1)?.seq ?? 0, ended_at: new Date().toISOString(),
+        type: "run:turn_end", run_id: turn.runId, turn_seq: turn.number, outcome: request.ok === false ? "error" : "ok", usage: NO_USAGE, delivered_through: took.at(-1)?.seq ?? 0, ended_at: clock().toISOString(),
         ...(run === undefined ? {} : { runtime_session_id: run.session }),
         ...(request.ok === false ? { reason: "it failed" } : {}),
       });
@@ -463,6 +466,21 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
       await sayWhatWasTaken(turn, request);
       done(await api.stopRun(callerOf(request), turn.runId));
       turn.open = false;
+      return {};
+    },
+    async come_back(request) {
+      const seconds = Number(request.minutes) * 60;
+      const body = { reason: text(request.text), ...(request.again === true ? { every: `${seconds / 3600}h` } : { in_seconds: seconds }) };
+      return { id: String(done(await api.setWake(callerOf(request), body as Parameters<typeof api.setWake>[1])).wake.number) };
+    },
+    async call_off(request) {
+      done(await api.cancelWake(callerOf(request), Number(request.return)));
+      return {};
+    },
+    async pass(request) {
+      world().ahead += Number(request.minutes) * 60_000;
+      // The daemon has said all the while that its Runs are there.
+      for (const id of await liveRuns()) await orchestrator.handleFrame(world().runnerId, { type: "run:event", run_id: id });
       return {};
     },
     async forget(request) {

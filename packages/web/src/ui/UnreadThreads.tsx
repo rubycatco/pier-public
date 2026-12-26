@@ -1,6 +1,9 @@
 import { Menu } from "@base-ui/react/menu";
 import { useContext, useRef } from "react";
 
+import { Icon, ICON_LABEL_BUTTON, UnreadBadge, Working } from "@pier/design/bits";
+import { POP, SURFACE } from "@pier/design/kit";
+
 import type { ThreadWorkingSummary } from "../messages/threadSignals.ts";
 import {
   describeUnreadThread,
@@ -12,8 +15,6 @@ import { currentPushedFrom } from "../backTo.ts";
 import { unreadThreadHref } from "../messages/threadInbox.ts";
 import { oneLineTopic } from "../messages/threadTopic.ts";
 import { ALL_THREADS_HASH, hashForTarget, isPlainLeftClick, navigateHash, placeFromHash, THREADS_HASH } from "../routes.ts";
-import { Icon, ICON_LABEL_BUTTON, UnreadBadge, Working } from "./bits.tsx";
-import { POP, SURFACE } from "./kit.tsx";
 import { PaneContext } from "./PaneContext.ts";
 import { RefStub } from "./RefStub.tsx";
 

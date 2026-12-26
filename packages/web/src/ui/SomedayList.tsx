@@ -1,7 +1,8 @@
+import { GROUP_HEADING, GROUP_ROWS, LIST_CHOICE } from "@pier/design/bits";
+
 import { putOffTogether } from "../later.ts";
 import { hashForTarget, withMessage } from "../routeHash.ts";
 import type { Decision } from "../tasks/boardDecisions.ts";
-import { GROUP_HEADING, GROUP_ROWS, LIST_CHOICE } from "./bits.tsx";
 import { LaterBackSlot } from "./LazyLater.tsx";
 import { RefStub } from "./RefStub.tsx";
 import { PlaceLink } from "./TaskLink.tsx";

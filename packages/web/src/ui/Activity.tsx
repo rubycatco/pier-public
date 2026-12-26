@@ -9,6 +9,21 @@ import {
 } from "react";
 
 import {
+  BackLink,
+  CheckSquare,
+  Icon,
+  OUTLINE_BUTTON,
+  PRIMARY_BUTTON,
+  PAGE_TITLE,
+  QUIET_BUTTON,
+  SEGMENT_GROUP,
+  segmentClass,
+  LIST_PANEL,
+  EMPTY_LIST,
+  SECTION_TITLE,
+} from "@pier/design/bits";
+
+import {
   activityStepForKey,
   DEFAULT_ACTIVITY_FILTER,
   describeActivityHeaderSummary,
@@ -34,20 +49,7 @@ import { selectActivityRow, stepOpensRow } from "../activitySelection.ts";
 import { openFrom } from "../backTo.ts";
 import { ACTIVITY_HASH, INBOX_HASH, isPlainLeftClick } from "../routes.ts";
 
-import {
-  BackLink,
-  CheckSquare,
-  Icon,
-  OUTLINE_BUTTON,
-  PRIMARY_BUTTON,
-  PAGE_TITLE,
-  QUIET_BUTTON,
-  SEGMENT_GROUP,
-  segmentClass,
-  LIST_PANEL,
-  EMPTY_LIST,
-  SECTION_TITLE,
-} from "./bits.tsx";
+import { TO_CHANNELS } from "./ReturningBackLink.tsx";
 import { PageHeader } from "./PageSky.tsx";
 import "./activity.css";
 import { ActivityMentionRow } from "./ActivityMentionRow.tsx";
@@ -334,7 +336,7 @@ export function Activity({ taskRef }: ActivityProps) {
         className="activity @container/page flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
         <PageHeader>
-          <BackLink />
+          <BackLink {...TO_CHANNELS} />
           <h1 className={PAGE_TITLE}>Activity</h1>
           {showSummary && (headerSummary || foldEmpty) && (
             <div className="activity-summary min-w-0 md:flex-1 md:basis-0 md:truncate text-xs text-ink-500 tabular-nums dark:text-ink-400">

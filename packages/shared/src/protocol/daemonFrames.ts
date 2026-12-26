@@ -26,13 +26,6 @@ export const DAEMON_CONNECT_PATH = "/daemon/connect";
 /** Either side sends `ping` this often and gives up on a connection that stays silent for three intervals. */
 export const HEARTBEAT_INTERVAL_MS = 15_000;
 
-/**
- * How long a Run lasts at least with no word from its daemon: the server ends it then or a few minutes later (`runLease.ts`),
- * and a Run's process that no daemon is connected to stops itself. One constant for both, as a change to only one
- * would leave a process running past the end of its Run.
- */
-export const RUN_LEASE_MS = 10 * 60_000;
-
 /** What a delivery shows a Run of one conversation, so the daemon's proxy can answer the Freshness Gate for it. */
 export interface DeliveredMessages {
   readonly conversation_id: string;

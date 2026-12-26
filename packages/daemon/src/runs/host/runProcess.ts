@@ -4,7 +4,7 @@
  *
  * - What it reports is numbered and kept until a daemon acknowledges it; once the Run has stopped and every report
  *   is acknowledged, the process exits.
- * - Without a daemon for `orphanLimitMs` (`RUN_LEASE_MS`, the server's lease, by default), it stops the Run itself, writes what no
+ * - Without a daemon for `orphanLimitMs` (`RUN_LEASE_LONGEST_MS` by default), it stops the Run itself, writes what no
  *   daemon acknowledged to `unsent.json` beside its record for the next daemon to send, and exits: the server has
  *   ended the Run by then.
  * - What the machine's Runs share (the agent's memory, `pier bg`, the runtime's sign-in) it asks a daemon for, and
@@ -19,7 +19,7 @@ import { rename, writeFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 
-import { RUN_LEASE_MS } from "@pier/shared/protocol";
+import { RUN_LEASE_LONGEST_MS } from "@pier/shared/protocol";
 
 import type { AgentMemory, MaintenanceNote, MemoryBlock } from "../../memory/agentMemory.ts";
 import { BackgroundAnswerLost, BackgroundRefusal } from "../../background/backgroundProcesses.ts";
@@ -46,8 +46,8 @@ import {
   type ToProcess,
 } from "./hostProtocol.ts";
 
-/** How long the process goes on without a daemon: the server's lease, past which the server has ended the Run anyway. */
-export const ORPHAN_LIMIT_MS = RUN_LEASE_MS;
+/** How long the process goes on without a daemon: the longest lease a Run has, past which the server has ended the Run anyway. */
+export const ORPHAN_LIMIT_MS = RUN_LEASE_LONGEST_MS;
 
 /** How often how the Run stands is told again when it changed without an event, such as its last sign of life. */
 const STATE_EVERY_MS = 2_000;

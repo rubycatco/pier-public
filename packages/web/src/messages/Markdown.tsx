@@ -5,6 +5,7 @@ import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 
 import { MENTION_ALL } from "@pier/shared/protocol";
+import { Icon, OUTLINE_BUTTON, REF_STUB } from "@pier/design/bits";
 
 import { fingerTriggerTitle } from "../agents/fingerCard.ts";
 import type { DocHeading, DocReadingScope } from "../docs/toc.ts";
@@ -15,7 +16,7 @@ import { RefPreviewLink } from "../ui/RefPreviewCard.tsx";
 import { RefParts } from "../ui/RefStub.tsx";
 import { createLazyComponent, LazySlot } from "../ui/LazySlot.tsx";
 import { PlaceLink } from "../ui/TaskLink.tsx";
-import { Avatar, Icon, OUTLINE_BUTTON, REF_STUB } from "../ui/bits.tsx";
+import { Avatar } from "../ui/Avatar.tsx";
 import { CodeBlock, CodeFoldContext, type CodeFold } from "./CodeBlock.tsx";
 import { Diagram } from "./Diagram.tsx";
 import { autolinkEnd } from "./autolinkEnd.ts";

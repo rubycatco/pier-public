@@ -61,6 +61,7 @@ function makeInboxEntry(ref: string, unread: number, options: { mentioned?: bool
     unread,
     unread_capped: false,
     mentioned: options.mentioned === true,
+    needs_me: options.needsMe === true,
     last_chat_at: "2026-12-08T10:00:00Z",
     ...(options.needsMe === undefined
       ? {}
@@ -130,8 +131,8 @@ describe("Docs index filtering, grouping, sorting, and keyboard stepping", () =>
 
   const docs = [d5, d4, d3, d2, d1];
   const inbox = new Map<string, InboxEntry>([
-    ["D-2", makeInboxEntry("D-2", 2, { mentioned: true })],
-    ["D-3", makeInboxEntry("D-3", 0, { needsMe: true })],
+    ["D-2", makeInboxEntry("D-2", 2, { mentioned: true, needsMe: true })],
+    ["D-3", makeInboxEntry("D-3", 1, { mentioned: true })],
   ]);
 
   it("hides archived Docs by default, places pinned Docs in pinned_at order at the top, and sorts main rows by updated_at", () => {
@@ -159,7 +160,8 @@ describe("Docs index filtering, grouping, sorting, and keyboard stepping", () =>
 
     expect(arranged.mainRows[0]?.hasDraft).toBe(true);
     expect(arranged.pinnedRows[0]?.unread).toEqual({ count: 2, capped: false, mentioned: true });
-    expect(arranged.mainRows[1]?.needsMe).toBe(true);
+    // A comment on what the reader wrote, which names nobody, is only unread.
+    expect(arranged.mainRows[1]).toMatchObject({ needsMe: false, hasUnread: true, unread: { count: 1, mentioned: false } });
     expect(arranged.mainRows[1]?.isPrivateHome).toBe(true);
     expect(
       describeDocsIndexSummary({

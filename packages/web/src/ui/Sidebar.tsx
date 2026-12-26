@@ -2,8 +2,23 @@ import { Menu } from "@base-ui/react/menu";
 import { useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 
 import type { ActorDto, ChannelsResponse, DocDto, InboxEntry } from "@pier/shared/protocol";
+import {
+  ChannelIcon,
+  type ChannelVisibilityKind,
+  CHIP,
+  Icon,
+  PinIcon,
+  TONE,
+  type Unread,
+  UnreadBadge,
+  ICON_BUTTON,
+  navRowClass,
+  Working,
+} from "@pier/design/bits";
+import { Wordmark } from "@pier/design/brand";
+import { MENU_ITEM, POP, reportFailure, SURFACE } from "@pier/design/kit";
 
-import { sidebarActionIndicator } from "../messages/inboxSummary.ts";
+import { marksMention, sidebarActionIndicator } from "../messages/inboxSummary.ts";
 import { threadsEntryMark, threadUnreadByParent, type ThreadUnreadMark } from "../messages/threadInbox.ts";
 import type { BoardLink } from "../tasks/boardNavigation.ts";
 import {
@@ -31,25 +46,10 @@ import { useShowShortcuts } from "./KeyboardShortcuts.tsx";
 import { DesktopSidebar } from "./DesktopSidebar.tsx";
 import { SkyStrip } from "./SkyStrip.tsx";
 import type { Liveness } from "../sync/eventSocket.ts";
-import {
-  Avatar,
-  ChannelIcon,
-  type ChannelVisibilityKind,
-  CHIP,
-  Icon,
-  PinIcon,
-  TONE,
-  type Unread,
-  UnreadBadge,
-  Wordmark,
-  ICON_BUTTON,
-  navRowClass,
-  Working,
-} from "./bits.tsx";
+import { Avatar } from "./Avatar.tsx";
 import { cliFileName } from "../manage/cliInstall.ts";
 import { saveBlobAs } from "./ImagePreview.tsx";
 import type { SortableItemProps } from "./useSortableList.ts";
-import { MENU_ITEM, POP, reportFailure, SURFACE } from "./kit.tsx";
 import { SidebarSection } from "./SidebarSection.tsx";
 import { SidebarWharf } from "./SidebarWharf.tsx";
 import { DmFoldRow } from "./SidebarDmFold.tsx";
@@ -79,11 +79,12 @@ type ListedChannel = ChannelsResponse["channels"][number];
 const REORDER_KEYS = "Meta+Shift+ArrowUp Meta+Shift+ArrowDown Control+Shift+ArrowUp Control+Shift+ArrowDown";
 
 const unreadOf = (
-  entry: Pick<InboxEntry, "unread" | "unread_capped" | "mentioned"> | undefined,
+  entry: Pick<InboxEntry, "unread" | "unread_capped" | "mentioned" | "needs_me" | "later_until"> | undefined,
+  isDoc = false,
 ): Unread | undefined =>
   entry === undefined || entry.unread <= 0
     ? undefined
-    : { count: entry.unread, capped: entry.unread_capped, mentioned: entry.mentioned };
+    : { count: entry.unread, capped: entry.unread_capped, mentioned: marksMention(entry, isDoc) };
 
 const CONVERSATION_ROW = `${navRowClass("item")} flex-1`;
 const PIN_BUTTON = `${navRowClass("action")} absolute right-1`;
@@ -484,7 +485,7 @@ export function Sidebar({
         : entry.kind === "doc"
           ? {
               current: openTarget?.toUpperCase() === entry.doc.ref && openSideTask === undefined,
-              unread: unreadOf(inbox.get(entry.doc.ref)),
+              unread: unreadOf(inbox.get(entry.doc.ref), true),
               working: channelWorking.get(entry.doc.conversation_id),
             }
           : {
@@ -693,7 +694,7 @@ export function Sidebar({
                       current={openDocRef === entry.doc.ref}
                       discussionCurrent={openTarget?.toUpperCase() === entry.doc.ref && openSideTask === undefined}
                       working={channelWorking.get(entry.doc.conversation_id)}
-                      unread={unreadOf(inbox.get(entry.doc.ref))}
+                      unread={unreadOf(inbox.get(entry.doc.ref), true)}
                       onUnpin={handleUnpinDocFromRow}
                       sortable={itemProps(entry.key)}
                     />

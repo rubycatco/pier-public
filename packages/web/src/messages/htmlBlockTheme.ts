@@ -17,7 +17,7 @@
  * The frame is drawn again when the reader's scheme changes, so these follow it.
  */
 
-/** The page's tokens a frame is given: the ones Pixel Pier always declares (`@theme static` in index.css). */
+/** The page's tokens a frame is given: the ones Pixel Pier always declares (`@theme static` in `tokens.css` of packages/design). */
 export const FRAME_TOKENS: readonly string[] = [
   ...["ink", "signal"].flatMap((scale) => [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950].map((step) => `--color-${scale}-${step}`)),
   "--color-brand",
@@ -27,7 +27,7 @@ export const FRAME_TOKENS: readonly string[] = [
   "--font-mono",
 ];
 
-/** Each role's value in light and in dark, from the page's own pairs (`.html-block-frame`, `.markdown`, `ui/bits.tsx`). */
+/** Each role's value in light and in dark, from the page's own pairs (`.html-block-frame`, `.markdown`, `@pier/design/bits`). */
 export const FRAME_ROLES: Readonly<Record<string, readonly [light: string, dark: string]>> = {
   /** The frame's own ground, as its outline in the page draws it. */
   "--pier-bg": ["white", "var(--color-ink-950)"],

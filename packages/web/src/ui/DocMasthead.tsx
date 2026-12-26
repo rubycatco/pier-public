@@ -1,5 +1,6 @@
+import { CONTENT_TITLE, NOTICE, OUTLINE_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
+
 import type { DocEditDraft } from "../docs/docEditDrafts.ts";
-import { CONTENT_TITLE, NOTICE, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { DocMastheadMeta, type DocMastheadMetaProps } from "./DocMastheadMeta.tsx";
 import { DocNameLine } from "./DocRename.tsx";
 

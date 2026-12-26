@@ -7,10 +7,11 @@
 
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 
+import { OUTLINE_BUTTON } from "@pier/design/bits";
+
 import type { UnderTaskItem } from "../docs/docUnder.ts";
 import { hashForTarget } from "../routes.ts";
 import { requestsNow } from "../tasks/requestNow.ts";
-import { OUTLINE_BUTTON } from "./bits.tsx";
 import { useSession, useTask } from "./session.ts";
 import { Checking, CouldNotCheck, decidedOnTask, RequestLeft, ReviewOnTask, TaskReply } from "./TaskReply.tsx";
 import { UnderFrame } from "./UnderFrame.tsx";

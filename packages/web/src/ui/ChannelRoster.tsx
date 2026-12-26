@@ -1,6 +1,21 @@
 import { useMemo, useState } from "react";
 
 import type { ChannelGuideDto, CredentialLimitDto } from "@pier/shared/protocol";
+import {
+  ALERT_TEXT,
+  CHIP,
+  FIELD,
+  FIELD_LABEL,
+  GROUP_LABEL,
+  Icon,
+  ICON_BUTTON,
+  OUTLINE_BUTTON,
+  PANEL,
+  TONE,
+  Working,
+} from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
+import { Select } from "@pier/design/kitSelect";
 
 import { limitNote, runtimeName } from "../agents/agentDetails.ts";
 import {
@@ -11,24 +26,9 @@ import {
 } from "../channels/channelDetails.ts";
 import { guideChoices } from "../docs/guideChoices.ts";
 import { hashForTarget } from "../routes.ts";
-import {
-  ALERT_TEXT,
-  Avatar,
-  CHIP,
-  FIELD,
-  FIELD_LABEL,
-  formatTime,
-  GROUP_LABEL,
-  Icon,
-  ICON_BUTTON,
-  OUTLINE_BUTTON,
-  PANEL,
-  RuntimeIcon,
-  TONE,
-  Working,
-} from "./bits.tsx";
-import { reportFailure } from "./kit.tsx";
-import { Select } from "./kitSelect.tsx";
+import { Avatar } from "./Avatar.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
 import {
   messageOf,

@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { type RunnerDto } from "@pier/shared/protocol";
+import { CHIP, Icon, LINK, PRESSED_BUTTON, QUIET_BUTTON, TONE, Working } from "@pier/design/bits";
+
 import { limitNote } from "../agents/agentDetails.ts";
 import { modelLabel } from "../agents/modelChoices.ts";
 import { groupQueuedWaits } from "../manage/agentRows.ts";
 import { type ManagedAgentView } from "../manage/manageView.ts";
 import { managePaneHash } from "../paneRoute.ts";
 import { hashForAgentDetails, hashForConversation, hashForTarget } from "../routes.ts";
-import { CHIP, formatTime, Icon, LINK, PRESSED_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE, Working } from "./bits.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 import { AgentAvatarButton, AgentSettingsForm } from "./AgentSettingsForm.tsx";
 import { ArchiveAgent } from "./ManageAgentArchive.tsx";
 import { usePane } from "./PaneContext.ts";

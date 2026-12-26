@@ -4,6 +4,22 @@ import {
   formatWakeWait, MAX_TASK_SLOTS, RUNNER_PAUSE_LIMITS,
   type CachedRuntimeUsageDto, type CredentialLimitDto, type ManagedAgentDto, type QueuedWakeDto, type RunDto, type RunnerDto, type RunnersResponse,
 } from "@pier/shared/protocol";
+import {
+  ALERT_TEXT,
+  CHIP,
+  FIELD,
+  LINK,
+  METER_FILL,
+  OUTLINE_BUTTON,
+  PANEL,
+  PRESSED_BUTTON,
+  PRIMARY_BUTTON,
+  QUIET_BUTTON,
+  TONE,
+  Working,
+} from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
+
 import { describeComputerStatus, shortBuildSha } from "../manage/manageView.ts";
 import { assignedAgents } from "../manage/computerMap.ts";
 import type { ComputerMachineItem } from "../manage/computerMachine.ts";
@@ -18,26 +34,11 @@ import {
   parseTaskSlotsDraft,
   type ComputerRuntimeSlotGroup,
 } from "../runs/slots.ts";
-import {
-  ALERT_TEXT,
-  CHIP,
-  FIELD,
-  formatTime,
-  LINK,
-  METER_FILL,
-  OUTLINE_BUTTON,
-  PANEL,
-  PRESSED_BUTTON,
-  PRIMARY_BUTTON,
-  QUIET_BUTTON,
-  RuntimeIcon,
-  TONE,
-  Working,
-} from "./bits.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { AllAccountsButton } from "./AccountsUsage.tsx";
 import { AttentionChips, Warning } from "./ComputerAttention.tsx";
-import { reportFailure } from "./kit.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { LazyAgentDetailsPane } from "./LazyPanels.tsx";
 import { NOTE, useRefresh } from "./ManageShared.tsx";

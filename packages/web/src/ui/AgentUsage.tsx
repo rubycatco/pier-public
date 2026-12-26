@@ -7,6 +7,25 @@ import {
   type UsageGroupDto,
   type UsagePeriod,
 } from "@pier/shared/protocol";
+import {
+  ALERT,
+  CHIP,
+  EMPTY_LIST,
+  Icon,
+  INSET,
+  LINK,
+  LIST_CHOICE,
+  LIST_PANEL,
+  METER_FILL,
+  OUTLINE_BUTTON,
+  PANEL,
+  PRESSED_BUTTON,
+  QUIET_BUTTON,
+  SECTION_TITLE,
+  TONE,
+  Working,
+} from "@pier/design/bits";
+import { Segmented } from "@pier/design/Segmented";
 
 import { exactCount, lasted, RUN_STATUS_LABEL, runtimeName } from "../agents/agentDetails.ts";
 import {
@@ -30,27 +49,8 @@ import {
 } from "../agents/agentUsage.ts";
 import { hashForTarget, RUNS_HASH } from "../routes.ts";
 import { askEntry, type AskEntry } from "../runs/sideQuestion.ts";
-import {
-  ALERT,
-  CHIP,
-  EMPTY_LIST,
-  formatTime,
-  Icon,
-  INSET,
-  LINK,
-  LIST_CHOICE,
-  LIST_PANEL,
-  METER_FILL,
-  OUTLINE_BUTTON,
-  PANEL,
-  PRESSED_BUTTON,
-  QUIET_BUTTON,
-  RuntimeIcon,
-  SECTION_TITLE,
-  TONE,
-  Working,
-} from "./bits.tsx";
-import { Segmented } from "./Segmented.tsx";
+import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { formatTime } from "../time.ts";
 import { CostText, NOTE, UsageSummary } from "./UsageSummary.tsx";
 import { Transcript } from "./RunTranscript.tsx";
 import { AskButton, AskPanel, useAsked } from "./SideQuestion.tsx";

@@ -150,6 +150,9 @@ export const CORE_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = {
   s("a decision ends its request and leaves the question to someone else", "TASKS 4", ["ada"], [
     ...atWork(), request("$t1", "$k1", "May I merge it?", "q1"), ask("$t1", "$k1", "bob", "v1 or v2?", "q2"), end("$t1"), waitingFor("alice", ["$k1"]), waitingFor("bob", ["$k1"]), decide("alice", "$k1", "$q1", true), stands("$k1", { state: "waiting", decisions: [{ approved: true }] }),
     waitingFor("alice", []), waitingFor("bob", ["$k1"]), decide("alice", "$k1", "$q1", false, undefined, no), wakes(turn("ada", K("$k1"), 0, "task", [], "t2")), end("$t2"), answer("bob", "$k1", "$q2", "v2"), stands("$k1", { state: "open", waits: null }), waitingFor("bob", []), wakes(turn("ada", K("$k1"), 0, "task"))], ["alice", "bob"]),
+  s("a question to the owner and a request for approval take each other's place", "TASKS 4", ["ada"], [
+    ...atWork(), ask("$t1", "$k1", "alice", "v1 or v2?", "q1"), request("$t1", "$k1", "May I merge v2?", "q2"), stands("$k1", { state: "waiting", waits: { for: "alice", kind: "approval", id: "$q2" } }), answer("alice", "$k1", "$q1", "v2", no),
+    ask("$t1", "$k1", "alice", "Or rather v3?", "q3"), end("$t1"), decide("alice", "$k1", "$q2", true, undefined, no), answer("alice", "$k1", "$q3", "No, v2."), stands("$k1", { state: "open", waits: null, decisions: [] }), wakes(turn("ada", K("$k1"), 0, "task", [], "t2"))]),
   s("withdrawing takes back all that is open", "TASKS 4", ["ada"], [
     ...atWork(), request("$t1", "$k1", "May I merge it?", "q1"), ask("$t1", "$k1", "bob", "v1 or v2?", "q2"), end("$t1"), withdraw("alice", "$k1"), stands("$k1", { state: "open", waits: null, decisions: [] }), waitingFor("alice", []), waitingFor("bob", []),
     decide("alice", "$k1", "$q1", true, undefined, no), answer("bob", "$k1", "$q2", "v2", no), wakes(turn("ada", K("$k1"), 0, "task"))], ["alice", "bob"]),

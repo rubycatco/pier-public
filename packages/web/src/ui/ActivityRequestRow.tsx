@@ -1,7 +1,9 @@
+import { ChannelIcon, Icon, OUTLINE_BUTTON, UnreadBadge, Working } from "@pier/design/bits";
+
 import type { ActivityRowView } from "../activityFeed.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
-import { ChannelIcon, formatTime, Icon, OUTLINE_BUTTON, UnreadBadge, Working } from "./bits.tsx";
+import { formatTime } from "../time.ts";
 import { AllContextButton } from "./decisionContextOpen.tsx";
 import { LaterMenuSlot } from "./LazyLater.tsx";
 import { widePaneLayout } from "./PaneContext.ts";

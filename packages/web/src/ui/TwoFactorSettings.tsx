@@ -3,11 +3,11 @@ import { useState, type FormEvent } from "react";
 import { encode } from "uqr";
 
 import type { TwoFactorSetupResponse } from "@pier/shared/protocol";
+import { ALERT, DANGER_BUTTON, FIELD, FIELD_HELP, FIELD_LABEL, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, PANEL, SECTION_TITLE } from "@pier/design/bits";
+import { reportFailure, toasts } from "@pier/design/kit";
 
 import { PAGE_QUERY_DEFAULTS } from "../sync/queryRefresh.ts";
 import { codeReady, groupedSecret, qrPath, recoveryCodesFile, recoveryCodesNote, typedCode } from "../twoFactor.ts";
-import { ALERT, DANGER_BUTTON, FIELD, FIELD_HELP, FIELD_LABEL, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, PANEL, SECTION_TITLE } from "./bits.tsx";
-import { reportFailure, toasts } from "./kit.tsx";
 import { EmailSettings } from "./EmailSettings.tsx";
 import { SecondFactorInput } from "./SecondFactorInput.tsx";
 import { messageOf, useSession } from "./session.ts";

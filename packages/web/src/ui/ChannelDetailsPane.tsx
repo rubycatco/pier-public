@@ -1,6 +1,24 @@
 import { useMemo, useState } from "react";
 
 import type { ChannelGuideDto, InboxEntry, MessageDto, ThreadsResponse } from "@pier/shared/protocol";
+import {
+  ChannelIcon,
+  CHIP,
+  Disclosure,
+  GROUP_LABEL,
+  Icon,
+  LINK,
+  LIST_PANEL,
+  OUTLINE_BUTTON,
+  PinIcon,
+  PRESSED_BUTTON,
+  QUIET_BUTTON,
+  STATUS_ROW,
+  TONE,
+  UnreadBadge,
+  Working,
+  PANEL,
+} from "@pier/design/bits";
 
 import {
   boardViewForChannel,
@@ -21,24 +39,6 @@ import {
   navigateHash,
   threadTarget,
 } from "../routes.ts";
-import {
-  ChannelIcon,
-  CHIP,
-  Disclosure,
-  GROUP_LABEL,
-  Icon,
-  LINK,
-  LIST_PANEL,
-  OUTLINE_BUTTON,
-  PinIcon,
-  PRESSED_BUTTON,
-  QUIET_BUTTON,
-  STATUS_ROW,
-  TONE,
-  UnreadBadge,
-  Working,
-  PANEL,
-} from "./bits.tsx";
 import { ChannelRepositories } from "./ChannelRepositories.tsx";
 import { ChannelGuideControl, ChannelJoinedRoster, ChannelRename, useChannelSettingsActions } from "./ChannelRoster.tsx";
 import {

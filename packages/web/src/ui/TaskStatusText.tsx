@@ -1,4 +1,4 @@
-import { Icon } from "./bits.tsx";
+import { Icon } from "@pier/design/bits";
 
 /** Preserve the plain check in copied and spoken Task and PR labels. Only used for Pier's own status text. */
 export function TaskStatusText({ text, showCheck = true }: { readonly text: string; readonly showCheck?: boolean }) {

@@ -1,6 +1,8 @@
 import { Fragment } from "react";
+
+import { GROUP_LABEL } from "@pier/design/bits";
+
 import { SHORTCUT_SECTIONS } from "../shortcutHelp.ts";
-import { GROUP_LABEL } from "./bits.tsx";
 import { Keycap } from "./KeyboardShortcuts.tsx";
 
 const MODIFIER_KEYS = new Set(["Shift", "⌘", "Ctrl", "Alt", "⌥"]);

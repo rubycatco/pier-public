@@ -1,5 +1,6 @@
+import { PlaceLinks } from "@pier/design/kit";
+
 import type { SidebarFooterPlaceItem } from "../sidebar.ts";
-import { PlaceLinks } from "./kit.tsx";
 
 /** Workspace tools stay together at the foot of the desktop rail. */
 export function SidebarWharf({ places }: { readonly places: readonly SidebarFooterPlaceItem[] }) {

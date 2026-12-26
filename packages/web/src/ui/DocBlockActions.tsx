@@ -1,14 +1,15 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
+import { QUIET_BUTTON } from "@pier/design/bits";
+import { reportFailure, SURFACE, toasts } from "@pier/design/kit";
+
 import { blockAt, caretAt, quoteForMessage, renderedBlock, type DocBlock, type EditPoint } from "../docs/docBlocks.ts";
 import { docSelectionOffer } from "../docs/docCommentPopup.ts";
 import type { DocCommentDraft } from "../docs/docCommentDrafts.ts";
 import { checkQuote } from "../docs/docPage.ts";
 import type { DocReadingScope } from "../docs/toc.ts";
 import type { DocPassage } from "../tasks/docTaskSource.ts";
-import { QUIET_BUTTON } from "./bits.tsx";
-import { reportFailure, SURFACE, toasts } from "./kit.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { InsidePane } from "./PaneContext.ts";
 import { messageOf, useCoarsePointer, useSession } from "./session.ts";
@@ -99,7 +100,9 @@ export function DocBlockActions(props: Props) {
       const found = locate(event);
       if (!found) return;
       const point = caretAt(found.host, scope, event.clientX, event.clientY);
-      if (touch && enabled) {
+      const editing = root.querySelector(".doc-editor") !== null;
+      // While the text is edited a tap moves the cursor, as a click does: the strip would lie on the Save bar.
+      if (touch && enabled && !editing) {
         latest.current.onPrepare();
         setTarget({ ...found, point });
         return;
@@ -111,7 +114,7 @@ export function DocBlockActions(props: Props) {
         dismiss();
         latest.current.onEdit({ ...point, extend: event.shiftKey });
       };
-      if (event.shiftKey || root.querySelector(".doc-editor")) edit();
+      if (event.shiftKey || editing) edit();
       else timer = setTimeout(edit, 265);
     };
     const hide = () => {

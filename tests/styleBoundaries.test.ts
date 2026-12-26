@@ -1,18 +1,21 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
 
-import { component, controlContext, scan, stylesheet, type Finding } from "./styleBoundaries.ts";
+import { component, controlContext, scan, sharedControls, stylesheet, type Finding } from "./styleBoundaries.ts";
 import { CONTROL_OVERRIDES, OFF_SCALE } from "./styleExceptions.ts";
 import { git, targetBranch } from "./targetBranch.ts";
+import { DESIGN_SRC, nameOf, readWebSource, WEB_SRC } from "./webSources.ts";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
-const root = join(repo, "packages/web/src");
-const shared = () => controlContext((path) => readFileSync(join(root, path), "utf8"));
+const shared = () => sharedControls(repo);
+/** The shared controls with `extra` at the end of bits.tsx, as when a pull request adds a preset. */
+const sharedWith = (extra: string) => controlContext((path) =>
+  path.startsWith("design/") ? readWebSource(repo, path) + (path === "design/bits.tsx" ? `\n${extra}\n` : "") : "");
 const keys = (findings: Finding[], rule: Finding["rule"]) => findings.filter((f) => f.rule === rule).map((f) => f.key);
 const controls = (findings: Finding[]) =>
   findings.filter((f) => f.rule === "control").toSorted((a, b) => a.line - b.line).map((f) => `${f.line} ${f.key}`);
@@ -56,9 +59,11 @@ function addedSince(base: ReadonlyMap<string, Finding[]>, current: ReadonlyMap<s
 function scanAt(commit: string) {
   const dir = mkdtempSync(join(tmpdir(), "pier-style-base-"));
   try {
-    git("archive", "--output", join(dir, "base.tar"), commit, "packages/web/src");
+    // A commit from before the package has only the page, and `git archive` refuses a path it does not find.
+    const roots = [WEB_SRC, DESIGN_SRC].filter((root) => git("ls-tree", "-d", "--name-only", commit, root).trim() !== "");
+    git("archive", "--output", join(dir, "base.tar"), commit, ...roots);
     execFileSync("tar", ["-xf", join(dir, "base.tar"), "-C", dir]);
-    return scan(join(dir, "packages/web/src"));
+    return scan(dir);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -66,9 +71,9 @@ function scanAt(commit: string) {
 
 function movedSince(commit: string) {
   const moved = new Map<string, string>();
-  for (const row of git("diff", "--name-status", "-M", commit, "--", "packages/web/src").split("\n")) {
+  for (const row of git("diff", "--name-status", "-M", commit, "--", WEB_SRC, DESIGN_SRC).split("\n")) {
     const [status, from, to] = row.split("\t");
-    if (status?.startsWith("R") && from && to) moved.set(to.slice("packages/web/src/".length), from.slice("packages/web/src/".length));
+    if (status?.startsWith("R") && from && to) moved.set(nameOf(to)!, nameOf(from)!);
   }
   return moved;
 }
@@ -176,11 +181,11 @@ it("follows the styles of a native control through local constants, choices and 
 
 it("allows native semantics, page layout and shared extensions, and still protects the new preset", () => {
   const extension = 'export const V2_BUTTON = "rounded-md bg-white px-2";\nexport const BUTTON_LABEL = "block";';
-  const ctx = controlContext((path) => readFileSync(join(root, path), "utf8") + (path === "ui/bits.tsx" ? "\n" + extension : ""));
+  const ctx = sharedWith(extension);
   expect(ctx.presets.has("BUTTON_LABEL")).toBe(false);
-  expect(component("ui/bits.tsx", extension + '\nexport const Demo = () => <button className="bg-white px-2" />;', ctx)).toEqual([]);
+  expect(component("design/bits.tsx", extension + '\nexport const Demo = () => <button className="bg-white px-2" />;', ctx)).toEqual([]);
   expect(component("ui/Example.tsx", [
-    'import { V2_BUTTON, FIELD } from "./bits.tsx";',
+    'import { V2_BUTTON, FIELD } from "@pier/design/bits";',
     'const input = `${FIELD} w-full`;',
     '<>',
     '  <button type="submit" className={`${V2_BUTTON} ml-auto w-full`} />',
@@ -199,9 +204,8 @@ it("allows native semantics, page layout and shared extensions, and still protec
 it("checks both new CSS for a control and another use of existing CSS, leaving layout and unrelated elements alone", () => {
   const dir = mkdtempSync(join(tmpdir(), "pier-kit-"));
   try {
-    const ui = join(dir, "ui");
-    mkdirSync(ui);
-    for (const name of ["bits.tsx", "kit.tsx", "kitSelect.tsx"]) writeFileSync(join(ui, name), "");
+    const ui = join(dir, WEB_SRC, "ui");
+    mkdirSync(ui, { recursive: true });
     writeFileSync(join(ui, "Page.tsx"), '<button className="save-action selected truncate" />;');
     writeFileSync(join(ui, "page.css"), [
       ".save-action { margin: 4px; width: 100%; }",
@@ -256,15 +260,12 @@ it("finds stylesheets that style a control itself, by tag, role, state or a clas
 const quietButton = (classes: string) =>
   new Map([["ui/Example.tsx", component("ui/Example.tsx", `<button className={\`\${QUIET_BUTTON} ${classes}\`} />;`, shared())]]);
 
-const withCompactButton = (path: string) =>
-  readFileSync(join(root, path), "utf8") + (path === "ui/bits.tsx" ? '\nexport const COMPACT_BUTTON = "px-2 py-0.5 text-xs";\n' : "");
-
 it("finds the presets by their names, including one added later", () => {
   const names = [...shared().presets.keys()];
   expect(names).toEqual(expect.arrayContaining(["PRIMARY_BUTTON", "ICON_BUTTON_SM", "FIELD", "FILTER_SELECT", "MENU_ITEM", "segmentClass"]));
   expect(names).not.toEqual(expect.arrayContaining(["FIELD_LABEL"]));
   const page = "<button className={`${COMPACT_BUTTON} py-0.5 bg-ink-50`} />;";
-  expect(controls(component("ui/Example.tsx", page, controlContext(withCompactButton)))).toEqual(["1 COMPACT_BUTTON + bg-ink-50"]);
+  expect(controls(component("ui/Example.tsx", page, sharedWith('export const COMPACT_BUTTON = "px-2 py-0.5 text-xs";')))).toEqual(["1 COMPACT_BUTTON + bg-ink-50"]);
 });
 
 it("counts each class added to a preset, so that taking one out is a removal", () => {
@@ -282,10 +283,11 @@ it("replays the two pages that went out unlike the rest on 2026-12-18", () => {
 });
 
 it("keeps type and spacing on the scales and the shared controls' look in their own files", () => {
-  const found = scan(root);
+  const found = scan(repo);
+  expect([...found.keys()]).toEqual(expect.arrayContaining(["design/bits.tsx", "index.css", "ui/Board.tsx"]));
   expect.soft(problems(found, "scale", OFF_SCALE), "Take a size, line height or spacing from the scales in tests/styleScale.ts (packages/web/AGENTS.md, Look). Remove obsolete exceptions.")
     .toEqual([]);
-  expect.soft(problems(found, "control", CONTROL_OVERRIDES), "Use a preset of ui/bits.tsx or ui/kit.tsx as it is, or add one there (packages/web/AGENTS.md, Look). Remove obsolete exceptions.")
+  expect.soft(problems(found, "control", CONTROL_OVERRIDES), "Use a preset of packages/design (bits.tsx or kit.tsx) as it is, or add one there (packages/web/AGENTS.md, Look). Remove obsolete exceptions.")
     .toEqual([]);
 });
 
@@ -296,8 +298,8 @@ it.runIf(process.env.GITHUB_ACTIONS)("finds the target branch to compare with in
 });
 
 it.runIf(base)("adds no off-scale values, overrides or page-styled controls beyond the target branch", { timeout: 60_000 }, () => {
-  expect(addedSince(scanAt(base!), scan(root), movedSince(base!)),
-    `New since ${base}. Use PRIMARY_BUTTON, QUIET_BUTTON or FIELD from ui/bits.tsx, Select from ui/kitSelect.tsx, or extend the kit. See packages/web/UI_KIT.md and tests/styleScale.ts.`)
+  expect(addedSince(scanAt(base!), scan(repo), movedSince(base!)),
+    `New since ${base}. Use PRIMARY_BUTTON, QUIET_BUTTON or FIELD from @pier/design/bits, Select from @pier/design/kitSelect, or extend the kit. See packages/web/UI_KIT.md and tests/styleScale.ts.`)
     .toEqual([]);
 });
 

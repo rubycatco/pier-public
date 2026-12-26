@@ -11,6 +11,8 @@ import {
 } from "react";
 
 import { DOC_REF_PATTERN, TASK_REF_PATTERN } from "@pier/shared/protocol";
+import { BackLink, HEADER, Icon, ICON_BUTTON, ICON_TOGGLE_BUTTON, PAGE_REF, PAGE_TITLE } from "@pier/design/bits";
+import { MoreMenu, Tip, type MenuAction } from "@pier/design/kit";
 
 import {
   clampSidePaneWidth,
@@ -23,9 +25,7 @@ import {
   sidePaneSectionClass,
   sidePaneWidthStore,
 } from "../sidePane.ts";
-import { BackLink, HEADER, Icon, ICON_BUTTON, ICON_TOGGLE_BUTTON, PAGE_REF, PAGE_TITLE } from "./bits.tsx";
 import { SkyStrip } from "./SkyStrip.tsx";
-import { MoreMenu, Tip, type MenuAction } from "./kit.tsx";
 import { isPlainLeftClick } from "../routes.ts";
 import { InsidePane, usePane } from "./PaneContext.ts";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";

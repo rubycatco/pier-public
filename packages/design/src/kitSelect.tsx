@@ -22,7 +22,7 @@ export interface SelectOption<Value> {
  * option's position rather than its value, so that an option whose value is null, such as
  * "nobody", is a choice like any other and not the absence of one.
  */
-export function Select<Value>({
+export function Select<const Value>({
   label,
   compactLabel,
   indicator = "updown",
@@ -38,7 +38,8 @@ export function Select<Value>({
   readonly indicator?: "updown" | "chevronDown";
   readonly value: Value;
   readonly options: readonly SelectOption<Value>[];
-  onChange(value: Value): void;
+  /** The options say what the values are, as in `Segmented`. */
+  onChange(value: NoInfer<Value>): void;
   readonly disabled?: boolean;
   /** For the trigger: its width and size. */
   readonly className?: string;

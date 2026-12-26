@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import {
   RUN_ID_HEADER,
+  RUN_LEASE_LONGEST_MS,
+  SEEN_UP_TO_SEQ_HEADER,
   type ChannelMembersResponse,
   type RunnerPauseResponse,
   type RunnerResumeResponse,
@@ -422,11 +424,11 @@ describe("a Run that its daemon reports on", () => {
     expect((await allRuns())[0]).toMatchObject({
       status: "running",
       lastEventAt: now,
-      leaseExpiresAt: new Date(now.getTime() + 12 * MINUTE),
+      leaseExpiresAt: new Date(now.getTime() + 36 * MINUTE),
     });
   });
 
-  it("has its lease written only once it is shorter than ten minutes, and between turns longer by the time to the next report", async () => {
+  it("has its lease written only once it is shorter than thirty minutes, and between turns longer by the time to the next report", async () => {
     await say(channel, `${mention} first`);
     const [run] = await allRuns();
     const alive = async () => {
@@ -434,20 +436,22 @@ describe("a Run that its daemon reports on", () => {
       const [row] = await allRuns();
       return { left: ((row?.leaseExpiresAt?.getTime() ?? 0) - now.getTime()) / MINUTE, written: row?.lastEventAt.getTime() === now.getTime() };
     };
-    expect(await alive()).toEqual({ left: 12, written: true });
-    advance(2 * MINUTE);
-    expect(await alive()).toEqual({ left: 10, written: false });
+    expect(await alive()).toEqual({ left: 36, written: true });
+    advance(6 * MINUTE);
+    expect(await alive()).toEqual({ left: 30, written: false });
     advance(1_000);
-    expect(await alive()).toEqual({ left: 12, written: true });
+    expect(await alive()).toEqual({ left: 36, written: true });
 
     await turnEnds(run?.id ?? "");
     advance(20_000);
-    expect(await alive()).toEqual({ left: 14, written: true });
-    // The daemon reports it every two minutes from here on: its lease is never shorter than ten at the next report.
+    expect(await alive()).toEqual({ left: 38, written: true });
+    // No lease is longer than what a Run's process without a daemon waits for (runs/host/runProcess.ts in the daemon).
+    expect(RUN_LEASE_LONGEST_MS).toBe(38 * MINUTE);
+    // The daemon reports it every two minutes from here on: its lease is never shorter than thirty at the next report.
+    advance(6 * MINUTE);
+    expect(await alive()).toEqual({ left: 32, written: false });
     advance(2 * MINUTE);
-    expect(await alive()).toEqual({ left: 12, written: false });
-    advance(2 * MINUTE);
-    expect(await alive()).toEqual({ left: 14, written: true });
+    expect(await alive()).toEqual({ left: 38, written: true });
   });
 
   it("is not brought back by a sign of life that comes as it ends", async () => {
@@ -459,7 +463,7 @@ describe("a Run that its daemon reports on", () => {
     const asItWas = [{ status: "running", leaseExpiresAt: now, conversationId: workspace.channelId }];
     const db = { select: () => ({ from: () => ({ where: async () => asItWas }) }), update: database.db.update.bind(database.db) } as unknown as DbPool;
 
-    expect(await signOfLife(db, workspace.runnerId, id, now, 10 * MINUTE)).toBeUndefined();
+    expect(await signOfLife(db, workspace.runnerId, id, now, 30 * MINUTE)).toBeUndefined();
     expect((await allRuns())[0]?.status).toBe("stopped");
   });
 
@@ -478,7 +482,7 @@ describe("a Run that its daemon reports on", () => {
     expect((await allRuns())[0]?.status).toBe("idle");
 
     await orchestrator.handleFrame(workspace.runnerId, { type: "run:turn_start", run_id: run?.id ?? "" });
-    expect((await allRuns())[0]).toMatchObject({ status: "running", lastEventAt: now, leaseExpiresAt: new Date(now.getTime() + 10 * MINUTE) });
+    expect((await allRuns())[0]).toMatchObject({ status: "running", lastEventAt: now, leaseExpiresAt: new Date(now.getTime() + 30 * MINUTE) });
     // Said twice, or of a Run already at work: nothing changes and nobody is told again.
     await orchestrator.handleFrame(workspace.runnerId, { type: "run:turn_start", run_id: run?.id ?? "" });
     expect(announced).toEqual(["runs"]);
@@ -533,7 +537,7 @@ describe("a Run that its daemon reports on", () => {
     const [stuck] = await allRuns();
     forgetSent();
 
-    advance(10 * MINUTE);
+    advance(30 * MINUTE);
     await orchestrator.reconcile();
     expect((await allRuns())[0]?.status).toBe("starting");
 
@@ -548,11 +552,62 @@ describe("a Run that its daemon reports on", () => {
     expect((await allRuns()).map((run) => run.status)).toEqual(["failed", "starting"]);
   });
 
+  it("goes on through a long silence in its turn, as while a command runs, and is ended once its lease runs out", async () => {
+    await say(channel, `${mention} first`);
+    const id = (await allRuns())[0]?.id ?? "";
+    const alive = () => orchestrator.handleFrame(workspace.runnerId, { type: "run:event", run_id: id });
+    await alive();
+
+    // Claude's longest command is 10 minutes, and says nothing meanwhile.
+    advance(11 * MINUTE);
+    await orchestrator.reconcile();
+    expect((await allRuns()).map((run) => run.status)).toEqual(["running"]);
+
+    await alive();
+    advance(36 * MINUTE);
+    await orchestrator.reconcile();
+    expect((await allRuns()).map((run) => run.status)).toEqual(["running"]);
+    advance(1);
+    await orchestrator.reconcile();
+    expect((await allRuns()).map((run) => run.status)).toEqual(["failed"]);
+    // Whether its daemon is there, nobody knows: the notice does not say.
+    expect((await messagesOf(database.db, workspace.channelId)).at(-1)).toMatchObject({
+      kind: "event",
+      content: "Run failed (no update arrived for this Run by its deadline, normally at least 30 min). Pier will try again in 15 s.",
+    });
+  });
+
+  it("has a turn it had answered in done again, when its process stopped for want of a daemon and the next one says so", async () => {
+    await say(channel, "a topic");
+    const thread = `${channel}:1`;
+    await say(thread, `${mention} fix this`);
+    const id = (await allRuns())[0]?.id ?? "";
+    await orchestrator.handleFrame(workspace.runnerId, { type: "run:event", run_id: id });
+    // It answers, and has more to do: nobody calls on it any longer, and only the failed turn brings it back.
+    const answer = await api.send(asRunOf(id), thread, { content: "Looking now, more to come." }, { [SEEN_UP_TO_SEQ_HEADER]: "1" });
+    expect(answer.status).toBe(201);
+
+    orchestrator.runnerDisconnected(workspace.runnerId);
+    setConnected(false);
+    // The process stops itself after the longest lease there is: the server has ended the Run by then.
+    advance(RUN_LEASE_LONGEST_MS);
+    await orchestrator.reconcile();
+    expect((await allRuns()).map((run) => run.status)).toEqual(["failed"]);
+
+    setConnected(true);
+    await orchestrator.handleFrame(workspace.runnerId, { type: "run:stopped", run_id: id, reason: "requested", usage: NO_USAGE });
+    await ready([]);
+    advance(15_001);
+    await orchestrator.reconcile();
+    expect((await allRuns()).map((run) => run.status)).toEqual(["failed", "starting"]);
+    expect(deliveries().at(-1)?.text).toContain("fix this");
+  });
+
   it("is ended when its lease runs out between turns too, with nothing held against the agent", async () => {
     await say(channel, `${mention} first`);
     await turnEnds((await allRuns())[0]?.id ?? "");
 
-    advance(10 * MINUTE + 1);
+    advance(30 * MINUTE + 1);
     await orchestrator.reconcile();
 
     expect((await allRuns())[0]).toMatchObject({ status: "failed", endedAt: now });

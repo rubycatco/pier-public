@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 
+import { ALERT, DANGER_BUTTON, OUTLINE_BUTTON } from "@pier/design/bits";
+
 import { queryPrefix } from "../sync/queryRefresh.ts";
-import { ALERT, DANGER_BUTTON, OUTLINE_BUTTON } from "./bits.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 /** A row's description, and a button that asks once before it stops something for good. */

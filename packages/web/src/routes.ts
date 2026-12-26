@@ -16,7 +16,8 @@
  * `?unfiled=1` for Docs with no folder, `&status=archived` for a status tab other than Active, `?home=general` for
  * those whose Home is #general), `#/d/D-12` for a Doc (`?section=scope` at that section, `&only=1` with it alone),
  * `#/runs` for the agents
- * at work, `#/manage` for agents and channels, `#/usage` for token usage,
+ * at work, `#/scheduled` for when agents come back by themselves (`?view=calendar`, `&agent=keel` for one of them,
+ * `&from=2027-01-08` for the seven days from that one), `#/manage` for agents and channels, `#/usage` for token usage,
  * `#/computers` for computers (`#/pair/ABCD-EFGH` is that page with a
  * computer's code entered, as `pier daemon login` links to it), and `#/` for the
  * explicit mobile conversation list (distinct from opening `/` with no fragment,
@@ -36,6 +37,7 @@ import {
   type WorkspaceUsagePeriod,
 } from "@pier/shared/protocol";
 
+import { isDateKey } from "./dateKey.ts";
 import { pushTargetFromPath, type PushTarget } from "./pushTarget.ts";
 import { hashForDoc, hashForTarget, messageFromHash, splitHashQuery, targetFromHash } from "./routeHash.ts";
 
@@ -78,6 +80,7 @@ const RETIRED_REVIEW_HASH = "#/manage/review";
  */
 const RETIRED_FOR_BOARD = new Set(["#/today", "#/collab", "#/agent-dms"]);
 export const USAGE_HASH = "#/usage";
+export const SCHEDULED_HASH = "#/scheduled";
 
 /** True when the browser opened `/` without a destination fragment (distinct from explicit `#/`). */
 export const isImplicitRootHash = (hash: string): boolean => hash === "" || hash === "#";
@@ -183,6 +186,15 @@ export interface UsageFilters {
   readonly metric?: "all" | "uncached" | "output" | undefined;
 }
 
+/** What `#/scheduled?...` shows: the list of all agents unless it says otherwise. */
+export interface ScheduledFilters {
+  readonly view?: "calendar" | undefined;
+  /** Only this agent's, by handle. */
+  readonly agent?: string | undefined;
+  /** The calendar's first day, `YYYY-MM-DD`; today when absent. */
+  readonly from?: string | undefined;
+}
+
 /** A place in the page: the board of Tasks, the list of Docs, a Doc, the Runs, the owner's settings, or a conversation. */
 export type Place =
   /** A tapped notification (`#/push/<actor id>/<pushTargetPath>`), checked before it opens its target. */
@@ -216,6 +228,7 @@ export type Place =
   | { readonly kind: "computers"; readonly pairCode?: string }
   | { readonly kind: "manage"; readonly section?: ManageSection }
   | { readonly kind: "usage"; readonly filters: UsageFilters }
+  | { readonly kind: "scheduled"; readonly filters: ScheduledFilters }
   /**
    * `folder`: one folder and those under it, `null` for Docs with no folder; absent for all. `status`: a tab
    * other than Active, which is the default.
@@ -290,6 +303,27 @@ function usageFiltersFromSearch(query: string): UsageFilters {
     ...(period !== undefined ? { period } : {}),
     ...(by !== undefined ? { by } : {}),
     ...(metric !== undefined ? { metric } : {}),
+  };
+}
+
+/** The fragment of the Scheduled page (`#/scheduled`), omitting what is the default. */
+export function hashForScheduled({ view, agent, from }: ScheduledFilters = {}): string {
+  const params = new URLSearchParams();
+  if (view !== undefined) params.set("view", view);
+  if (agent !== undefined) params.set("agent", agent);
+  if (from !== undefined) params.set("from", from);
+  const query = params.toString();
+  return query === "" ? SCHEDULED_HASH : `${SCHEDULED_HASH}?${query}`;
+}
+
+function scheduledFiltersFromSearch(query: string): ScheduledFilters {
+  const params = new URLSearchParams(query);
+  const agent = params.get("agent")?.replace(/^@/, "");
+  const from = params.get("from");
+  return {
+    ...(params.get("view") === "calendar" ? { view: "calendar" as const } : {}),
+    ...(agent !== undefined && HANDLE_PATTERN.test(agent) ? { agent } : {}),
+    ...(from !== null && isDateKey(from) ? { from } : {}),
   };
 }
 
@@ -450,6 +484,7 @@ export function placeFromHash(hash: string): Place | undefined {
   }
   if (path === RETIRED_REVIEW_HASH) return { kind: "manage", section: "agents" };
   if (path === USAGE_HASH || path === "#/manage/usage") return { kind: "usage", filters: usageFiltersFromSearch(query) };
+  if (path === SCHEDULED_HASH) return { kind: "scheduled", filters: scheduledFiltersFromSearch(query) };
   if (query === "" || new URLSearchParams(query).has("pane")) {
     const pairCode = /^#\/pair\/([A-Za-z0-9-]{1,16})$/.exec(path)?.[1];
     if (pairCode !== undefined) return { kind: "computers", pairCode: pairCode.toUpperCase() };

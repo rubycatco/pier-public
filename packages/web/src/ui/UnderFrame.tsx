@@ -2,7 +2,8 @@
 
 import type { HTMLAttributes, ReactNode } from "react";
 
-import { Icon, ICON_BUTTON_SM, QUESTION_BOX } from "./bits.tsx";
+import { Icon, ICON_BUTTON_SM, QUESTION_BOX } from "@pier/design/bits";
+
 import { RefStub } from "./RefStub.tsx";
 
 export function UnderFrame({ about, href, asks = false, title, actions, onClose, children, ...rest }: Omit<HTMLAttributes<HTMLElement>, "title" | "className"> & {

@@ -2,12 +2,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useContext, useMemo, useState, type ReactNode } from "react";
 
 import { groupTaskView, parseTaskView, TASK_VIEW_LIMIT, type TaskDto, type TaskView } from "@pier/shared/protocol";
+import { ALERT_TEXT, segmentClass, SEGMENT_GROUP } from "@pier/design/bits";
 
 import { hashForTarget, navigateHash } from "../routes.ts";
 import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import { cardFor } from "../tasks/board.ts";
 import { Card } from "../ui/BoardCard.tsx";
-import { ALERT_TEXT, segmentClass, SEGMENT_GROUP } from "../ui/bits.tsx";
 import { PaneContext, widePaneLayout } from "../ui/PaneContext.ts";
 import { messageOf, useDisplayTimeZone, useNow, useSession } from "../ui/session.ts";
 import { useLiveWork } from "../ui/useLiveWork.ts";

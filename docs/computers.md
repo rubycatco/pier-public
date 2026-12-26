@@ -47,7 +47,7 @@ On the computer afterwards:
 
 ```sh
 pier daemon status        # the service, and the version it runs
-pier daemon logs -f       # its log, ~/.pier/daemon.log
+pier daemon logs -f       # its log, ~/.pier/daemon.log, each line with its time in UTC
 pier daemon doctor        # Node, the runner token, the server, the runtimes, the service
 pier daemon upgrade       # move to the version the server offers, without cutting a turn short
 pier daemon uninstall     # stop the service and remove it

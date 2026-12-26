@@ -1,8 +1,9 @@
 /** A Doc's table of contents: folded above the text when narrow, beside it when wide. */
 import type { ReactNode } from "react";
 
+import { Icon, GROUP_LABEL, segmentClass } from "@pier/design/bits";
+
 import type { DocTocItem } from "../docs/toc.ts";
-import { Icon, GROUP_LABEL, segmentClass } from "./bits.tsx";
 
 const TOC_INDENT_CLASS: Readonly<Record<0 | 1 | 2, string>> = {
   0: "pl-2.5",

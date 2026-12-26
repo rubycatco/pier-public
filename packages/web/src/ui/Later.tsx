@@ -2,14 +2,16 @@ import { Menu } from "@base-ui/react/menu";
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { laterLimit, SOMEDAY, type LaterChoice, type LaterUnit } from "@pier/shared/protocol";
+import { ALERT_TEXT, FIELD, FIELD_HELP, Icon, PRIMARY_BUTTON, QUIET_BUTTON, UnreadBadge } from "@pier/design/bits";
+import { MENU_ITEM, ModalDialog, POP, reportFailure, SURFACE } from "@pier/design/kit";
+import { Segmented } from "@pier/design/Segmented";
+
 import type { ActivityRowView } from "../activityFeed.ts";
 import { customLater, LATER_OPTIONS, laterBody, putOffTogether, type LaterTarget } from "../later.ts";
 import { isPlainLeftClick } from "../routes.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
 import { formatWakeCountdown } from "../tasks/board.ts";
-import { ALERT_TEXT, FIELD, FIELD_HELP, formatTime, Icon, PRIMARY_BUTTON, QUIET_BUTTON, UnreadBadge } from "./bits.tsx";
-import { MENU_ITEM, ModalDialog, POP, reportFailure, SURFACE } from "./kit.tsx";
-import { Segmented } from "./Segmented.tsx";
+import { formatTime } from "../time.ts";
 import { messageOf, useSession } from "./session.ts";
 import { RefStub } from "./RefStub.tsx";
 

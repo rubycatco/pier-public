@@ -6,8 +6,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { Wordmark } from "@pier/design/brand";
+
 import { SMALL_CALLSIGN } from "../pwa/beaconFavicon.ts";
-import { Wordmark } from "./bits.tsx";
 
 interface DecodedPng {
   readonly width: number;

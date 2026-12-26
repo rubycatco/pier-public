@@ -61,6 +61,8 @@ describeWeb("An HTML block in a Doc", () => {
       await block.waitFor();
       const frame = page.frameLocator(".doc-prose [data-html-block] iframe");
       await frame.locator(".lede").waitFor();
+      // Read by itself: without it the frame's own policy and `inertHtml` still pass every check below (DESIGN.md §6 rule 5).
+      expect(await block.locator("iframe").getAttribute("sandbox"), "the html block's sandbox").toBe("");
       expect(await block.locator("iframe").getAttribute("srcdoc")).not.toContain("<template");
 
       // What it may do: styles, folding, drawings and data: pictures.

@@ -1,0 +1,46 @@
+/* Pixel Pier: its fonts, the colors in icons and the dark scheme. Put `data-theme="pixel-pier"` on `html`, and `data-scheme="dark"` for the dark one. */
+@import "./fonts.css";
+
+html[data-theme="pixel-pier"] {
+  /* Small areas of color sit inside the silhouette. The outline follows the control. */
+  --icon-ink: var(--color-ink-950);
+  --icon-sky: var(--color-signal-300);
+  --icon-foam: var(--color-ink-50);
+  --icon-gold: var(--color-amber-300);
+  --icon-coral: var(--color-rose-400);
+  --icon-mint: var(--color-emerald-300);
+
+  &:where([data-scheme="dark"]), [data-picture-viewer] {
+    --color-ink-50: #fbf3e7;
+    --color-ink-100: #f0e7da;
+    --color-ink-200: #ddd3c5;
+    --color-ink-300: #c9beb0;
+    --color-ink-400: #bdb3a6;
+    --color-ink-500: #b0a598;
+    --color-ink-600: #655c52;
+    --color-ink-700: #463f37;
+    --color-ink-800: #2b2620;
+    --color-ink-900: #1a1713;
+    --color-ink-950: #12100d;
+    --color-signal-500: #46a7e0;
+    --color-signal-950: #21578b;
+    --color-you: #ff6476;
+    --color-on-you: #2a0409;
+    --color-brand: var(--color-ink-50);
+    --color-working: #c7b4ff;
+    --color-beacon: #ff986d;
+    --icon-sky: var(--color-signal-400);
+    --icon-foam: var(--color-brand);
+    --icon-gold: #ffc67a;
+    --icon-coral: var(--color-beacon);
+    --color-paper: var(--color-ink-950);
+  }
+  /* Pictures are looked at in the dark in both schemes. The lines are worked out at the root, so they are set again here. */
+  [data-picture-viewer] {
+    --color-line: var(--color-ink-300);
+    --color-hairline: var(--color-ink-700);
+    --color-focus: var(--color-ink-50);
+  }
+}
+
+html[data-theme="pixel-pier"] .page-title { color: var(--color-brand); }

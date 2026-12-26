@@ -9,6 +9,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Components } from "react-markdown";
 
+import { ALERT, FIELD, Icon, ICON_BUTTON_SM, LINK, QUIET_BUTTON } from "@pier/design/bits";
+import { toasts } from "@pier/design/kit";
+
 import { ApiError } from "../api/client.ts";
 import { docSelectionOffer } from "../docs/docCommentPopup.ts";
 import { hasDocCommentText } from "../docs/docCommentDrafts.ts";
@@ -22,11 +25,9 @@ import type { UnderGuard, UnderSectionItem } from "../docs/docUnder.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { hashForDoc } from "../routes.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
-import { ALERT, FIELD, Icon, ICON_BUTTON_SM, LINK, QUIET_BUTTON } from "./bits.tsx";
 import { DocCommentComposer } from "./DocCommentComposer.tsx";
 import { CancelButton, SaveButton, SaveProblem, useDocSave } from "./docSave.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { toasts } from "./kit.tsx";
 import { showItself } from "./pageScroll.ts";
 import { passageComponents } from "./passageComponents.tsx";
 import { useDoc, useSession } from "./session.ts";

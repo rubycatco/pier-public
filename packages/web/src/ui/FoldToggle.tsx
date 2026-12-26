@@ -3,7 +3,8 @@
  * control, and keeps the reader where they were reading.
  */
 
-import { Icon, INLINE_QUIET_BUTTON } from "./bits.tsx";
+import { Icon, INLINE_QUIET_BUTTON } from "@pier/design/bits";
+
 import { scrollItself } from "./pageScroll.ts";
 
 /** A fold the reader just opened or closed, waiting to be laid out. */

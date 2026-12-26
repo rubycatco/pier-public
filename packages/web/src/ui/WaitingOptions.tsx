@@ -2,14 +2,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type MouseEvent, type Ref } from "react";
 
 import type { TaskDto, TaskResponse, TaskWaitingOption } from "@pier/shared/protocol";
+import { ANSWER_BUTTON, ANSWER_GRID, OptionRow, DECLINE_BUTTON, QUIET_BUTTON, SendsAtOnce } from "@pier/design/bits";
+import { reportFailure } from "@pier/design/kit";
 
 import { keepingDocChanges } from "../docs/docChangeLine.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { optionLabel } from "../tasks/waitingOptions.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
 import { useAskDraft } from "./askDraft.ts";
-import { ANSWER_BUTTON, ANSWER_GRID, OptionRow, DECLINE_BUTTON, QUIET_BUTTON, SendsAtOnce } from "./bits.tsx";
-import { reportFailure } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 /**

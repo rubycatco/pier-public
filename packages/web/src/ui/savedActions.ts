@@ -9,9 +9,9 @@ import { type InfiniteData, useQuery, useQueryClient } from "@tanstack/react-que
 import { createContext, useContext } from "react";
 
 import type { MessageDto, SavedIdsResponse, SavedListResponse } from "@pier/shared/protocol";
+import { type MenuAction, reportFailure, toasts } from "@pier/design/kit";
 
 import { pagesWithout, SAVED_IDS_KEY, SAVED_LIST_KEY, updateSavedIds, withoutSaved, withSaved } from "../saved/saved.ts";
-import { type MenuAction, reportFailure, toasts } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 /** False where the reader only looks on (two others' direct conversation, T-235): nothing there can be saved. */

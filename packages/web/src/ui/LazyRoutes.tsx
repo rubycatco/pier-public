@@ -21,6 +21,7 @@ const LazyNotificationTarget = createLazyComponent(
 );
 const LazyRuns = createLazyComponent(async () => (await import("./Runs.tsx")).Runs);
 const LazySaved = createLazyComponent(async () => (await import("./Saved.tsx")).Saved);
+const LazyScheduled = createLazyComponent(async () => (await import("./Scheduled.tsx")).Scheduled);
 const LazySearch = createLazyComponent(async () => (await import("./Search.tsx")).Search);
 const LazyThreads = createLazyComponent(async () => (await import("./Threads.tsx")).Threads);
 
@@ -81,6 +82,8 @@ export function LazyPlaceView({
         <LazyManagement place={place} />
       ) : place.kind === "usage" ? (
         <LazyManageUsage filters={place.filters} />
+      ) : place.kind === "scheduled" ? (
+        <LazyScheduled filters={place.filters} />
       ) : (
         <LazyDocPage key={place.ref} docRef={place.ref} comment={place.comment} section={place.section} heading={place.heading} only={place.only} />
       )}

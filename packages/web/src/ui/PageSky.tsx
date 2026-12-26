@@ -1,10 +1,11 @@
 import { memo, useContext, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 
+import { HEADER } from "@pier/design/bits";
+
 import { getScheme, subscribeAppearance } from "../appearance.ts";
 import type { TimeOfDay } from "../pixel/pageSky.ts";
 import { createRetryableLoader } from "../pwa/lazyChunk.ts";
 import { isPhone, setWindowSky, skyHeight } from "../windowSky.ts";
-import { HEADER } from "./bits.tsx";
 import { InsidePane } from "./PaneContext.ts";
 import { SkyStrip } from "./SkyStrip.tsx";
 import { useRepaint } from "./useRepaint.ts";

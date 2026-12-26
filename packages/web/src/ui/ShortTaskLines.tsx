@@ -1,10 +1,10 @@
 import { useMemo, useState, type ReactNode } from "react";
 
 import type { TaskDto, TaskReportDto } from "@pier/shared/protocol";
+import { ALERT_TEXT, CHIP, CHIP_BUTTON, Icon, MESSAGE_ROW, STATUS_ROW, TONE } from "@pier/design/bits";
 
 import { isClosed } from "../tasks/board.ts";
 import { MAX_SHORT_LINES, shortLine, shortLines, type LiveSources, type ShortLine } from "../tasks/shortLine.ts";
-import { ALERT_TEXT, CHIP, CHIP_BUTTON, Icon, MESSAGE_ROW, STATUS_ROW, TONE } from "./bits.tsx";
 import { TaskMark } from "./RefStub.tsx";
 import { useDisplayTimeZone, useNow, useSession } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";

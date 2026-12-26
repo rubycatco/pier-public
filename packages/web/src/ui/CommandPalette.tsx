@@ -1,14 +1,15 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
+import { ChannelIcon, Icon, GROUP_LABEL } from "@pier/design/bits";
+import { BACKDROP, MENU_ITEM, reportFailure, SURFACE, toasts } from "@pier/design/kit";
+
 import { paletteItems, paletteSections, type PaletteActionId, type PaletteItem } from "../commandPalette.ts";
 import { readRecentPlaces, recentKeyForPlace } from "../recentPlaces.ts";
 import { openShortcut } from "../tasks/boardNavigation.ts";
 import { DOCS_HASH, navigateHash, type Place } from "../routes.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
-import { ChannelIcon, Icon, GROUP_LABEL } from "./bits.tsx";
 import { Keycap, useCompositionTracker, useShowShortcuts } from "./KeyboardShortcuts.tsx";
-import { BACKDROP, MENU_ITEM, reportFailure, SURFACE, toasts } from "./kit.tsx";
 import { leavePageIntent, runPageIntent } from "./pageIntents.ts";
 import { messageOf, useActors, useChannels, useDocs, useSession, useTasks } from "./session.ts";
 
@@ -21,6 +22,7 @@ const PAGE_ICONS: Readonly<Record<string, Parameters<typeof Icon>[0]["name"]>> =
   "page:saved": "saved",
   "page:search": "search",
   "page:runs": "runs",
+  "page:scheduled": "scheduled",
   "page:computers": "computers",
   "page:usage": "usage",
   "page:manage": "manage",

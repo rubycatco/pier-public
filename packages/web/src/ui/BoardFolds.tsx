@@ -1,8 +1,10 @@
+import { PANEL } from "@pier/design/bits";
+
 import { describeScheduledTaskWake, type TaskCard } from "../tasks/board.ts";
 import { backLaterWhen } from "../tasks/backLaterWhen.ts";
 import type { BoardBackground, RowBackground } from "../tasks/boardBackground.ts";
 import { ProcessHint } from "./BoardBackground.tsx";
-import { formatTime, PANEL } from "./bits.tsx";
+import { formatTime } from "../time.ts";
 import { LaterBackSlot, LaterFoldSlot } from "./LazyLater.tsx";
 import { hashForTarget, isPlainLeftClick } from "../routes.ts";
 import { RefStub } from "./RefStub.tsx";

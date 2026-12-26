@@ -2,13 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
 import type { LoginBody } from "@pier/shared/protocol";
+import { ALERT, FIELD, NOTICE_BAR, PRIMARY_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
 
 import { ApiError } from "../api/client.ts";
 import { signIn } from "../api/signIn.ts";
 import { clearPushResume, loadPushResume } from "../pwa/pushSettings.ts";
 import { offersPushResume, renewalDaysLeft, renewalNotice } from "../pwa/signInNotices.ts";
 import { asksForCode, codeProblem, codeReady, typedCode } from "../twoFactor.ts";
-import { ALERT, FIELD, NOTICE_BAR, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { SecondFactorInput } from "./SecondFactorInput.tsx";
 import type { DeviceNotificationsState } from "./PushSettings.tsx";
 import { messageOf, useSession } from "./session.ts";

@@ -412,9 +412,9 @@ export function describeWakeTraces(where: string, open: () => Promise<{ readonly
       expect(trace[0]).toMatchObject({ agent_handle: other.handle, detail: { hop: 4, limit: 4 } });
     });
 
-    it("a Run whose daemon stopped reporting failed by the server's judgment", async () => {
+    it("a Run nothing was heard of for too long failed by the server's judgment", async () => {
       const asked = await say(channel, `${mention} hello`);
-      advance(11 * MINUTE);
+      advance(31 * MINUTE);
       await orchestrator.reconcile();
 
       const trace = await traceOf(asked);

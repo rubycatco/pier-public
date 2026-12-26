@@ -4,7 +4,7 @@
  * this is, so nothing waits for it and it is seldom behind the first list of people. The service worker keeps it with
  * the other stylesheets, so views without a connection have their portraits too.
  */
-import sheetUrl from "./portraits.css?url";
+import sheetUrl from "@pier/design/portraits.css?url";
 
 let asked = false;
 

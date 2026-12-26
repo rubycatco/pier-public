@@ -1,0 +1,13 @@
+/* Everything the package's controls and samples need, with Tailwind's reset: for a page without styles of its own. The public page has it, and so does whoever installs the package. */
+@import "tailwindcss" source(none);
+@source "./";
+@source "../samples";
+/* A page places the controls itself: the room around and between them, in the steps of Pier's own pages, and the width. */
+@source inline("{m,mx,my,mt,mr,mb,ml,p,px,py,pt,pr,pb,pl,gap,gap-x,gap-y}-{0,px,0.5,1,1.5,2,2.5,3,3.5,4,5,6,8}");
+@source inline("{m,mx,ml,mr}-auto");
+@source inline("{block,inline-flex,flex,grid,flex-col,flex-wrap,flex-1,shrink-0,items-start,items-center,items-end,justify-start,justify-center,justify-between,justify-end,min-w-0,w-full,max-w-xs,max-w-sm,max-w-md,max-w-lg,max-w-xl,max-w-2xl}");
+@import "./tokens.css";
+@import "./messageRows.css";
+@import "./controls.css";
+@import "./theme.css";
+@import "./portraits.css";

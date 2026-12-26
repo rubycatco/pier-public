@@ -1,6 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { ALERT, CHIP, PRIMARY_BUTTON, TONE, Working } from "@pier/design/bits";
+import type { MenuAction } from "@pier/design/kit";
+
 import { ApiError } from "../api/client.ts";
 import { addSent, loadEarlier, loadEarlierToUnread, openTimeline, timelineKey } from "../messages/timelineStore.ts";
 import { hashForTarget, navigateHash } from "../routes.ts";
@@ -8,11 +11,9 @@ import { queryPrefix } from "../sync/queryRefresh.ts";
 import { asksAnAgent, statusLabel } from "../tasks/board.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
 import { mayReply } from "./askActions.ts";
-import { ALERT, CHIP, PRIMARY_BUTTON, TONE, Working } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { MessageList } from "./MessageList.tsx";
 import { ConversationUsageBadge, useConversationUsageAction } from "./ConversationUsage.tsx";
-import type { MenuAction } from "./kit.tsx";
 import { ReferencesChip, useReferencesAction } from "./References.tsx";
 import { messageOf, useActors, useCompactViewport, useRuns, useSession } from "./session.ts";
 import { PanePageLink, SidePane } from "./SidePane.tsx";

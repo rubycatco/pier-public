@@ -1,10 +1,12 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 
 import type { SavedItem } from "@pier/shared/protocol";
+import { ALERT, BackLink, CHIP, Icon, ICON_BUTTON_SM, OUTLINE_BUTTON, TONE, PAGE_TITLE, EMPTY_LIST } from "@pier/design/bits";
 
 import { messageText } from "../messages/docReview.ts";
 import { SAVED_LIST_KEY, savedExcerpt, savedItemHref, savedPlaceLabel } from "../saved/saved.ts";
-import { ALERT, BackLink, CHIP, formatTime, Icon, ICON_BUTTON_SM, OUTLINE_BUTTON, TONE, PAGE_TITLE, EMPTY_LIST } from "./bits.tsx";
+import { formatTime } from "../time.ts";
+import { TO_CHANNELS } from "./ReturningBackLink.tsx";
 import { PageHeader } from "./PageSky.tsx";
 import { LIST } from "./ManageShared.tsx";
 import { useSavedToggle } from "./savedActions.ts";
@@ -83,7 +85,7 @@ export function Saved() {
   return (
     <>
       <PageHeader>
-        <BackLink />
+        <BackLink {...TO_CHANNELS} />
         <h1 className={PAGE_TITLE}>Saved</h1>
         {saved.isFetching && saved.data !== undefined && <span className="text-xs text-ink-400">Updating…</span>}
       </PageHeader>

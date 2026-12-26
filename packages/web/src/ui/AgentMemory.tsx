@@ -8,6 +8,19 @@ import {
   type MemoryCommitDto,
   type MemoryFileDto,
 } from "@pier/shared/protocol";
+import { Segmented } from "@pier/design/Segmented";
+import {
+  ALERT_TEXT,
+  EMPTY_LIST,
+  Icon,
+  INSET,
+  LIST_PANEL,
+  METER_FILL,
+  OUTLINE_BUTTON,
+  PANEL,
+  QUIET_BUTTON,
+  SECTION_TITLE,
+} from "@pier/design/bits";
 
 import { exactCount } from "../agents/agentDetails.ts";
 import {
@@ -23,20 +36,7 @@ import {
 } from "../agents/agentMemory.ts";
 import { formatFileSize } from "../fileSize.ts";
 import { Markdown } from "../messages/Markdown.tsx";
-import { Segmented } from "./Segmented.tsx";
-import {
-  ALERT_TEXT,
-  EMPTY_LIST,
-  formatTime,
-  Icon,
-  INSET,
-  LIST_PANEL,
-  METER_FILL,
-  OUTLINE_BUTTON,
-  PANEL,
-  QUIET_BUTTON,
-  SECTION_TITLE,
-} from "./bits.tsx";
+import { formatTime } from "../time.ts";
 import { messageOf, useAgentMemory, useAgentMemoryCommit, useAgentMemoryFile, useAgentMemoryLog } from "./session.ts";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";

@@ -7,6 +7,7 @@
  */
 
 import { CORE_SCENARIOS } from "./coreScenarios.ts";
+import { RETURN_SCENARIOS } from "./returnScenarios.ts";
 import { SESSION_SCENARIOS } from "./sessionScenarios.ts";
 
 type Place = Readonly<Record<string, string>>;
@@ -1587,4 +1588,4 @@ const WAKING_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = {
   ],
 };
 
-export const SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = { ...WAKING_SCENARIOS, ...CORE_SCENARIOS, ...SESSION_SCENARIOS };
+export const SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = { ...WAKING_SCENARIOS, ...CORE_SCENARIOS, ...SESSION_SCENARIOS, ...RETURN_SCENARIOS };

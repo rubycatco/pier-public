@@ -2,13 +2,13 @@
 import { Fragment, type MouseEventHandler } from "react";
 
 import type { DocDto, DocStatus } from "@pier/shared/protocol";
+import { ChannelIcon, CHIP, Icon, TONE, UnreadBadge } from "@pier/design/bits";
 
 import { DOC_STATUS_LINE_SEPARATOR, docStatusLabel, docStatusLineParts, type DocRowColumns } from "../docs/docRow.ts";
 import type { DocFolderSelection, DocIndexRowView } from "../docs/docsIndex.ts";
 import { hashForDoc } from "../routes.ts";
 import { searchHighlights } from "../search.ts";
 import { formatCompactSidebarTime, formatFullDateTime } from "../time.ts";
-import { ChannelIcon, CHIP, Icon, TONE, UnreadBadge } from "./bits.tsx";
 import { RefStub } from "./RefStub.tsx";
 
 function rowSurfaceClass(row: DocIndexRowView): string {

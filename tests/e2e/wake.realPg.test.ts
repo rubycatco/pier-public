@@ -272,7 +272,7 @@ describe("a Run whose runtime stops reporting", () => {
     expect(turns).toBe(2);
     expect(found.map((message) => [message.sender, message.kind, message.content])).toEqual([
       [workspace.owner.handle, "chat", `@${workspace.agent.handle} still with us?`],
-      [workspace.agent.handle, "event", "Run failed (its daemon stopped reporting). Pier will try again in 1 s."],
+      [workspace.agent.handle, "event", "Run failed (no update arrived for this Run by its deadline, normally at least 1 s). Pier will try again in 1 s."],
       [workspace.agent.handle, "chat", "seen 1; on it"],
     ]);
     expect(all.map((run) => run.retryAt !== null)).toEqual([true, false]);

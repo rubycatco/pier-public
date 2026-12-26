@@ -1,11 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type RefObject } from "react";
 
+import { ALERT, DANGER_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
+import { ModalDialog, toasts } from "@pier/design/kit";
+
 import { ApiError } from "../api/client.ts";
 import { deletedThreadNotice } from "../messages/deletedThreadNotice.ts";
 import { syncDeletedThread } from "../messages/threadDeletion.ts";
-import { ALERT, DANGER_BUTTON, QUIET_BUTTON } from "./bits.tsx";
-import { ModalDialog, toasts } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 export function DeleteThreadDialog({

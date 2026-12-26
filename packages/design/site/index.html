@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" data-theme="pixel-pier">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="The colors, typefaces, controls and portraits Pier is made of." />
+    <link rel="icon" type="image/svg+xml" href="../../web/public/favicon.svg" />
+    <title>Pier Design</title>
+    <script>
+      // Set the scheme before the first paint. src/pier.ts follows the visitor's choice after that.
+      let scheme;
+      try { scheme = localStorage.getItem("pier.appearance"); } catch {}
+      document.documentElement.dataset.scheme = scheme === "light" || scheme === "dark" ? scheme : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./src/main.tsx"></script>
+  </body>
+</html>

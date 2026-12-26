@@ -144,6 +144,10 @@ describeWeb("Editing passages and quoting Doc blocks", () => {
       await actions.getByRole("button", { name: "Edit block" }).tap();
       await expect.poll(() => page.locator(".cm-content").innerText()).toBe("- Second");
       expect(await actions.count()).toBe(0);
+      // From then on a tap moves the cursor: the strip would lie on Save and Cancel (T-1970).
+      await page.locator(".doc-prose > .markdown > p").first().tap({ position: { x: 15, y: 10 } });
+      await expect.poll(() => page.locator(".cm-content").innerText()).toBe("第一段的文字。");
+      expect(await actions.count()).toBe(0);
     } finally {
       await context.close();
     }

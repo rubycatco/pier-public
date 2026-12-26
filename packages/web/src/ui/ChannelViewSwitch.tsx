@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 
 import type { ChannelGuideDto } from "@pier/shared/protocol";
+import { HEADER, REF_STUB } from "@pier/design/bits";
 
 import { hashForChannelView, hashForDoc, type ChannelView } from "../routes.ts";
-import { HEADER, REF_STUB } from "./bits.tsx";
 
 /**
  * The header over a channel's messages, its Board and its Docs: `ChannelCells` run from its top to its lower edge. It

@@ -22,13 +22,15 @@
  * script and run it itself. Without such a file, the answer says it is a fresh checkout (packages/cli/src/format.ts).
  *
  * When the Task closes, a clean worktree is removed with `git worktree remove` and its branch kept; one with
- * uncommitted changes, or commits on no branch, is kept. Pier never merges a Task's branch; the main checkout itself the
- * daemon may fast-forward to the remote's default branch (`mainCheckouts.ts`). A crash or a fence removes nothing.
+ * uncommitted changes is kept. One on no branch goes only when a remote-tracking branch here has its commit, no git
+ * operation is unfinished in it, and no commit it was at before is left without a branch or tag; any doubt keeps it.
+ * Nothing is asked of the remote. Pier never merges a Task's branch; the main checkout itself the daemon may
+ * fast-forward to the remote's default branch (`mainCheckouts.ts`). A crash or a fence removes nothing.
  */
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, constants, mkdir, realpath, rmdir, stat } from "node:fs/promises";
+import { access, constants, mkdir, readdir, realpath, rmdir, stat } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 
 import { taskBranch, type TaskWorkspaceDto, type TaskWorkspaceResponse, type WorktreeStartDto } from "@pier/shared/protocol";
@@ -48,6 +50,8 @@ const MAX_SETUP_OUTPUT_LENGTH = 4_000;
  * they stay under what `pier` waits; a remote that takes longer is treated like one that cannot be reached.
  */
 export const REMOTE_TIMEOUT_MS = 20_000;
+/** What git keeps in a git directory while it works there, or holds while it changes something: with any, git is busy. */
+export const BUSY = ["index.lock", "HEAD.lock", "packed-refs.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"];
 
 interface Finished {
   /** Null when the process was killed. */
@@ -56,17 +60,22 @@ interface Finished {
   readonly stderr: string;
 }
 
-function run(file: string, args: readonly string[], options: { cwd: string; env?: NodeJS.ProcessEnv; timeout?: number }): Promise<Finished> {
+function run(file: string, args: readonly string[], options: { cwd: string; env?: NodeJS.ProcessEnv; timeout?: number }, input?: string): Promise<Finished> {
   return new Promise((resolve) => {
-    execFile(file, [...args], { ...options, maxBuffer: 16 * 1024 * 1024, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
+    const child = execFile(file, [...args], { ...options, maxBuffer: 16 * 1024 * 1024, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
       const code = error === null ? 0 : typeof error.code === "number" ? error.code : null;
       resolve({ code, stdout, stderr: error !== null && code === null && stderr === "" ? error.message : stderr });
     });
+    // One that ends without reading its input is judged by its exit code, not by the broken pipe.
+    if (input !== undefined) child.stdin?.on("error", () => undefined).end(input);
   });
 }
 
 const git = (cwd: string, ...args: string[]): Promise<Finished> =>
   run("git", args, { cwd, env: { ...process.env, LC_ALL: "C" } });
+/** git given `input` to read. */
+const gitReading = (input: string, cwd: string, ...args: string[]): Promise<Finished> =>
+  run("git", args, { cwd, env: { ...process.env, LC_ALL: "C" } }, input);
 /** git talking to a remote: it gives up instead of asking for a password nobody is there to type, or waiting for good. */
 const gitRemote = (cwd: string, timeout: number, ...args: string[]): Promise<Finished> =>
   run("git", args, { cwd, timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" } });
@@ -272,10 +281,37 @@ export interface SettledWorktree {
   readonly reason?: string;
 }
 
+const unsure = (why: string): string => `it is on no branch, and whether its commits are anywhere else could not be told (${why})`;
+
 /**
- * Removes the worktree of a Task that is closed, unless that would lose
- * something: changes that are not committed, or commits on no branch. Its
- * branch stays in the repository either way.
+ * Why a clean worktree on no branch has to stay: with it go its HEAD, its reflog and whatever git has under way in it,
+ * which may be all that still names a commit. Undefined when nothing would be lost; a question git cannot answer keeps it.
+ */
+async function lostWithWorktree(worktree: string): Promise<string | undefined> {
+  const gitDir = await git(worktree, "rev-parse", "--absolute-git-dir");
+  if (gitDir.code !== 0) return unsure(complaint(gitDir));
+  const holds = await readdir(gitDir.stdout.trim()).catch((error: Error) => error);
+  if (holds instanceof Error) return unsure(holds.message);
+  // A rebase, bisect or merge keeps where it began, and changes it set aside, in there, while HEAD is somewhere else.
+  const unfinished = BUSY.find((name) => holds.includes(name));
+  if (unfinished !== undefined) return `a git operation in it is not finished (${unfinished})`;
+
+  const remote = await git(worktree, "for-each-ref", "--count=1", "--contains", "HEAD", "refs/remotes");
+  if (remote.code !== 0) return unsure(complaint(remote));
+  if (remote.stdout.trim() === "") return "it is on no branch, and no remote-tracking branch here has its commit, which could be lost";
+
+  // A commit made on no branch and then left for another is named by this worktree's reflog alone.
+  const been = await git(worktree, "reflog", "show", "--format=%H", "HEAD", "--");
+  if (been.code !== 0) return unsure(complaint(been));
+  const only = await gitReading(been.stdout, worktree, "rev-list", "-1", "--stdin", "--not", "--branches", "--remotes", "--tags");
+  if (only.code !== 0) return unsure(complaint(only));
+  if (only.stdout.trim() !== "") return `it is on no branch, and commit ${only.stdout.trim().slice(0, 12)}, which it was at before, is on no branch or tag either and could be lost`;
+  return undefined;
+}
+
+/**
+ * Removes the worktree of a Task that is closed, unless that would lose something: changes that are not committed,
+ * or, when it is on no branch, commits that nothing else names. Its branch stays in the repository either way.
  */
 export async function settleTaskWorktree(options: {
   readonly pierHome: string;
@@ -298,9 +334,11 @@ export async function settleTaskWorktree(options: {
   const status = await git(worktree, "status", "--porcelain");
   if (status.code !== 0) return { outcome: "kept", reason: `git could not read it (${complaint(status)})` };
   if (status.stdout.trim() !== "") return { outcome: "kept", reason: "it has changes that are not committed" };
-  if ((await git(worktree, "symbolic-ref", "--quiet", "HEAD")).code !== 0) {
-    return { outcome: "kept", reason: "it is on no branch, so the commits made in it would be lost" };
-  }
+  // With `--quiet`, 1 says that HEAD is on no branch; anything else but 0 is a failure.
+  const branch = await git(worktree, "symbolic-ref", "--quiet", "HEAD");
+  if (branch.code !== 0 && branch.code !== 1) return { outcome: "kept", reason: `git could not read it (${complaint(branch)})` };
+  const lost = branch.code === 1 ? await lostWithWorktree(worktree) : undefined;
+  if (lost !== undefined) return { outcome: "kept", reason: lost };
 
   const removed = await git(options.repoPath, "worktree", "remove", worktree);
   if (removed.code !== 0) return { outcome: "kept", reason: `git would not remove it (${complaint(removed)})` };

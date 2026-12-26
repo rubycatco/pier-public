@@ -1,6 +1,7 @@
+import { Icon, ICON_LABEL_BUTTON, LINK } from "@pier/design/bits";
+
 import { currentPushedFrom, openFrom } from "../backTo.ts";
 import { hashForDoc, hashForTarget, isPlainLeftClick } from "../routes.ts";
-import { Icon, ICON_LABEL_BUTTON, LINK } from "./bits.tsx";
 
 /** Return to the original Doc entry when possible. A specific comment gets its own bookmarkable destination. */
 export function DiscussionDocLink({ docRef, comment }: { readonly docRef: string; readonly comment?: number }) {

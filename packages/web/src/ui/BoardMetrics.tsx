@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { Icon, LINK_BUTTON, PANEL, QUIET_BUTTON, TEXT_BUTTON } from "@pier/design/bits";
+import { Tip } from "@pier/design/kit";
+
 import { formatUsd } from "../agents/agentUsage.ts";
 import { hashForUsage } from "../routes.ts";
 import { countText, dayFigures, todayWords, tokenText, usdText, waitText, type DayFigures } from "../tasks/boardMetrics.ts";
 import { calendarDayKey } from "../time.ts";
-import { Icon, LINK_BUTTON, PANEL, QUIET_BUTTON, TEXT_BUTTON } from "./bits.tsx";
-import { Tip } from "./kit.tsx";
 import { useDisplayTimeZone, useNow, useSession } from "./session.ts";
 
 /**
