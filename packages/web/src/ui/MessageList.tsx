@@ -52,6 +52,7 @@ import {
   atEnd,
   captureScrollAnchor,
   endInView,
+  heldAtSteadyRow,
   initialTargetLineTop,
   isShown,
   trackPlace,
@@ -120,7 +121,7 @@ import { ActivitySummary, flashRow, JumpDown, RevealSeqContext, TaskUpdate, Task
 import { ReleaseGroup, ReleaseRow } from "./ReleaseRows.tsx";
 import type { PrState } from "../messages/prEvents.ts";
 import { usePaneCovered } from "./PaneContext.ts";
-import { ReceiptAvatars, ReceiptWaitLine, useUnwokenMessage } from "./ReceiptAvatars.tsx";
+import { ReceiptAvatars, ReceiptWaitLine, UnwokenHint, useUnwokenMessage } from "./ReceiptAvatars.tsx";
 import { ReplyBar } from "./ReplyBar.tsx";
 import { scrollItself } from "./pageScroll.ts";
 import { useRequestsGuard } from "./requestGuard.ts";
@@ -493,6 +494,7 @@ function ProjectionRow({
     const question = asked === 1 ? liveTask.waiting_questions?.[0]?.text : undefined;
     const openReply = (choice: TaskReplyChoice | undefined): void => {
       taskDrafts.chooseDecision(liveTask.ref, choice, request);
+      taskDrafts.askToOpen(liveTask.ref, request);
       if (openTaskSidebar !== undefined) openTaskSidebar(liveTask.ref);
       else navigateHash(hashForTarget(liveTask.ref), "push");
     };
@@ -1070,11 +1072,7 @@ const ChatRow = memo(function ChatRow({
             </div>
           )}
           {message.request !== undefined && <RequestFooter message={message} />}
-          {showHint && (
-            <p role="status" className="mt-1 text-xs leading-4 text-ink-600 dark:text-ink-400">
-              No agent was woken. Mention one with @.
-            </p>
-          )}
+          {showHint && <UnwokenHint />}
         </div>
         <div className={branched ? MESSAGE_ROW.branches : undefined}>
           {hasPersistentThreadLink && thread !== undefined && threadHref !== undefined && threadPresentation !== undefined ? (
@@ -1275,7 +1273,7 @@ export function MessageList({
   head,
   top,
 }: MessageListProps) {
-  const { me } = useSession();
+  const { me, fromKept = false } = useSession();
   const savedIds = useSavedIds();
   // A row's own jump to another message (a Task's ask to how it ended) that may sit folded in a group of updates: it
   // counts until the conversation asks to locate something else. Its nonces are negative, apart from the caller's.
@@ -1313,7 +1311,7 @@ export function MessageList({
   );
   const broadcast = useMemo(() => unansweredBroadcast(timeline.messages, myId), [timeline.messages, myId]);
   const unwokenMessageId = useUnwokenMessage(
-    broadcast && !timeline.conversation?.archived_at && !threads?.counts(broadcast).chatReplies && !threads?.working?.(broadcast.conv_seq)
+    broadcast && !fromKept && !timeline.conversation?.archived_at && !threads?.counts(broadcast).chatReplies && !threads?.working?.(broadcast.conv_seq)
       ? broadcast
       : undefined,
   );
@@ -1335,8 +1333,16 @@ export function MessageList({
   const locateTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(locateTimerRef.current), []);
   // Sequence bounds when the conversation was opened: only messages up to `openedLastSeq` were unread at open.
-  const [openedLastSeq] = useState(() => lastSeq(timeline));
+  const [openedLastSeq, setOpenedLastSeq] = useState(() => lastSeq(timeline));
   const [acknowledgedReadSeq, setAcknowledgedReadSeq] = useState(() => timeline.readSeqAtOpen);
+  // Drawn from what the browser kept, the conversation opens for good with the server's page: what is new, and how far
+  // it was read, is taken from there. Mounted anew it would lose the reader's place and what they are writing.
+  const [openedFromKept, setOpenedFromKept] = useState(fromKept);
+  if (openedFromKept && !fromKept) {
+    setOpenedFromKept(false);
+    setOpenedLastSeq(lastSeq(timeline));
+    setAcknowledgedReadSeq(timeline.readSeqAtOpen);
+  }
   const [loadingEarlierHere, setLoadingEarlierHere] = useState(false);
   const [seekingUnread, setSeekingUnread] = useState(false);
   const [markingRead, setMarkingRead] = useState(false);
@@ -1353,7 +1359,7 @@ export function MessageList({
     [timeline, myId, openedLastSeq, readThrough],
   );
   const latchedNewFrom = useRef<number | undefined>(candidateNewFrom);
-  if (latchedNewFrom.current === undefined && candidateNewFrom !== undefined) {
+  if (latchedNewFrom.current === undefined && candidateNewFrom !== undefined && !openedFromKept) {
     latchedNewFrom.current = candidateNewFrom;
   }
   const newFrom = latchedNewFrom.current;
@@ -1531,6 +1537,36 @@ export function MessageList({
     syncStayAtEnd,
   ]);
 
+  // The server's page took the place of the kept one. Whoever read further up stays at the message they were at; for
+  // anyone else the conversation opens now, at what is new.
+  const placedKept = useRef(fromKept);
+  useLayoutEffect(() => {
+    const scroller = box.current;
+    if (openedFromKept || !placedKept.current || scroller === null) return;
+    placedKept.current = false;
+    shownFirst.current = first;
+    shownLast.current = last;
+    const nextRows = measureRenderedRows(list.current);
+    const held = place.atEnd || !isShown(scroller) ? undefined : anchoredScrollTop({
+      snapshot: heldAtSteadyRow(anchorSnapshot.current, nextRows),
+      nextBox: measureScrollBox(scroller),
+      nextRows,
+      atEnd: false,
+      preferredSeq: livePreferredSeq,
+    });
+    if (held === undefined) {
+      place.openAgain();
+      placedRef.current = false;
+      syncBoxLayout();
+      return;
+    }
+    scrollItself(scroller, held);
+    place.scrolled(scroller);
+    setAtBottom(place.atEnd);
+    syncStayAtEnd();
+    captureAnchor();
+  }, [openedFromKept, first, last, livePreferredSeq, place, syncBoxLayout, syncStayAtEnd, captureAnchor]);
+
   // Place on mount, and keep the place as a docked SidePane opens or closes. Any other change of size, and hiding the
   // list or showing it again, is seen by the observer below, also before it is painted.
   useLayoutEffect(() => {
@@ -1633,9 +1669,10 @@ export function MessageList({
     // A hidden list shows its reader nothing, whatever arrives in it. `shown` asks again once it is back.
     if (!atBottom || !visible || !shown || last === 0 || box.current === null || !endInView(box.current)) return;
     setSeenSeq((prev) => Math.max(prev, last));
-    if (!mayAutoMarkSeen) return;
+    // What the browser kept tells nothing of now. Once the server's page is here, this asks again whether it is in view.
+    if (!mayAutoMarkSeen || fromKept) return;
     void Promise.resolve(onSeen(last)).catch(() => undefined);
-  }, [atBottom, visible, shown, last, mayAutoMarkSeen, onSeen]);
+  }, [atBottom, visible, shown, last, mayAutoMarkSeen, fromKept, onSeen]);
 
   const onScroll = (): void => {
     if (box.current === null) return;
@@ -1768,7 +1805,7 @@ export function MessageList({
               ref={preambleRef}
               className={`px-4 pb-3 text-center text-xs break-words text-ink-400 ${top === undefined && head === undefined ? "pt-6" : "pt-3"}`}
             >
-              <button type="button" className={QUIET_BUTTON} disabled={busyLoadingEarlier} onClick={() => void loadEarlier()}>
+              <button type="button" className={QUIET_BUTTON} disabled={busyLoadingEarlier || fromKept} onClick={() => void loadEarlier()}>
                 {busyLoadingEarlier ? "Loading…" : "Load earlier messages"}
               </button>
             </div>

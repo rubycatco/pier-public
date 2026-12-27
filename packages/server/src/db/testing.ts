@@ -9,6 +9,8 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { PGlite } from "@electric-sql/pglite";
 import { and, asc, eq, sql } from "drizzle-orm";
@@ -101,6 +103,12 @@ function refuse(why: string): never {
 function isLoopbackIpv4(host: string): boolean {
   const parts = host.split(".");
   return parts.length === 4 && parts[0] === "127" && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+}
+
+/** Applies one migration's statements as the migrator does, in the caller's transaction, whichever came after it. */
+export async function applyMigration(tx: DbTx, tag: string): Promise<void> {
+  const text = await readFile(join(MIGRATIONS_FOLDER, `${tag}.sql`), "utf8");
+  for (const statement of text.split("--> statement-breakpoint")) await tx.execute(sql.raw(statement));
 }
 
 /** Creates and migrates a uniquely named database on the local server at `DATABASE_URL`. */

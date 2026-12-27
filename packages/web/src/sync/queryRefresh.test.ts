@@ -9,9 +9,6 @@ import type { ChangeEvent } from "./eventSocket.ts";
 import { CausedQueryCache, createQueryRefresher, patchQueryData } from "./queryRefresh.ts";
 import { createLiveSyncController, LIVE_SYNC_BATCH_MS } from "./useLiveSync.ts";
 
-/** The workrooms the open Tasks on the fake server have, so that a line in one refreshes the open Tasks. */
-const WORKROOMS = ["work", "other", "third"];
-
 const name = (key: QueryKey): string => key.join("/");
 
 /**
@@ -27,14 +24,11 @@ function fakeLists() {
   const onTheWay = new Map<string, number>();
   let mostAtOnce = 0;
   let holding = false;
-  const queryFn = ({ queryKey }: { readonly queryKey: QueryKey }): Promise<{ version: number; tasks: object[] }> => {
+  const queryFn = ({ queryKey }: { readonly queryKey: QueryKey }): Promise<{ version: number }> => {
     const key = name(queryKey);
     started.push(key);
     said.push(`${key} ${currentFetchCause() ?? "-"}`);
-    const answer = {
-      version: versions.get(key) ?? 0,
-      tasks: WORKROOMS.map((workroom_conversation_id) => ({ workroom_conversation_id })),
-    };
+    const answer = { version: versions.get(key) ?? 0 };
     if (!holding) return Promise.resolve(answer);
     onTheWay.set(key, (onTheWay.get(key) ?? 0) + 1);
     mostAtOnce = Math.max(mostAtOnce, onTheWay.get(key) ?? 0);
@@ -329,8 +323,8 @@ describe("a batch of events on the board", () => {
   it.each([
     // [what happened, its events, fetches before T-501, fetches now]
     ["a Task's change, its workroom's line and the report where it came from", [taskChanged, lineIn("work"), lineIn("source")], 10, 6],
-    ["lines in three workrooms", [lineIn("work"), lineIn("other"), lineIn("third")], 9, 3],
-    ["three lines in one workroom", [lineIn("work"), lineIn("work"), lineIn("work")], 6, 3],
+    ["lines in three workrooms", [lineIn("work"), lineIn("other"), lineIn("third")], 9, 2],
+    ["three lines in one workroom", [lineIn("work"), lineIn("work"), lineIn("work")], 6, 2],
   ])("%s within the batch fetch each list once", async (_case, events, _before, fetches) => {
     const { lists, sync } = await board();
     lists.hold();
@@ -431,11 +425,11 @@ describe("a batch of events on the board", () => {
     lists.change(["inbox"]);
     sync.apply(lineIn("third"));
     await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
-    expect(lists.started.toSorted()).toEqual(["inbox", "tasks/open", "wakes/all"]);
+    expect(lists.started.toSorted()).toEqual(["inbox", "wakes/all"]);
 
     sync.setLiveness("offline");
     await answerAll(lists);
-    expect(lists.started).toHaveLength(3);
+    expect(lists.started).toHaveLength(2);
     expect(queries.getQueryState(["inbox"])?.isInvalidated).toBe(true);
 
     sync.setLiveness("live");
@@ -477,10 +471,10 @@ describe("saying why each fetch is made (T-1351)", () => {
     expect(lists.said.toSorted()).toEqual([
       "inbox batch",
       "tasks/closed task",
-      "tasks/open batch",
+      "tasks/open task",
       "tasks/undeployed/build task",
       "tasks/waiting on me task",
-      "wakes/all conv",
+      "wakes/all batch",
     ]);
 
     lists.said.length = 0;
@@ -490,7 +484,7 @@ describe("saying why each fetch is made (T-1351)", () => {
     sync.apply(lineIn("work"));
     await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
     await answerAll(lists);
-    expect(lists.said.slice(5).toSorted()).toEqual(["inbox followup.conv", "tasks/open followup.conv", "wakes/all conv"]);
+    expect(lists.said.slice(6).toSorted()).toEqual(["inbox followup.conv", "wakes/all followup.conv"]);
 
     lists.said.length = 0;
     // Healthy resume skips clean WS lists and refreshes only fallback or dirty queries under cause "resume".

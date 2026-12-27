@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 
 import { renamedDmHash, renamedDmTarget } from "../agents/renamedRoute.ts";
+import { answered } from "../kept/kept.ts";
 import type { DraftStore } from "../messages/drafts.ts";
 import { navigateHash, streamOf } from "../routes.ts";
 import { useActors } from "./session.ts";
@@ -11,7 +12,7 @@ import { useActors } from "./session.ts";
  * address still works).
  */
 export function useFollowRenamedAgents(drafts: DraftStore, shown: string | undefined): void {
-  const actors = useActors().data?.actors;
+  const actors = answered(useActors())?.actors;
   useEffect(() => {
     if (actors === undefined) return;
     for (const target of drafts.targets()) {

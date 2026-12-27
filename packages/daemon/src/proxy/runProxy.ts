@@ -102,6 +102,9 @@ const MESSAGES_PATH = /^\/api\/conversations\/([^/]+)\/(?:messages|requests)$/;
 /** An answer to what a Task asks is held, like a send, to what the Run has seen of the Task's workroom, `T-42`. */
 const TASK_ANSWER_PATH = /^\/api\/tasks\/(T-\d+)\/answer$/i;
 
+/** Comments published on a Doc, alone or with its text, say what the Run has seen of the Doc's conversation, `D-12`, as a send does. */
+const DOC_COMMENTS_PATH = /^\/api\/docs\/(D-\d+)\/(?:comments|review|content)$/i;
+
 /** The JSON in `text`, or undefined when there is none. */
 function parsedJson(text: string): unknown {
   try {
@@ -207,7 +210,9 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
     const encodedTarget = MESSAGES_PATH.exec(url.pathname)?.[1];
     const answered = TASK_ANSWER_PATH.exec(url.pathname)?.[1]?.toUpperCase();
     const target = encodedTarget === undefined ? answered : decodeURIComponent(encodedTarget);
-    const cursor = request.method === "POST" && target !== undefined ? run.seen.cursorFor(target) : undefined;
+    const commented = request.method === "POST" || request.method === "PUT" ? DOC_COMMENTS_PATH.exec(url.pathname)?.[1]?.toUpperCase() : undefined;
+    const spokenIn = commented ?? (request.method === "POST" ? target : undefined);
+    const cursor = spokenIn === undefined ? undefined : run.seen.cursorFor(spokenIn);
     const parentSeenFrom = request.method === "POST" && encodedTarget !== undefined && target !== undefined ? run.seen.parentSeenFrom(target) : undefined;
 
     // A read nobody waits for any more ends at the server too, which stops a search (T-1718). Not a write, which may be

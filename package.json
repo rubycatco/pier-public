@@ -13,7 +13,8 @@
     "lint": "oxlint && knip",
     "test": "vitest run",
     "test:pg": "vitest run --config vitest.realpg.config.ts",
-    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:pg",
+    "test:failed": "node tests/local/retry.ts",
+    "check": "node tests/local/check.ts",
     "dev:smoke": "node tests/e2e/smoke.ts",
     "snap": "node tests/web/snap.ts"
   },

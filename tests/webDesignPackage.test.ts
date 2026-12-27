@@ -35,6 +35,8 @@ describeWeb("the public design package", () => {
       "fonts/ioskeley-mono-latin-400-normal.woff2", "fonts/ioskeley-mono-latin-500-normal.woff2", "fonts/noto-serif-sc-latin.woff2", "fonts/pier-sans-latin.woff2", "fonts/young-serif-latin.woff2",
       "index.d.ts", "index.js", "llms.txt", "package.json", "portraits.css", "styles.css", "tailwind.css", "tokens.css",
     ]);
+    expect(JSON.parse(await installed.read("package.json"))).toMatchObject({ name: "@rubycatco/pier-design", version: "9.8.7" });
+    expect(await installed.read("package.json"), "npm refuses a private package").not.toContain("private");
     const [script, types, guide, tokens] = await Promise.all(["index.js", "index.d.ts", "llms.txt", "tokens.css"].map(installed.read));
     for (const code of [script!, types!]) expect(code).not.toMatch(/@pier\/|Wordmark|PierMark/);
     // The bundler names the file each part came from. Of the rest of Pier it takes the list of portraits.

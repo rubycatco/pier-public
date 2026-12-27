@@ -16,9 +16,9 @@ import {
   ICON_BUTTON_SM,
   LIST_CHOICE,
   LIST_PANEL,
-  METER_FILL,
   TONE,
 } from "@pier/design/bits";
+import { BarList } from "@pier/design/charts";
 
 import { exactCount, lasted } from "../agents/agentDetails.ts";
 import { formatTokenValue, tokensInFull } from "../agents/agentUsage.ts";
@@ -35,24 +35,14 @@ export function Rows({ rows, max = 8 }: { readonly rows: readonly ContextRow[]; 
   const shown = rows.slice(0, max);
   const rest = rows.slice(max);
   return (
-    <ul className="mt-2 space-y-1.5">
-      {shown.map((row) => (
-        <li key={row.key} className="text-xs">
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="min-w-0 truncate text-ink-700 dark:text-ink-200" title={row.label}>
-              {row.label}
-            </span>
-            <span className="shrink-0 text-ink-500 tabular-nums dark:text-ink-400" title={`${exactCount(row.chars)} characters`}>
-              {rowText(row)}
-            </span>
-          </div>
-          <div aria-hidden="true" className="mt-0.5 h-1 overflow-hidden bg-ink-200 dark:bg-ink-800">
-            <div className={`h-full ${METER_FILL.normal}`} style={{ width: `${Math.max(1, Math.round(row.share * 100))}%` }} />
-          </div>
-        </li>
-      ))}
-      {rest.length > 0 && <li className={NOTE}>and {rest.length} smaller parts</li>}
-    </ul>
+    <>
+      <BarList
+        most={1}
+        className="mt-2"
+        rows={shown.map((row) => ({ id: row.key, name: <span title={row.label}>{row.label}</span>, value: row.share, text: rowText(row), title: `${exactCount(row.chars)} characters` }))}
+      />
+      {rest.length > 0 && <p className={`mt-1.5 ${NOTE}`}>and {rest.length} smaller parts</p>}
+    </>
   );
 }
 

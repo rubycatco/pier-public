@@ -2,7 +2,9 @@
 
 The look of [Pier](https://rubycat.dev/pier) for React 19: colors, typefaces, controls, icons and portraits. Pier’s own pages are made of the same code, so the package changes when Pier does, under Pier’s version number. Before 1.0 a name can change or go from one version to the next.
 
-It is not on npm yet. [Pack it](#pack-it) from Pier’s source and install the file.
+```sh
+npm install @rubycatco/pier-design react react-dom
+```
 
 ## Use it
 
@@ -73,7 +75,7 @@ Pier’s name and mark, and the sky and harbor of its pages, are not in the pack
 
 ## Pack it
 
-In a checkout of [Pier’s source](https://github.com/rubycatco/pier-public), with Node 24 and pnpm:
+Each version is packed from the release of [Pier’s source](https://github.com/rubycatco/pier-public) with the same number. To pack it yourself, in a checkout of that release, with Node 24 and pnpm:
 
 ```sh
 pnpm install

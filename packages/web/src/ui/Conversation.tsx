@@ -64,8 +64,10 @@ import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { DiscussionDocLink } from "./DiscussionDocLink.tsx";
 import { CalmSky } from "./PageSky.tsx";
 import { ConversationUsageBadge } from "./ConversationUsage.tsx";
+import { NextFromThreadsSlot, useOpenedFromThreads } from "./NextUnread.tsx";
 import { UnreadThreadsMenu } from "./UnreadThreads.tsx";
 import { useFocusMessage } from "./focusMessage.ts";
+import { KeptPart } from "./KeptPart.tsx";
 import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyTaskOverviewSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
 import { AGENT_DETAILS_ID, CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
 import { type LocateMessageRequest, MessageList } from "./MessageList.tsx";
@@ -151,6 +153,8 @@ function Stream({
     staleTime: Infinity,
     gcTime: 0,
   });
+  // The channel as this browser kept it, until its newest page comes.
+  const fromKept = timeline.isPlaceholderData;
   const { open, show, close, maximized, setMaximized } = usePane();
   const isTask = taskNumberOf(target) !== undefined;
   const standaloneTask = useTask(target, isTask).data?.task;
@@ -206,6 +210,7 @@ function Stream({
     : isDm || isChannel ? channelLabel : target;
   // A new DM has no conversation kind until its first message.
   const fullWidth = kind !== "task" && kind !== "doc";
+  const fromThreads = useOpenedFromThreads();
   const discussionRef = kind === "doc" ? timeline.data?.conversation?.target : undefined;
   const composer = isTask
     ? taskComposer(standaloneTask, me.handle, target.toUpperCase())
@@ -248,6 +253,7 @@ function Stream({
     address: addressTarget,
     enabled: supportsThreads,
     timeline: timeline.data,
+    fromKept,
     details: activeChannelDetails,
     open: openThread,
   });
@@ -310,7 +316,7 @@ function Stream({
     },
     [api, queries, target, threadParent, readOnly, conversationId, channelBackHref, maximized, setMaximized],
   );
-  useFocusMessage(target, focusMessage, timeline.data !== undefined, (seq, deletedRoot) => {
+  useFocusMessage(target, focusMessage, timeline.data !== undefined && !fromKept, (seq, deletedRoot) => {
     locateNonceRef.current += 1;
     setLocateRequest({ seq, nonce: locateNonceRef.current, deletedRoot });
   });
@@ -594,7 +600,7 @@ function Stream({
             {nobody ? (
               <p className={PAGE_NOTICE}>Nobody here is called {target}.</p>
             ) : timeline.data !== undefined ? (
-              <ThreadSidebarContext value={threadSidebar}><SaveAllowedContext value={between === undefined}>
+              <KeptPart when={fromKept}><ThreadSidebarContext value={threadSidebar}><SaveAllowedContext value={between === undefined}>
                 <TaskSidebarContext value={isChannel || target.startsWith("#") || asDetail ? onOpenChannelTask : undefined}>
                   <MessageList
                     fullWidth={fullWidth}
@@ -612,6 +618,7 @@ function Stream({
                     top={isTask && compactViewport ? <LazyTaskOverviewSlot taskRef={target} /> : undefined}
                     locateRequest={locateRequest}
                   />
+                  {discussionRef !== undefined && fromThreads && <NextFromThreadsSlot target={discussionRef} />}
                   <AboveComposer conversationId={timeline.data.conversation?.id} target={addressTarget} readOnly={readOnly} />
                   {between !== undefined ? (
                     <LookOnNotice between={between} />
@@ -645,7 +652,7 @@ function Stream({
                     />
                   )}
                 </TaskSidebarContext>
-              </SaveAllowedContext></ThreadSidebarContext>
+              </SaveAllowedContext></ThreadSidebarContext></KeptPart>
             ) : timeline.error === null ? (
               <p className={PAGE_NOTICE}>Loading…</p>
             ) : (

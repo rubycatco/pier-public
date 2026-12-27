@@ -33,6 +33,8 @@ export interface BoxPlace {
    * to, or `undefined` when the browser's own scroll position is to be kept.
    */
   sized(box: ScrollBox, newLineTop: number | undefined): number | undefined;
+  /** The next `sized` places the list as when it mounted. */
+  openAgain(): void;
   /** The box was scrolled while shown, or `sized` just placed it. */
   scrolled(box: ScrollBox): void;
   /** Whether the reader was at the end when last seen in a shown box. */
@@ -65,6 +67,9 @@ export function trackPlace(): BoxPlace {
       }
       savedScrollTop = box.scrollTop;
       return undefined;
+    },
+    openAgain() {
+      placed = false;
     },
     scrolled(box) {
       if (!isShown(box)) return;
@@ -161,6 +166,16 @@ export function captureScrollAnchor(box: ScrollBox, rows: readonly RowBox[]): Sc
     topVisibleSeq: topVisibleSeq ?? firstIntersectingSeq,
     visibleRows,
   };
+}
+
+/**
+ * `snapshot` for rows that got others above them: held at the first one in view that is as high as it was. The first of
+ * the list shows who wrote it, and no more once an earlier message of theirs stands above it.
+ */
+export function heldAtSteadyRow(snapshot: ScrollAnchorSnapshot | undefined, nextRows: readonly RowBox[]): ScrollAnchorSnapshot | undefined {
+  const heights = new Map(nextRows.map(({ seq, offsetHeight }) => [seq, offsetHeight]));
+  const steady = [...(snapshot?.visibleRows.values() ?? [])].find(({ seq, offsetHeight }) => heights.get(seq) === offsetHeight);
+  return snapshot === undefined || steady === undefined ? snapshot : { ...snapshot, topVisibleSeq: steady.seq };
 }
 
 function computeRowAnchoredTop(

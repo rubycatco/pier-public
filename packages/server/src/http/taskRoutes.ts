@@ -34,6 +34,7 @@ import { getTask, withTaskRelease } from "../tasks/taskView.ts";
 import { updateTask } from "../tasks/updateTask.ts";
 import { asksToChangePause } from "../tasks/waitingAction.ts";
 import { recordWorkspace } from "../tasks/workspaces.ts";
+import { WAKES_UNCHANGED } from "../wakes/wakes.ts";
 import type { AppDependencies } from "./app.ts";
 import type { DocsRoutesOptions } from "./docsRoutes.ts";
 import { jsonBody, parseSeenCursor, valid, type Env } from "./requestHelpers.ts";
@@ -88,13 +89,13 @@ export function serveTasks(
     }
     onTaskChanged?.(change);
     // Its brief is a message like any other: those it names hear of it.
-    if (change.said !== undefined) onMessageSent?.(change.said);
+    if (change.said !== undefined) onMessageSent?.(change.said, WAKES_UNCHANGED);
     // So is what it said where it came from.
-    if (change.projection !== undefined) onMessageSent?.(change.projection);
+    if (change.projection !== undefined) onMessageSent?.(change.projection, WAKES_UNCHANGED);
     // The Doc its number was appended to changed as by `pier doc edit`.
     const doc = change.docChange?.doc;
     if (change.docChange !== undefined && doc !== undefined) {
-      onMessageSent?.(change.docChange.event);
+      onMessageSent?.(change.docChange.event, WAKES_UNCHANGED);
       onDocChanged?.(undefined, { ref: doc.ref, conversationId: doc.conversation_id });
     }
     const response: TaskResponse = {
@@ -126,13 +127,13 @@ export function serveTasks(
         // A `done` refused for a person's answer that nothing takes up is recorded in the workroom all the same.
         if (error instanceof AnswerNotTakenUpError) {
           const recorded = await db.transaction((tx) => recordRefusal(tx, c.var.actor, error));
-          onMessageSent?.(toMessageDto({ ...recorded, senderHandle: c.var.actor.handle }));
+          onMessageSent?.(toMessageDto({ ...recorded, senderHandle: c.var.actor.handle }), WAKES_UNCHANGED);
         }
         throw error;
       });
     onTaskChanged?.(change);
     // What the Task reported where it came from is a message like any other.
-    if (change.projection !== undefined) onMessageSent?.(change.projection);
+    if (change.projection !== undefined) onMessageSent?.(change.projection, WAKES_UNCHANGED);
     const response: TaskResponse = {
       task: withTaskRelease(change.task, liveReleases()),
       ...notWoken,
@@ -148,7 +149,7 @@ export function serveTasks(
       return { change: made, notWoken: await notWokenBy(tx, [...(made.wakingEventIds ?? []), made.said?.id]) };
     });
     onTaskChanged?.(change);
-    if (change.said !== undefined) onMessageSent?.(change.said);
+    if (change.said !== undefined) onMessageSent?.(change.said, WAKES_UNCHANGED);
     const response: TaskResponse = { task: withTaskRelease(change.task, liveReleases()), ...notWoken };
     return c.json(response);
   });

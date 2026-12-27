@@ -13,7 +13,7 @@
 
 import type { ObligationKind, ObligationReason } from "@pier/shared/protocol";
 
-import { DOC_REVIEW_DIRECT_FOR_KEY } from "../docs/comments.ts";
+import { DOC_REVIEW_DIRECT_FOR_KEY } from "../docs/commentsFor.ts";
 import { isRequestMessage, REQUEST_DECISION_KEY, REQUEST_FOR_KEY } from "../messages/requestStanding.ts";
 import { PASSED_REPLY_KEY, taskWakeDepthLimit } from "../runs/wake.ts";
 

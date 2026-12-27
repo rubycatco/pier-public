@@ -371,6 +371,45 @@ describe("comments", () => {
     expect(original.needs_me_message?.text).toBe(original.last_message?.text);
   });
 
+  it("says which unread comments are for the reader, the first with its words, beside a mention in the Discussion (T-2172)", async () => {
+    const { owner, agent } = await seed();
+    const web = await api.webLogin(owner);
+    const doc = await make(owner, { content });
+    const inbox = async (as: Parameters<ApiClient["inbox"]>[0] = web) => (await api.inbox(as, "?kind=doc")).body.entries.find((entry) => entry.conversation.id === doc.conversation_id);
+    const comments = async (as = owner) => (await api.comments(as, doc.ref, "?peek=true")).body;
+    const forMe = async (as = owner) => (await comments(as)).for_me;
+    const ask = async (body: string) => (await api.comment(owner, doc.ref, { body })).body.comment.number;
+    const [one, two] = [await ask("Is one copy enough?"), await ask("And on phones?")];
+    // On the owner's words, but for nobody by name: news to them, and no comment for them.
+    await api.comment(agent, doc.ref, { body: "This could be shorter." });
+    expect((await inbox())?.doc).toMatchObject({ needs_me: false });
+    expect((await inbox())?.doc?.for_me).toBeUndefined();
+    expect(await forMe()).toEqual([]);
+
+    // Published together: the first of them that is for the owner stands for both.
+    await api.comment(agent, doc.ref, { body: "Not for anyone.", draft: true });
+    const first = (await api.comment(agent, doc.ref, { reply_to: one, body: "One copy\n\nis **enough**.", draft: true })).body.comment.number;
+    await api.publishReview(agent, doc.ref);
+    const upToFirst = (await comments()).comment_seq;
+    await api.read(agent, doc.ref);
+    await api.send(agent, doc.ref, `@${owner.handle} may I write that in?`);
+    const second = (await api.comment(agent, doc.ref, { reply_to: two, body: "The same there." })).body.comment.number;
+
+    expect((await inbox())?.doc?.for_me).toEqual({ number: first, author: agent.handle, text: "One copy is enough.", count: 2 });
+    expect(await forMe()).toEqual([first, second]);
+    // For the page of a person: the CLI's inbox stays as it was, and an agent is told of no number.
+    expect((await inbox(owner))?.doc?.for_me).toBeUndefined();
+    expect(await forMe(agent)).toBeUndefined();
+
+    // Seen up to the first: the second is left. Seen all: the mention in the Discussion is.
+    await api.markDocRead(owner, doc.ref, { version: 1, status: "working", comment_seq: upToFirst });
+    expect((await inbox())?.doc?.for_me).toEqual({ number: second, author: agent.handle, text: "The same there.", count: 1 });
+    expect(await forMe()).toEqual([second]);
+    await api.comments(owner, doc.ref);
+    const left = await inbox();
+    expect([left?.needs_me, left?.needs_me_message?.text, left?.doc?.needs_me, left?.doc?.for_me]).toEqual([true, `@${owner.handle} may I write that in?`, false, undefined]);
+  });
+
   it("separates a published review from chat even when someone pastes the entire review", async () => {
     const { owner, agent } = await seed();
     const web = await api.webLogin(owner);

@@ -18,6 +18,7 @@
  * `#/runs` for the agents
  * at work, `#/scheduled` for when agents come back by themselves (`?view=calendar`, `&agent=keel` for one of them,
  * `&from=2027-01-08` for the seven days from that one), `#/manage` for agents and channels, `#/usage` for token usage,
+ * `#/recap` for one day of the workspace in numbers, yesterday unless it says otherwise (`?day=2026-12-26`),
  * `#/computers` for computers (`#/pair/ABCD-EFGH` is that page with a
  * computer's code entered, as `pier daemon login` links to it), and `#/` for the
  * explicit mobile conversation list (distinct from opening `/` with no fragment,
@@ -81,6 +82,7 @@ const RETIRED_REVIEW_HASH = "#/manage/review";
 const RETIRED_FOR_BOARD = new Set(["#/today", "#/collab", "#/agent-dms"]);
 export const USAGE_HASH = "#/usage";
 export const SCHEDULED_HASH = "#/scheduled";
+export const RECAP_HASH = "#/recap";
 
 /** True when the browser opened `/` without a destination fragment (distinct from explicit `#/`). */
 export const isImplicitRootHash = (hash: string): boolean => hash === "" || hash === "#";
@@ -228,6 +230,8 @@ export type Place =
   | { readonly kind: "computers"; readonly pairCode?: string }
   | { readonly kind: "manage"; readonly section?: ManageSection }
   | { readonly kind: "usage"; readonly filters: UsageFilters }
+  /** A day of the workspace in numbers, `YYYY-MM-DD`; yesterday when absent. */
+  | { readonly kind: "recap"; readonly day?: string | undefined }
   | { readonly kind: "scheduled"; readonly filters: ScheduledFilters }
   /**
    * `folder`: one folder and those under it, `null` for Docs with no folder; absent for all. `status`: a tab
@@ -280,6 +284,9 @@ export function hashForUsage(filters: UsageFilters = {}): string {
   const query = params.toString();
   return query === "" ? USAGE_HASH : `${USAGE_HASH}?${query}`;
 }
+
+/** The recap of a day (`#/recap?day=2026-12-26`). */
+export const hashForRecap = (day: string): string => `${RECAP_HASH}?day=${day}`;
 
 function usageFiltersFromSearch(query: string): UsageFilters {
   if (query === "") return {};
@@ -484,6 +491,10 @@ export function placeFromHash(hash: string): Place | undefined {
   }
   if (path === RETIRED_REVIEW_HASH) return { kind: "manage", section: "agents" };
   if (path === USAGE_HASH || path === "#/manage/usage") return { kind: "usage", filters: usageFiltersFromSearch(query) };
+  if (path === RECAP_HASH) {
+    const day = new URLSearchParams(query).get("day");
+    return day !== null && isDateKey(day) ? { kind: "recap", day } : { kind: "recap" };
+  }
   if (path === SCHEDULED_HASH) return { kind: "scheduled", filters: scheduledFiltersFromSearch(query) };
   if (query === "" || new URLSearchParams(query).has("pane")) {
     const pairCode = /^#\/pair\/([A-Za-z0-9-]{1,16})$/.exec(path)?.[1];

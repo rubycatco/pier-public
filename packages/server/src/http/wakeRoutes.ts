@@ -16,11 +16,12 @@ import { jsonBody, valid, type Env } from "./requestHelpers.ts";
 
 export function serveWakes(
   app: Hono<Env>,
-  { db, wakeLimits, now, onMessageSent }: {
+  { db, wakeLimits, now, onMessageSent, onWakeCalledOff }: {
     readonly db: DbPool;
     readonly wakeLimits: WakeLimits;
     readonly now: () => Date;
     readonly onMessageSent: AppDependencies["onMessageSent"];
+    readonly onWakeCalledOff: AppDependencies["onWakeCalledOff"];
   },
 ): void {
   // An agent's own wake at a later time (wakes/wakes.ts).
@@ -41,7 +42,8 @@ export function serveWakes(
   app.post("/api/wakes/:number/cancel", async (c) => {
     const number = /^\d{1,15}$/.test(c.req.param("number")) ? Number(c.req.param("number")) : 0;
     const canceled = await db.transaction((tx) => cancelWake(tx, c.var.actor, number, now()));
-    if (canceled.event !== undefined) onMessageSent?.(canceled.event);
+    if (canceled.event === undefined) onWakeCalledOff?.(canceled.wake.conversation.id);
+    else onMessageSent?.(canceled.event);
     const response: WakeResponse = { wake: canceled.wake };
     return c.json(response);
   });

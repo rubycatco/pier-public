@@ -1,7 +1,7 @@
 /** Ready answers, choices and decisions in the UI Kit. */
 import { useState } from "react";
 
-import { ANSWER_BUTTON, ANSWER_GRID, AskedOfYou, DECLINE_BUTTON, Icon, OptionRow, QUESTION_BOX, SendsAtOnce, stepClass } from "../src/bits.tsx";
+import { ANSWER_BUTTON, ANSWER_GRID, ANSWER_LIST, AskedOfYou, DECLINE_BUTTON, Icon, OptionRow, QUESTION_BOX, SendsAtOnce, stepClass } from "../src/bits.tsx";
 
 import type { KitSection } from "./sections.ts";
 
@@ -29,12 +29,12 @@ function SendingOptionsSample() {
 }
 
 /** A question of a card, as QuestionCardForm asks it: one option chosen (or several), sent with the others' answers. */
-function OptionsSample({ multi }: { readonly multi: boolean }) {
+function OptionsSample({ multi, list = false }: { readonly multi: boolean; readonly list?: boolean }) {
   const [chosen, setChosen] = useState<readonly string[]>(["After the freeze"]);
   const tap = (text: string) =>
     setChosen(multi ? (chosen.includes(text) ? chosen.filter((each) => each !== text) : [...chosen, text]) : [text]);
   return (
-    <div role={multi ? "group" : "radiogroup"} aria-label={multi ? "Which docs change?" : "When does it deploy?"} className={ANSWER_GRID}>
+    <div role={multi ? "group" : "radiogroup"} aria-label={multi ? "Which docs change?" : "When does it deploy?"} className={list ? ANSWER_LIST : ANSWER_GRID}>
       {ANSWERS.map((answer) => (
         <OptionRow
           key={answer.text}
@@ -118,6 +118,13 @@ export const ANSWER_SECTION: KitSection = {
       use: "Two columns share the width between choices, which are OptionRows. A group with long explanations can stack in a narrow pane.",
       code: `<div role="radiogroup" aria-label={question} className={ANSWER_GRID}>…</div>`,
       sample: <OptionsSample multi={false} />,
+    },
+    {
+      name: "ANSWER_LIST",
+      from: "@pier/design/bits",
+      use: "One column of choices, for long explanations where the question has only part of the card, such as beside another question.",
+      code: `<div role="radiogroup" aria-label={question} className={ANSWER_LIST}>…</div>`,
+      sample: <OptionsSample multi={false} list />,
     },
     {
       name: "OptionRow",

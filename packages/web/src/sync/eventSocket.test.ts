@@ -152,6 +152,24 @@ describe("a connection", () => {
     ]);
   });
 
+  it("passes on which Tasks changed and that no wake did, and takes what it cannot read as any change (T-2122)", () => {
+    const { heard, latest } = connected();
+    latest().says({ type: "ready" });
+    heard.length = 0;
+    latest().says({ type: "task:updated", task_refs: ["T-3", "t-12"] });
+    for (const task_refs of [[], ["T-3", "D-3"], ["T-3", 12], "T-3", null, Array.from({ length: 101 }, (_, index) => `T-${index + 1}`)]) latest().says({ type: "task:updated", task_refs });
+    for (const wakes_changed of [false, true, 0, null, "false"]) latest().says({ type: "conv:updated", conversation_id: "c1", wakes_changed });
+    latest().says({ type: "conv:receipts", conversation_id: "c1", wakes_changed: false });
+    const line = { type: "conv:updated", conversation_id: "c1" };
+    expect(heard).toEqual([
+      { type: "task:updated", task_refs: ["T-3", "T-12"] },
+      ...Array.from({ length: 6 }, () => ({ type: "task:updated" })),
+      { ...line, wakes_changed: false },
+      line, line, line, line,
+      { type: "conv:receipts", conversation_id: "c1" },
+    ]);
+  });
+
   it("answers the server's heartbeat", () => {
     const { latest } = connected();
     latest().opens();

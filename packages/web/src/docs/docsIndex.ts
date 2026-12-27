@@ -10,6 +10,7 @@
 import { docNumberOf, normalizeDocFolder, type ConversationDto, type DocDto, type DocStatus, type InboxEntry } from "@pier/shared/protocol";
 
 import { marksMention } from "../messages/inboxSummary.ts";
+import { commentHref } from "./docsForMe.ts";
 import type { DocsStatusTab } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 
@@ -65,6 +66,8 @@ export interface DocRowUnread {
 
 export interface DocIndexRowView {
   readonly doc: DocDto;
+  /** Where its row opens it: at the first unread comment for the reader, else at its top (T-2172). */
+  readonly href: string;
   readonly pinned: boolean;
   readonly pinnedAt: string | null;
   readonly unread: DocRowUnread | undefined;
@@ -378,6 +381,7 @@ function toRowView(
   const hasUnread = unreadCount > 0 || needsMe;
   return {
     doc,
+    href: commentHref(doc.ref, needsMe ? inboxEntry.doc?.for_me?.number : undefined),
     pinned,
     pinnedAt: pinned ? doc.pinned_at! : null,
     unread:

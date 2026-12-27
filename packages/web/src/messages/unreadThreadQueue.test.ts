@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { InboxEntry } from "@pier/shared/protocol";
 
-import { hashForTarget } from "../routes.ts";
+import { docsForMe } from "../docs/docsForMe.ts";
+import { hashForTarget, threadOf } from "../routes.ts";
 import { needsMeSeqOf, unreadThreadHref } from "./threadInbox.ts";
 
 import {
@@ -11,8 +12,8 @@ import {
   readThroughStep,
   summarizeUnreadThreads,
   unreadThreadQueue,
-  unreadThreadsEverywhere,
 } from "./unreadThreadQueue.ts";
+import { unreadEverywhere } from "./unreadEverywhere.ts";
 
 function thread(target: string, unread: number, at: string, extra: Partial<InboxEntry> = {}): InboxEntry {
   return {
@@ -44,9 +45,9 @@ const targets = (queue: readonly { target: string }[]) => queue.map((each) => ea
 
 describe("every unread thread as one queue, for a thread opened from the Threads page (T-1213)", () => {
   it("takes every channel and direct conversation, the mentioned first, then the latest reply, and leaves out the open one", () => {
-    expect(targets(unreadThreadsEverywhere(entries))).toEqual(["#general:4", "#general:8", "#design:2", "#general:5", "@keel:7", "#general:3"]);
-    expect(targets(unreadThreadsEverywhere(entries, "#general:4"))).toEqual(["#general:8", "#design:2", "#general:5", "@keel:7", "#general:3"]);
-    expect(unreadThreadsEverywhere(undefined)).toEqual([]);
+    expect(targets(unreadEverywhere(entries, []))).toEqual(["#general:4", "#general:8", "#design:2", "#general:5", "@keel:7", "#general:3"]);
+    expect(targets(unreadEverywhere(entries, [], "#general:4"))).toEqual(["#general:8", "#design:2", "#general:5", "@keel:7", "#general:3"]);
+    expect(unreadEverywhere(undefined, [])).toEqual([]);
   });
 
   it("opens the next one where its row on the Threads page does: at the message that needs the reader", () => {
@@ -55,13 +56,38 @@ describe("every unread thread as one queue, for a thread opened from the Threads
       needs_me: true,
       needs_me_message: { sender_handle: "marlow", kind: "chat", text: "@ada see above", seq: 11, created_at: "2026-12-18T10:00:00.000Z" },
     });
-    const [next, after] = unreadThreadsEverywhere([...entries, mentioning]);
+    const [next, after] = unreadEverywhere([...entries, mentioning], []).filter((item) => item.kind === "thread");
     expect(next).toMatchObject({ target: "#design:9", needsMeSeq: 11 });
     expect(unreadThreadHref(next!.target, next!.needsMeSeq)).toBe(`${hashForTarget("#design:9")}?m=11`);
     // A mention already read leaves nothing to open at.
     expect(after).toMatchObject({ target: "#general:4", needsMeSeq: undefined });
     expect(unreadThreadHref(after!.target, after!.needsMeSeq)).toBe(hashForTarget("#general:4"));
     expect(needsMeSeqOf({ needs_me: false, needs_me_message: mentioning.needs_me_message })).toBeUndefined();
+  });
+});
+
+const doc = (ref: string, at: string, forMe: boolean): InboxEntry => ({
+  ...thread(ref, 1, "2026-12-18T11:00:00.000Z"),
+  conversation: { id: `id-${ref}`, kind: "doc", name: null, target: ref },
+  needs_me: true,
+  needs_me_message: { sender_handle: "keel", kind: "chat", text: "@ada which one?", seq: 7, created_at: at },
+  doc: {
+    title: "Release plan", status: "working", version: 2, open_comments: 1, needs_me: forMe,
+    ...(forMe ? { for_me: { number: 12, author: "keel", text: "Only on staging.", count: 2 } } : {}),
+  },
+});
+
+describe("the Docs with something for the reader in that queue (T-2172)", () => {
+  // Between the two threads that mention the reader, by what is for them and not by what the Doc saw last.
+  const docs = docsForMe([doc("D-1", "2026-12-18T09:05:00.000Z", true), doc("D-2", "2026-12-18T07:00:00.000Z", false)]);
+
+  it("puts them among the threads that mention the reader, by when that was said, and leaves out the one open", () => {
+    expect(targets(unreadEverywhere(entries, docs))).toEqual(["#general:4", "D-1", "#general:8", "D-2", "#design:2", "#general:5", "@keel:7", "#general:3"]);
+    expect(targets(unreadEverywhere(entries, docs, "D-1"))).not.toContain("D-1");
+  });
+
+  it("names one by its title and what is for the reader in it", () => {
+    expect(docs.map(describeUnreadThread)).toEqual(["D-1, 2 new, for you: Release plan", "D-2, 1 new, mentions you: Release plan"]);
   });
 });
 
@@ -78,6 +104,7 @@ describe("a channel's unread threads as a queue (T-1193)", () => {
     const queue = unreadThreadQueue(entries, "#general", 4);
     expect(seqs(queue)).toEqual([8, 5, 3]);
     expect(queue[2]).toEqual({
+      kind: "thread",
       seq: 3,
       target: "#general:3",
       topic: "What is left before the release?",
@@ -145,7 +172,7 @@ describe("a channel's unread threads as a queue (T-1193)", () => {
         expect(step).toEqual({ kind: "done" });
         break;
       }
-      open = step.next.seq;
+      open = threadOf(step.next.target)!.seq;
     }
     expect(read).toEqual([4, 8, 5, 3]);
   });

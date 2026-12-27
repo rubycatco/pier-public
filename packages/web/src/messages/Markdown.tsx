@@ -1,11 +1,11 @@
-import { createContext, memo, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, Suspense, useContext, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 
 import { MENTION_ALL } from "@pier/shared/protocol";
-import { Icon, OUTLINE_BUTTON, REF_STUB } from "@pier/design/bits";
+import { Icon, OUTLINE_BUTTON, REF_STUB, SEGMENT_GROUP, segmentClass } from "@pier/design/bits";
 
 import { fingerTriggerTitle } from "../agents/fingerCard.ts";
 import type { DocHeading, DocReadingScope } from "../docs/toc.ts";
@@ -103,10 +103,23 @@ const DEFERRED_ICON = { diagram: "diagram", "task-view": "board", html: "docs" }
 /** A block drawn as what it is: a diagram in its frame, a Task view or a page once what draws them has loaded. */
 function ShownRichBlock({ block, code }: { readonly block: RichBlock; readonly code: ReactNode }) {
   if (block.kind === "diagram") return <Diagram key={block.source} source={block.source} />;
+  const drawn = <LazyRichBlockView block={block} code={code} />;
   return (
     <LazySlot resetKey={block.source} fallback={code}>
-      <LazyRichBlockView block={block} code={code} />
+      {block.kind === "html" ? <Suspense fallback={<HtmlBlockToCome code={code} />}>{drawn}</Suspense> : drawn}
     </LazySlot>
+  );
+}
+
+/** An html block's source in the room its page will take (`HtmlBlock`), so that nothing moves when it comes and a request is measured with it (T-2051). */
+function HtmlBlockToCome({ code }: { readonly code: ReactNode }) {
+  return (
+    <figure className="html-block">
+      <div className={`${SEGMENT_GROUP} invisible mb-1.5`} aria-hidden="true">
+        <span data-label="Preview" className={`html-block-mode ${segmentClass(true)}`} />
+      </div>
+      <div className="html-block-frame">{code}</div>
+    </figure>
   );
 }
 

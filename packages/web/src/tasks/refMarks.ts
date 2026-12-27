@@ -6,6 +6,7 @@
 import type { TaskDto } from "@pier/shared/protocol";
 
 import { isClosed } from "./board.ts";
+import type { ChangedRows } from "./changedRows.ts";
 import { freshestTasks, type HeldTasks } from "./freshest.ts";
 import { requestsNow } from "./requestNow.ts";
 import type { ShortLine } from "./shortLine.ts";
@@ -31,8 +32,8 @@ export interface RefMarks {
   subscribeNear(listener: () => void): () => void;
   /** The references near the screen, sorted; the same array until they change. */
   near(): readonly string[];
-  /** Marks not in `marks` stay as they were: a number that left the screen keeps its last one. */
-  publish(marks: ReadonlyMap<string, RefMark>): void;
+  /** Marks not in `marks` stay as they were: a number that left the screen keeps its last one. Those of `gone`, Tasks the reader no longer sees, are taken away. */
+  publish(marks: ReadonlyMap<string, RefMark>, gone?: Iterable<string>): void;
 }
 
 /** How far off the screen a number may be to be asked about, so that its mark is there when it scrolls in. */
@@ -96,7 +97,10 @@ export function createRefMarks(): RefMarks {
       return () => nearListeners.delete(listener);
     },
     near: () => near,
-    publish(next) {
+    publish(next, gone = []) {
+      for (const ref of gone) {
+        if (!next.has(ref) && marks.delete(ref)) for (const listener of listeners.get(ref) ?? []) listener();
+      }
       for (const [ref, mark] of next) {
         const held = marks.get(ref);
         if (held?.mark === mark.mark && held.tone === mark.tone && held.requests?.join() === mark.requests?.join()) continue;
@@ -135,23 +139,27 @@ export interface AskedTasks {
   readonly tasks: readonly TaskDto[];
   /** Asked about and not given: there is no such Task, or the reader cannot see it. */
   readonly missing: readonly string[];
-  /** Since when the closed and the missing ones are taken as they were. */
-  readonly settledAt: number;
+}
+
+/** `asked` with the rows of changed Tasks put in: only those it asked about, as it holds nothing for the others. */
+export function withChangedRows(asked: AskedTasks, rows: ChangedRows): AskedTasks {
+  const named = [...asked.tasks.map(({ ref }) => ref.toUpperCase()), ...asked.missing].filter((ref) => rows.has(ref));
+  if (named.length === 0) return asked;
+  return {
+    tasks: [...asked.tasks.filter(({ ref }) => !rows.has(ref.toUpperCase())), ...named.flatMap((ref) => rows.get(ref) ?? [])],
+    missing: [...asked.missing.filter((ref) => !rows.has(ref)), ...named.filter((ref) => rows.get(ref) === null)],
+  };
 }
 
 /**
- * The page hears that some Task changed, never which. Asking about every finished Task of a long Doc each time would be
- * a hundred for one, so one that was opened again since may look finished for this long.
+ * What to keep of `before`, and which Tasks to ask about now. `changed` when any Task may have changed since it was
+ * read, or which the reader sees; a change to one Task alone comes by `withChangedRows`.
  */
-export const SETTLED_FOR_MS = 5 * 60_000;
-
-/** What to keep of `before`, and which Tasks to ask about now. `changed` when some Task changed since it was read. */
-export function nextRead(near: readonly string[], before: AskedTasks | undefined, lists: readonly HeldList[], changed: boolean, now: number): { readonly kept: AskedTasks; readonly ask: readonly string[] } {
-  if (before === undefined || (changed && now - before.settledAt >= SETTLED_FOR_MS)) {
+export function nextRead(near: readonly string[], before: AskedTasks | undefined, lists: readonly HeldList[], changed: boolean): { readonly kept: AskedTasks; readonly ask: readonly string[] } {
+  if (before === undefined || changed) {
     // A list the page has stopped reading may be older than that too.
     const { ask } = heldFor(near, before === undefined ? lists : lists.filter(({ renewed }) => renewed), new Set());
-    return { kept: { tasks: [], missing: [], settledAt: now }, ask };
+    return { kept: { tasks: [], missing: [] }, ask };
   }
-  const kept = changed ? { ...before, tasks: before.tasks.filter(({ status }) => isClosed(status)) } : before;
-  return { kept, ask: heldFor(near, [...lists, { data: kept, dataUpdatedAt: 0, renewed: !changed }], new Set(kept.missing)).ask };
+  return { kept: before, ask: heldFor(near, [...lists, { data: before, dataUpdatedAt: 0, renewed: true }], new Set(before.missing)).ask };
 }

@@ -5,11 +5,18 @@ import type { DocContentResponse, DocDto } from "@pier/shared/protocol";
 import { ALERT, FILTER_SELECT, INLINE_QUIET_BUTTON } from "@pier/design/bits";
 import { Select } from "@pier/design/kitSelect";
 
+import { changesLabel } from "../docs/docNews.ts";
 import { diffDocVersions, docVersionQuery, type VersionOutline } from "../docs/docVersions.ts";
 import { extractDocOutline } from "../docs/toc.ts";
 import type { VersionDiffGap } from "../docs/versionDiff.ts";
 import { DocDiffRow, DocHunk, sectionName } from "./DocHunk.tsx";
 import { messageOf, useSession } from "./session.ts";
+
+/** A comparison that is drawn: the version it starts from and the Doc it goes to. */
+export interface ShownChanges {
+  readonly from: number;
+  readonly doc: DocDto;
+}
 
 /**
  * What changed in a Doc since one of its earlier versions, in place of its text (T-1270): each change with the
@@ -30,8 +37,8 @@ export function DocChanges({
   onBase(version: number): void;
   /** The latest version's outline, to say which section each change is in. */
   readonly outline: VersionOutline;
-  /** Called once the changes up to `current` are on screen: only then has the reader seen that version. */
-  onShown(doc: DocDto): void;
+  /** Called once the changes from `base` up to `current` are on screen: only then has the reader seen them. */
+  onShown(shown: ShownChanges): void;
   /** Leaves the changes for the text, at this span of the latest version. */
   onShowInText(start: number, end: number): void;
 }) {
@@ -46,8 +53,8 @@ export function DocChanges({
     [compared, earlierOutline, content, blocks, headings],
   );
   useEffect(() => {
-    if (diff !== undefined) onShown(doc);
-  }, [diff, doc, onShown]);
+    if (diff !== undefined) onShown({ from: base, doc });
+  }, [diff, base, doc, onShown]);
 
   const options = useMemo(
     () =>
@@ -70,7 +77,7 @@ export function DocChanges({
       <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-500 dark:text-ink-400">
         <span>Changes to v{doc.version} since</span>
         <Select label="Compare with version" value={base} options={options} onChange={onBase} className={FILTER_SELECT} />
-        {diff !== undefined && <span role="status">{diff.changes === 0 ? "No changes to the text" : diff.changes === 1 ? "1 change" : `${diff.changes} changes`}</span>}
+        {diff !== undefined && <span role="status">{changesLabel(diff.changes)}</span>}
       </div>
       {earlier.isError ? (
         <p role="alert" className={ALERT}>

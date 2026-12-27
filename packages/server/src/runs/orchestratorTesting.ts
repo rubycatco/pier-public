@@ -36,6 +36,8 @@ export let channel: string;
 export let mention: string;
 /** What the orchestrator announced for browsers, in order: `runs`, `tasks`, or the id of a conversation it posted into. */
 export let announced: string[];
+/** The workrooms the orchestrator named, each time it announced `tasks`. */
+export let tasksAnnounced: (readonly string[])[];
 /** Conversations whose receipts the orchestrator or the API said changed, in order. */
 export let receiptsAnnounced: string[];
 
@@ -50,7 +52,10 @@ export function build(config: Partial<OrchestratorConfig> = {}): void {
     },
     onRunsChanged: () => announced.push("runs"),
     onConversationUpdated: (conversationId) => announced.push(conversationId),
-    onTasksChanged: () => announced.push("tasks"),
+    onTasksChanged: (workroomIds) => {
+      announced.push("tasks");
+      tasksAnnounced.push(workroomIds);
+    },
     onReceiptsChanged: (conversationId) => receiptsAnnounced.push(conversationId),
     config: { now: () => now, backoffBaseMs: 15_000, backoffMaxMs: 10 * MINUTE, giveUpAfterFailures: 3, ...config },
     waitingWakes,
@@ -81,6 +86,7 @@ export const forgetSent = (): void => {
 };
 export const forgetAnnounced = (): void => {
   announced = [];
+  tasksAnnounced = [];
 };
 export const forgetReceipts = (): void => {
   receiptsAnnounced = [];
@@ -109,6 +115,7 @@ export function useOrchestrator(): void {
     mention = `@${workspace.agent.handle}`;
     sent = [];
     announced = [];
+    tasksAnnounced = [];
     receiptsAnnounced = [];
     connected = true;
     now = new Date("2026-12-05T12:00:00Z");

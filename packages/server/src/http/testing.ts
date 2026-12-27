@@ -37,6 +37,7 @@ import {
   type MarkReadResponse,
   type MeResponse,
   type PinChannelResponse,
+  type RecapResponse,
   type SidebarOrderResponse,
   type RunsResponse,
   type InboxResponse,
@@ -115,6 +116,14 @@ function authOf(caller: AnyCaller): { readonly bearer: string | undefined; reado
 const credentials = (caller: AnyCaller): Record<string, string> => authOf(caller).headers;
 const bearerOf = (caller: AnyCaller): string | undefined => authOf(caller).bearer;
 
+/** What a daemon says a Run has seen of the conversation it writes in. */
+interface Seen {
+  readonly upToSeq: number;
+  readonly messageIds?: readonly string[];
+}
+const seenHeaders = (seen: Seen | undefined): Record<string, string> =>
+  seen === undefined ? {} : { [SEEN_UP_TO_SEQ_HEADER]: String(seen.upToSeq), [SEEN_MESSAGE_IDS_HEADER]: (seen.messageIds ?? []).join(",") };
+
 const messagesPath = (target: string): string => `/api/conversations/${encodeURIComponent(target)}/messages`;
 
 export function apiClient(app: ReturnType<typeof createApp> | Hono) {
@@ -186,14 +195,12 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
     /** `approve` or `decline`. */
     decideTask: (caller: AnyCaller, reference: string, verb: "approve" | "decline", body: unknown = {}) =>
       call<TaskResponse>(bearerOf(caller), "POST", `/api/tasks/${reference}/${verb}`, { body, headers: credentials(caller) }),
-    answerTask: (caller: Caller, reference: string, body: unknown, seen?: { upToSeq: number; messageIds?: readonly string[] }) =>
+    answerTask: (caller: Caller, reference: string, body: unknown, seen?: Seen) =>
       call<TaskResponse & Partial<Pick<UnseenMessagesResponse, "unseen">>>(caller.token, "POST", `/api/tasks/${reference}/answer`, {
         body,
         headers: {
           ...credentials(caller),
-          ...(seen === undefined
-            ? {}
-            : { [SEEN_UP_TO_SEQ_HEADER]: String(seen.upToSeq), [SEEN_MESSAGE_IDS_HEADER]: (seen.messageIds ?? []).join(",") }),
+          ...seenHeaders(seen),
         },
       }),
     /** What a daemon sends after making a worktree for a Run's Task. */
@@ -206,6 +213,7 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
     /** `query` is a raw query string such as `?since=…`. */
     taskTrends: (caller: AnyCaller, query: string) =>
       call<TaskTrendsResponse>(bearerOf(caller), "GET", `/api/tasks/day/trends${query}`, { headers: credentials(caller) }),
+    recap: (caller: AnyCaller, query: string) => call<RecapResponse>(bearerOf(caller), "GET", `/api/recap${query}`, { headers: credentials(caller) }),
     /** `query` is a raw query string such as `?ready=true`. */
     tasks: (caller: Caller, query = "") =>
       call<TasksResponse>(caller.token, "GET", `/api/tasks${query}`, { headers: credentials(caller) }),
@@ -246,8 +254,8 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
         body,
         headers: credentials(caller),
       }),
-    comment: (caller: Caller, reference: string, body: unknown) =>
-      call<DocCommentResponse>(caller.token, "POST", `/api/docs/${reference}/comments`, { body, headers: credentials(caller) }),
+    comment: (caller: Caller, reference: string, body: unknown, seen?: Seen) =>
+      call<DocCommentResponse>(caller.token, "POST", `/api/docs/${reference}/comments`, { body, headers: { ...credentials(caller), ...seenHeaders(seen) } }),
     publishReview: (caller: Caller, reference: string) =>
       call<PublishDocReviewResponse>(caller.token, "POST", `/api/docs/${reference}/review`, { body: {}, headers: credentials(caller) }),
     resolveComment: (caller: Caller, reference: string, number: number, resolved = true) =>

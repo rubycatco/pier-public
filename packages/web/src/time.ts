@@ -78,8 +78,21 @@ export function normalizeTimeZone(value: unknown): string | null {
   }
 }
 
-/** Reads the browser's local IANA time zone, falling back to `UTC` if unavailable. */
+/**
+ * How long a detected time zone holds. Asking the browser is slow, and every time shown on the page asks: that took a
+ * quarter of drawing a channel. A traveller's device may change it while the page stays open.
+ */
+const DETECTED_HOLDS_MS = 60_000;
+let detected: { readonly zone: string; readonly at: number } | undefined;
+
+/** The browser's local IANA time zone, or `UTC` if unavailable. */
 export function detectBrowserTimeZone(): string {
+  const now = Date.now();
+  if (detected === undefined || Math.abs(now - detected.at) >= DETECTED_HOLDS_MS) detected = { zone: askBrowserTimeZone(), at: now };
+  return detected.zone;
+}
+
+function askBrowserTimeZone(): string {
   try {
     const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone?.trim();
     if (resolved !== undefined && resolved !== "") {

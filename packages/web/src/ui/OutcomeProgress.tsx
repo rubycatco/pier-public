@@ -12,10 +12,11 @@ import { CHIP_BUTTON, GROUP_LABEL, Icon, LINK, LINK_BUTTON, routeStubClass, TASK
 import type { IconName } from "@pier/design/icons";
 
 import { hashForBoard } from "../routes.ts";
+import { activeRunForTask } from "../runs/activity.ts";
 import { statusLabel, waitsOnMeNow } from "../tasks/board.ts";
 import { doneLeads, isUnderWay, outcomeRoute, routeView, standing, type OutcomeRoute, type RouteChain, type RouteView } from "../tasks/outcomeRoute.ts";
 import { formatFullDateTime } from "../time.ts";
-import { useDisplayTimeZone, useOutcomeTasks, useSession } from "./session.ts";
+import { useDisplayTimeZone, useOutcomeTasks, useRuns, useSession } from "./session.ts";
 import { PlaceLink, TaskLink } from "./TaskLink.tsx";
 import { Who, WhoText } from "./Who.tsx";
 
@@ -32,6 +33,8 @@ const RELEASE_TEXT = { listed: " · live", unlisted: " · not live yet" } as con
 
 interface Reader {
   readonly me: string;
+  /** Whether an agent is at work on it now: told by the Runs, as a Run that starts does not have the Task read again. */
+  isWorking(task: OutcomeRow["task"]): boolean;
   readonly timeZone: string;
 }
 
@@ -47,11 +50,11 @@ function details({ task, waits, heldUpBy, decisions }: OutcomeRow, timeZone: str
 }
 
 /** The mark and the number, with the status in words for a screen reader. */
-function StubParts({ row, me }: { readonly row: OutcomeRow; readonly me: string }) {
+function StubParts({ row, me, isWorking }: Omit<Reader, "timeZone"> & { readonly row: OutcomeRow }) {
   const { task } = row;
   return (
     <>
-      <span className={`inline-flex ${task.active_run ? "text-working" : ""}`}>
+      <span className={`inline-flex ${isWorking(task) ? "text-working" : ""}`}>
         {waitsOnMeNow(task, me) ? <YouDot /> : <Icon name={MARK[task.status]} monochrome className="size-3.5" />}
       </span>
       <span className="font-mono text-[11px] font-semibold tabular-nums">{task.ref}</span>
@@ -61,14 +64,14 @@ function StubParts({ row, me }: { readonly row: OutcomeRow; readonly me: string 
 }
 
 /** Tasks that can be done at the same time, side by side with no gap. `joined` leads a line to them from the step before. */
-function Step({ rows, joined, me, timeZone }: Reader & { readonly rows: readonly OutcomeRow[]; readonly joined: boolean }) {
+function Step({ rows, joined, me, isWorking, timeZone }: Reader & { readonly rows: readonly OutcomeRow[]; readonly joined: boolean }) {
   return (
     <span data-route-step className={TASK_ROUTE.step}>
       {joined && <span aria-hidden="true" data-route-line className={TASK_ROUTE.line} />}
       {rows.map((row) => (
         <span key={row.task.ref} data-route-stop={row.task.ref} className={TASK_ROUTE.stop}>
           <TaskLink taskRef={row.task.ref} title={details(row, timeZone)} className={routeStubClass(isUnderWay(row))}>
-            <StubParts row={row} me={me} />
+            <StubParts row={row} me={me} isWorking={isWorking} />
           </TaskLink>
         </span>
       ))}
@@ -189,13 +192,13 @@ function listed(route: OutcomeRoute): ListedRow[] {
 const SPACE = { none: "", line: "mt-2", gap: "mt-3" } as const;
 
 /** The whole row opens the Task, except its pull requests. */
-function Row({ listed: { row, space, drop, inStep }, openRefs, named, me, timeZone }: Reader & { readonly listed: ListedRow; readonly openRefs: ReadonlySet<string>; readonly named: boolean }) {
+function Row({ listed: { row, space, drop, inStep }, openRefs, named, me, isWorking, timeZone }: Reader & { readonly listed: ListedRow; readonly openRefs: ReadonlySet<string>; readonly named: boolean }) {
   const { task, prs } = row;
   const why = standing(row, me, openRefs);
   const closed = task.status === "done" || task.status === "canceled";
   return (
     <li data-outcome-task={task.ref} className={`relative flex min-w-0 items-start gap-2 ${SPACE[space]} ${drop ? TASK_ROUTE.drop : ""}`}>
-      <span className={`pointer-events-none ${routeStubClass(isUnderWay(row))} ${TASK_ROUTE.inList[inStep]}`}><StubParts row={row} me={me} /></span>
+      <span className={`pointer-events-none ${routeStubClass(isUnderWay(row))} ${TASK_ROUTE.inList[inStep]}`}><StubParts row={row} me={me} isWorking={isWorking} /></span>
       <div className="flex min-w-0 flex-1 gap-x-4 py-0.5 @max-lg/outcome:flex-col">
         <TaskLink
           taskRef={task.ref}
@@ -220,6 +223,7 @@ export function OutcomeProgress({ docRef }: { readonly docRef: string }) {
   const { me } = useSession();
   const { effective: timeZone } = useDisplayTimeZone();
   const { data, error } = useOutcomeTasks(docRef);
+  const runs = useRuns().data?.runs;
   // Kept by Doc, so that the next one opened in this place starts closed.
   const [openDoc, setOpenDoc] = useState<string>();
   const [width, setWidth] = useState(WIDTH);
@@ -237,7 +241,8 @@ export function OutcomeProgress({ docRef }: { readonly docRef: string }) {
 
   const all = openDoc === docRef;
   const toggle = (): void => setOpenDoc(all ? undefined : docRef);
-  const reader = { me: me.handle, timeZone };
+  const isWorking: Reader["isWorking"] = (task) => (runs === undefined ? task.active_run != null : activeRunForTask(task, runs) !== undefined);
+  const reader = { me: me.handle, isWorking, timeZone };
   const openRefs = refsOf(route.chains);
   const [first] = data.tasks;
   // Said once above the rows when it is the same for all of them.

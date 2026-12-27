@@ -6,48 +6,22 @@
 import type { Locator, Page, Request } from "playwright";
 import { expect } from "vitest";
 
-import { runs } from "../packages/server/src/db/schema.ts";
 import { createActor, insertTask, startRun } from "../packages/server/src/db/testing.ts";
-import { RUN_ID_HEADER, type DocResponse, type MessageDto, type RunsResponse, type SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
+import type { DocResponse, MessageDto, RunsResponse, SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
+import { messagesOf, worker, workIn } from "./web/agentAtWork.ts";
 import type { WebStack } from "./web/stack.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const PHONE = { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true } as const;
 const DESKTOP = { viewport: { width: 1280, height: 800 } } as const;
 const STRIP = "[data-editing-strip]";
+const THREAD = 'section[aria-label^="Thread under"]';
 
 const paragraphs = Array.from({ length: 5 }, (_, index) => `Quiet paragraph ${index + 1}.`).join("\n\n");
 const sections = ["Timing", "Checks", "People", "Rollback", "Afterwards"];
 const plan = `${sections.map((name) => `## ${name}\n\n${name} is on Monday.\n\n${paragraphs}`).join("\n\n")}\n`;
 /** A message that takes a good part of a phone's screen. */
 const tall = Array.from({ length: 14 }, (_, index) => `Line ${index + 1}`).join("\n");
-
-const messagesOf = (target: string) => `/api/conversations/${encodeURIComponent(target)}/messages`;
-
-/** What the agent does in one of its Runs, as `pier` does it there. */
-function worker({ server, workspace }: WebStack, runId: string) {
-  const call = async <T>(path: string, body: unknown): Promise<T> => {
-    const response = await fetch(`${server.url}${path}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${workspace.runnerToken}`, [RUN_ID_HEADER]: runId, "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) throw new Error(`POST ${path} failed (${response.status}): ${await response.text()}`);
-    return (await response.json()) as T;
-  };
-  return {
-    make: async (title: string, content: string) => (await call<DocResponse>("/api/docs", { title, content, home: null })).doc.ref,
-    change: (ref: string, old_text: string, new_text: string) => call(`/api/docs/${ref}/edits`, { edits: [{ old_text, new_text }] }),
-    say: async (target: string, content: string) => (await call<SendMessageResponse>(messagesOf(target), { content, force: true })).message,
-  };
-}
-
-/** An agent has one Run outside its Tasks: the case before left its own. */
-async function workIn(web: WebStack, targetConversationId: string) {
-  const { db } = web.database;
-  await db.update(runs).set({ status: "stopped", endedAt: new Date() });
-  return worker(web, (await db.transaction((tx) => startRun(tx, web.workspace, { targetConversationId }))).id);
-}
 
 /** The agent at work in the thread under a new topic. */
 async function inThread(web: WebStack) {
@@ -121,7 +95,8 @@ describeWeb("Docs an agent changed, where it says so", () => {
       await expect.poll(() => line.locator("[data-doc-compare]").count()).toBe(0);
       // The line stands low on the screen, with more under it than fits there.
       await web.api("POST", messagesOf(target), { content: `${tall}\nThe last line` });
-      await page.getByText("The last line").waitFor();
+      // In the thread: the reply bar under the topic, in the channel behind it, previews the same words.
+      await page.locator(THREAD).getByText("The last line").waitFor();
       await line.evaluate((element) => {
         const scroller = element.closest("[data-message-scroller]")!;
         scroller.scrollBy(0, element.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientHeight * 0.6);
@@ -238,7 +213,7 @@ describeWeb("Docs an agent changed, where it says so", () => {
 
       // The words of a message still open it. Its thread has the line too, and what is open there stays when a reply arrives.
       await page.getByText("Moved.", { exact: true }).tap();
-      const line = page.locator('section[aria-label^="Thread under"] [data-doc-change-lines] > *', { hasText: moved });
+      const line = page.locator(`${THREAD} [data-doc-change-lines] > *`, { hasText: moved });
       const button = line.getByRole("button", { name: moved });
       await button.tap();
       await expect.poll(() => line.locator("ins").count()).toBe(3);

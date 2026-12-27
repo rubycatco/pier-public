@@ -23,13 +23,14 @@ import { readReceipts, type ReceiptChanges } from "../messages/receipts.ts";
 import { sendMessage } from "../messages/sendMessage.ts";
 import { followersNotWoken } from "../runs/notWoken.ts";
 import { apiV1 } from "./apiV1.ts";
+import { WAKES_UNCHANGED } from "../wakes/wakes.ts";
 import type { AppDependencies } from "./app.ts";
 import type { DocsRoutesOptions } from "./docsRoutes.ts";
 import { jsonBody, parseReadAt, parseSeenCursor, parseSeenParentFrom, valid, type Env } from "./requestHelpers.ts";
 
 export function serveMessages(
   app: Hono<Env>,
-  { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, onRunsChanged, notWokenBy, wakeDepthLimit }: {
+  { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, onMembershipChanged, onRunsChanged, notWokenBy, wakeDepthLimit }: {
     readonly db: DbPool;
     /** How many hops of agents waking agents wake an agent (`WakeLimits`): what is further reaches nobody. */
     readonly wakeDepthLimit: number;
@@ -40,6 +41,7 @@ export function serveMessages(
     readonly onActorsChanged: AppDependencies["onActorsChanged"];
     readonly onChannelsChanged: AppDependencies["onChannelsChanged"];
     readonly onReachChanged: AppDependencies["onReachChanged"];
+    readonly onMembershipChanged: AppDependencies["onMembershipChanged"];
     readonly onRunsChanged: AppDependencies["onRunsChanged"];
     /** `not_woken` for an answer: see `createApp`. */
     readonly notWokenBy: DocsRoutesOptions["notWokenBy"];
@@ -125,20 +127,21 @@ export function serveMessages(
     const parentSeenFrom = parseSeenParentFrom(c.req.header(SEEN_PARENT_FROM_SEQ_HEADER));
     const changes: ReceiptChanges = new Set();
     // Sent again from the start when a Task reported in the thread meanwhile (messages/passToTask.ts).
-    const { joinEvent, passedEvent, editingChanged, ...result } = await retryWhenReportMoves(() => messageTransaction(db, async (tx) => {
+    const { joinEvent, joinedIds, passedEvent, editingChanged, ...result } = await retryWhenReportMoves(() => messageTransaction(db, async (tx) => {
       const sent = await sendMessage(tx, c.var.actor, c.req.param("target"), body, seen, { parentSeenFrom, changes, wakeDepthLimit });
       // A message sent again was answered for the first time it was sent.
       if (sent.replayed) return sent;
       const followers = await followersNotWoken(tx, sent.message.id);
       return { ...sent, ...(await notWokenBy(tx, [sent.message.id])), ...(followers === undefined ? {} : { not_woken_followers: followers }) };
     }, { durable: (sent) => sent.joinEvent !== undefined })); // Putting someone in a channel changes who sees it.
-    if (!result.replayed) onMessageSent?.(result.message);
+    if (!result.replayed) onMessageSent?.(result.message, WAKES_UNCHANGED);
     if (editingChanged === true) onRunsChanged?.();
     tellReceipts(changes);
     // Those the message put in the channel, recorded there: in another conversation when it was sent in a thread.
-    if (joinEvent !== undefined) onMessageSent?.(joinEvent);
+    if (joinEvent !== undefined) onMessageSent?.(joinEvent, WAKES_UNCHANGED);
+    if (joinedIds !== undefined) onMembershipChanged?.(joinedIds);
     // The reply passed to the Task reporting in the thread, in that Task's workroom.
-    if (passedEvent !== undefined) onMessageSent?.(passedEvent);
+    if (passedEvent !== undefined) onMessageSent?.(passedEvent, WAKES_UNCHANGED);
     return c.json(result, result.replayed ? 200 : 201);
   });
 }

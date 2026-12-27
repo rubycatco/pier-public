@@ -45,7 +45,6 @@ import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestErr
 import { humanOwnerRows } from "../auth/permissions.ts";
 import { deletedAttemptKey, deletedAttemptText } from "../conversations/threadDeletedMark.ts";
 import { putDocChangesUnder } from "../docs/docChanges.ts";
-import { settleByReply } from "../obligations/settle.ts";
 import { enqueueMessagePush } from "../push/queue.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { appendMessage } from "./appendMessage.ts";
@@ -54,7 +53,7 @@ import { channelJoinedByMention, joinMentioned, recordJoin } from "./mentionJoin
 import { mentionedHandles } from "./mentions.ts";
 import { passToTask, reportAbove } from "./passToTask.ts";
 import { selectMessages, toMessageDto } from "./queries.ts";
-import { isServedBy, settleAnswered } from "./readElsewhere.ts";
+import { settleSaid } from "./readElsewhere.ts";
 import { recordRecipients, withReceipts, type ReceiptChanges } from "./receipts.ts";
 import { actorsNamed } from "../actors/handles.ts";
 import { DEFAULT_WAKE_DEPTH_LIMIT, PASSED_TO_TASK_KEY } from "../runs/wake.ts";
@@ -119,11 +118,12 @@ export function targetToSendTo(targetText: string, senderHandle: string): Target
  * with a TL;DR line (shared `tldr.ts`); a person's need not.
  *
  * The owner's mention in a channel, or in a thread under one, may put those it names in the channel
- * (mentionJoins.ts); `joinEvent` is the event that records it there, for the caller to announce. A person's reply in a
+ * (mentionJoins.ts); `joinEvent` is the event that records it there, `joinedIds` who they are, for the caller to
+ * announce. A person's reply in a
  * thread may be passed to the Task reporting there (passToTask.ts): `passedEvent` is the event that carries it into the
  * Task's workroom, for the caller to announce too.
  *
- * What an agent's Run answers while it is at work elsewhere, it is done with (`settleAnswered`): `parentSeenFrom` says
+ * What an agent's Run answers while it is at work elsewhere, it is done with (`settleSaid`): `parentSeenFrom` says
  * what it has seen before a thread, and `changes` takes the conversations whose receipts that changed. The Docs the Run
  * changed go under what it says (docs/docChanges.ts): `editingChanged` when `GET /api/runs` no longer has it `editing` them.
  */
@@ -138,7 +138,7 @@ export async function sendMessage(
     changes = new Set(),
     wakeDepthLimit = DEFAULT_WAKE_DEPTH_LIMIT,
   }: { readonly parentSeenFrom?: number | undefined; readonly changes?: ReceiptChanges; readonly wakeDepthLimit?: number } = {},
-): Promise<SendMessageResponse & { readonly joinEvent?: MessageDto; readonly passedEvent?: MessageDto; readonly editingChanged?: true }> {
+): Promise<SendMessageResponse & { readonly joinEvent?: MessageDto; readonly joinedIds?: readonly string[]; readonly passedEvent?: MessageDto; readonly editingChanged?: true }> {
   // A Run that is ended while this transaction is open waits for it; one that has
   // already ended writes nothing.
   const run = sender.run === undefined ? undefined : await holdRunLive(tx, sender.run.id);
@@ -232,15 +232,8 @@ export async function sendMessage(
     // Those `@all` alone reached in a thread get this message, not the replies after it (mentionAll.ts).
     if (everyone !== undefined) await notFollowing(tx, everyone, conversation.id);
   }
-  if (sender.kind === "agent" && run !== undefined) {
-    await settleAnswered(tx, sender.id, run, conversation, stored.convSeq, { seen, parentSeenFrom }, changes, wakeDepthLimit);
-  }
-  // What the agent saw there it has answered, as the record of who owes a response says (obligations/settle.ts), when it
-  // answers from the session Pier wakes there. From any other, that session is still to be given it (T-572).
-  if (sender.kind === "agent" && (run === undefined || (await isServedBy(tx, sender.id, run, conversation.id)))) {
-    const saw = seen ?? { upToSeq: await lastReadSeq(tx, sender.id, conversation.id), messageIds: [] };
-    // The topic a thread hangs from, as the daemon shows the Run saw it; an agent's own token outside a Run, as it says.
-    await settleByReply(tx, sender.id, sender.run?.id, conversation, stored.convSeq, saw, run === undefined || parentSeenFrom !== undefined);
+  if (sender.kind === "agent") {
+    await settleSaid(tx, sender, run, conversation, stored.convSeq, { seen, parentSeenFrom }, changes, wakeDepthLimit);
   }
   // After the follows above, which decide whether anyone else hears it.
   const passed = sender.kind === "human" ? await passToTask(tx, sender, conversation, stored, reportBefore) : undefined;
@@ -259,8 +252,9 @@ export async function sendMessage(
     ...(said ? { editingChanged: true as const } : {}),
   };
   if (joinsInto === undefined || joined.length === 0) return { message: sent, replayed: false, ...also };
-  const joinEvent = toMessageDto({ ...(await recordJoin(tx, sender, joinsInto, joined, wakeDepth)), senderHandle: sender.handle });
-  return { message: sent, replayed: false, joined: { channel: joinsInto.name, handles: joined }, joinEvent, ...also };
+  const joinedHandles = joined.map((actor) => actor.handle);
+  const joinEvent = toMessageDto({ ...(await recordJoin(tx, sender, joinsInto, joinedHandles, wakeDepth)), senderHandle: sender.handle });
+  return { message: sent, replayed: false, joined: { channel: joinsInto.name, handles: joinedHandles }, joinEvent, joinedIds: joined.map((actor) => actor.id), ...also };
 }
 
 /** The Freshness Gate. Call it holding the conversation lock. */

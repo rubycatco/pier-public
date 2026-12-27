@@ -416,12 +416,17 @@ describe("Board and Docs inbox summaries and batch mark-all-read", () => {
     await api.send(agent, threadTarget, { content: "reply 1", force: true });
     await api.send(agent, threadTarget, { content: `reply 2 @${owner.handle}`, force: true });
     await api.send(agent, threadTarget, { content: "reply 3", force: true });
+    // An older direct message that needs the owner, who pinned it.
+    await api.send(agent, `@${owner.handle}`, "Ping from before the batch");
+    expect((await api.pin(owner, `@${agent.handle}`, true)).status).toBe(200);
     await new Promise((resolve) => setTimeout(resolve, 10));
 
+    const workrooms: string[] = [];
     const sameTimestamp = new Date();
     await inTx(async (tx) => {
       for (let index = 0; index < 204; index += 1) {
         const created = await insertTask(tx, owner.id, { title: `Batch Task ${index}` });
+        workrooms.push(created.workroomId);
         await tx
           .update(conversations)
           .set({ createdAt: sameTimestamp })
@@ -445,11 +450,12 @@ describe("Board and Docs inbox summaries and batch mark-all-read", () => {
     });
 
     // Even on unadorned `GET /api/inbox` (where 200 Task workrooms fill `entries`), `threads` summary counts the 205th item's 3 unreads.
-    // The thread mentions the owner, so it is listed past the 200 as well (T-1186).
+    // Of the 204 of one moment the same 200 are listed every time, by id. The pinned direct message comes after them, once
+    // though it needs the owner too, then the thread, which mentions the owner (T-1186).
     const defaultInbox = (await api.inbox(owner)).body;
-    expect(defaultInbox.entries).toHaveLength(201);
-    expect(defaultInbox.entries.filter((entry) => entry.conversation.kind === "thread").map((entry) => [entry.conversation.target, entry.needs_me]))
-      .toEqual([[threadTarget, true]]);
+    expect(defaultInbox.entries.slice(0, 200).map((entry) => entry.conversation.id)).toEqual(workrooms.toSorted().slice(0, 200));
+    expect(defaultInbox.entries.slice(200).map((entry) => [entry.conversation.target, entry.needs_me]))
+      .toEqual([[`@${agent.handle}`, true], [threadTarget, true]]);
     expect(defaultInbox.threads).toEqual({ unread: 3, unread_capped: false, mentioned: true });
 
     // Page 1 of `?include_read=true`: 200 items + cursor + uncapped `threads` summary.

@@ -399,8 +399,15 @@
 .markdown input[type="checkbox"] {
   @apply mr-1.5 align-middle;
 }
-.markdown .contains-task-list {
-  @apply list-none pl-1;
+.markdown .task-list-item {
+  list-style: none;
+}
+.markdown .contains-task-list:not(:has(> :not(.task-list-item))) {
+  @apply pl-1;
+}
+/* Markdown makes one list of plain items and to-dos below them, even across an empty line: the boxes stand where the bullets do. */
+.markdown .contains-task-list:has(> :not(.task-list-item)) > .task-list-item {
+  margin-left: -1.25rem;
 }
 
 /*
@@ -584,7 +591,8 @@
 }
 
 @media screen {
-  .doc-prose .markdown :not(pre) > code {
+  .doc-prose .markdown :not(pre) > code,
+  .doc-editor .live-code {
     @apply mx-[0.1em] rounded-[3px] bg-ink-100/80 px-[0.3em] py-[0.1em] text-[0.8em] text-ink-900 ring-0 dark:bg-ink-800/80 dark:text-ink-100;
     overflow-wrap: anywhere;
   }
@@ -598,6 +606,9 @@
   }
   .doc-prose .markdown > ul > li[data-doc-fold] > [data-fold-handle] {
     margin-right: 1.25rem;
+  }
+  .doc-prose .markdown > ul:has(> :not(.task-list-item)) > .task-list-item[data-doc-fold] > [data-fold-handle] {
+    margin-right: 0;
   }
   /* When the keyboard comes up, give both replies and the comment box room to scroll into view. */
   html[data-keyboard-open="true"] #doc-comments {
@@ -641,22 +652,10 @@ li[data-doc-fold] > [data-fold-handle] {
   position: relative;
 }
 .doc-prose .doc-editor {
-  @apply absolute z-10 bg-ink-50 ring-1 ring-line dark:bg-ink-900;
+  @apply absolute z-10;
 }
 .doc-prose .markdown [data-doc-source] {
   list-style: none;
-}
-.doc-prose .markdown [data-doc-source][data-heading] {
-  @apply mt-6;
-}
-.doc-prose .doc-editor[data-heading^="H"] {
-  @apply title-type text-[17px] leading-snug;
-}
-.doc-prose .doc-editor[data-heading="H2"] {
-  @apply text-xl leading-snug;
-}
-.doc-prose .doc-editor[data-heading="H1"] {
-  @apply text-2xl leading-snug;
 }
 .doc-editor .cm-editor {
   font: inherit;
@@ -718,19 +717,12 @@ li[data-doc-fold] > [data-fold-handle] {
   outline: none;
 }
 :where([data-scheme="dark"]) {
-  .doc-editor .cm-editor {
-    @apply bg-ink-900 text-ink-100;
-  }
   .doc-editor .cm-gutters {
     @apply border-ink-800 bg-ink-950 text-ink-400;
   }
   .doc-editor .cm-activeLine,
   .doc-editor .cm-activeLineGutter {
     @apply bg-ink-800/50;
-  }
-  /* The default Markdown highlighter uses dark colors for list markers and code fences. */
-  .doc-editor .cm-line span {
-    @apply text-ink-200;
   }
   .doc-editor .cm-editor .cm-selectionLayer .cm-selectionBackground,
   .doc-editor .cm-editor.cm-focused .cm-scroller .cm-selectionLayer .cm-selectionBackground {
@@ -971,7 +963,8 @@ li[data-doc-fold] > [data-fold-handle] {
 @media (min-width: 48rem) {
   [data-side-pane] #doc-comments {
     width: 100%;
-    height: 42%;
+    /* Between its title and the box for a new comment, a short comment shows whole, with its buttons. */
+    height: 56%;
     border-left-width: 0;
     border-top-width: 1px;
   }

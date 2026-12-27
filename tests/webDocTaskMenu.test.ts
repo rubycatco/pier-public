@@ -40,7 +40,8 @@ describeWeb("`/` on an empty line of a Doc (T-1725)", () => {
       expect(await editor.innerText()).toBe("Today.");
       await page.keyboard.press("Enter");
       await page.keyboard.type("/");
-      await expect.poll(() => offered.allTextContents()).toEqual(["Waiting on youTasks", `Open in #${workspace.channelName}Tasks`]);
+      // After the blocks to write in.
+      await expect.poll(async () => (await offered.allTextContents()).slice(-2)).toEqual(["Waiting on youTasks", `Open in #${workspace.channelName}Tasks`]);
       await page.keyboard.type("api");
       await expect.poll(() => offered.count()).toBe(0);
       for (let at = 0; at < 4; at += 1) await page.keyboard.press("Backspace");
@@ -63,7 +64,8 @@ describeWeb("`/` on an empty line of a Doc (T-1725)", () => {
       await page.keyboard.press("Backspace");
       await page.keyboard.press("Backspace");
       await page.keyboard.insertText("、");
-      await offered.nth(1).waitFor();
+      await page.keyboard.type("tasks");
+      await expect.poll(() => offered.count()).toBe(2);
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("Enter");
       await page.locator(".doc-prose [data-task-view-block]").waitFor();

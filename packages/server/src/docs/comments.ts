@@ -37,10 +37,15 @@ import { appendMessage } from "../messages/appendMessage.ts";
 import { notWrittenBy } from "../messages/byServer.ts";
 import { mentionedHandles } from "../messages/mentions.ts";
 import { toMessageDto } from "../messages/queries.ts";
-import { mentionedActorIds } from "../messages/sendMessage.ts";
+import { settleSaid } from "../messages/readElsewhere.ts";
+import { recordRecipients, type ReceiptChanges } from "../messages/receipts.ts";
+import { mentionedActorIds, type SeenCursor } from "../messages/sendMessage.ts";
 import { enqueueMessagePush } from "../push/queue.ts";
 import { splitBlocks } from "./blocks.ts";
 import { changedPassage } from "./changedPassage.ts";
+import { answeredWhole, answersCounted, DOC_REVIEW_ANSWERS_KEY } from "./commentsAnswered.ts";
+import { DOC_REVIEW_DIRECT_COMMENT_KEY, DOC_REVIEW_DIRECT_FOR_KEY, unseenCommentsOf } from "./commentsFor.ts";
+import { putDocChangesUnder, type JustStored } from "./docChanges.ts";
 import { changedDoc, lockDoc, type ChangedDoc, type LockedDoc } from "./docLock.ts";
 import { reviewText, whoAnswers, type Asked, type Notified } from "./review.ts";
 import { getDoc } from "./docView.ts";
@@ -52,14 +57,6 @@ const thread = alias(docComments, "thread");
 const rootThread = alias(docComments, "root_thread");
 
 /**
- * Metadata written on a published Doc review message alongside `doc_review`: the visible actors
- * explicitly `@mentioned` in the published comments or whose specific comment was directly replied to.
- */
-export const DOC_REVIEW_DIRECT_FOR_KEY = "direct_for";
-/** On a published review, for each of `direct_for`: the number of the first comment for them (push/delivery.ts). */
-export const DOC_REVIEW_DIRECT_COMMENT_KEY = "direct_comment";
-
-/**
  * Metadata key written on `updateDoc` settle/reopen events (`{ doc_status: "settled" | "working" }`) so
  * `DocPage` read confirmations distinguish Doc status changes from Discussion-only events (such as Run
  * failure or runtime account limit notices).
@@ -69,15 +66,12 @@ export const DOC_STATUS_EVENT_KEY = "doc_status";
 /**
  * SQL predicate matching `messages` rows that represent a `DocPage` body version or status event on `docIdExpr`,
  * leaving Discussion-only events (Run failure notices, runtime limit notices, etc.) to the conversation cursor.
+ * The Doc's versions are an array, which does not depend on the message, so they are read once, not for each message.
  */
 export function isDocVersionOrStatusEventSql(docIdExpr: SQL | AnyColumn): SQL {
   return sql`(${messages.kind} = 'event' AND (
     ${messages.metadata} ? ${DOC_STATUS_EVENT_KEY}
-    OR EXISTS (
-      SELECT 1 FROM ${docVersions}
-      WHERE ${docVersions.docId} = ${docIdExpr}
-        AND ${docVersions.eventSeq} = ${messages.convSeq}
-    )
+    OR ${messages.convSeq} = ANY(ARRAY(SELECT ${docVersions.eventSeq} FROM ${docVersions} WHERE ${docVersions.docId} = ${docIdExpr}))
     OR ${messages.content} ~ '^Settled D-[0-9]+ at version [0-9]+$'
     OR ${messages.content} ~ '^D-[0-9]+ is working again$'
   ))`;
@@ -88,6 +82,8 @@ interface Comment {
   readonly id: string;
   readonly storedAnchor: DocCommentAnchor | null;
   readonly rootId: string;
+  /** The comment it answers: the very one it names while it is a draft, its thread's first once it is published. */
+  readonly replyToId: string | null;
   readonly directReplyAuthorId: string | null;
   readonly authorId: string;
   readonly eventSeq: number | null;
@@ -180,6 +176,7 @@ async function commentsOf(db: DbPool, actorId: string, doc: { readonly id: strin
       id: row.id,
       storedAnchor: row.anchor,
       rootId: row.rootReplyId ?? row.replyToId ?? row.id,
+      replyToId: row.replyToId,
       directReplyAuthorId: row.directReplyAuthorId,
       authorId: row.authorId,
       eventSeq: row.eventSeq,
@@ -440,45 +437,6 @@ export async function markDocRead(
   return { last_read_seq: lastReadSeq, advanced };
 }
 
-async function countUnseenCommentsForReader(tx: DbTx, actorId: string, doc: DocDto): Promise<number> {
-  const states = await tx
-    .select({
-      targetKind: readStates.targetKind,
-      lastReadSeq: readStates.lastReadSeq,
-      following: readStates.following,
-    })
-    .from(readStates)
-    .where(
-      and(
-        eq(readStates.actorId, actorId),
-        or(
-          and(eq(readStates.targetKind, "doc"), eq(readStates.targetId, doc.id)),
-          and(eq(readStates.targetKind, "conv"), eq(readStates.targetId, doc.conversation_id)),
-        ),
-      ),
-    );
-  const docSeenSeq = states.find((row) => row.targetKind === "doc")?.lastReadSeq ?? 0;
-  const convState = states.find((row) => row.targetKind === "conv");
-  const convSeenSeq = convState?.lastReadSeq ?? 0;
-  const following = convState?.following === true;
-  if (!following) return 0;
-  const effectiveSeenSeq = Math.max(docSeenSeq, convSeenSeq);
-  const [unseen] = await tx
-    .select({ count: sql<number>`count(*)::int` })
-    .from(messages)
-    .where(
-      and(
-        eq(messages.conversationId, doc.conversation_id),
-        sql`${messages.convSeq} > ${effectiveSeenSeq}`,
-        eq(messages.countsUnread, true),
-        sql`${messages.senderId} <> ${actorId}`,
-        sql`${messages.metadata} ? 'doc_review'`,
-        sql`${actorId} = ANY(${messages.mentions})`,
-      ),
-    );
-  return unseen?.count ?? 0;
-}
-
 export interface ListDocCommentsOptions {
   readonly peek?: boolean | undefined;
   readonly seenVersion?: number | undefined;
@@ -509,7 +467,7 @@ export async function listComments(
       if (advanced) options.onReadAdvanced?.();
       return {
         comments: comments.map((comment) => comment.dto),
-        unseen_comments: await countUnseenCommentsForReader(tx, actor.id, doc),
+        ...(await unseenCommentsOf(tx, actor, doc)),
         comment_seq: maxPublishedCommentSeq,
       };
     }
@@ -530,7 +488,7 @@ export async function listComments(
 
   return {
     comments: comments.map((comment) => comment.dto),
-    unseen_comments: await countUnseenCommentsForReader(tx, actor.id, doc),
+    ...(await unseenCommentsOf(tx, actor, doc)),
     comment_seq: maxPublishedCommentSeq,
   };
 }
@@ -540,10 +498,22 @@ export interface PublishedComments {
   readonly comments: readonly DocCommentDto[];
   /** The message that published them; none for a draft. */
   readonly message: MessageDto | undefined;
+  /** The Docs its writer's Run is `editing` changed (`putDocChangesUnder`): the live Runs are to be read again. */
+  readonly editingChanged?: boolean;
+}
+
+/** What goes with comments as they are published. */
+export interface Publishing {
+  /** What the writer's Run has seen of the Doc's conversation, as its daemon says; without it, how far the agent has read there stands in. */
+  readonly seen?: SeenCursor | undefined;
+  /** Takes the conversations whose receipts this changed. */
+  readonly changes?: ReceiptChanges;
+  /** The text sent with them. */
+  readonly justStored?: JustStored | undefined;
 }
 
 /** Makes a comment: published at once as a review of its own, or kept as a draft. */
-export async function createComment(tx: DbTx, writer: Actor, reference: string, body: CreateDocCommentBody): Promise<PublishedComments> {
+export async function createComment(tx: DbTx, writer: Actor, reference: string, body: CreateDocCommentBody, publishing: Publishing = {}): Promise<PublishedComments> {
   const doc = await lockDoc(tx, writer, reference);
 
   let replyToId: string | null = null;
@@ -583,27 +553,27 @@ export async function createComment(tx: DbTx, writer: Actor, reference: string, 
     if (draft === undefined) throw new Error("A comment just made is missing");
     return { doc: changedDoc(doc), comments: [draft.dto], message: undefined };
   }
-  return publish(tx, writer, doc, [comment.id]);
+  return publish(tx, writer, doc, [comment.id], publishing);
 }
 
 /** Publishes all the writer's drafts on the Doc as one review. */
-export async function publishReview(tx: DbTx, writer: Actor, reference: string): Promise<PublishedComments> {
+export async function publishReview(tx: DbTx, writer: Actor, reference: string, publishing: Publishing = {}): Promise<PublishedComments> {
   const doc = await lockDoc(tx, writer, reference);
-  const published = await publishDrafts(tx, writer, doc);
+  const published = await publishDrafts(tx, writer, doc, publishing);
   if (published === undefined) throw new InvalidRequestError(`You have no draft comments on ${doc.ref}.`);
   return published;
 }
 
 /** Publishes the writer's drafts on the Doc, held under its lock, as one review; undefined when there are none. */
-export async function publishDrafts(tx: DbTx, writer: Actor, doc: LockedDoc): Promise<PublishedComments | undefined> {
+export async function publishDrafts(tx: DbTx, writer: Actor, doc: LockedDoc, publishing: Publishing): Promise<PublishedComments | undefined> {
   const drafts = await tx
     .select({ id: docComments.id })
     .from(docComments)
     .where(and(eq(docComments.docId, doc.id), eq(docComments.authorId, writer.id), eq(docComments.state, "draft")));
-  return drafts.length === 0 ? undefined : publish(tx, writer, doc, drafts.map((draft) => draft.id));
+  return drafts.length === 0 ? undefined : publish(tx, writer, doc, drafts.map((draft) => draft.id), publishing);
 }
 
-async function publish(tx: DbTx, writer: Actor, doc: LockedDoc, ids: readonly string[]): Promise<PublishedComments> {
+async function publish(tx: DbTx, writer: Actor, doc: LockedDoc, ids: readonly string[], { seen, changes = new Set(), justStored }: Publishing): Promise<PublishedComments> {
   const drafts = await commentsOf(tx, writer.id, doc, inArray(docComments.id, [...ids]));
   // An answer opens its thread again.
   const answered = [...new Set(drafts.filter((comment) => comment.rootId !== comment.id).map((comment) => comment.rootId))];
@@ -611,19 +581,25 @@ async function publish(tx: DbTx, writer: Actor, doc: LockedDoc, ids: readonly st
     await tx.update(docComments).set({ resolvedAt: null, resolvedBy: null }).where(inArray(docComments.id, answered));
   }
 
-  const { notified, directFor, directComment, asked } = await whoToNotify(tx, writer, doc, drafts, answered);
+  const { rootId, notified, directFor, directComment, asked } = await whoToNotify(tx, writer, doc, drafts, answered);
   const those: Notified[] =
     notified.length === 0
       ? []
       : await tx.select({ id: actors.id, handle: actors.handle, kind: actors.kind, archivedAt: actors.archivedAt }).from(actors).where(inArray(actors.id, notified));
   const answering = whoAnswers(writer.kind === "human" ? asked : [], those);
+  const answers = await answersCounted(tx, writer, doc, drafts);
   const message = await appendMessage(tx, {
     conversationId: doc.conversationId,
     senderId: writer.id,
     kind: "chat",
     content: reviewText(doc, drafts.map((comment) => comment.dto), those.map((actor) => actor.handle).toSorted(), answering),
     mentions: notified,
-    metadata: { doc_review: doc.ref, [DOC_REVIEW_DIRECT_FOR_KEY]: directFor, [DOC_REVIEW_DIRECT_COMMENT_KEY]: directComment },
+    metadata: {
+      doc_review: doc.ref,
+      [DOC_REVIEW_DIRECT_FOR_KEY]: directFor,
+      [DOC_REVIEW_DIRECT_COMMENT_KEY]: directComment,
+      ...(answers.length === 0 ? {} : { [DOC_REVIEW_ANSWERS_KEY]: answers }),
+    },
     wakeDepth: doc.wakeDepth,
     countsUnread: true,
     breaksFreshness: true,
@@ -637,15 +613,22 @@ async function publish(tx: DbTx, writer: Actor, doc: LockedDoc, ids: readonly st
     })
     .where(inArray(docComments.id, [...ids]));
   await follow(tx, [...new Set([writer.id, ...notified])], doc.conversationId);
-  // After the follow: a review needs those it is for, among those who follow the Doc (docs/DESIGN.md §4.7).
+  // An agent is done with what it answers here as with what it answers in a message (messages/sendMessage.ts).
+  if (writer.kind === "agent") {
+    const evidence = { seen, answers: await answeredWhole(tx, writer.id, doc, answers) };
+    await settleSaid(tx, writer, doc.run, { id: doc.conversationId, kind: "doc" }, message.convSeq, evidence, changes);
+  }
+  // Receipts as on any message (messages/sendMessage.ts). After the follow, which decides whom the review needs (docs/DESIGN.md §4.7).
+  if (writer.kind === "human") await recordRecipients(tx, message, { id: doc.conversationId, kind: "doc", rootId });
   await enqueueMessagePush(tx, message);
+  const editingChanged = doc.run !== undefined && (await putDocChangesUnder(tx, doc.run, message, justStored));
 
   const published = await commentsOf(tx, writer.id, doc, inArray(docComments.id, [...ids]));
-  return { doc: changedDoc(doc), comments: published.map((comment) => comment.dto), message: toMessageDto({ ...message, senderHandle: writer.handle }) };
+  return { doc: changedDoc(doc), comments: published.map((comment) => comment.dto), message: toMessageDto({ ...message, senderHandle: writer.handle }), editingChanged };
 }
 
 /**
- * Who a review is for, other than its writer, among those who see the Doc:
+ * Who a review is for, other than its writer, among those who see the Doc (`rootId`: the conversation that decides it):
  * - `notified` (delivery and wake semantics): whoever last wrote the text a comment quotes (all of it,
  *   for a comment on the whole Doc), whoever wrote in a thread that is answered, and whoever is
  *   mentioned as `@handle`.
@@ -662,7 +645,7 @@ async function whoToNotify(
   doc: LockedDoc,
   comments: readonly Comment[],
   answeredThreads: readonly string[],
-): Promise<{ readonly notified: string[]; readonly directFor: string[]; readonly directComment: Record<string, number>; readonly asked: Asked[] }> {
+): Promise<{ readonly rootId: string; readonly notified: string[]; readonly directFor: string[]; readonly directComment: Record<string, number>; readonly asked: Asked[] }> {
   const blocks = splitBlocks(doc.content);
   const candidates = new Set<string>();
   // Those it is directly for, each with the first comment for them.
@@ -700,8 +683,9 @@ async function whoToNotify(
     .select({ rootId: sql<string>`coalesce(${conversations.parentConversationId}, ${conversations.id})` })
     .from(conversations)
     .where(eq(conversations.id, doc.conversationId));
+  const rootId = conversation?.rootId ?? doc.conversationId;
   for (const comment of comments) {
-    for (const id of await mentionedActorIds(tx, conversation?.rootId ?? doc.conversationId, comment.dto.body)) {
+    for (const id of await mentionedActorIds(tx, rootId, comment.dto.body)) {
       candidates.add(id);
       direct(id, comment.dto.number);
       asked.get(comment.dto.number)?.named.push(id);
@@ -712,6 +696,7 @@ async function whoToNotify(
   const seeing = new Set(await actorsWhoSee(tx, doc.conversationId, [...candidates]));
   const directFor = [...firstFor.keys()].filter((id) => seeing.has(id)).toSorted();
   return {
+    rootId,
     notified: [...seeing].toSorted(),
     directFor,
     directComment: Object.fromEntries(directFor.map((id) => [id, firstFor.get(id)!])),

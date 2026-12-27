@@ -19,6 +19,7 @@ import {
   ResumeTargetMissingError,
   RuntimeRefusedError,
   RuntimeUnavailableError,
+  RUNTIME_KINDS,
   type OpenSessionOptions,
   type RuntimeEvent,
   type RuntimeSession,
@@ -382,6 +383,26 @@ process.exit(1);
     // A service has only the PATH of the terminal it was installed from: one installed since, or only on an
     // interactive shell's PATH (nvm, mise), is not found (T-712).
     await expect(oarDriver(runtime).open(OPTIONS, () => {})).rejects.toThrow(/run pier daemon install again\.$/);
+  });
+
+  it("gives the check of `agy` 180 s, and leaves every other runtime's to OAR: a switch of account waits for it (T-2158)", async () => {
+    const scripted = scriptedRuntime({ turn: () => {} });
+    const given: Record<string, unknown> = {};
+    for (const id of RUNTIME_KINDS) {
+      const runtime: Runtime = {
+        ...scripted,
+        id,
+        installation: async (options) => {
+          given[id] = options;
+          return { kind: "not_found" };
+        },
+      };
+      await expect(oarDriver(runtime).open(OPTIONS, () => {})).rejects.toThrow(/not installed on this machine/);
+    }
+
+    const { antigravity, ...others } = given;
+    expect(antigravity).toEqual({ env: OPTIONS.env, timeoutMs: 180_000 });
+    expect(others).toEqual(Object.fromEntries(RUNTIME_KINDS.filter((id) => id !== "antigravity").map((id) => [id, { env: OPTIONS.env }])));
   });
 
   it("reports a conversation the runtime no longer has as a missing resume target", async () => {

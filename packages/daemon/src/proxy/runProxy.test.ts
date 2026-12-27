@@ -67,7 +67,7 @@ async function proxyTo(serverUrl: string): Promise<{ proxy: RunProxy; fenced: st
   return { proxy, fenced, refused };
 }
 
-const call = (proxy: RunProxy, token: string, method: "GET" | "POST", path: string, body?: unknown) =>
+const call = (proxy: RunProxy, token: string, method: "GET" | "POST" | "PUT", path: string, body?: unknown) =>
   fetch(
     proxy.url + path,
     body === undefined
@@ -84,10 +84,10 @@ const messageDto = (seq: number) => ({
   conversation_id: CONVERSATION,
   conv_seq: seq,
 });
-const pageOf = (seqs: number[], lastReadSeq: number) => ({
+const pageOf = (seqs: number[], lastReadSeq: number, target = "#general") => ({
   status: 200,
   body: {
-    conversation: { id: CONVERSATION, kind: "channel", name: "general", target: "#general" },
+    conversation: { id: CONVERSATION, kind: target.startsWith("#") ? "channel" : "doc", name: "general", target },
     messages: seqs.map(messageDto),
     last_seq: 9,
     last_read_seq: lastReadSeq,
@@ -206,6 +206,25 @@ describe("the Run proxy", () => {
     await call(proxy, runToken, "POST", "/api/conversations/%23general/requests", { action: { kind: "create_agent" } });
 
     expect(server.received[1]?.headers).toMatchObject({ [SEEN_UP_TO_SEQ_HEADER]: "3" });
+  });
+
+  it("states what the Run has read of a Doc's conversation when it publishes comments there, and with no other request about the Doc (T-2183)", async () => {
+    const server = await fakeServer(pageOf([1, 2, 3], 3, "D-12"));
+    const { proxy } = await proxyTo(server.url);
+    const runToken = proxy.registerRun(RUN_ID);
+
+    await call(proxy, runToken, "GET", "/api/conversations/D-12/messages?unread=true");
+    await call(proxy, runToken, "POST", "/api/docs/D-12/comments", { reply_to: 7, body: "It is." });
+    await call(proxy, runToken, "POST", "/api/docs/d-12/review", {});
+    await call(proxy, runToken, "PUT", "/api/docs/D-12/content", { base_version: 1, content: "One.", publish_drafts: true });
+    await call(proxy, runToken, "POST", "/api/docs/D-13/comments", { reply_to: 8, body: "It is." });
+    await call(proxy, runToken, "POST", "/api/docs/D-12/edits", { edits: [] });
+    await call(proxy, runToken, "GET", "/api/docs/D-12/comments");
+
+    const [, ...asked] = server.received;
+    for (const request of asked.slice(0, 3)) expect(request.headers).toMatchObject({ [SEEN_UP_TO_SEQ_HEADER]: "3", [SEEN_MESSAGE_IDS_HEADER]: "" });
+    expect(asked).toHaveLength(6);
+    for (const request of asked.slice(3)) expect(request.headers).not.toHaveProperty(SEEN_UP_TO_SEQ_HEADER);
   });
 
   it("counts what a refusal showed the Run as seen, so the held-back message can be sent", async () => {

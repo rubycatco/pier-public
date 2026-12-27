@@ -4,7 +4,7 @@
  * Read there, what calls on the agent is only looked at: the Run is busy with something else, and once its turn ends
  * Pier wakes the agent where it was said (docs/DESIGN.md §4.5). So the read position stops short of the first such
  * message (`firstToWake`, for readMessages.ts), until a turn there was given it or the agent answers it from the Run that
- * looked (`settleAnswered`, for sendMessage.ts). The rest of what agents say counts as read wherever it is read.
+ * looked (`settleSaid`, for sendMessage.ts and docs/comments.ts). The rest of what agents say counts as read wherever it is read.
  */
 
 import { and, asc, eq, gt, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
@@ -14,8 +14,15 @@ import { advanceReadCursor, lastReadSeq } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
 import { conversations, messages, obligations, tasks } from "../db/schema.ts";
 import { withinHopsSql } from "../obligations/owed.ts";
+import { settleByReply } from "../obligations/settle.ts";
+import { DEFAULT_WAKE_DEPTH_LIMIT } from "../runs/wake.ts";
 import { markReadThrough, type ReceiptChanges } from "./receipts.ts";
 import type { SeenCursor } from "./sendMessage.ts";
+
+interface Conversation {
+  readonly id: string;
+  readonly kind: (typeof conversations.$inferSelect)["kind"];
+}
 
 /** The live Run a request is made for (`holdRunLive`). */
 interface LiveRun {
@@ -77,6 +84,36 @@ export interface Evidence {
   readonly seen: SeenCursor | undefined;
   /** The Run saw every message of the parent conversation from this one to the one the thread hangs from. */
   readonly parentSeenFrom?: number | undefined;
+  /** Messages there that what it says answers by name, as a reply to a comment on a Doc does (docs/comments.ts). */
+  readonly answers?: readonly string[];
+}
+
+/**
+ * An agent said something, stored as `sentSeq`: it is done with what that answers. A message (sendMessage.ts) and
+ * comments on a Doc, said in the Doc's conversation (docs/comments.ts), both come here, so the two settle alike. `run`
+ * is the live Run it said it from, if any. Call it holding the locks `settleAnswered` names, after the agent follows.
+ */
+export async function settleSaid(
+  tx: DbTx,
+  agent: { readonly id: string; readonly run?: { readonly id: string } | undefined },
+  run: LiveRun | undefined,
+  conversation: Conversation,
+  sentSeq: number,
+  { seen, parentSeenFrom, answers = [] }: Evidence,
+  changes: ReceiptChanges,
+  wakeDepthLimit = DEFAULT_WAKE_DEPTH_LIMIT,
+): Promise<void> {
+  const cursor = seen ?? { upToSeq: await lastReadSeq(tx, agent.id, conversation.id), messageIds: [] };
+  const saw = answers.length === 0 ? cursor : { ...cursor, messageIds: [...cursor.messageIds, ...answers] };
+  if (run !== undefined) {
+    const shown = seen === undefined && answers.length === 0 ? undefined : saw;
+    await settleAnswered(tx, agent.id, run, conversation, sentSeq, { seen: shown, parentSeenFrom }, changes, wakeDepthLimit);
+  }
+  // What the agent saw there it has answered, as the record of who owes a response says (obligations/settle.ts), when it
+  // answers from the session Pier wakes there. From any other, that session is still to be given it (T-572).
+  if (run !== undefined && !(await isServedBy(tx, agent.id, run, conversation.id))) return;
+  // The topic a thread hangs from, as the daemon shows the Run saw it; an agent's own token outside a Run, as it says.
+  await settleByReply(tx, agent.id, agent.run?.id, conversation, sentSeq, saw, run === undefined || parentSeenFrom !== undefined);
 }
 
 /**
@@ -86,11 +123,11 @@ export interface Evidence {
  * once too often, the agent loses nothing. A new topic in a channel answers nothing, and a Task's Run answers for its
  * Task alone. Call it holding the locks of the conversation and its root, once the message is stored as `sentSeq`.
  */
-export async function settleAnswered(
+async function settleAnswered(
   tx: DbTx,
   agentId: string,
   run: LiveRun,
-  conversation: { readonly id: string; readonly kind: (typeof conversations.$inferSelect)["kind"] },
+  conversation: Conversation,
   sentSeq: number,
   { seen, parentSeenFrom }: Evidence,
   changes: ReceiptChanges,

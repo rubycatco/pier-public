@@ -52,17 +52,21 @@ export function useSavedToggle() {
   return { save, unsave };
 }
 
-/** "Save" or "Unsave" for a chat message's "⋯" menu; "Save thread" for one with replies, which saves its thread. */
+/**
+ * "Save" or "Unsave" for a chat message's "⋯" menu; "Save thread" for one with replies, which saves its thread. Neither
+ * works on a message the browser kept, until the server's own has come.
+ */
 export function useSaveActions(message: MessageDto): MenuAction[] {
   const allowed = useContext(SaveAllowedContext) && message.kind === "chat";
   const ids = useContext(SavedIdsContext);
+  const { fromKept: disabled = false } = useSession();
   const { save, unsave } = useSavedToggle();
   if (!allowed) return [];
   const noun = (message.thread_replies ?? 0) > 0 ? " thread" : "";
   const savedId = ids?.saved[message.id];
   return [
     savedId === undefined
-      ? { label: `Save${noun}`, onSelect: () => void save(message.id) }
-      : { label: `Unsave${noun}`, onSelect: () => void unsave(savedId) },
+      ? { label: `Save${noun}`, disabled, onSelect: () => void save(message.id) }
+      : { label: `Unsave${noun}`, disabled, onSelect: () => void unsave(savedId) },
   ];
 }

@@ -15,18 +15,18 @@ export function serveLater(
   app: Hono<Env>,
   { db, onLaterChanged }: {
     readonly db: DbPool;
-    readonly onLaterChanged?: ((actorId: string) => void) | undefined;
+    readonly onLaterChanged?: ((actorId: string, conversationId: string) => void) | undefined;
   },
 ): void {
   app.put("/api/inbox/later/:conversation", async (c) => {
     const body = await jsonBody(c.req);
     const later = await db.transaction((tx) => setLater(tx, c.var.actor, c.req.param("conversation"), body));
-    onLaterChanged?.(c.var.actor.id);
+    onLaterChanged?.(c.var.actor.id, later.conversation_id);
     return c.json(later);
   });
   app.delete("/api/inbox/later/:conversation", async (c) => {
     const later = await db.transaction((tx) => bringBack(tx, c.var.actor, c.req.param("conversation")));
-    onLaterChanged?.(c.var.actor.id);
+    onLaterChanged?.(c.var.actor.id, later.conversation_id);
     return c.json(later);
   });
 }

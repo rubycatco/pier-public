@@ -9,11 +9,11 @@ import { SCHEMES, setAppearance, useScheme, type Scheme } from "./pier.ts";
 import { Section } from "./Section.tsx";
 
 /** What needs the width of a page to look right. */
-const WIDE = ["MESSAGE_ROW", "Icon", "STATUS_ROW", "OptionRow"];
+const WIDE = ["HeatGrid", "MESSAGE_ROW", "Icon", "STATUS_ROW", "OptionRow"];
 /** Narrow enough for two in a row on a phone. */
 const SMALL = ["PAGE_TITLE", "PAGE_REF", "BackLink", "PRIMARY_BUTTON", "QUIET_BUTTON", "PRESSED_BUTTON", "DANGER_BUTTON", "LINK_BUTTON", "TEXT_BUTTON", "ICON_BUTTON", "ICON_TOGGLE_BUTTON", "ICON_BUTTON_SM", "Tip", "SECTION_TITLE", "GROUP_LABEL", "QUIET_SELECT", "SEGMENT_GROUP", "segmentClass", "CheckSquare", "YouDot", "Working", "PICTURE_CHOICE", "PICTURE_REMOVE", "MoreMenu", "ModalDialog", "reportFailure", "SURFACE", "POP", "MENU_ITEM", "AgentTag", "ChannelIcon", "PinIcon", "DECLINE_BUTTON", "UnreadBadge"];
 /** Short enough to stand in one line. */
-const SHORT: Readonly<Record<string, string>> = { "page-header": "Titles", "form-actions": "Buttons", answers: "Answers", "icon-actions": "Icons", fields: "Fields", switching: "Switches", sheet: "Sheet", lists: "Lists", state: "States", popups: "Menus", marks: "Marks" };
+const SHORT: Readonly<Record<string, string>> = { "page-header": "Titles", "form-actions": "Buttons", answers: "Answers", "icon-actions": "Icons", fields: "Fields", switching: "Switches", sheet: "Sheet", lists: "Lists", state: "States", popups: "Menus", marks: "Marks", charts: "Charts" };
 
 function Cell({ sample: { name, use, code, sample } }: { readonly sample: KitSample }) {
   const [open, setOpen] = useState(false);

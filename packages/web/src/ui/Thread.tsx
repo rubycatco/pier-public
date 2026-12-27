@@ -28,7 +28,7 @@ import { recordDeletedThread, syncDeletedThread } from "../messages/threadDeleti
 import { messageRefFor } from "../messages/messageRef.ts";
 import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
 import { ownMessageReceipts } from "../messages/receipts.ts";
-import { isUnreadThread, readThroughStep, unreadThreadQueue, unreadThreadsEverywhere } from "../messages/unreadThreadQueue.ts";
+import { isUnreadThread, readThroughStep, unreadThreadQueue } from "../messages/unreadThreadQueue.ts";
 import {
   canDeleteThread,
   describeThreadRepliesHeading,
@@ -48,6 +48,7 @@ import {
   timelineKey,
 } from "../messages/timelineStore.ts";
 import { withMessage } from "../routeHash.ts";
+import { answered } from "../kept/kept.ts";
 import { isPlainLeftClick, navigateHash, threadTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 import { LIVE_QUERY_STALE_TIME, patchQueryData, queryPrefix } from "../sync/queryRefresh.ts";
@@ -74,7 +75,7 @@ import { widePaneLayout } from "./PaneContext.ts";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { ShortTaskLines } from "./ShortTaskLines.tsx";
 import { SidePane } from "./SidePane.tsx";
-import { NextUnreadThread, useOpenedFromThreads } from "./UnreadThreads.tsx";
+import { NextFromThreadsSlot, NextUnreadThread, useOpenedFromThreads } from "./NextUnread.tsx";
 
 /** The thread's starting message is a message: its long blocks of code fold, as in the stream (T-321). */
 const ROOT_CODE_FOLD: CodeFold = {};
@@ -235,23 +236,15 @@ export function Thread({
   // T-1193: a thread opened unread offers the next unread one at its foot once it is read. Whether it was unread is
   // settled once, as its messages arrive and before any is seen; whether it still is follows the thread inbox, which
   // drops it once its newest is seen. Nothing is offered while `channel` is still the parent's id (an immutable link).
-  const threadInbox = useThreadInbox().data?.entries;
+  const threadInbox = answered(useThreadInbox())?.entries;
   const [openedUnread, setOpenedUnread] = useState<boolean | undefined>(undefined);
   const unreadNow = isUnreadThread(threadInbox, threadId);
   if (openedUnread === undefined && unreadNow !== undefined) setOpenedUnread(unreadNow);
   const named = channel.startsWith("#") || channel.startsWith("@");
   // Opened from the Threads page, it offers the next unread thread anywhere, in that page's order (T-1213).
   const fromThreads = useOpenedFromThreads();
-  const readThrough = useMemo(
-    () =>
-      readOnly || !named
-        ? undefined
-        : readThroughStep(
-            fromThreads ? unreadThreadsEverywhere(threadInbox, threadTarget(channel, seq)) : unreadThreadQueue(threadInbox, channel, seq),
-            { wasUnread: openedUnread === true, isUnread: unreadNow },
-          ),
-    [readOnly, named, fromThreads, threadInbox, channel, seq, openedUnread, unreadNow],
-  );
+  const progress = { wasUnread: openedUnread === true, isUnread: unreadNow };
+  const others = useMemo(() => (fromThreads ? [] : unreadThreadQueue(threadInbox, channel, seq)), [fromThreads, threadInbox, channel, seq]);
   const addresses = useMemo(
     () =>
       resolveThreadAddresses({
@@ -454,7 +447,9 @@ export function Thread({
         locateRequest={locateRequest}
         head={<ImageSizesContext value={liveRootMessage?.image_sizes}>{head}</ImageSizesContext>}
       />
-      <NextUnreadThread parent={fromThreads ? undefined : channel} step={readThrough} />
+      {!readOnly && named && (fromThreads
+        ? <NextFromThreadsSlot target={threadTarget(channel, seq)} thread={progress} />
+        : <NextUnreadThread parent={channel} step={readThroughStep(others, progress)} />)}
       <AboveComposer conversationId={threadId} target={addresses.actionTarget} readOnly={readOnly} />
       {lookOn !== undefined ? (
         <LookOnNotice between={lookOn} />

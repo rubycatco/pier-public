@@ -7,13 +7,13 @@ import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 
-import { WEB_SOCKET_PATH, type WebServerFrame } from "@pier/shared/protocol";
+import { MAX_TASK_REFS_QUERIED, WEB_SOCKET_PATH, type TaskUpdatedEvent, type WebServerFrame } from "@pier/shared/protocol";
 
 import { issueActorToken } from "../auth/tokens.ts";
 import { endWebSession, sessionHash, startWebSession } from "../auth/webSessions.ts";
 import type { Database } from "../db/client.ts";
-import { actors, conversationMembers, conversations, webSessions } from "../db/schema.ts";
-import { createActor, createConversation, createPgliteDatabase, joinConversation, seedWorkspace, type Workspace } from "../db/testing.ts";
+import { actors, conversationMembers, conversations, taskDependencies, webSessions } from "../db/schema.ts";
+import { createActor, createConversation, createPgliteDatabase, insertTask, joinConversation, seedWorkspace, type Workspace } from "../db/testing.ts";
 import { routeUpgrades } from "../http/upgrades.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { createWebHub, type WebHub } from "./webHub.ts";
@@ -44,6 +44,7 @@ beforeEach(async () => {
   stopUpgrades = routeUpgrades(server, { [WEB_SOCKET_PATH]: hub.handleUpgrade });
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const client of clients.splice(0)) client.terminate();
   await hub.close();
   await new Promise((resolve) => server.close(resolve));
@@ -364,6 +365,108 @@ describe("a change to a Task or a Doc", () => {
     ]);
     await settle();
     expect(events(agent)).toEqual([]);
+  });
+});
+
+/** `hidden` in a private channel only the owner is in; `open` and `closed` everyone sees, and both depend on it. */
+async function dependents() {
+  const outsider = await database.db.transaction((tx) => createActor(tx, "human", { role: "member" }));
+  const tasks = await database.db.transaction(async (tx) => {
+    const home = await createConversation(tx, { kind: "private" }, [workspace.ownerId]);
+    const hidden = await insertTask(tx, workspace.ownerId, { homeId: home.id });
+    const open = await insertTask(tx, workspace.ownerId);
+    const closed = await insertTask(tx, workspace.ownerId, { status: "done" });
+    await tx.insert(taskDependencies).values([open, closed].map(({ id }) => ({ taskId: id, dependsOnTaskId: hidden.id })));
+    return { hidden, open, closed };
+  });
+  return {
+    ...tasks,
+    ref: { hidden: `T-${tasks.hidden.number}`, open: `T-${tasks.open.number}`, closed: `T-${tasks.closed.number}` },
+    owner: await connect({ token: workspace.owner.token }),
+    guest: await connect({ token: outsider.token }),
+  };
+}
+
+describe("a change to certain Tasks (T-2118)", () => {
+  it("names to each only those it may see, and tells nothing to who sees none", async () => {
+    const { hidden, open, ref, owner, guest } = await dependents();
+
+    hub.tasksChanged({ workroomIds: [hidden.workroomId] });
+    await eventually(() => events(owner).length === 1);
+    hub.tasksChanged({ workroomIds: [open.workroomId, hidden.workroomId] });
+    await eventually(() => events(owner).length === 2 && events(guest).length === 1);
+    await settle();
+
+    // What happens in a Task that no Task depending on it shows is told of that Task alone.
+    expect(events(owner)).toEqual([
+      { type: "task:updated", task_refs: [ref.hidden] },
+      { type: "task:updated", task_refs: [ref.hidden, ref.open] },
+    ]);
+    expect(events(guest)).toEqual([{ type: "task:updated", task_refs: [ref.open] }]);
+  });
+
+  it("names the Tasks that show it too, closed ones included: a status to all who see them, a title only to who sees whose it is", async () => {
+    const { hidden, ref, owner, guest } = await dependents();
+
+    hub.tasksChanged({ workroomIds: [hidden.workroomId], shown: "title" });
+    await eventually(() => events(owner).length === 1);
+    await settle();
+    expect(events(guest)).toEqual([]);
+    hub.tasksChanged({ workroomIds: [hidden.workroomId], shown: "status" });
+    await eventually(() => events(owner).length === 2 && events(guest).length === 1);
+
+    const all = { type: "task:updated", task_refs: [ref.hidden, ref.open, ref.closed] };
+    expect(events(owner)).toEqual([all, all]);
+    expect(events(guest)).toEqual([{ type: "task:updated", task_refs: [ref.open, ref.closed] }]);
+  });
+
+  it("tells nobody of a conversation that is no Task's", async () => {
+    const owner = await connect({ token: workspace.owner.token });
+    hub.tasksChanged({ workroomIds: [workspace.channelId] });
+    hub.tasksChanged({ workroomIds: [] });
+    await settle();
+    expect(events(owner)).toEqual([]);
+  });
+
+  it("names up to as many as a page may ask for at once, and says that any may have changed beyond", async () => {
+    const rooms = await database.db.transaction(async (tx) => {
+      const made: string[] = [];
+      // oxlint-disable-next-line no-await-in-loop -- One transaction runs its statements in turn.
+      for (let index = 0; index <= MAX_TASK_REFS_QUERIED; index += 1) made.push((await insertTask(tx, workspace.ownerId)).workroomId);
+      return made;
+    });
+    // Only now: making them keeps this process from its heartbeats, and the hub would take the page for gone.
+    const owner = await connect({ token: workspace.owner.token });
+
+    hub.tasksChanged({ workroomIds: rooms.slice(1) });
+    await eventually(() => events(owner).length === 1);
+    hub.tasksChanged({ workroomIds: rooms });
+    await eventually(() => events(owner).length === 2);
+
+    const [named, unnamed] = events(owner) as TaskUpdatedEvent[];
+    expect(named?.task_refs).toHaveLength(MAX_TASK_REFS_QUERIED);
+    expect(unnamed).toEqual({ type: "task:updated" });
+  });
+
+  it("tells everyone that any may have changed when it cannot find out who sees them", async () => {
+    const { hidden, owner, guest } = await dependents();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(database.db, "select").mockImplementationOnce(() => {
+      throw new Error("The database is away.");
+    });
+
+    hub.tasksChanged({ workroomIds: [hidden.workroomId], shown: "status" });
+
+    await eventually(() => events(owner).length === 1 && events(guest).length === 1);
+    expect([events(owner), events(guest)]).toEqual([[{ type: "task:updated" }], [{ type: "task:updated" }]]);
+  });
+
+  it("tells those whose channels changed, and nobody else, that any may have", async () => {
+    const { owner, guest } = await dependents();
+    hub.tasksChangedFor([workspace.ownerId, workspace.agentId]);
+    await eventually(() => events(owner).length === 1);
+    await settle();
+    expect([events(owner), events(guest)]).toEqual([[{ type: "task:updated" }], []]);
   });
 });
 

@@ -43,14 +43,13 @@ async function replaceEditorText(page: Page, docRef: string, nextText: string): 
 
 async function readEditorText(page: Page, docRef: string): Promise<string> {
   const selector = `.cm-content[aria-label="Text of ${docRef}"]`;
-  // The whole source is visible only while selected. Read it with the same
-  // command a writer would use to copy the complete Markdown.
+  // The marks are drawn, not shown: what a writer gets who selects and copies everything is the complete Markdown.
   await page.locator(selector).focus();
   await page.keyboard.press("ControlOrMeta+a");
   return (await page.evaluate(`(() => {
-    const el = document.querySelector(${JSON.stringify(selector)});
-    if (!el) return "";
-    return Array.from(el.querySelectorAll(".cm-line"), (line) => line.textContent ?? "").join("\\n");
+    const copied = new DataTransfer();
+    document.querySelector(${JSON.stringify(selector)})?.dispatchEvent(new ClipboardEvent("copy", { clipboardData: copied, bubbles: true, cancelable: true }));
+    return copied.getData("text/plain");
   })()`)) as string;
 }
 

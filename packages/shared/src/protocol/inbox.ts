@@ -36,6 +36,17 @@ export interface InboxTaskSummary {
   readonly waiting_note: string | null;
 }
 
+/** What is for the caller among a Doc's comments they have not seen: the first of them, to show and to open the Doc at. */
+export interface InboxDocForMe {
+  /** The comment's number, for `#/d/D-n?comment=<number>`. */
+  readonly number: number;
+  readonly author: string;
+  /** Short single-line plain-text preview of it. */
+  readonly text: string;
+  /** How many there are, one for each time comments were published; `DocCommentsResponse.for_me` numbers them all. */
+  readonly count: number;
+}
+
 /** Doc metadata attached to a `doc` entry on `GET /api/inbox?include_read=true`. */
 export interface InboxDocSummary {
   /** Discussion activity alone, on the web app's list of unread Docs. */
@@ -46,6 +57,8 @@ export interface InboxDocSummary {
   readonly open_comments: number;
   /** A comment for the caller is unseen; a Discussion mention of them sets only the entry's `needs_me`. */
   readonly needs_me: boolean;
+  /** With `needs_me`, on the web app's list of unread Docs. Absent when all of them are from before their numbers were kept. */
+  readonly for_me?: InboxDocForMe | undefined;
 }
 
 /** Uncapped unread summary across all visible, followed threads. */
@@ -135,6 +148,36 @@ export interface InboxResponse {
   readonly next_before?: string | null | undefined;
   /** Requests in messages that wait for the caller's decision, oldest first (requests.ts); absent from older servers. */
   readonly requests?: readonly InboxRequest[] | undefined;
+  /** With `needs_me=true` alone (`InboxNeeds`). */
+  readonly attention?: InboxAttention | undefined;
+  readonly asks?: readonly InboxAsk[] | undefined;
+}
+
+/**
+ * `GET /api/inbox?needs_me=true`, for a person alone: only what waits on them, for a page that shows no more of the inbox
+ * than how much that is, as a hidden tab does (T-2118). An older server refuses `needs_me`.
+ */
+export interface InboxNeeds extends InboxResponse {
+  /**
+   * The conversations with an unread message that needs the caller (`needs_me`), those put off last, else newest first:
+   * as on the full list, without `topic`, `last_message` and `task_reports`.
+   */
+  readonly entries: readonly InboxEntry[];
+  /** What `inboxAttention` counts on the full list. */
+  readonly attention: InboxAttention;
+  /** Each thing a Task asks the caller. */
+  readonly asks: readonly InboxAsk[];
+}
+
+/** One thing a Task asks the caller (`InboxNeeds.asks`), as one of `TaskDto.asks`: a Task may ask them several. */
+export interface InboxAsk {
+  readonly task_id: string;
+  readonly workroom_conversation_id: string;
+  /** The workroom event that asked it: null, as `waiting_since`, for a Task that waits since before those were kept. */
+  readonly waiting_event_id: string | null;
+  readonly waiting_since: string | null;
+  /** The reminder time or SOMEDAY while put off (later.ts). */
+  readonly later_until?: string | undefined;
 }
 
 /** The most unread conversations `GET /api/inbox` lists, newest first; pinned ones and those below come on top. */
@@ -156,10 +199,11 @@ export interface InboxAttention {
  * an unread mention of them (`board`), Docs with a review or mention for them (`docs`), requests in messages, read or not, and every other
  * conversation with a message that needs them, such as a direct message or a mention. Unread messages that need nobody
  * are not counted, however many (T-1186). The page title, the device badge, the favicon, the harbour chime and the
- * Activity badge read this, and so does the server for a push's badge.
+ * Activity badge read this, and so does the server for a push's badge. `GET /api/inbox?needs_me=true` comes counted.
  */
 export function inboxAttention(inbox: InboxResponse | undefined): InboxAttention {
   if (inbox === undefined) return { count: 0, capped: false };
+  if (inbox.attention !== undefined) return inbox.attention;
   const listed = inbox.requests ?? [];
   const conversations = inbox.entries.filter(
     (entry) =>

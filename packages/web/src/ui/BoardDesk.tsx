@@ -12,7 +12,7 @@ import type { BoardColumn, BoardColumnId, TaskCard } from "../tasks/board.ts";
 import type { BoardBackground, RowBackground } from "../tasks/boardBackground.ts";
 import type { BookmarkColumnId } from "../tasks/boardBookmarks.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
-import { phoneStep, waitingOnYou, type Desk, type DeskRow, type WorkGroup } from "../tasks/desk.ts";
+import { CHECKING_REQUESTS, phoneStep, waitingOnYou, type Desk, type DeskRow, type WorkGroup } from "../tasks/desk.ts";
 import { askLines } from "../tasks/taskLine.ts";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { PlaceLink } from "./TaskLink.tsx";
@@ -33,6 +33,7 @@ import { StillWhileScrolled } from "./StillWhileScrolled.tsx";
 import { Who, WhoText } from "./Who.tsx";
 import { useDoneCounts, WorkHeading } from "./BoardByWork.tsx";
 import { RefStub } from "./RefStub.tsx";
+import { useSession } from "./session.ts";
 
 const BoardDecisions = createLazyComponent(async () => (await import("./BoardDecisions.tsx")).BoardDecisions);
 const BoardReview = createLazyComponent(async () => (await import("./BoardReview.tsx")).BoardReview);
@@ -49,8 +50,12 @@ export interface DeskProps {
 
   readonly background: BoardBackground | undefined;
   readonly phone: boolean;
+  /** The Board has the screen to itself: no pane is open, nor is there room for one beside it. */
+  readonly alone: boolean;
   /** Explain why no requests show when the list is limited or still loading. */
   readonly requestNote: string | undefined;
+  /** The reminders come from the inbox, and may still be what the browser kept when the Tasks are not. */
+  readonly inboxFromKept: boolean;
   /** The Board's live work as the desk arranges it (`arrangeDesk`). */
   readonly desk: Desk;
   /** A focus shows one part alone: what waits on the person, or what closed and is not live yet. */
@@ -139,7 +144,7 @@ const ICON: Record<Exclude<BallKind, "you">, IconName> = {
 const GRID = "@3xl/desk:grid-cols-[1rem_minmax(0,1.42fr)_minmax(0,1.02fr)_minmax(5.5rem,0.38fr)_minmax(0,0.66fr)_6rem] @3xl/desk:gap-x-3";
 
 /** One open or closed Task as a line: what it is, its next step, who takes it, and what it waits on. */
-function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard, onRegisterCard }: {
+function WorkLine({ phone, card, ball: known, icon, selected, background, onSelectCard, onRegisterCard }: {
   readonly background: RowBackground | undefined;
   readonly card: TaskCard;
   readonly ball: Ball;
@@ -147,6 +152,9 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
   readonly selected: boolean;
 } & Pick<DeskProps, "phone" | "onSelectCard" | "onRegisterCard">) {
   const { task, inbox } = card;
+  const { fromKept = false } = useSession();
+  // Runs and wakes are not kept, so whether anyone is on such a Task is said once the server has answered.
+  const ball = fromKept && known.kind === "unseen" ? { ...known, next: "" } : known;
   const hint = background && <ProcessHint row={background} taskRef={task.ref} />;
   const tone = selected
     ? "bg-ink-100 dark:bg-ink-700"
@@ -232,7 +240,7 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
               <>
                 {who}
                 {step.workingDots && <span className="ml-1.5 inline-flex align-middle">{working}</span>}
-                {step.caption !== undefined && (
+                {step.caption && (
                   <>
                     <span aria-hidden="true"> · </span>
                     <span className={TONE[ball.kind]}>{step.caption}</span>
@@ -331,15 +339,27 @@ function Section({ id, title, count, tone, aside, tools, onFold, requestColumns,
 
 /**
  * Decisions has room for the whole harbor. Elsewhere the fishing cat fits beside the sentence.
- * A note takes the place of both when the queue may not be the whole story.
+ * A note takes the place of both when the queue may not be the whole story. While it is still being read (`checking`),
+ * the note stands where the sentence will, so that nothing below moves when it turns out to be empty.
  */
-function EmptyRequests({ overview, phone, hero, note }: {
+function EmptyRequests({ overview, phone, hero, note, checking }: {
   readonly overview: boolean;
   /** What is under way, on the phone's overview: said under All clear, where the page starts (T-1774). */
   readonly phone: ReturnType<typeof underWay> | undefined;
   readonly hero: boolean;
   readonly note: string | undefined;
+  readonly checking: boolean;
 }) {
+  if (checking) {
+    const art = <span aria-hidden="true" className="board-all-clear-art invisible" />;
+    return (
+      <div data-all-clear={phone ? "phone" : "row"} className="board-all-clear">
+        {!phone && art}
+        <div><p role="status">{note}</p></div>
+        {phone && art}
+      </div>
+    );
+  }
   if (note === undefined) {
     if (hero) return <AllClear />;
     if (phone) {
@@ -414,7 +434,9 @@ export function BoardDesk(props: DeskProps) {
     />
   );
   const count = waitingOnYou(desk);
-  const empty = <EmptyRequests overview={props.overview !== undefined} phone={props.phone && props.overview ? underWay(props.overview, work) : undefined} hero={only === "requests"} note={props.requestNote} />;
+  // Only there can All clear follow: a part of the work gets a line of text instead.
+  const checking = props.overview !== undefined && props.requestNote === CHECKING_REQUESTS && !props.filtered && props.outcomeView === undefined;
+  const empty = <EmptyRequests overview={props.overview !== undefined} phone={props.phone && props.overview ? underWay(props.overview, work) : undefined} hero={only === "requests"} note={props.requestNote} checking={checking} />;
 
   // An empty page does not wait for the code of `BoardDecisions`, so its picture shows together with the header that stands
   // on it (`Board.tsx`). The next request needs that code, so it is fetched ahead.
@@ -431,7 +453,7 @@ export function BoardDesk(props: DeskProps) {
   return (
     // A floating Task pane lies over the desk, which keeps its width and layout (T-512); side by side, the desk narrows.
     <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : props.review ? "review" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 max-sm:data-[board-view=overview]:px-2 data-[board-view=overview]:[overflow-anchor:none] @min-[40rem]:px-5 bg-paper data-[board-view=decisions]:bg-transparent dark:bg-ink-900 dark:data-[board-view=decisions]:bg-ink-900">
-      <StillWhileScrolled on={props.overview !== undefined} own={props.chosen} className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
+      <StillWhileScrolled on={props.overview !== undefined} alone={props.alone} own={props.chosen} className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
         {props.overview ? (
           <>
             <BoardOverview phone={props.phone} settings={{ ...props, decide: props.decisions.select }} groups={props.overview} metrics={props.metrics} oldest={props.oldest} empty={empty}>

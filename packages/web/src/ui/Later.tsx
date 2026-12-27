@@ -68,10 +68,10 @@ export function LaterMenu({ target, name, className = "" }: {
   readonly name: string;
   readonly className?: string;
 }) {
-  const { api, refreshAfterMutation } = useSession();
+  const { api, refreshAfterMutation, fromKept = false } = useSession();
   const [busy, setBusy] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const handingOff = useRef(false);
+  const [handingOff, setHandingOff] = useState(false);
   const [seen, setSeen] = useState({ name, target });
   const [custom, setCustom] = useState(false);
   const all = putOffTogether(seen.target);
@@ -89,14 +89,14 @@ export function LaterMenu({ target, name, className = "" }: {
   return (
     <Menu.Root onOpenChange={(open) => {
       if (!open) return;
-      handingOff.current = false;
+      setHandingOff(false);
       setSeen({ name, target });
     }}>
       <Menu.Trigger
         ref={trigger}
         aria-label={`Later: put off ${name}`}
         title="Remind me later"
-        disabled={busy}
+        disabled={busy || fromKept}
         data-later-menu={name}
         className={`${QUIET_BUTTON} relative h-7 shrink-0 gap-1 px-1.5 text-xs data-popup-open:bg-ink-100 dark:data-popup-open:bg-ink-800 ${className}`}
       >
@@ -105,7 +105,7 @@ export function LaterMenu({ target, name, className = "" }: {
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner className="z-50 outline-none" sideOffset={4} align="end">
-          <Menu.Popup finalFocus={() => !handingOff.current} className={`${SURFACE} ${POP} min-w-44 p-1`}>
+          <Menu.Popup finalFocus={!handingOff} className={`${SURFACE} ${POP} min-w-44 p-1`}>
             {all && <p className="px-2.5 py-1 text-sm font-medium">All {all.count} {all.what} {all.what === "approvals" ? "here" : `of ${seen.name}`}</p>}
             <p className="px-2.5 pt-1 pb-1.5 text-xs font-medium text-ink-500 dark:text-ink-400">Remind me in</p>
             {LATER_OPTIONS.map((option) => (
@@ -114,7 +114,7 @@ export function LaterMenu({ target, name, className = "" }: {
               </Menu.Item>
             ))}
             <Menu.Item className={MENU_ITEM} onClick={() => {
-              handingOff.current = true;
+              setHandingOff(true);
               setCustom(true);
             }}>Custom…</Menu.Item>
             {(seen.target.waitingEventId != null || seen.target.approvalIds?.length) && (
@@ -149,7 +149,7 @@ export function LaterBack({ conversationId, name, until, now, all }: {
   /** What comes back with it, when that is more than one thing (`putOffTogether`). */
   readonly all?: "approvals" | "requests" | undefined;
 }) {
-  const { api, refreshAfterMutation } = useSession();
+  const { api, refreshAfterMutation, fromKept = false } = useSession();
   const [busy, setBusy] = useState(false);
   const bringBack = async () => {
     setBusy(true);
@@ -172,7 +172,7 @@ export function LaterBack({ conversationId, name, until, now, all }: {
       )}
       <button
         type="button"
-        disabled={busy}
+        disabled={busy || fromKept}
         aria-label={all ? `Bring back all ${all} ${all === "approvals" ? "in" : "of"} ${name}` : `Bring back ${name} now`}
         className={`${QUIET_BUTTON} h-7 px-1.5 text-xs`}
         onClick={() => void bringBack()}

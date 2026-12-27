@@ -462,6 +462,27 @@ describe("what wakes an agent", () => {
     expect(sent).toEqual([]);
   });
 
+  it("nothing a person's comment on its Doc asked that it answered by a comment while busy elsewhere (T-2183)", async () => {
+    const { doc } = (await api.createDoc(workspace.agent, { title: "Release plan", content: "one\n\ntwo", home: null })).body;
+    await say(mention, "review this");
+    const review = (await allRuns()).find((run) => run.status !== "stopped");
+    const asked = (await api.comment(workspace.owner, doc.ref, { body: "Why two?" })).body.comment;
+    await orchestrator.reconcile();
+    forgetReceipts();
+    expect((await api.comment(asRunOf(review?.id ?? ""), doc.ref, { body: "One was not enough.", reply_to: asked.number })).status).toBe(201);
+    expect(receiptsAnnounced).toEqual([doc.conversation_id]);
+    forgetSent();
+
+    await turnEnds(review?.id ?? "");
+    await orchestrator.reconcile();
+    expect(sent).toEqual([]);
+
+    // One it has not answered still wakes it there.
+    await api.comment(workspace.owner, doc.ref, { body: "And three?" });
+    await orchestrator.reconcile();
+    expect((await agentDeliveries()).map((frame) => frame.text)).toEqual([expect.stringContaining("And three?")]);
+  });
+
   it("nothing in a thread it followed and can no longer see", async () => {
     await say(mention, "go");
     await turnEnds((await allRuns())[0]?.id ?? "");

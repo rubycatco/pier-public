@@ -202,7 +202,7 @@ describeWeb("Token usage daily bar chart & breakdowns in WebKit", () => {
       expect(await page.getByRole("navigation", { name: "Breadcrumb" }).count()).toBe(0);
 
       // Default 14-day view renders 14 daily bar buttons and ranked models.
-      await expect.poll(async () => page.locator("button[data-usage-day]").count(), { timeout: 5_000 }).toBe(14);
+      await expect.poll(async () => page.locator("button[data-column]").count(), { timeout: 5_000 }).toBe(14);
       const modelsSection = page.locator('section[aria-label="Models breakdown"]');
       await modelsSection.waitFor();
       const modelsText = (await modelsSection.textContent()) ?? "";
@@ -246,7 +246,7 @@ describeWeb("Token usage daily bar chart & breakdowns in WebKit", () => {
       await tokenMetric.getByRole("button", { name: "All tokens" }).click();
       await periods.getByRole("button", { name: "14 days" }).click();
       await expect.poll(() => codexRow.textContent()).toContain("Cache hit Partial");
-      await page.locator("button[data-usage-day]").nth(3).click();
+      await page.locator("button[data-column]").nth(3).click();
       expect(await codexRow.textContent()).toContain("Unreported");
       expect(await agentsSection.locator("li").filter({ hasText: `@${agyAgent.handle}` }).textContent()).toContain("No Runs");
       await page.getByRole("button", { name: "Show all days in period" }).click();
@@ -283,7 +283,7 @@ describeWeb("Token usage daily bar chart & breakdowns in WebKit", () => {
       await page.getByRole("group", { name: "Token metric" }).getByRole("button", { name: "Excl. cache read" }).click();
       expect(new URL(page.url()).hash).toBe("#/usage?metric=uncached");
 
-      const lastDayBar = page.locator("button[data-usage-day]").last();
+      const lastDayBar = page.locator("button[data-column]").last();
       await lastDayBar.click();
       await page.getByRole("button", { name: "Show all days in period" }).waitFor();
 
@@ -341,7 +341,7 @@ describeWeb("Token usage daily bar chart & breakdowns in WebKit", () => {
 
       await openUsage.click();
       await page.waitForSelector('h1:has-text("Token usage")');
-      await expect.poll(async () => page.locator("button[data-usage-day]").count(), { timeout: 5_000 }).toBe(14);
+      await expect.poll(async () => page.locator("button[data-column]").count(), { timeout: 5_000 }).toBe(14);
 
       // Verify compact header/segmented controls alongside >= 44px full-row series items.
       expect(await page.locator("[data-mobile-nav=more]").getAttribute("aria-label")).toContain("Token usage");
@@ -369,15 +369,15 @@ describeWeb("Token usage daily bar chart & breakdowns in WebKit", () => {
         ["90 days", 90],
       ] as const) {
         await periodGroup.getByRole("button", { name: label }).click();
-        await expect.poll(async () => page.locator("button[data-usage-day]").count(), { timeout: 5_000 }).toBe(count);
+        await expect.poll(async () => page.locator("button[data-column]").count(), { timeout: 5_000 }).toBe(count);
         await assertMobileFit(`Token usage (${label})`);
       }
 
       // Tapping a day bar on mobile pins that day without horizontal overflow.
-      await page.locator("button[data-usage-day]").last().click();
+      await page.locator("button[data-column]").last().click();
       await page.getByRole("button", { name: "Show all days in period" }).waitFor();
       await assertMobileFit("Token usage (90d with pinned day)");
-      const days = page.locator("button[data-usage-day]");
+      const days = page.locator("button[data-column]");
       await page.getByRole("button", { name: "Previous day" }).click();
       await expect.poll(() => days.nth(88).getAttribute("aria-pressed")).toBe("true");
       await page.getByRole("button", { name: "Next day" }).click();

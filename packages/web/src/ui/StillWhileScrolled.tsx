@@ -6,6 +6,8 @@ import { scrollItself } from "./pageScroll.ts";
 interface ListProps {
   /** Off, it is a plain box. */
   readonly on: boolean;
+  /** Nothing else of the page is in view that the reader could wait for. */
+  readonly alone: boolean;
   readonly own: string;
   readonly className: string;
   readonly children: ReactNode;
@@ -35,11 +37,12 @@ class LinesInPlace extends Component<ListProps & { readonly box: RefObject<HTMLD
  * finger on it, it stays as it is and is not drawn again. What changed meanwhile shows once they are done, and the lines
  * they see keep their place, then and at every later change. This takes the place of the browser's scroll anchoring,
  * which jumps in the middle of a scroll in WebKit and which some phones do not have: the view needs `overflow-anchor: none`.
+ * Where the list is `alone`, as on a phone, the rest of the page is not drawn again meanwhile either (`whenStill`).
  *
  * `own` is what the reader chose to see. A change to it shows at once, as does what a part changes in its own state, and
  * neither scrolls anything.
  */
-export function StillWhileScrolled({ on, own, className, children }: ListProps) {
+export function StillWhileScrolled({ on, alone, own, className, children }: ListProps) {
   const box = useRef<HTMLDivElement>(null);
   const last = useRef<{ readonly own: string; readonly children: ReactNode }>(undefined);
   const [scrolling, setScrolling] = useState(false);
@@ -47,16 +50,16 @@ export function StillWhileScrolled({ on, own, className, children }: ListProps) 
 
   useEffect(() => {
     if (!on) return;
-    const stop = watchScrolling(box.current!.parentElement!, setScrolling);
+    const stop = watchScrolling(box.current!.parentElement!, alone, setScrolling);
     return () => {
       stop();
       setScrolling(false);
     };
-  }, [on]);
+  }, [on, alone]);
 
   useLayoutEffect(() => {
     last.current = { own, children: shown };
   });
 
-  return <LinesInPlace on={on} own={own} className={className} box={box}>{shown}</LinesInPlace>;
+  return <LinesInPlace on={on} alone={alone} own={own} className={className} box={box}>{shown}</LinesInPlace>;
 }

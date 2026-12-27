@@ -86,7 +86,8 @@ describeWeb("Reading and responding", () => {
     const { doc } = await api<DocResponse>("POST", "/api/docs", {
       title: "Reading guide", folder, content: "# Reading guide\n\n## First\n\nRead the introduction.\n\n## Next\n\nRead this too.",
     });
-    await api("POST", `/api/docs/${doc.ref}/comments`, { body: `@${workspace.owner.handle} read this.` }, workspace.agent.token);
+    // It names nobody: the row of a Doc with a comment for the reader opens at that comment (webDocsForMe).
+    await api("POST", `/api/docs/${doc.ref}/comments`, { body: "Please read this." }, workspace.agent.token);
     for (let i = 0; i < 15; i++) {
       await api("POST", "/api/docs", { title: `Reading notes ${i}`, folder, content: "Notes." });
     }

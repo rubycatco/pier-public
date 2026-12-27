@@ -47,6 +47,7 @@ import {
   delivered,
   deliveries,
   forgetAnnounced,
+  forgetReceipts,
   forgetSent,
   give,
   HOUR,
@@ -1081,6 +1082,7 @@ async function receiptsOf(target: string, seq: number): Promise<string[]> {
 const lastSeqIn = async (conversationId: string) => (await messagesOf(database.db, conversationId)).at(-1)?.seq ?? 0;
 
 const receiptHandles = (message: { receipts?: readonly { handle: string }[] | undefined }) => message.receipts?.map((receipt) => receipt.handle);
+const agentIs = (state: string) => [`${agentHandle()}:${state}`];
 
 describe("receipts on what people write", () => {
   beforeEach(() => ready());
@@ -1147,6 +1149,35 @@ describe("receipts on what people write", () => {
     await turnEnds(run?.id ?? "");
     expect(await receiptsOf(channel, seq)).toEqual([`${agentHandle()}:read`]);
     expect(receiptsAnnounced).toEqual([workspace.channelId, workspace.channelId]);
+  });
+
+  it("are kept of comments on a Doc once published, and go from pending to received to read (T-2157)", async () => {
+    const made = await api.createDoc(workspace.agent, { title: "Release plan", content: "one\n\ntwo", home: null });
+    const { ref, conversation_id: conversationId } = made.body.doc;
+    /** The receipts of every message in the Doc's conversation that has any, in order. */
+    const kept = async () => (await api.read(workspace.owner, ref, "?peek=true")).body.messages.flatMap(({ receipts }) => (receipts === undefined ? [] : [receipts.map(({ handle, state }) => `${handle}:${state}`)]));
+    const draft = async (body: string) => expect((await api.comment(workspace.owner, ref, { body, draft: true })).status).toBe(201);
+
+    await draft("Shorter?");
+    expect(await kept()).toEqual([]);
+    expect((await api.publishReview(workspace.owner, ref)).status).toBe(200);
+    await draft("And a date.");
+    expect((await api.submitDoc(workspace.owner, ref, { base_version: 1, content: "one\n\ntwo\n\nthree", publish_drafts: true })).status).toBe(200);
+    expect((await api.comment(workspace.owner, ref, { body: "Please rewrite this." })).status).toBe(201);
+    expect(await kept()).toEqual([agentIs("pending"), agentIs("pending"), agentIs("pending")]);
+
+    await orchestrator.reconcile();
+    const run = (await allRuns()).find((each) => each.targetConversationId === conversationId);
+    forgetReceipts();
+    await received(run?.id ?? "", deliveries().flatMap((frame) => frame.seen.flatMap((place) => place.messages.map((message) => message.id))));
+    expect(await kept()).toEqual([agentIs("received"), agentIs("received"), agentIs("received")]);
+    expect(receiptsAnnounced).toEqual([conversationId]);
+
+    // What the agent answers is for a person, and carries none.
+    expect((await api.comment(asRunOf(run?.id ?? ""), ref, { body: "Rewritten." })).status).toBe(201);
+    await turnEnds(run?.id ?? "");
+    expect(await kept()).toEqual([agentIs("read"), agentIs("read"), agentIs("read")]);
+    expect(receiptsAnnounced).toEqual([conversationId, conversationId]);
   });
 
   it("stay pending for a mention too long to show, until the agent reads it", async () => {

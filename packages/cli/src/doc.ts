@@ -410,7 +410,8 @@ async function submit(
  * Fetching the comments makes the server count every one of them as seen, so
  * all of them are shown, not only those on the text this change touched.
  */
-async function unreadComments({ client, show }: Pick<DocContext, "client" | "show">, reference: string | undefined, error: ApiError): Promise<number> {
+/** Shows the comments that hold a change back: from then on they count as seen, and the same command goes through. */
+export async function unreadComments({ client, show }: Pick<DocContext, "client" | "show">, reference: string | undefined, error: ApiError): Promise<number> {
   const threads = (error.body as ApiErrorResponse & DocCommentsResponse).comments.map((held) => `[${held.reply_to ?? held.number}]`);
   show(await client.get<DocCommentsResponse>(`${docPath(reference)}/comments`), (fetched) =>
     [

@@ -9,6 +9,8 @@
  *    refreshing it once closed; mobile still mounts `MobileBottomNav`, shows the undeployed dot on `More`,
  *    and avoids full `/api/docs`.
  * 5. Visiting `#/docs` after `#/c/<channel>` fetches full `/api/docs` with `status_line` intact.
+ * 6. A Task that changes is read alone and put into the lists the page holds, a message has no list of Tasks or wakes
+ *    read, and a hidden tab reads only what its badge needs until it is back in view (T-2122).
  */
 
 import type { Page } from "playwright";
@@ -61,6 +63,14 @@ const isFullDocsList = (req: RecordedApiRequest): boolean =>
 
 const isPinnedDocsList = (req: RecordedApiRequest): boolean =>
   req.method === "GET" && req.pathname === "/api/docs" && new URLSearchParams(req.search).get("pinned") === "true";
+
+const isTasks = (req: RecordedApiRequest): boolean => req.method === "GET" && req.pathname === "/api/tasks";
+const isInbox = (req: RecordedApiRequest): boolean => req.method === "GET" && req.pathname === "/api/inbox";
+/** What was asked for, by its query: each once. */
+const queriesOf = (requests: readonly RecordedApiRequest[]): string[] => [...new Set(requests.map((req) => decodeURIComponent(req.search)))].toSorted();
+
+/** The query that reads one Task's row. */
+const rowOf = (ref: string): string => `?status=all&ref=${ref}&limit=200`;
 
 const isUndeployedTasks = (req: RecordedApiRequest): boolean =>
   req.method === "GET" && req.pathname === "/api/tasks" && new URLSearchParams(req.search).get("undeployed") === "true";
@@ -246,6 +256,99 @@ describeWeb("Sidebar and release request budget in WebKit (T-1747)", () => {
       expect(mRequests.filter(isFullDocsList)).toEqual([]);
     } finally {
       await mobileContext.close();
+    }
+  });
+
+  it("reads a changed Task alone, and in a hidden tab only what the badge needs", { timeout: 60_000 }, async ({ web: { api, browser, signIn, workspace } }) => {
+    const channel = `#${workspace.channelName}`;
+    const make = async (title: string) => (await api<TaskResponse>("POST", "/api/tasks", { title, home: channel, assignee: workspace.agent.handle })).task;
+    const [first, second] = [await make("Paint the boats"), await make("Mend the nets")];
+    await api("POST", `/api/conversations/${encodeURIComponent(channel)}/messages`, { content: `Next: ${first.ref} and ${second.ref}.` });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    const page = await context.newPage();
+    const requests = recordApiRequests(page);
+    const mark = (ref: string) => page.locator(`main .markdown [data-pier-ref^="${ref}"] [data-ref-mark]`).first().getAttribute("data-ref-mark");
+    const hide = (hidden: boolean) =>
+      page.evaluate(
+        hidden
+          ? 'Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" }); document.dispatchEvent(new Event("visibilitychange"))'
+          : 'delete document.visibilityState; document.dispatchEvent(new Event("visibilitychange"))',
+      );
+    /** What was asked for since the last time, once nothing more is. */
+    const asked = async (): Promise<RecordedApiRequest[]> => {
+      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(500);
+      return requests.splice(0);
+    };
+    const ask = async (ref: string, note: string) => {
+      await api("PATCH", `/api/tasks/${ref}`, { status: "in_progress" });
+      await api("PATCH", `/api/tasks/${ref}`, { status: "waiting", waiting_on: "answer", waiting_for: workspace.owner.handle, waiting_note: note });
+    };
+    try {
+      await signIn(page);
+      await page.locator(`main .markdown [data-pier-ref^="${first.ref}"]`).first().waitFor();
+      await asked();
+
+      // Closed, it leaves the list of open ones and shows as such; asked about it, the reader has it waiting on them.
+      await api("PATCH", `/api/tasks/${first.ref}`, { status: "canceled" });
+      await expect.poll(() => mark(first.ref)).toBe("canceled");
+      await ask(second.ref, "With which thread?");
+      await expect.poll(() => mark(second.ref)).toBe("you");
+      await expect.poll(() => page.title()).toBe("(1) Pier");
+      const inView = await asked();
+      expect(queriesOf(inView.filter(isTasks))).toEqual([first.ref, second.ref].map(rowOf).toSorted());
+      // The mark of a Task under way needs the wakes, which are read once for it and not with each change.
+      expect(inView.filter((req) => req.pathname === "/api/wakes").length).toBeLessThanOrEqual(1);
+
+      // A message is no change to a Task or a wake. The page asks only which Tasks were made from it.
+      await api("POST", `/api/conversations/${encodeURIComponent(channel)}/messages`, { content: "Fair wind today." });
+      await page.getByText("Fair wind today.").first().waitFor();
+      const said = await asked();
+      expect(queriesOf(said.filter(isTasks)).filter((query) => !query.includes("&origin_message_id="))).toEqual([]);
+      expect(said.filter((req) => req.pathname === "/api/wakes")).toEqual([]);
+
+      // Hidden, it asks for nothing until something changes, and its title still counts what waits on the reader.
+      await hide(true);
+      expect(await asked()).toEqual([]);
+      await api("PATCH", `/api/tasks/${first.ref}`, { status: "todo" });
+      await ask(first.ref, "In which colour?");
+      await expect.poll(() => page.title()).toBe("(2) Pier");
+      const hidden = await asked();
+      expect(hidden.filter(isTasks)).toEqual([]);
+      expect(queriesOf(hidden.filter(isInbox))).toEqual(["?needs_me=true"]);
+      expect(await mark(first.ref)).toBe("canceled");
+
+      // Back in view, it reads what it was told of meanwhile and the inbox, and all open Tasks once: an agent's run
+      // changed too, and a hidden tab does not read whose.
+      await hide(false);
+      await expect.poll(() => mark(first.ref)).toBe("you");
+      const back = await asked();
+      expect(back.filter(isTasks).map((req) => decodeURIComponent(req.search)).toSorted()).toEqual([rowOf(first.ref), "?status=backlog,todo,in_progress,waiting&limit=200"]);
+      expect(back.filter((req) => isInbox(req) && req.search === "")).toHaveLength(1);
+      expect(await page.title()).toBe("(2) Pier");
+
+      // Hidden again: a small read that fails leaves the page as it is, and the next change asks again.
+      let refusal: number | undefined = 503;
+      await page.route(/\/api\/inbox\?needs_me=true$/, (route) =>
+        refusal === undefined ? route.continue() : route.fulfill({ status: refusal, json: { error: { code: "INVALID_REQUEST", message: "Not this one." } } }),
+      );
+      await page.evaluate("window.stayed = true");
+      await hide(true);
+      await api("PATCH", `/api/tasks/${second.ref}`, { status: "canceled" });
+      expect([queriesOf((await asked()).filter(isInbox)), await page.title()]).toEqual([["?needs_me=true"], "(2) Pier"]);
+      refusal = undefined;
+      await api("PATCH", `/api/tasks/${first.ref}`, { status: "canceled" });
+      await expect.poll(() => page.title()).toBe("Pier");
+      await asked();
+
+      // A server that does not know the small read is asked for the full lists instead, as before it.
+      refusal = 400;
+      await api("PATCH", `/api/tasks/${first.ref}`, { status: "todo" });
+      await ask(first.ref, "Which boat first?");
+      await expect.poll(() => page.title()).toBe("(1) Pier");
+      expect([queriesOf((await asked()).filter(isInbox)), await page.evaluate("window.stayed")]).toEqual([["", "?needs_me=true"], true]);
+    } finally {
+      await context.close();
     }
   });
 });

@@ -2,8 +2,8 @@
  * The page's end of the event socket at `/ws/web`: signs in with the first
  * frame, answers heartbeats, and reconnects for as long as the token is good.
  *
- * Events say only that something changed, but for what a Run is doing now (`run:status`). Whatever was missed while the socket
- * was away is not replayed, so every `ready` means "fetch again".
+ * Events say only that something changed, and of some which (`task_refs`), but for what a Run is doing now (`run:status`).
+ * Whatever was missed while the socket was away is not replayed, so every `ready` means "fetch again".
  */
 
 import {
@@ -16,6 +16,7 @@ import {
 
 import { signedInAgainSince } from "../api/signInLock.ts";
 import { loadSessionActor, loadSessionKey } from "../session.ts";
+import { namedTasks } from "./changeEvents.ts";
 
 /** `live` once the server accepted the token; `offline` while waiting to try again. */
 export type Liveness = "connecting" | "live" | "offline";
@@ -140,6 +141,9 @@ function serverFrame(data: unknown): ChangeEvent | { type: "ready" } | { type: "
   }
   // Without what one Run is doing, or when that cannot be read, any Run may have changed (T-1742).
   if (frame.type === "run:status" && "activity" in frame && isRunActivity(frame.activity)) return { type: "run:status", activity: frame.activity };
+  // Without the Tasks that changed, or with one that cannot be read, any may have (T-2118).
+  const refs = frame.type === "task:updated" && "task_refs" in frame ? namedTasks(frame.task_refs) : undefined;
+  if (refs !== undefined) return { type: "task:updated", task_refs: refs };
   if (hasType(otherChanges, frame.type)) return { type: frame.type };
   if (
     frame.type === "thread:deleted" &&
@@ -153,7 +157,9 @@ function serverFrame(data: unknown): ChangeEvent | { type: "ready" } | { type: "
     return { type: "thread:deleted", conversation_id: frame.conversation_id, thread_id: frame.thread_id, root_seq: frame.root_seq };
   }
   if (hasType(conversationChanges, frame.type) && "conversation_id" in frame && typeof frame.conversation_id === "string") {
-    return { type: frame.type, conversation_id: frame.conversation_id };
+    const change = { type: frame.type, conversation_id: frame.conversation_id };
+    // Wakes are the same only where the server says so outright.
+    return change.type === "conv:updated" && "wakes_changed" in frame && frame.wakes_changed === false ? { ...change, type: change.type, wakes_changed: false } : change;
   }
   return undefined;
 }

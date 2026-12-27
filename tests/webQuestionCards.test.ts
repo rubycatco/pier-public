@@ -323,6 +323,8 @@ describeWeb("a card of several questions (T-473)", () => {
       await page.goto(`${server.url}/#/t/${ref}`, { waitUntil: "networkidle" });
       const card = page.locator(`[data-question-card="${ref}"]`).first();
       const frame = card.frameLocator("[data-html-block] iframe");
+      // With the room its page takes, it is too tall to open whole (T-2051).
+      await page.getByRole("button", { name: "Answer the question…" }).click();
       await frame.locator("#plain").waitFor();
       /** A color as the page's root has it now. */
       const pageColor = (value: string): Promise<string> => page.evaluate(`(() => {
@@ -389,6 +391,7 @@ describeWeb("a card of several questions (T-473)", () => {
       await web.signIn(page);
       await page.goto(`${web.server.url}/#/t/${ref}`, { waitUntil: "networkidle" });
       const options = page.locator(`[data-question-card="${ref}"] [data-question-option]`);
+      await page.getByRole("button", { name: "Answer the question…" }).click();
       await options.first().waitFor();
       const visible = await options.evaluateAll((buttons) => buttons.filter((button) => {
         const { left, width, top, bottom } = button.getBoundingClientRect();
@@ -683,6 +686,7 @@ describeWeb("a card of several questions (T-473)", () => {
       expect(await linesInReach(page.locator(`[data-decision-context="${once}"]`))).toBe(38);
       await page.goto(`${server.url}/#/t/${twice}`);
       const box = page.locator(`[data-task-waiting="${twice}"]`);
+      await box.getByRole("button", { name: "Answer the question…" }).click();
       expect(await linesInReach(box)).toBe(38);
       // The answers come after them, within reach.
       await box.getByRole("button", { name: /^Option 6/ }).click({ trial: true });

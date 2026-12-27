@@ -98,16 +98,18 @@ describeWeb("A Task's line under the message it was made from in WebKit", () => 
         expect(box.x + box.width).toBeLessThanOrEqual(width);
       }
 
-      // The Run ends with a pull request open: from its first event on, the line says so.
+      // The Run ends with a pull request open: from its first event on, the line says so. It is written here behind the
+      // server's back, which else names the Task itself (web/changeEvents.test.ts); a label has it do so.
+      const named = (pr: string) => api("PATCH", `/api/tasks/${task.ref}`, { labels: { pr } });
       await database.db.insert(schema.taskWorkspaces).values({
         taskId: task.id, runnerId: workspace.runnerId, repoPath: "/repo", path: "/repo/export", branch: "export", madeBy: agent.id,
       });
       await database.db.update(schema.runs).set({ status: "stopped", leaseExpiresAt: null, endedAt: new Date() });
       await sayPrResult(database.db, number, "example/app#42", "watching", "a".repeat(40), "watches example/app#42");
-      await say(task.ref, "PR #42 is up.", agent.token);
+      await named("opened");
       await reads(/PR #42 · CI\/review/);
       await sayPrResult(database.db, number, "example/app#42", `merged:${"b".repeat(40)}`, "a".repeat(40), "sees example/app#42 merged");
-      await say(task.ref, "Merged.", agent.token);
+      await named("merged");
       await expect.poll(async () => (await lines[0]!.textContent()) ?? "").not.toContain("PR #42");
 
       // Folding the other branches by keyboard never follows the thread or the Task.

@@ -65,7 +65,8 @@ function useReportVisibility<T extends HTMLElement>(
   });
   // IntersectionObserver still sees rows underneath a floating pane.
   const covered = usePaneCovered();
-  const watching = usePageVisible() && !covered && onSeen !== undefined;
+  const { fromKept } = useSession();
+  const watching = usePageVisible() && !covered && !fromKept && onSeen !== undefined;
   const shown = reports.map((report) => report.seq).join();
   useEffect(() => {
     const lines = box.current;

@@ -29,13 +29,13 @@
 
 import { and, asc, eq, gt, lte, sql } from "drizzle-orm";
 import { generateRequestDetails } from "web-push";
-import { inboxAttentionCount, type PierPush } from "@pier/shared/protocol";
+import type { PierPush } from "@pier/shared/protocol";
 import { timeTick } from "../slowOperations.ts";
 import { isNotArchived, isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, docComments, docs, messages, pushDeliveries, pushSubscriptions, tasks, webSessions } from "../db/schema.ts";
-import { DOC_REVIEW_DIRECT_COMMENT_KEY } from "../docs/comments.ts";
-import { getInbox } from "../inbox/getInbox.ts";
+import { DOC_REVIEW_DIRECT_COMMENT_KEY } from "../docs/commentsFor.ts";
+import { getNeedsOnly } from "../inbox/needsOnly.ts";
 import { returnDueLater } from "../inbox/later.ts";
 import { newestNeedingMessage, putOffSql, requestAsksSql, taskAsksSql } from "../inbox/needsMe.ts";
 import { isRequest } from "../messages/requestStanding.ts";
@@ -178,7 +178,7 @@ async function send(db: DbPool, job: Job, request: typeof fetch): Promise<Attemp
   const [event] = await db.select({ kind: messages.kind, conversationId: messages.conversationId, mentions: messages.mentions, request: isRequest })
     .from(messages).where(eq(messages.id, job.eventId));
   if (!recipient || !event) return { status: 204, answered: false };
-  const inbox = await getInbox(db, recipient);
+  const { attention } = await getNeedsOnly(db, recipient);
   const keys = await instanceKeys(db);
 
   // Read the privacy setting and all eligibility predicates together immediately before handing off to HTTPS.
@@ -193,7 +193,7 @@ async function send(db: DbPool, job: Job, request: typeof fetch): Promise<Attemp
   if (!supportedEndpoint(sub.endpoint)) return { status: 400, answered: false };
   const { ref, open, title, body }: Content = current.content;
   const payload: PierPush = {
-    installation: sub.installation, actorId: recipient.id, badge: inboxAttentionCount(inbox),
+    installation: sub.installation, actorId: recipient.id, badge: attention.count,
     ...(ref === undefined ? {} : { ref }), ...(open === undefined ? {} : { open }),
     title: sub.preview ? title : "Pier 有待处理事项",
     ...(sub.preview && body ? { body } : {}),
@@ -250,12 +250,12 @@ export async function deliverNextPush(db: DbPool, request: typeof fetch = fetch)
 
 /**
  * Runs the queue every 3 seconds; each pass first brings back what people put off that came due, queueing its push
- * (inbox/later.ts), and tells `onLaterReturned` whose pages to look again. Nothing is brought back or sent until what
+ * (inbox/later.ts), and tells `onLaterReturned` whose pages to look again, and where. Nothing is brought back or sent until what
  * needs people may be read (`ready`, obligations/peopleAtStart.ts).
  */
 export function startPushDelivery(
   db: DbPool,
-  { ready, onLaterReturned }: { readonly ready: () => Promise<boolean>; readonly onLaterReturned: (actorIds: readonly string[]) => void },
+  { ready, onLaterReturned }: { readonly ready: () => Promise<boolean>; readonly onLaterReturned: (returned: readonly { readonly actorId: string; readonly conversationId: string }[]) => void },
 ) {
   let stopped = false;
   let pending: Promise<void> | undefined;
@@ -269,7 +269,7 @@ export function startPushDelivery(
       }
       if (!(await ready())) return;
       const returned = await returnDueLater(db);
-      if (returned.length > 0) onLaterReturned([...new Set(returned.map((row) => row.actorId))]);
+      if (returned.length > 0) onLaterReturned(returned);
       while (await deliverNextPush(db)) {
         if (stopped) break;
       }

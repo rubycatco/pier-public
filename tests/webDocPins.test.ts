@@ -212,7 +212,8 @@ describeWeb("Personal Doc sidebar pins and foreground DocPage read confirmation 
 
       // Clear the Discussion chat by opening Discussion (`#/c/D-n`), then verify raced `v3` body stays unread while `v2` is on screen.
       await dPinnedDaily.click();
-      await dPage.getByRole("link", { name: "Discussion" }).click();
+      // The toolbar's link: the foot offers the unread mention there too (T-2172).
+      await dPage.locator("[data-doc-toolbar]").getByRole("link", { name: "Discussion" }).click();
       await expect.poll(async () => await dPinnedDaily.locator('[aria-label*="unread"]').count()).toBe(0);
       await dPinnedDaily.click();
       await dPage.locator(`article[aria-label="Text of ${dailyDoc.ref}"]`).getByText("第二期：午间更新。").waitFor();

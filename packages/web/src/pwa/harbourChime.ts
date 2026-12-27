@@ -265,7 +265,7 @@ export function createHarbourChimePlayer(options: HarbourChimePlayerOptions = {}
 /** Shared browser-wide chime player so user gestures in settings unlock later background chimes. */
 export const harbourChimePlayer: HarbourChimePlayer = createHarbourChimePlayer();
 
-type WaitingTaskLike = Pick<
+export type WaitingTaskLike = Pick<
   TaskDto,
   "id" | "status" | "waiting_on" | "waiting_event_id" | "waiting_since" | "waiting_later_until" | "workroom_conversation_id"
 >;
@@ -274,6 +274,8 @@ type WaitingTaskLike = Pick<
 interface ChimeItem {
   /** Put off with Later: when it comes back, in ms. */
   readonly putOffUntil: number | undefined;
+  /** When it was asked or sent, if known. */
+  readonly sentAt: number | undefined;
   /** A mention in a Task that already waits on the reader: its question rang, the mention does not (DESIGN §4.7). */
   readonly quiet: boolean;
   /** For a conversation's newest message for the reader: which conversation, and that message's `seq`. */
@@ -306,10 +308,10 @@ function chimeItems(
 ): Map<string, ChimeItem> {
   const items = new Map<string, ChimeItem>();
   for (const task of asking(tasks)) {
-    items.set(`task:${task.id}:${task.waiting_event_id ?? task.waiting_since ?? ""}`, { putOffUntil: untilMs(task.waiting_later_until), quiet: false });
+    items.set(`task:${task.id}:${task.waiting_event_id ?? task.waiting_since ?? ""}`, { putOffUntil: untilMs(task.waiting_later_until), sentAt: untilMs(task.waiting_since), quiet: false });
   }
   for (const request of inbox?.requests ?? []) {
-    items.set(`request:${request.message.id}`, { putOffUntil: untilMs(request.later_until), quiet: false });
+    items.set(`request:${request.message.id}`, { putOffUntil: untilMs(request.later_until), sentAt: untilMs(request.message.created_at), quiet: false });
   }
   for (const entry of inbox?.entries ?? []) {
     if (entry.needs_me !== true) continue;
@@ -321,6 +323,7 @@ function chimeItems(
     const seq = entry.needs_me_message?.seq;
     items.set(`message:${entry.conversation.id}:${newest}`, {
       putOffUntil: untilMs(entry.later_until),
+      sentAt: sent,
       quiet,
       newest: seq === undefined ? undefined : { conversation: entry.conversation.id, seq },
     });
@@ -344,6 +347,11 @@ export interface HarbourChimeObservation {
   readonly inboxUpdatedAt: number;
   readonly waitingOnMeTasks: readonly WaitingTaskLike[] | undefined;
   readonly waitingUpdatedAt: number;
+  /**
+   * When the full lists were last read, by the server's time, while a smaller read stands in for them (`needsNow.ts`).
+   * What was sent by then and is not known was there, and left out of them: it does not ring.
+   */
+  readonly listedAt?: { readonly inbox?: number | undefined; readonly tasks?: number | undefined } | undefined;
   /** The server's time as the page estimates it (`serverClock.now()`): Later's times and messages are stamped with it. */
   readonly now?: number | undefined;
 }
@@ -430,7 +438,10 @@ export function createHarbourChimeTracker(
         }
         const back = putOff.get(key);
         putOff.delete(key);
-        const fresh = (!known.has(key) && !older) || (back !== undefined && now >= back - CLOCK_ERROR_MS);
+        const listedAt = input.listedAt?.[source];
+        // A second less, so that what was sent while that list was on its way still rings.
+        const leftOut = listedAt !== undefined && item.sentAt !== undefined && item.sentAt <= listedAt - CLOCK_ERROR_MS;
+        const fresh = (!known.has(key) && !older && !leftOut) || (back !== undefined && now >= back - CLOCK_ERROR_MS);
         known.add(key);
         if (fresh && !item.quiet && changed[source] && rings[source]) ring = true;
       }

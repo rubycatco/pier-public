@@ -1618,10 +1618,8 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
         Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
         document.dispatchEvent(new Event("visibilitychange"));
       })()`);
-      const inboxRefresh = page.waitForResponse(
-        (res) => res.url().endsWith("/api/inbox") && res.request().headers()["x-pier-cause"] === "conv",
-        { timeout: 5_000 },
-      );
+      // The one read of a hidden tab, and only once something changed (T-2122).
+      const inboxRefresh = page.waitForResponse((res) => res.url().endsWith("/api/inbox?needs_me=true"), { timeout: 5_000 });
       await api("POST", "/api/channels", { name: "review-channel", private: false, members: [] });
       await inboxRefresh;
       const { doc } = await api<{ doc: { ref: string } }>("POST", "/api/docs", { title: "Channel guide", content: "Guide body." });

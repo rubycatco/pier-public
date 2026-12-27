@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, type RefObject } from "react";
 
 import { isShown } from "../messages/listEnd.ts";
 import { keepEnd, type EndKeeper } from "../messages/stayAtEnd.ts";
-import { scrollItself } from "./pageScroll.ts";
+import { sawScroll, scrollItself, timesScrolled } from "./pageScroll.ts";
 
 /**
  * Keeps the end of a scrolling list before a reader who was there while what
@@ -36,9 +36,22 @@ export function useStayAtEnd(
     const end = keepEnd(list.offsetHeight, isAtEnd(box), box.clientHeight);
     endRef.current = end;
     // A hidden list has no height, which by the numbers is being at its end: it says nothing of its reader.
+    sawScroll(box, false);
+    let times = timesScrolled(box);
     const onScroll = (): void => {
+      sawScroll(box, true);
+      times = timesScrolled(box);
       if (isShown(box)) end.scrolled(list.offsetHeight, isAtEnd(box), box.clientHeight);
     };
+    // WebKit lays a size container out once before what was just put into it has any size, such as code that is coloured.
+    // The list is shorter for that moment, which pulls it up from its end, and has its old height before anyone is told.
+    const replaced = new MutationObserver(() => {
+      if (!isShown(box)) return;
+      sawScroll(box, false);
+      const before = times;
+      times = timesScrolled(box);
+      if (times !== before && end.pulled(list.offsetHeight, isAtEnd(box), box.clientHeight)) scrollItself(box, box.scrollHeight);
+    });
     // Called after the new height is laid out and before it is painted: the reader never sees the gap.
     const observer = new ResizeObserver(() => {
       if (end.resized(list.offsetHeight, box.clientHeight) && isShown(box)) scrollItself(box, box.scrollHeight);
@@ -46,10 +59,12 @@ export function useStayAtEnd(
     box.addEventListener("scroll", onScroll, { passive: true });
     observer.observe(list);
     observer.observe(box);
+    replaced.observe(list, { childList: true, subtree: true });
     return () => {
       endRef.current = undefined;
       box.removeEventListener("scroll", onScroll);
       observer.disconnect();
+      replaced.disconnect();
     };
   }, [scroller, content, isAtEnd]);
 

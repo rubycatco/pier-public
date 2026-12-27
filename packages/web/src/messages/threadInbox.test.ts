@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { InboxEntry } from "@pier/shared/protocol";
 
 import { filterActivityRows, groupActivityRows, listsUnreadThreads, unreadThreadRows, type ActivityFilter } from "../activityFeed.ts";
-import { threadInboxBySeq, threadsEntryMark, threadUnreadByParent, unreadThreadEntries } from "./threadInbox.ts";
+import { describeThreadsEntryMark, threadInboxBySeq, threadsEntryMark, threadsEntryUnread, threadUnreadByParent, unreadThreadEntries } from "./threadInbox.ts";
 
 const UNREAD_THREADS: ActivityFilter = { kind: "thread", onlyAttention: true };
 
@@ -30,6 +30,8 @@ const entries: InboxEntry[] = [
   { ...thread("#general", 4, "2026-12-14T09:26:00.000Z"), conversation: { id: "c", kind: "channel", name: "general", target: "#general" } },
 ];
 
+const docs = (count: number, capped = false) => ({ needs_me: count, needs_me_capped: capped });
+
 describe("unread threads (T-655)", () => {
   it("lists each unread thread once, the latest reply first", () => {
     expect(unreadThreadEntries(entries).map((entry) => entry.conversation.target)).toEqual([
@@ -43,7 +45,7 @@ describe("unread threads (T-655)", () => {
   it("counts threads, not messages: a thread with three unread replies is one", () => {
     // The case behind inboxSummary.test.ts on the server: one thread with 3 unread behind 204 Tasks.
     const one = [thread("#general:9", 3, "2026-12-01T00:00:00.000Z", { mentioned: true })];
-    expect(threadsEntryMark(one)).toEqual({ threads: 1, mentioned: true });
+    expect(threadsEntryMark(one)).toEqual({ threads: 1, mentioned: true, docs: 0, capped: false });
     expect(threadsEntryMark([])).toBeUndefined();
   });
 
@@ -56,9 +58,19 @@ describe("unread threads (T-655)", () => {
     });
     const reading = threadUnreadByParent(entries, "#general:3");
     expect(reading.has("#general")).toBe(false);
-    expect(threadsEntryMark(entries, "#general:3")).toEqual({ threads: 3, mentioned: true });
+    expect(threadsEntryMark(entries, "#general:3")).toEqual({ threads: 3, mentioned: true, docs: 0, capped: false });
     // A thread of an archived channel is addressed by id and belongs to no row.
     expect(threadUnreadByParent([thread("0b6f2b0e-0000-4000-8000-000000000000", 1, "2026-12-14T09:00:00.000Z")]).size).toBe(0);
+  });
+
+  it("counts the Docs with something for the reader in the Threads entry, each once, and turns red for them (T-2172)", () => {
+    const quiet = [thread("#dev:12", 2, "2026-12-14T09:10:00.000Z")];
+    const say = (mark = threadsEntryMark(quiet)!) => [threadsEntryUnread(mark), describeThreadsEntryMark(mark)];
+    expect(say()).toEqual([{ count: 1, capped: false, mentioned: false }, "1 thread has new replies"]);
+    expect(say(threadsEntryMark(quiet, undefined, docs(0)))).toEqual(say());
+    expect(say(threadsEntryMark(quiet, undefined, docs(2)))).toEqual([{ count: 3, capped: false, mentioned: true }, "1 thread has new replies, 2 Docs have something for you"]);
+    expect(say(threadsEntryMark([], undefined, docs(1)))).toEqual([{ count: 1, capped: false, mentioned: true }, "1 Doc has something for you"]);
+    expect(say(threadsEntryMark(undefined, undefined, docs(99, true)))).toEqual([{ count: 99, capped: true, mentioned: true }, "99 or more Docs have something for you"]);
   });
 
   it("finds the unread threads under one channel by message number", () => {

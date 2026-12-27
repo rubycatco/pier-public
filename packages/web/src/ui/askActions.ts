@@ -34,7 +34,7 @@ export interface AskActions {
  * that nothing here touches what else the Task asks.
  */
 export function useAskActions(task: TaskDto): AskActions {
-  const { api, me, taskDrafts, refreshAfterMutation } = useSession();
+  const { api, me, taskDrafts, refreshAfterMutation, fromKept = false } = useSession();
   const queries = useQueryClient();
   const [busy, setBusy] = useState(false);
   const { ref, waiting_event_id: eventId } = task;
@@ -74,7 +74,7 @@ export function useAskActions(task: TaskDto): AskActions {
   };
 
   return {
-    busy, mayDecide, answerable, deciding, note, send,
+    busy: busy || fromKept, mayDecide, answerable, deciding, note, send,
     setDeciding: useCallback((choice: TaskReplyChoice | undefined) => taskDrafts.chooseDecision(ref, choice, request), [taskDrafts, ref, request]),
     setNote: useCallback((next: string) => taskDrafts.writeNote(ref, next, request), [taskDrafts, ref, request]),
   };

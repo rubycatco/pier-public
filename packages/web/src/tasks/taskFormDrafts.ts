@@ -158,6 +158,10 @@ export interface TaskFormDraftStore {
   takeOver(taskRef: string, request: string | null, replaced: readonly string[]): void;
   /** Keeps what is chosen on a card of several questions for `request`; none forgets it. */
   writePicks(taskRef: string, drafts: readonly QuestionDraft[] | undefined, request: string | null, at?: number): void;
+  /** The reader chose, elsewhere, to answer `request`: its card comes open, also one with nothing written or chosen yet. Not stored. */
+  askToOpen(taskRef: string, request: string | null): void;
+  /** Whether that was asked, told once, to the card that comes. */
+  takeOpening(taskRef: string, request: string | null): boolean;
   /** Forgets the reply box for `request`, its note and what was chosen on its card of questions: once answered, or given up. */
   clearDecision(taskRef: string, request: string | null): void;
   /** Opens or collapses (`status = undefined`) a closing move, keeping any unsent conclusion. */
@@ -191,6 +195,7 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
   const held = readStoredMap();
   const creating = new Map<string, CreationDraft>();
   const listeners = new Map<string, Set<() => void>>();
+  let opening: string | undefined;
   let disposed = false;
 
   const notify = (key: string): void => {
@@ -283,6 +288,15 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
       const key = keyOf(taskRef, request);
       const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
       put(key, { ...current, picks: drafts === undefined ? undefined : { request, drafts, ...(at === undefined ? {} : { at }) } });
+    },
+    askToOpen(taskRef, request) {
+      if (disposed) return;
+      opening = keyOf(taskRef, request);
+    },
+    takeOpening(taskRef, request) {
+      if (opening !== keyOf(taskRef, request)) return false;
+      opening = undefined;
+      return true;
     },
     clearDecision(taskRef, request) {
       if (disposed) return;

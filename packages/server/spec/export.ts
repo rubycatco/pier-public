@@ -14,7 +14,7 @@ import path from "node:path";
 import { SCENARIOS, type Scenario } from "./checks/scenarios.ts";
 import { NOT_YET } from "./notYet.ts";
 
-const COPIED = ["SPEC.md", "CONVERSATIONS.md", "TASKS.md", "WAKING.md", "SESSIONS.md", "PROMPTS.md", "WHY.md", "checks/DRIVER.md", "checks/run.mjs"];
+const COPIED = ["SPEC.md", "CONVERSATIONS.md", "TASKS.md", "DOCUMENTS.md", "REFERENCES.md", "WAKING.md", "SESSIONS.md", "PROMPTS.md", "WHY.md", "checks/DRIVER.md", "checks/run.mjs"];
 const PASSAGE = /(<!-- export\.ts writes this -->\n).*?(\n<!-- up to here -->)/s;
 const PUBLIC = "https://github.com/rubycatco/pier-public";
 

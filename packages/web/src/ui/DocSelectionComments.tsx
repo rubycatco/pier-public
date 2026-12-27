@@ -6,11 +6,14 @@ import { BOTTOM_SHEET, SURFACE } from "@pier/design/kit";
 
 import { hasDocCommentText } from "../docs/docCommentDrafts.ts";
 import { docSelectionOffer, placeBesideAnchor, placeBlockComment, type Box, type PopoverPlacement } from "../docs/docCommentPopup.ts";
+import type { Span } from "../docs/docBlocks.ts";
 import { checkQuote, type QuoteCheck } from "../docs/docPage.ts";
+import type { Format } from "../docs/liveWrite.ts";
 import type { DocOutline } from "../docs/toc.ts";
 import type { DocPassage } from "../tasks/docTaskSource.ts";
 import { DocBlockActions, type BlockControls } from "./DocBlockActions.tsx";
 import { DocCommentComposer } from "./DocCommentComposer.tsx";
+import { FormatButtons } from "./FormatButtons.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import type { DocCommentDraftState } from "./useDocCommentDraft.ts";
 
@@ -21,6 +24,9 @@ interface DocSelectionCommentsProps extends BlockControls {
   readonly state: DocCommentDraftState;
   /** Live text selected in the Doc's prose. */
   readonly selection: QuoteCheck | undefined;
+  /** The words selected in the text being written: they can be formatted even where they cannot be commented on. */
+  readonly writing: Span | undefined;
+  onFormat(what: Format): void;
   readonly phone: boolean;
   readonly paneVisible: boolean;
   readonly articleRef: RefObject<HTMLElement | null>;
@@ -30,6 +36,8 @@ interface DocSelectionCommentsProps extends BlockControls {
   openPane(): void;
   /** Opens a New Task from the passage (DocNewTask.tsx), also one whose text occurs again: only appending is ruled out then. */
   onTask(passage: DocPassage): void;
+  /** A line stands at the bottom, under the text (`DocNewsLine`): what is shown there keeps clear of it. */
+  readonly raised: boolean;
 }
 
 /** Where the popup belongs: the passage as selected, else the block that holds the quote, else the foot of the text. */
@@ -53,6 +61,8 @@ export function DocSelectionComments({
   outline,
   state,
   selection,
+  writing,
+  onFormat,
   phone,
   paneVisible,
   articleRef,
@@ -60,6 +70,7 @@ export function DocSelectionComments({
   revealBlock,
   openPane,
   onTask,
+  raised,
   ...controls
 }: DocSelectionCommentsProps) {
   const [open, setOpen] = useState<Anchor>();
@@ -152,8 +163,8 @@ export function DocSelectionComments({
   const offer = selection === undefined || open !== undefined ? undefined : docSelectionOffer(selection, kept);
   const shownOffer = offer?.kind === "invalid" && dismissed === selection ? undefined : offer;
   const popupPlacement = useBeside(!phone && open !== undefined, popupRef, popupAnchor, bounds, open, open?.wholeBlock ? controls.prose : undefined);
-  const chipShown = !phone && !dragging && shownOffer !== undefined;
-  const chipPlacement = useBeside(chipShown, chipRef, selectionAnchor, bounds, selection);
+  const chipShown = !phone && !dragging && open === undefined && (shownOffer !== undefined || writing !== undefined);
+  const chipPlacement = useBeside(chipShown, chipRef, selectionAnchor, bounds, writing ?? selection);
 
   const startOn = (quote: string, start: number, blockRange?: Range): void => {
     const live = window.getSelection();
@@ -195,6 +206,7 @@ export function DocSelectionComments({
     );
 
   const offerContent = (): ReactNode => {
+    if (writing !== undefined && !phone && (shownOffer === undefined || shownOffer.kind === "invalid")) return <div className={BAR}><FormatButtons onFormat={onFormat} /></div>;
     if (shownOffer === undefined || selection === undefined) return null;
     if (shownOffer.kind === "invalid") {
       return (
@@ -216,6 +228,7 @@ export function DocSelectionComments({
     const start = selection.ok ? selection.start : 0;
     return (
       <div className={BAR}>
+        {!phone && controls.canEditBlock && <FormatButtons onFormat={onFormat} />}
         {shownOffer.kind === "move" ? (
           <span data-doc-unsent-from className="max-w-52 truncate text-ink-600 sm:max-w-72 dark:text-ink-300">
             Unsent comment on {quoteLabel(shownOffer.from)}
@@ -313,7 +326,7 @@ export function DocSelectionComments({
         <div
           role="region"
           aria-label="Selection actions"
-          className="pointer-events-none sticky bottom-3 z-20 flex justify-center px-3 pb-2 md:absolute md:inset-x-0 md:bottom-3 md:pb-0"
+          className={`pointer-events-none sticky z-20 flex justify-center px-3 pb-2 md:absolute md:inset-x-0 md:pb-0 ${raised ? "bottom-11" : "bottom-3"}`}
         >
           {bottom}
         </div>

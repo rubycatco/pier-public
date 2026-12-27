@@ -53,7 +53,6 @@ export const OFF_SCALE: Readonly<Record<string, readonly string[]>> = {
   "ui/CommandPalette.tsx": ["sm:pt-[12vh]"],
   "ui/computerCards.css": [".card-agent { padding: 2px 5px 2px 2px }"],
   "ui/ConversationTimeline.tsx": ["text-[9px]"],
-  "ui/DailyUsageChart.tsx": ["ml-10", "mx-[0.5px]", "sm:mx-[3px]"],
   "ui/DocFolder.tsx": ["padding-left: `${depth * 0.75}rem`"],
   "ui/DocPage.tsx": ["md:py-[18px]", "mt-12"],
   "ui/DocToc.tsx": ["text-[10.5px]", "text-[12.5px]"],

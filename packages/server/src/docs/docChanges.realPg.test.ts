@@ -16,6 +16,7 @@ import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { sendMessage } from "../messages/sendMessage.ts";
 import { updateTask } from "../tasks/updateTask.ts";
+import { createComment } from "./comments.ts";
 
 let server: RealPgDatabase;
 let database: Database;
@@ -44,7 +45,7 @@ type AsRun = Awaited<ReturnType<typeof startRun>>["asRun"];
 const owner = (): Actor => ({ id: workspace.ownerId, handle: workspace.owner.handle, kind: "human", role: "owner" });
 const agent = (runId: string): Actor => ({ id: workspace.agentId, handle: workspace.agent.handle, kind: "agent", role: "member", run: { id: runId, runnerId: workspace.runnerId } });
 
-async function aDoc(): Promise<{ readonly id: string; readonly ref: string }> {
+async function aDoc(): Promise<{ readonly id: string; readonly ref: string; readonly conversation_id: string }> {
   const made = await api.createDoc(workspace.owner, { title: "Release plan", content: "one\n\ntwo\n\nthree", home: null });
   expect(made.status).toBe(201);
   return made.body.doc;
@@ -158,6 +159,35 @@ describe("two replies of one Run at once", () => {
     await earlier.done;
     await inTx(task.say("The rest."));
     expect(await stored(doc.id)).toMatchObject([{ under: null }, { under: "Changed." }, { under: "The rest.", added: 1, removed: 1 }]);
+  });
+});
+
+describe("comments on the Doc whose conversation the Run works in, at once", () => {
+  it.each([
+    ["two comments", "comment", "comment", "transactionid"],
+    ["a comment, then a message", "comment", "message", "advisory"],
+    ["a message, then a comment", "message", "comment", "advisory"],
+  ] as const)("%s: the first to hold the lock has the version, the later only what was stored meanwhile", async (_, first, second, lock) => {
+    const [doc, notes] = [await aDoc(), await aDoc()];
+    const { id, asRun } = await inTx((tx) => startRun(tx, workspace, { targetConversationId: doc.conversation_id }));
+    const ways = {
+      comment: (body: string) => (tx: DbTx) => createComment(tx, agent(id), doc.ref, { body }),
+      message: (content: string) => (tx: DbTx) => sendMessage(tx, agent(id), doc.ref, { content, force: true }, undefined),
+    };
+    await change(asRun, doc.ref, "one", "1");
+
+    const earlier = paused<{ readonly editingChanged?: boolean }>(ways[first]("Changed."));
+    await earlier.ready;
+    const later = inTx<{ readonly editingChanged?: boolean }>(ways[second]("And the notes."));
+    const settled = Promise.allSettled([later]);
+    await untilABackendWaitsForLock(observer, lock);
+    await change(asRun, notes.ref, "two", "2");
+    earlier.release();
+    expect(await earlier.done).toMatchObject({ editingChanged: true });
+    expect(await settled).toMatchObject([{ status: "fulfilled", value: { editingChanged: true } }]);
+
+    expect(await stored(doc.id)).toEqual([{ version: 1, ...none }, { version: 2, under: expect.stringContaining("Changed."), added: 1, removed: 1 }]);
+    expect(await stored(notes.id)).toEqual([{ version: 1, ...none }, { version: 2, under: expect.stringContaining("And the notes."), added: 1, removed: 1 }]);
   });
 });
 

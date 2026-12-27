@@ -1,6 +1,7 @@
 /**
  * The Threads page (T-1213): every thread with unread replies, wherever it is, in the order to read them, and what
- * each row says about it at a glance (where it is, whether it mentions the reader, who is at work in it). The threads
+ * each row says about it at a glance (where it is, whether it mentions the reader, who is at work in it). The Docs with
+ * something unread for the reader are listed among them, each opening at that comment or message (T-2172). The threads
  * come from the thread inbox (`threadInbox.ts`), as the sidebar's mark and a channel's unread threads do, so all three
  * agree on what is unread; a thread opened from the page offers the next one in the same order (`unreadThreadQueue.ts`).
  * Its All (T-1241) lists every thread the reader follows, read ones too, the latest first (`allThreadsPage`).
@@ -16,54 +17,68 @@ import {
   type TaskReportDto,
 } from "@pier/shared/protocol";
 
+import type { DocForMe } from "../docs/docsForMe.ts";
 import { threadOf } from "../routes.ts";
 import { joinReports, reportsNow, type ReadReports } from "./taskReports.ts";
 import { oneLineTopic } from "./threadTopic.ts";
-import { needsMeSeqOf, unreadThreadEntries } from "./threadInbox.ts";
+import { byReadingOrder, needsMeSeqOf, unreadThreadEntries, unreadThreadHref } from "./threadInbox.ts";
 
-/** A thread on the page as the thread inbox gave it, kept in its place during the visit (`threadsForVisit`). */
-export interface ThreadsPageItem {
-  /** The thread's conversation id. */
+interface ListedItem {
+  /** The conversation's id: the thread's, or the Doc's own. */
   readonly id: string;
-  /** What the thread inbox said of it, for reading its Task reports where it is listed (`useReadReports`). */
+  /** What the inbox said of it, for reading a thread's Task reports where it is listed (`useReadReports`). */
   readonly entry: InboxEntry;
-  /** `#general:12`. */
+  /** `#general:12`, `D-12`. */
   readonly target: string;
-  /** The conversation the thread is under: `#general`, `@keel` for one kept from a direct conversation, or an id. */
-  readonly parent: string;
-  /** The `conv_seq` of the message the thread is under. */
-  readonly seq: number;
-  /** What the message it is under says, on one line, links shortened; undefined when it has no text. */
+  /** Where its row opens it: at what needs the reader, if anything does. */
+  readonly href: string;
+  /** What the message a thread is under says, on one line, links shortened, or a Doc's title; undefined when there is no text. */
   readonly topic: string | undefined;
-  /** The newest message in the thread, on one line, when it is something said (not a Task's report). */
+  /** The newest message in a thread, on one line, when it is something said (not a Task's report); for a Doc, what is for the reader. */
   readonly latest: { readonly sender: string; readonly text: string } | undefined;
   readonly unread: number;
   readonly capped: boolean;
   readonly mentioned: boolean;
-  /** The newest unread message that needs the reader (a mention), to open the thread at. */
-  readonly needsMeSeq: number | undefined;
   readonly lastChatAt: string | null;
-  /** When everything unread in it is a Task's report: those reports (T-1051). */
+  /** When everything unread in a thread is a Task's report: those reports (T-1051). */
   readonly reports: readonly TaskReportDto[] | undefined;
   /** Read during this visit: kept in its place, as read, until the page is opened again. */
   readonly readHere?: true | undefined;
 }
 
+/** A thread on the page as the thread inbox gave it, kept in its place during the visit (`threadsForVisit`). */
+export interface ThreadItem extends ListedItem {
+  readonly kind: "thread";
+  /** The conversation the thread is under: `#general`, `@keel` for one kept from a direct conversation, or an id. */
+  readonly parent: string;
+  /** The `conv_seq` of the message the thread is under. */
+  readonly seq: number;
+}
+
+/** A Doc with something unread for the reader (`docsForMe`). */
+export interface DocItem extends ListedItem {
+  readonly kind: "doc";
+  readonly about: DocForMe["about"];
+}
+
+export type ThreadsPageItem = ThreadItem | DocItem;
+
 /**
  * Where a thread is: a channel (`general`), a private one, or a direct conversation it was kept from before those
- * lost their threads (T-669), named by the other participant (`@keel`) or, read by the owner, by both of them.
+ * lost their threads (T-669), named by the other participant (`@keel`) or, read by the owner, by both of them. What is
+ * for the reader in a Doc is in the Doc (`D-12`).
  */
 export interface ThreadPlace {
-  readonly kind: "channel" | "private" | "direct";
+  readonly kind: "channel" | "private" | "direct" | "doc";
   readonly name: string;
 }
 
 /** A row of the page: the item with what changes without the thread inbox saying so. */
-export interface ThreadsPageRow extends ThreadsPageItem {
+export type ThreadsPageRow = ThreadsPageItem & {
   readonly place: ThreadPlace;
   /** Handles of the agents at work in it now. */
   readonly working: readonly string[];
-}
+};
 
 const oneLine = (text: string | undefined): string | undefined => {
   const line = text?.replace(/\s+/g, " ").trim();
@@ -83,16 +98,18 @@ function workingByConversation(runs: readonly RunDto[] | undefined): ReadonlyMap
 }
 
 /** A thread as the thread inbox or the list of every thread followed gives it; undefined when it is not a thread's. */
-function itemOf(entry: InboxEntry): ThreadsPageItem | undefined {
+function itemOf(entry: InboxEntry): ThreadItem | undefined {
   const where = threadOf(entry.conversation.target);
   if (entry.conversation.kind !== "thread" || where === undefined) return undefined;
   const latest = entry.last_message;
   // A Task's report is said by its row's report line, or by nothing once it no longer holds (`liveThreadsPage`).
   const latestText = latest?.kind === "projection" ? undefined : oneLine(latest?.text);
   return {
+    kind: "thread",
     id: entry.conversation.id,
     entry,
     target: entry.conversation.target,
+    href: unreadThreadHref(entry.conversation.target, needsMeSeqOf(entry)),
     parent: where.channel,
     seq: where.seq,
     topic: oneLineTopic(entry.topic),
@@ -100,20 +117,22 @@ function itemOf(entry: InboxEntry): ThreadsPageItem | undefined {
     unread: entry.unread,
     capped: entry.unread_capped,
     mentioned: entry.mentioned,
-    needsMeSeq: needsMeSeqOf(entry),
     lastChatAt: entry.last_chat_at,
     reports: entry.task_reports,
   };
 }
 
+const docItemOf = ({ kind, id, entry, target, about, href, topic, latest, unread, capped, mentioned, lastChatAt }: DocForMe): DocItem => ({
+  kind, id, entry, target, about, href, topic: oneLineTopic(topic), latest, unread, capped, mentioned, lastChatAt, reports: undefined,
+});
+
 /**
- * Every thread with unread replies, in the order to read them, as a channel's unread threads are ordered (T-1193):
- * those that mention the reader first, then the one with the latest reply.
+ * Every thread with unread replies and every Doc with something for the reader, in the order to read them, as a channel's
+ * unread threads are ordered (`byReadingOrder`).
  */
-export function threadsPageQueue(entries: readonly InboxEntry[] | undefined): readonly ThreadsPageItem[] {
-  const items = unreadThreadEntries(entries).flatMap((entry) => itemOf(entry) ?? []);
-  // Latest reply first already; a stable sort keeps that order among the mentioned and among the rest.
-  return items.toSorted((a, b) => Number(b.mentioned) - Number(a.mentioned));
+export function threadsPageQueue(entries: readonly InboxEntry[] | undefined, docs: readonly DocForMe[] = []): readonly ThreadsPageItem[] {
+  const items: readonly ThreadsPageItem[] = [...unreadThreadEntries(entries).flatMap((entry) => itemOf(entry) ?? []), ...docs.map(docItemOf)];
+  return items.toSorted(byReadingOrder);
 }
 
 /**
@@ -157,7 +176,9 @@ export function threadsForVisit(
       continue;
     }
     if (item.target === returnedTarget && !item.readHere) continue;
-    kept.push(item.readHere ? item : { ...item, readHere: true, unread: 0, capped: false, mentioned: false, needsMeSeq: undefined });
+    // Read, a thread opens as a thread does; a Doc still at the comment it was about.
+    const href = item.kind === "thread" ? unreadThreadHref(item.target, undefined) : item.href;
+    kept.push(item.readHere ? item : { ...item, href, readHere: true, unread: 0, capped: false, mentioned: false });
   }
   return [...unread.values(), ...kept];
 }
@@ -174,6 +195,7 @@ export interface ThreadsPageNow {
 }
 
 function placeOf(item: ThreadsPageItem, privateChannels: ReadonlySet<string>): ThreadPlace {
+  if (item.kind === "doc") return { kind: "doc", name: item.target };
   const { parent } = item;
   if (parent.startsWith("#")) return { kind: privateChannels.has(parent) ? "private" : "channel", name: parent.slice(1) };
   if (parent.startsWith("@")) return { kind: "direct", name: parent };
@@ -233,10 +255,13 @@ export function tasksOfThread(
   return [...result.values()];
 }
 
-/** What the page's header says: `3 unread · 1 mentions you`; undefined when nothing is unread. */
+/** What the page's header says: `3 unread · 1 mentions you`, with a comment among them `· 2 for you`; undefined when nothing is unread. */
 export function describeThreadsPage(items: readonly ThreadsPageItem[]): string | undefined {
   const unread = items.filter((item) => !item.readHere);
   if (unread.length === 0) return undefined;
   const mentions = unread.filter((item) => item.mentioned).length;
-  return `${unread.length} unread${mentions === 0 ? "" : ` · ${mentions} ${mentions === 1 ? "mentions" : "mention"} you`}`;
+  // A comment for the reader need not mention them: it may only answer theirs.
+  const comments = unread.some((item) => item.kind === "doc" && item.about === "comment");
+  const what = comments ? "for" : mentions === 1 ? "mentions" : "mention";
+  return `${unread.length} unread${mentions === 0 ? "" : ` · ${mentions} ${what} you`}`;
 }

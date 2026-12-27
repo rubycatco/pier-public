@@ -10,6 +10,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { build, defineConfig, type Plugin, type ResolvedConfig } from "vite";
 
+import { readKeptShapes } from "./src/kept/shapes.ts";
 import {
   isSharedAppUiModule,
   shouldPrecacheShellPath,
@@ -212,6 +213,7 @@ const buildStamp = process.env.PIER_BUILD_STAMP;
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), pierViewSourceBannerPlugin(), pierServiceWorkerPlugin(buildStamp)],
+  define: { PIER_KEPT_SHAPES: JSON.stringify(readKeptShapes(import.meta.dirname)) },
   build: {
     rolldownOptions: {
       output: {

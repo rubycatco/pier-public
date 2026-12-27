@@ -98,6 +98,8 @@ export function groupByWork(desk: Desk, columns: readonly BoardColumn[], rows: r
 }
 
 /** Only a complete, unfiltered Board can say that nothing needs the reader. */
+export const CHECKING_REQUESTS = "Checking requests…";
+
 export function emptyRequestNote({ scoped, loading, incomplete, waitingCount }: {
   readonly scoped: boolean;
   readonly loading: boolean;
@@ -105,7 +107,7 @@ export function emptyRequestNote({ scoped, loading, incomplete, waitingCount }: 
   readonly waitingCount: number;
 }): string | undefined {
   if (incomplete) return "Some requests may be missing.";
-  if (loading) return "Checking requests…";
+  if (loading) return CHECKING_REQUESTS;
   if (scoped) return "No requests in this view.";
   // The all-work and waiting lists can briefly disagree as they refresh.
   return waitingCount > 0 ? "Some requests may be missing." : undefined;

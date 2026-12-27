@@ -61,6 +61,7 @@ import {
   setDisplayTimeZonePreference,
   subscribeDisplayTimeZone,
 } from "../time.ts";
+import { whenStill } from "../scrollHold.ts";
 import { hasRenamedActor, rememberFirstHandles } from "../agents/firstHandles.ts";
 import { CLOSED_TASKS_FETCHED, OPEN_TASKS_FETCHED } from "../tasks/board.ts";
 import { fetchOrder, freshestTasks } from "../tasks/freshest.ts";
@@ -83,6 +84,8 @@ export interface Session {
   readonly channelPins: ChannelPinController;
   /** False while offline or while re-verifying `/api/me` after an outage. */
   readonly canSend: boolean;
+  /** This part of the page shows what the browser kept, until the server has answered: it can only be looked at (`KeptPart`). */
+  readonly fromKept?: boolean;
   readonly offline: boolean;
   /** Coalesces post-mutation invalidations with live-sync WS echoes (marks dirty only when offline/unverified). */
   refreshAfterMutation(...filters: QueryFilters[]): Promise<void>;
@@ -281,7 +284,7 @@ export function useWorkspaceUsage(period: WorkspaceUsagePeriod, timeZone: string
   const today = calendarDayKey(new Date(now).toISOString(), timeZone) ?? "";
   return useQuery({
     queryKey: ["runs", "workspace-usage", period, timeZone, today],
-    queryFn: () => api.workspaceUsage({ period, tz: timeZone }),
+    queryFn: () => api.workspaceUsage(period, timeZone),
     enabled,
     placeholderData: (previous) => previous,
   });
@@ -302,7 +305,7 @@ export function useRefreshWhenLimitsEnd(limits: readonly CredentialLimitDto[]): 
   }, [first, queries]);
 }
 
-// Everything about Tasks is under the key `tasks`: the server says only that some Task changed.
+// Everything about Tasks is under the key `tasks`: a list added here is kept up to date by `tasks/changedRows.ts`.
 export function useTasks(which: "open" | "closed") {
   const { api } = useSession();
   return useQuery({
@@ -361,7 +364,7 @@ export function useTaskRefQueries(batches: readonly (readonly string[])[]) {
  * Visible Tasks tied to `messages` — both those created from a message in the
  * list (`tasksByOrigin`) and those named by projections and releases in it (`tasksByRef`).
  * Kept under the `["tasks", ...]` query key prefix so `task:updated` refreshes
- * every open or closed Task regardless of the board's newest-30 window.
+ * every open or closed Task regardless of the board's newest-30 window. For messages the browser kept nothing is asked.
  */
 export function useTimelineTasks(messages: readonly MessageDto[], extraRefs?: readonly string[]): {
   readonly tasksByOrigin: ReadonlyMap<string, readonly TaskDto[]>;
@@ -369,9 +372,9 @@ export function useTimelineTasks(messages: readonly MessageDto[], extraRefs?: re
   /** False while the open list is loading, and once any list these came from failed to refresh. */
   readonly tasksFresh: boolean;
 } {
-  const { api } = useSession();
-  const originBatches = useMemo(() => originMessageBatches(messages), [messages]);
-  const refBatches = useMemo(() => timelineTaskRefBatches(messages, extraRefs), [messages, extraRefs]);
+  const { api, fromKept = false } = useSession();
+  const originBatches = useMemo(() => (fromKept ? [] : originMessageBatches(messages)), [fromKept, messages]);
+  const refBatches = useMemo(() => (fromKept ? [] : timelineTaskRefBatches(messages, extraRefs)), [fromKept, messages, extraRefs]);
   const open = useTasks("open");
   const waitingOnMe = useTasksWaitingOnMe();
   const closed = useTasks("closed");
@@ -576,7 +579,7 @@ export function useNow(active: boolean, intervalMs = 15_000): number {
   useEffect(() => {
     if (!active || !visible) return;
     setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    const timer = setInterval(() => whenStill(() => setNow(Date.now())), intervalMs);
     return () => clearInterval(timer);
   }, [active, visible, intervalMs]);
   return now;
@@ -644,7 +647,7 @@ export type { ChannelPinTarget } from "../sidebar.ts";
 const isPinnedTimestamp = (value: string | null | undefined): value is string =>
   typeof value === "string" && value !== "";
 
-/** Personal pinned channels synchronized via `read_states.pinned_at` (`GET /api/channels` + `POST /api/conversations/:id/pin`). */
+/** Personal pinned channels synchronized via `read_states.pinned_at` (`GET /api/channels` + `POST /api/conversations/:id/pin`). A pin the browser kept may have changed since: it cannot be turned yet. */
 export function useChannelPins(): {
   readonly effectiveChannels: ChannelsResponse["channels"];
   readonly pinnedIds: readonly string[];
@@ -652,7 +655,7 @@ export function useChannelPins(): {
   togglePin(channel: ChannelPinTarget, nextPinned?: boolean): void;
 } {
   const { channelPins } = useSession();
-  const channels = useChannels().data?.channels;
+  const { data: { channels } = {}, isPlaceholderData: fromKept } = useChannels();
   const overrides = useSyncExternalStore(channelPins.subscribe, channelPins.getSnapshot);
   const effectiveChannels = useMemo(() => {
     if (channels === undefined) return [];
@@ -669,9 +672,9 @@ export function useChannelPins(): {
       effectiveChannels,
       pinnedIds,
       isPinned: (channelId: string | undefined) => channelId !== undefined && pinnedSet.has(channelId),
-      togglePin: channelPins.togglePin,
+      togglePin: fromKept ? () => undefined : channelPins.togglePin,
     }),
-    [channelPins.togglePin, effectiveChannels, pinnedIds, pinnedSet],
+    [channelPins.togglePin, effectiveChannels, fromKept, pinnedIds, pinnedSet],
   );
 }
 
@@ -739,7 +742,7 @@ export function useDocPins(): {
   );
 }
 
-/** Personal pinned direct messages synchronized via `read_states.pinned_at` (`GET /api/actors` + `POST /api/conversations/:target/pin`). */
+/** Personal pinned direct messages synchronized via `read_states.pinned_at` (`GET /api/actors` + `POST /api/conversations/:target/pin`). One the browser kept cannot be turned yet. */
 export function useDmPins(): {
   readonly effectiveOthers: readonly MentionableActorDto[];
   readonly pinnedActorIds: readonly string[];
@@ -747,7 +750,7 @@ export function useDmPins(): {
   togglePin(dm: ChannelPinTarget, nextPinned?: boolean): void;
 } {
   const { me, channelPins } = useSession();
-  const actors = useActors().data?.actors;
+  const { data: { actors } = {}, isPlaceholderData: fromKept } = useActors();
   const overrides = useSyncExternalStore(channelPins.subscribe, channelPins.getSnapshot);
   const effectiveOthers = useMemo(() => {
     if (actors === undefined) return [];
@@ -765,9 +768,9 @@ export function useDmPins(): {
       effectiveOthers,
       pinnedActorIds,
       isDmPinned: (actorId: string | undefined) => actorId !== undefined && pinnedActorSet.has(actorId),
-      togglePin: channelPins.togglePin,
+      togglePin: fromKept ? () => undefined : channelPins.togglePin,
     }),
-    [channelPins.togglePin, effectiveOthers, pinnedActorIds, pinnedActorSet],
+    [channelPins.togglePin, effectiveOthers, fromKept, pinnedActorIds, pinnedActorSet],
   );
 }
 

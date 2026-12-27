@@ -336,7 +336,7 @@ describeWeb("Task approval (T-1375)", () => {
     }
   });
 
-  it("shows a request whole where it fits, and past that scrolls only its text (T-1707)", { timeout: 45_000 }, async ({
+  it("shows a request whole where it fits, and past that folds it, and scrolls only its text once opened (T-1707, T-2051)", { timeout: 45_000 }, async ({
     web: { api, browser, server, signIn, workspace: { agent, channelName } },
   }) => {
     const point = "- **Why now:** the limit runs out tomorrow, and from then on every check fails until the month ends.";
@@ -349,7 +349,7 @@ describeWeb("Task approval (T-1375)", () => {
       }, agent.token);
       return ref;
     };
-    const [fits, tooLong] = [await long(6), await long(16)];
+    const [fits, tooLong] = [await long(4), await long(16)];
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1440, height: 833 } });
     try {
       const page = await context.newPage();
@@ -361,6 +361,13 @@ describeWeb("Task approval (T-1375)", () => {
       ] as const) {
         await page.goto(`${server.url}/${route}`);
         const card = page.locator(`[data-task-waiting="${ref}"]`).last();
+        const messages = async () => (await page.locator("[data-message-scroller]").last().boundingBox())!.height;
+        if (scrolls) {
+          await card.getByRole("button", { name: "Decide…" }).waitFor();
+          expect(await card.locator("[data-waiting-option]").count()).toBe(0);
+          expect(await messages()).toBeGreaterThan(300);
+          await card.getByRole("button", { name: "Decide…" }).click();
+        }
         await card.getByRole("button", { name: "Approve: Raise it" }).waitFor();
         const seen = () => page.evaluate(`(() => {
           const card = [...document.querySelectorAll('[data-task-waiting="${ref}"]')].at(-1);
@@ -374,7 +381,7 @@ describeWeb("Task approval (T-1375)", () => {
           };
         })()`);
         await expect.poll(seen).toEqual({ scrolls, tappable: [true, true] });
-        expect((await page.locator("[data-message-scroller]").last().boundingBox())!.height).toBeGreaterThanOrEqual(90);
+        expect(await messages()).toBeGreaterThanOrEqual(90);
       }
     } finally {
       await context.close();

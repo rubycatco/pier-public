@@ -23,7 +23,7 @@ export function useBoardMetrics(enabled: boolean): DayFigures | undefined {
   // Seven days each: read once a minute, not on every change to a Run as the usage pages are.
   const cadence = { enabled: owner, retry: false, staleTime: 30_000, refetchInterval: 60_000 } as const;
   const trends = useQuery({ queryKey: ["board", "trends", today, zone], queryFn: () => api.taskTrends(today, zone), ...cadence });
-  const usage = useQuery({ queryKey: ["board", "usage", today, zone], queryFn: () => api.workspaceUsage({ period: "7d", tz: zone }), ...cadence });
+  const usage = useQuery({ queryKey: ["board", "usage", today, zone], queryFn: () => api.workspaceUsage("7d", zone), ...cadence });
   return owner ? dayFigures(today, trends.data, usage.data) : undefined;
 }
 

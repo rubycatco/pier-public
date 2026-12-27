@@ -78,8 +78,9 @@ export function withEarlier(timeline: Timeline, page: ReadMessagesResponse): Tim
   const earlier = timeline.messages.length === 0 ? messages : messages.filter((message) => message.conv_seq < first);
   const newFirst = earlier.at(0);
   // Nothing before the first message held: the page was wrong about there being more.
-  if (newFirst === undefined) return { ...timeline, conversation: nextConversation, hasEarlier: false };
-  if (timeline.messages.length > 0 && earlier.at(-1)?.conv_seq !== first - 1) {
+  if (messages.length === 0) return { ...timeline, conversation: nextConversation, hasEarlier: false };
+  // Or two asked for the same page, and this is the second copy: it says nothing of what comes before it.
+  if (newFirst === undefined || (timeline.messages.length > 0 && earlier.at(-1)?.conv_seq !== first - 1)) {
     return nextConversation === timeline.conversation ? timeline : { ...timeline, conversation: nextConversation };
   }
   return {

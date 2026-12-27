@@ -23,6 +23,7 @@ import {
   type DeleteThreadResponse,
   type ConversationUsageResponse,
   type ConversationUsageSummaryResponse,
+  type RecapResponse,
   type WorkspaceUsagePeriod,
   type WorkspaceUsageResponse,
   type AgentMemoryCommitResponse,
@@ -92,6 +93,7 @@ import {
   type RequestDecisionResponse,
   type SubmitDocResponse,
   type InboxReadKind,
+  type InboxNeeds,
   type InboxResponse,
   type PushOutcomes, type PushSettings, type PushRegistration,
   type EmailChangeBody,
@@ -136,8 +138,10 @@ import {
   type SearchResponse,
 } from "@pier/shared/protocol";
 
+import type { Opening } from "../kept/opening.ts";
 import { serverClock } from "../serverClock.ts";
 import { keyForPage, loadSessionKey } from "../session.ts";
+import { UNDEPLOYED_TASKS_FETCHED } from "../tasks/board.ts";
 import { causeHeader } from "./fetchCause.ts";
 import { ApiError, withRequestDeadline } from "./request.ts";
 import { signedInAgainSince } from "./signInLock.ts";
@@ -213,7 +217,9 @@ export interface Api {
   /** The conversation against others of its kind and size over the last 30 days. */
   conversationPeers(conversationId: string): Promise<ConversationPeersResponse>;
   /** Daily token consumption across the workspace by model, agent, runtime, and computer. Owners only. */
-  workspaceUsage(options?: { readonly period?: WorkspaceUsagePeriod; readonly tz?: string }): Promise<WorkspaceUsageResponse>;
+  workspaceUsage(period: WorkspaceUsagePeriod, tz: string): Promise<WorkspaceUsageResponse>;
+  /** One calendar day of the workspace in numbers. For the signed-in owner. */
+  recap(day: string, tz: string): Promise<RecapResponse>;
   /** An agent's memory: the files `main` holds. For the agent and the workspace's owner. */
   agentMemory(handle: string): Promise<AgentMemoryResponse>;
   agentMemoryFile(handle: string, rev: string, path: string): Promise<AgentMemoryFileResponse>;
@@ -264,6 +270,8 @@ export interface Api {
   /** Puts one of the caller's sidebar sections in this order (`PUT /api/sidebar/order`). */
   setSidebarOrder(body: SidebarOrderBody): Promise<SidebarOrderResponse>;
   inbox(): Promise<InboxResponse>;
+  /** Only what waits on the reader, for a hidden tab (T-2118). */
+  inboxNeeds(): Promise<InboxNeeds>;
   /** All visible unread Docs for the caller (`GET /api/inbox?kind=doc`), independent of non-Doc inbox volume. */
   inboxDocs(): Promise<InboxResponse>;
   /** All visible threads with unread replies for the caller (`GET /api/inbox?kind=thread`), however much else is unread. */
@@ -409,6 +417,8 @@ export interface ApiOptions {
   readonly onVerified?: (key: string, me: MeResponse) => Promise<void>;
   /** Who the page's sign-in is: a request refused under a key since renewed for this same person is asked again. */
   readonly actorId?: string | undefined;
+  /** Set for a page drawn before the server said who is signed in: until then only `/api/me` is asked. */
+  readonly opening?: Pick<Opening, "reads" | "mayWrite"> | undefined;
 }
 
 const TASK_STATUS_QUERY = { open: "backlog,todo,in_progress,waiting", closed: "done,canceled" } as const;
@@ -441,6 +451,12 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     return key === undefined ? {} : { [SESSION_KEY_HEADER]: key };
   };
 
+  /** On a page drawn before the server said who is signed in, reads wait for that and writes are refused until then. */
+  const mayGo = async ({ reads, mayWrite }: NonNullable<ApiOptions["opening"]>, method: string, path: string): Promise<void> => {
+    if (method === "GET") return path === "/api/me" ? undefined : reads();
+    if (!mayWrite()) throw new ApiError(409, "INVALID_REQUEST", "Your sign-in is still being checked. Try again in a moment.");
+  };
+
   /** The server's answer when it is a success; otherwise what it said, as an ApiError. */
   const ask = async (
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
@@ -450,6 +466,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     signal?: AbortSignal,
     retried = false,
   ): Promise<{ response: Response; sentKey: string | undefined }> => {
+    if (options.opening !== undefined) await mayGo(options.opening, method, path);
     const sentKey = sessionKey();
     if (original !== undefined && sentKey === undefined) changed();
     let response: Response;
@@ -488,15 +505,19 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     }
     throw error;
   };
-  const call = <T>(
+  const call = async <T>(
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
     body?: unknown,
     requestOptions?: { headers?: Record<string, string> | undefined; serverWaitMs?: number },
-  ): Promise<T> => withRequestDeadline(async signal => {
-    const { response } = await ask(method, path, jsonBody(body), requestOptions?.headers, signal);
-    return checked((await response.json()) as T);
-  }, requestOptions?.serverWaitMs);
+  ): Promise<T> => {
+    // The deadline is the server's: it starts once the request may go.
+    if (options.opening !== undefined) await mayGo(options.opening, method, path);
+    return withRequestDeadline(async signal => {
+      const { response } = await ask(method, path, jsonBody(body), requestOptions?.headers, signal);
+      return checked((await response.json()) as T);
+    }, requestOptions?.serverWaitMs);
+  };
 
   const longRead = async <T>(path: string): Promise<T> => {
     const { response } = await ask("GET", path);
@@ -567,13 +588,8 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     conversationUsage: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage`),
     conversationContext: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage/context`),
     conversationPeers: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage/peers`),
-    workspaceUsage(filter) {
-      const query = new URLSearchParams();
-      if (filter?.period !== undefined) query.set("period", filter.period);
-      if (filter?.tz !== undefined && filter.tz !== "") query.set("tz", filter.tz);
-      const suffix = query.size === 0 ? "" : `?${query.toString()}`;
-      return call("GET", `/api/usage${suffix}`);
-    },
+    workspaceUsage: (period, tz) => call("GET", `/api/usage?${new URLSearchParams({ period, tz })}`),
+    recap: (day, tz) => call("GET", `/api/recap?${new URLSearchParams({ day, tz })}`),
     agentMemory: (handle) => call("GET", agentMemoryPath(handle)),
     agentMemoryFile: (handle, rev, path) => call("GET", `${agentMemoryPath(handle)}/file?${new URLSearchParams({ rev, path }).toString()}`),
     agentMemoryLog: (handle, rev) => call("GET", `${agentMemoryPath(handle)}/log?${new URLSearchParams({ rev }).toString()}`),
@@ -631,6 +647,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     setChannelPinned: (target, body) => call("POST", conversationPath(target, "pin"), body),
     setSidebarOrder: (body) => call("PUT", "/api/sidebar/order", body),
     inbox: () => call("GET", "/api/inbox"),
+    inboxNeeds: () => call("GET", "/api/inbox?needs_me=true"),
     inboxDocs: () => call("GET", "/api/inbox?kind=doc"),
     inboxThreads: () => call("GET", "/api/inbox?kind=thread"),
     activity(query = {}) {
@@ -714,7 +731,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       query.set("status", status);
       return taskPages(query);
     },
-    tasksUndeployed: () => call("GET", "/api/tasks?status=done&undeployed=true&limit=200"),
+    tasksUndeployed: () => call("GET", `/api/tasks?status=done&undeployed=true&limit=${UNDEPLOYED_TASKS_FETCHED}`),
     taskView: (query) => call("GET", `/api/tasks?${query}`),
     task: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}`),
     links: (center) => call("GET", `${LINKS_PATH}?${new URLSearchParams({ center }).toString()}`),

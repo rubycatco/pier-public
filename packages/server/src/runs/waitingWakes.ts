@@ -10,7 +10,7 @@
  * Read by the `queued` field of `GET /api/runs` (listLiveRuns.ts, which adds the Runs holding the slots for
  * `no_slot` and `no_task_slot`), "Waiting for a Run" in `pier runs`, the Runs page, and a Task's `queued_wake`
  * (tasks/taskView.ts: the amber label on Board cards and in the Task panel, the `now` line of `pier task show`).
- * When it changes, browsers are told to refresh runs and tasks.
+ * When it changes, browsers are told to refresh runs, and which Tasks (T-2118).
  */
 
 import type { RunnerPauseDto } from "@pier/shared/protocol";
@@ -104,9 +104,16 @@ export interface WaitingWakesReader {
 }
 
 export interface WaitingWakesRegistry extends WaitingWakesReader {
-  /** Replaces what is waiting with what the last pass found. True when what callers see changed. */
-  replace(waiting: readonly WaitingWake[]): boolean;
+  /**
+   * Replaces what is waiting with what the last pass found. Answers with the conversations where what callers see waits
+   * changed, or undefined when nothing did.
+   */
+  replace(waiting: readonly WaitingWake[]): readonly string[] | undefined;
 }
+
+/** What waits in each conversation, as callers see it. */
+const shownIn = (waiting: readonly WaitingWake[]): Map<string, string> =>
+  new Map([...Map.groupBy(waiting, (wake) => wake.conversationId)].map(([id, wakes]) => [id, JSON.stringify(wakes)]));
 
 export function createWaitingWakesRegistry(): WaitingWakesRegistry {
   let current: readonly WaitingWake[] = [];
@@ -114,11 +121,13 @@ export function createWaitingWakesRegistry(): WaitingWakesRegistry {
   return {
     list: () => current,
     replace(waiting) {
+      const previous = current;
       current = waiting;
       const next = JSON.stringify(waiting);
-      if (next === shown) return false;
+      if (next === shown) return undefined;
       shown = next;
-      return true;
+      const [before, after] = [shownIn(previous), shownIn(waiting)];
+      return [...new Set([...before.keys(), ...after.keys()])].filter((id) => before.get(id) !== after.get(id));
     },
   };
 }

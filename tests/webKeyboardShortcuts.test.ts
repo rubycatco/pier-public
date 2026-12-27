@@ -88,6 +88,8 @@ function buildSolidPng(width: number, height: number): Buffer {
   ]);
 }
 
+const isFocused = (node: { readonly ownerDocument: { readonly activeElement: unknown } }) => node === node.ownerDocument.activeElement;
+
 describeWeb("web keyboard shortcuts in WebKit", () => {
   let daemon: Daemon;
 
@@ -332,15 +334,30 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       expect(await threadPane.isVisible()).toBe(true);
 
       // 2. The thread menu still offers message actions, and Escape leaves the thread open.
-      await threadPane.locator('button[aria-label^="More actions for message"]').first().click();
+      const moreActions = threadPane.locator('button[aria-label^="More actions for message"]').first();
+      await moreActions.click();
       await page.getByRole("menuitem", { name: "Copy text" }).waitFor();
       expect(await page.getByRole("menuitem", { name: "Debug" }).count()).toBe(0);
       await page.keyboard.press("Escape");
       await page.getByRole("menu").waitFor({ state: "hidden" });
       expect(await threadPane.isVisible()).toBe(true);
+      const replyBox = threadPane.locator('textarea[aria-label="Reply…"]');
+      await expect.poll(() => moreActions.evaluate(isFocused)).toBe(true);
+      // The focus goes back to its button only if the reader has not gone on while the menu fades, here until told to end.
+      const fading = await page.addStyleTag({ content: "[role=menu][data-ending-style] { transition-duration: 60s !important; }" });
+      await moreActions.click();
+      await expect.poll(() => page.evaluate(`{
+        const menu = document.querySelector("[role=menu]");
+        menu !== null && menu.contains(document.activeElement) && getComputedStyle(menu).opacity === "1";
+      }`)).toBe(true);
+      await page.keyboard.press("Escape");
+      await replyBox.click();
+      await page.evaluate(`document.querySelector("[role=menu][data-ending-style]").getAnimations().forEach((each) => each.finish())`);
+      await page.getByRole("menu").waitFor({ state: "detached" });
+      expect(await replyBox.evaluate(isFocused)).toBe(true);
+      await fading.evaluate((node) => (node as unknown as { remove(): void }).remove());
 
       // 3. Thread Composer → @ Mention list: 1st Esc dismisses @ mentions only; 2nd Esc closes Thread and returns focus to thread trigger.
-      const replyBox = threadPane.locator('textarea[aria-label="Reply…"]');
       await replyBox.click();
       await replyBox.fill("@");
       const mentionListbox = threadPane.locator('ul[role="listbox"][aria-label="Mention"]');

@@ -403,6 +403,13 @@ export const PI_SIGNED_OUT = "pi has no provider signed in on this machine: sign
 /** OAR's own 15 s is too short for `claude` on a busy machine; the daemon stops waiting at 60 s (`runtimeModels.ts`). */
 const LIST_MODELS_TIMEOUT_MS = 45_000;
 
+/**
+ * How long OAR's check of `agy` (`--help`, then `--version`) may take before a session: OAR's own 15 s and 30 s end it
+ * on a machine short of memory, where one has taken 41 s (T-2158). Only for Antigravity: switching the account of
+ * another runtime waits for the sessions being opened, and the server waits 130 s for the switch.
+ */
+const ANTIGRAVITY_CHECK_TIMEOUT_MS = 180_000;
+
 /** Asks the runtime what it would run now, in Pier's words. A failure to ask throws: the daemon keeps its last list. */
 async function listModelsOf(runtime: Runtime, cwd: string): Promise<RuntimeCatalogDto> {
   const env = runtime.id === "claude" ? { CLAUDE_CODE_ENTRYPOINT: "pier" } : {};
@@ -671,7 +678,10 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
       ? {}
       : { redeemLimitReset: (options: LimitResetOptions) => spendLimitReset(runtime, options) }),
     async open(options, onEvent) {
-      const installation = await runtime.installation?.({ env: options.env });
+      const installation = await runtime.installation?.({
+        env: options.env,
+        ...(runtime.id === "antigravity" ? { timeoutMs: ANTIGRAVITY_CHECK_TIMEOUT_MS } : {}),
+      });
       if (installation?.kind !== "available") {
         const why =
           installation === undefined

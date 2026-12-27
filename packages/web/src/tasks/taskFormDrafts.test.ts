@@ -224,6 +224,16 @@ describe("Task form drafts across sidebar card switches", () => {
     expect(reopened.get("T-54", "evt-3").picks).toBeUndefined();
     expect(storage.getItem(taskFormDraftStorageKey("actor-1"))).toBeNull();
   });
+
+  it("says once, and only for that request, that the reader chose elsewhere to answer it, and stores nothing of it", () => {
+    const storage = createMemoryStorage();
+    const store = createTaskFormDraftStore({ actorId: "actor-1", storage });
+    store.askToOpen("T-54", "evt-3");
+    expect(store.takeOpening("T-54", "evt-4")).toBe(false);
+    expect([store.takeOpening("t-54", "evt-3"), store.takeOpening("T-54", "evt-3")]).toEqual([true, false]);
+    expect(store.get("T-54", "evt-3")).toBe(EMPTY_TASK_FORM_DRAFT);
+    expect(storage.getItem(taskFormDraftStorageKey("actor-1"))).toBeNull();
+  });
 });
 
 describe("board view state across card switches and full-page round-trips", () => {

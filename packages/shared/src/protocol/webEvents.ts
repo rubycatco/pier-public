@@ -41,10 +41,17 @@ export interface WebReadyFrame {
   readonly actor: { readonly id: string; readonly handle: string; readonly kind: ActorKind };
 }
 
-/** A message was stored in a conversation this actor may see. */
+/**
+ * A message was stored in a conversation this actor may see.
+ *
+ * With `wakes_changed: false`, no wake changed with it, so the page need not ask `GET /api/wakes` again (T-2118). It is
+ * said only when that is certain. Without it, wakes may have changed: one was set, called off or came due, or closing a
+ * Task or archiving a channel called some off.
+ */
 export interface ConversationUpdatedEvent {
   readonly type: "conv:updated";
   readonly conversation_id: string;
+  readonly wakes_changed?: false | undefined;
 }
 
 /**
@@ -96,12 +103,20 @@ export interface RunStatusEvent {
 }
 
 /**
- * A Task was made or changed: `GET /api/tasks` has the details. It names no Task, because a change
- * to one also changes whether the Tasks that depend on it are held up, and each of those has an
- * audience of its own.
+ * A Task was made or changed: `GET /api/tasks` has the details.
+ *
+ * With `task_refs`, only those Tasks changed (T-2118): one to `MAX_TASK_REFS_QUERIED` of them, ascending, and only those
+ * this connection's actor may see; an actor who sees none of them is told nothing. Tasks that depend on one whose status
+ * or title changed are among them, since their rows show it. `GET /api/tasks?status=all&ref=` reads just those rows; one
+ * asked for and not answered is no longer visible.
+ *
+ * Without it, any Task may have changed, or which of them, and which wakes, the actor sees: the page asks for all it
+ * shows again.
  */
 export interface TaskUpdatedEvent {
   readonly type: "task:updated";
+  /** `T-42`, ... Absent when the change is not about certain Tasks, or about too many to name. */
+  readonly task_refs?: readonly string[] | undefined;
 }
 
 /**

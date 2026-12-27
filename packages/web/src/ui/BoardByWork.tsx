@@ -63,6 +63,7 @@ export function WorkHeading({
   readonly home: string | undefined;
 }) {
   const href = hashForBoard(undefined, row.doc, home);
+  const { fromKept = false } = useSession();
   const ball = BALL[row.ball];
   const held = row.heldUp > 0 ? [`${row.heldUp} held up by earlier Tasks`] : [];
   const phrases = [...row.moves, ...held];
@@ -90,8 +91,13 @@ export function WorkHeading({
             <span className={`shrink-0 text-xs tabular-nums ${MUTED}`}>{doneLabel(done, row.refs.length)}</span>
           </span>
           <span className="text-[13px] leading-[18px] text-ink-700 dark:text-ink-200" title={phrases.join("\n")}>
-            <span className={`font-semibold ${ball.tone}`}>{ball.words}</span>
-            {row.ball === "unknown" ? ": " : " · "}
+            {/* What the browser kept never knows it, and the server's answer is a moment away. */}
+            {!(fromKept && row.ball === "unknown") && (
+              <>
+                <span className={`font-semibold ${ball.tone}`}>{ball.words}</span>
+                {row.ball === "unknown" ? ": " : " · "}
+              </>
+            )}
             {shown.join(" · ")}
             {more > 0 && <span className={MUTED}> · +{more} more</span>}
           </span>

@@ -34,7 +34,10 @@ export async function installDesignPackage() {
   const root = await mkdtemp(join(tmpdir(), "pier-design-"));
   const remove = () => rm(root, { recursive: true, force: true });
   try {
-    await run("node", [join(design, "scripts/pack.ts"), root], { cwd: repo });
+    // As it is packed in a public release, whose tree names its version.
+    const release = join(root, "manifest.json");
+    await writeFile(release, JSON.stringify({ build: { version: "v9.8.7" } }));
+    await run("node", [join(design, "scripts/pack.ts"), root, release], { cwd: repo });
     const project = join(root, "project");
     const modules = join(project, "node_modules");
     const home = join(modules, "@rubycatco/pier-design");

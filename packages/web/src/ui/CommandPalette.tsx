@@ -11,7 +11,7 @@ import { DOCS_HASH, navigateHash, type Place } from "../routes.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
 import { Keycap, useCompositionTracker, useShowShortcuts } from "./KeyboardShortcuts.tsx";
 import { leavePageIntent, runPageIntent } from "./pageIntents.ts";
-import { messageOf, useActors, useChannels, useDocs, useSession, useTasks } from "./session.ts";
+import { messageOf, useActors, useChannels, useDocs, useInbox, useSession, useTasks } from "./session.ts";
 
 const PAGE_ICONS: Readonly<Record<string, Parameters<typeof Icon>[0]["name"]>> = {
   "page:threads": "thread",
@@ -25,6 +25,7 @@ const PAGE_ICONS: Readonly<Record<string, Parameters<typeof Icon>[0]["name"]>> =
   "page:scheduled": "scheduled",
   "page:computers": "computers",
   "page:usage": "usage",
+  "page:recap": "recap",
   "page:manage": "manage",
   "page:settings": "settings",
   "action:new-task": "plus",
@@ -123,6 +124,7 @@ function PaletteBody({
   const { api, me, boardView, refreshAfterMutation } = useSession();
   // Mounted only while the palette is on screen, so these are read (and kept fresh) only then. They are the Board's,
   // the Docs page's and the sidebar's own queries.
+  const whatIsNew = useInbox();
   const channels = useChannels().data?.channels;
   const actors = useActors().data?.actors;
   const openTasks = useTasks("open").data?.tasks;
@@ -167,6 +169,7 @@ function PaletteBody({
 
   const markRead = async (kind: "task" | "doc"): Promise<void> => {
     const noun = kind === "task" ? "Tasks" : "Docs";
+    if (whatIsNew.isPlaceholderData) return reportFailure(`Could not mark ${noun} as read`, "What is new is still loading. Try again in a moment.");
     try {
       const { marked } = await api.markAllRead(kind);
       await refreshAfterMutation(queryPrefix("inbox"));

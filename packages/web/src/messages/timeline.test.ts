@@ -120,6 +120,8 @@ describe("messages from before", () => {
     const some = withEarlier(fromNewestPage(page(7, 9)), page(4, 6));
 
     expect(seqs(withEarlier(some, page(4, 6)))).toEqual([4, 5, 6, 7, 8, 9]);
+    // The second copy is no sign that nothing comes before.
+    expect(withEarlier(some, page(4, 6)).hasEarlier).toBe(true);
     expect(seqs(withEarlier(some, page(2, 5)))).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
   });
 

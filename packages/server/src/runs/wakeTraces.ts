@@ -14,7 +14,8 @@
  * channel broadcasts that only counted as unread, the turn starts and ends a Run reports (numbered by the daemon's
  * per-Run increasing `turn_seq`; a resent turn number is recorded once), and failures, saying whether the server or
  * the runtime decided. One delivery is one row, linked through `wake_trace_sources` to every message it answers.
- * Rows are kept 7 days. The owner reads every record as written: `GET /api/debug/messages/:id/trace`,
+ * Rows are kept 7 days. All that outlives them is when each numbered turn started, which moves to the turn's own row
+ * (`run_turn_usage.started_at`) as its record is deleted. The owner reads every record as written: `GET /api/debug/messages/:id/trace`,
  * `GET /api/debug/traces`, and `trace:new` on `/ws/web` (owners only). Agents read the same two endpoints with
  * `pier debug trace [<target>:<seq>] [--agent] [--run]`; anyone else gets `FORBIDDEN`. Looking marks nothing read:
  * the CLI finds the message through `GET /api/refs`.
@@ -29,7 +30,7 @@ import { isRootOfConversation, root, targetFor, visibleTo } from "../conversatio
 import type { DbPool, DbTx } from "../db/client.ts";
 import { AgentNotFoundError } from "../errors.ts";
 import type { Actor } from "../auth/tokens.ts";
-import { actors, conversations, messages, wakeTraces, wakeTraceSources } from "../db/schema.ts";
+import { actors, conversations, messages, runTurnUsage, wakeTraces, wakeTraceSources } from "../db/schema.ts";
 import { agentSight, forAgent } from "./wakeTracesForAgents.ts";
 import { actorNamed } from "../actors/handles.ts";
 
@@ -147,9 +148,25 @@ export async function sourcesHandedTo(db: DbPool, turns: readonly FailedTurn[]):
   return handed;
 }
 
-/** Forgets records older than a week. */
+/**
+ * Forgets records older than a week, and keeps when each turn started with the turn (`run_turn_usage.started_at`). One
+ * statement does both, so one that fails forgets nothing and the next hour's makes up for it. The start is when the
+ * server heard of it and the end is by the daemon's clock: a start after its end is kept as the end, a turn of no
+ * length. A start kept before stays: a daemon may report the turn again once the first record of it is gone.
+ */
 export async function forgetOldTraces(db: DbPool, now: Date): Promise<void> {
-  await db.delete(wakeTraces).where(lt(wakeTraces.at, new Date(now.getTime() - TRACE_RETENTION_MS)));
+  const gone = db.$with("gone").as(
+    db
+      .delete(wakeTraces)
+      .where(lt(wakeTraces.at, new Date(now.getTime() - TRACE_RETENTION_MS)))
+      .returning({ step: wakeTraces.step, runId: wakeTraces.runId, turnSeq: wakeTraces.turnSeq, at: wakeTraces.at }),
+  );
+  await db
+    .with(gone)
+    .update(runTurnUsage)
+    .set({ startedAt: sql`least(${gone.at}, ${runTurnUsage.endedAt})` })
+    .from(gone)
+    .where(and(eq(gone.step, "turn_start"), eq(runTurnUsage.runId, gone.runId), eq(runTurnUsage.turnSeq, gone.turnSeq), isNull(runTurnUsage.startedAt)));
 }
 
 /** A step and why, as compared from one record of an agent and a message to the next. */

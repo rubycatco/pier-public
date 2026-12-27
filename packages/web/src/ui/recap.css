@@ -1,0 +1,59 @@
+/* The Day recap's own layout (T-2175). It loads with the page: classes used only here would grow the first load. */
+
+.recap-rankings {
+  row-gap: 20px;
+}
+
+.recap-jobs {
+  height: 7rem;
+}
+
+.recap-counts {
+  height: 4rem;
+}
+
+@media (min-width: 40rem) {
+  .recap-jobs {
+    height: 9rem;
+  }
+  .recap-counts {
+    height: 5rem;
+  }
+}
+
+/* Room for the outline of the Task's stub, which is taller than the line. */
+.recap-task {
+  display: block;
+  overflow: hidden;
+  padding-block: 2px;
+  text-overflow: ellipsis;
+}
+
+/* On a phone a Task's title is worth a second line. */
+@media (max-width: 40rem) {
+  .recap-task {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+}
+
+@container (min-width: 42rem) {
+  .recap-figures {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 48rem) {
+  .recap-two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .recap-three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  /* A ranking left alone in its row has the whole of it. */
+  .recap-rankings > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}

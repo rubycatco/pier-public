@@ -5,7 +5,7 @@ import { actorKindSchema, actorRoleSchema, conversationKindSchema, docStatusSche
 import {
   MAX_AVATAR_SEED_LENGTH,
   MAX_SEEN_MESSAGE_IDS, READ_AT_HEADER, RECEIPT_STATES, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER, SESSION_COOKIE, SESSION_KEY_HEADER,
-  type DiscoveryResponse, type ChangelogResponse, type ConversationDto, type InboxDocSummary, type InboxGroupSummary, type InboxLastMessage, type InboxNeedsMeMessage, type InboxResponse, type InboxTaskSummary, type InboxThreadsSummary, type MarkReadResponse, type MeResponse, type MessageDto,
+  type DiscoveryResponse, type ChangelogResponse, type ConversationDto, type InboxAsk, type InboxDocSummary, type InboxGroupSummary, type InboxLastMessage, type InboxNeedsMeMessage, type InboxResponse, type InboxTaskSummary, type InboxThreadsSummary, type MarkReadResponse, type MeResponse, type MessageDto,
   type ImageSizeDto, type ReceiptDto, type TaskReportDto, type ThreadReplyPreview, type ThreadSummaryDto, type ReadMessagesResponse, type SendMessageResponse, type UnseenMessagesResponse,
 } from "@pier/shared/protocol";
 
@@ -117,6 +117,14 @@ const inboxTaskSummary = z.object({
   waiting_note: z.string().nullable(),
 }) satisfies z.ZodType<InboxTaskSummary>;
 
+const inboxAsk = z.object({
+  task_id: z.uuid(),
+  workroom_conversation_id: z.uuid(),
+  waiting_event_id: z.uuid().nullable(),
+  waiting_since: z.iso.datetime().nullable(),
+  later_until: z.iso.datetime().optional(),
+}) satisfies z.ZodType<InboxAsk>;
+
 const inboxDocSummary = z.object({
   discussion: z.object({ unread: sequence.max(99), unread_capped: z.boolean(), mentioned: z.boolean() }).optional(),
   title: z.string(),
@@ -124,6 +132,7 @@ const inboxDocSummary = z.object({
   version: z.int().positive(),
   open_comments: sequence,
   needs_me: z.boolean(),
+  for_me: z.object({ number: z.int().positive(), author: z.string(), text: z.string(), count: z.int().positive() }).optional(),
 }) satisfies z.ZodType<InboxDocSummary>;
 
 const models = {
@@ -171,6 +180,9 @@ const models = {
     docs: inboxGroupSummary.optional(),
     threads: inboxThreadsSummary.optional(),
     next_before: z.string().nullable().optional(),
+    attention: z.object({ count: sequence, capped: z.boolean() }).optional()
+      .describe("With needs_me=true alone: how many things wait on the person, less what they put off."),
+    asks: z.array(inboxAsk).optional().describe("With needs_me=true alone: each thing a Task asks the person."),
   }) satisfies z.ZodType<InboxResponse>,
   MessagePage: z.object({
     conversation, messages: z.array(message), last_seq: sequence, last_read_seq: sequence,
@@ -249,7 +261,7 @@ const operations = {
   },
   getInbox: {
     summary: "List conversations with unread activity, or all participated threads, Tasks and Docs (only threads with kind=thread) when include_read=true.",
-    description: "For an agent, only the unread conversations where it owes a response, unless all=true.",
+    description: "For an agent, only the unread conversations where it owes a response, unless all=true. For a person, needs_me=true on its own returns only what waits on them, already counted: a cheap read for a badge.",
     parameters: queryParameters(apiV1.getInbox.query),
     responses: {
       ...protectedResponses,

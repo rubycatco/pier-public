@@ -12,7 +12,7 @@ node checks/run.mjs -- <command that starts your driver>
 
 The driver reads one JSON object per line on stdin and answers each with one JSON object on one line of stdout, in order. Nothing else may go to stdout; stderr is free. Every answer has `"ok": true`, or `"ok": false` and an `"error"` text.
 
-When a rule forbids what is asked, the answer is `{"ok": false, "refused": true, "error": "…"}`, and nothing has changed. What is not there is refused in the same way (CONVERSATIONS 3). Set `refused` only for these, never for a fault of the driver or a request it does not know: some scenarios expect a refusal.
+When a rule forbids what is asked, the answer is `{"ok": false, "refused": true, "error": "…"}`, and nothing has changed, except that comments may now count as read (DOCUMENTS 6). What is not there is refused in the same way (CONVERSATIONS 3). Set `refused` only for these, never for a fault of the driver or a request it does not know: some scenarios expect a refusal.
 
 Each scenario gets a new process and, in the environment variable `STATE_DIR`, a new empty directory. Some scenarios kill the process (`SIGKILL`) between two requests and start it again with the same `STATE_DIR`. Whatever was answered before must still hold. Keep everything you need in that directory. The checks never kill it in the middle of a request; WAKING 7 asks for more than they can test.
 
@@ -22,7 +22,7 @@ The requests of one scenario come one at a time, the next one after the answer.
 
 People and agents go by handle, channels by name. `<id>` is a string of your choosing.
 
-A **place** is one of `{"channel": "general"}`, `{"thread": "<id of the root message>"}`, `{"direct": "<handle of the other one>"}`, `{"task": "<id>"}`.
+A **place** is one of `{"channel": "general"}`, `{"thread": "<id of the root message>"}`, `{"direct": "<handle of the other one>"}`, `{"task": "<id>"}`, `{"doc": "<id>"}`. The last two are the workroom of the Task and the conversation of the Doc.
 
 Whoever acts is given as `"by": "<handle of a person>"` or `"turn": "<id of a turn>"`. Agents act only in turns.
 
@@ -51,7 +51,7 @@ Whoever acts is given as `"by": "<handle of a person>"` or `"turn": "<id of a tu
 
 | Request | Answer, besides `ok` |
 |---|---|
-| `{"op":"create_task","by":"alice","title":"…",["assignee":"ada"],["brief":"…"],["needs":["<task id>"]],["from":"<message id>"]}` | `id`, `not_woken` |
+| `{"op":"create_task","by":"alice","title":"…",["assignee":"ada"],["brief":"…"],["needs":["<task id>"]],["from":"<message id>"],["for":"<doc id>",["line":"…"]]}` `for`: the Doc it is for. `line`: text of the one line of that Doc it is made from (REFERENCES 4). | `id`, `not_woken` |
 | `{"op":"assign","by":"alice","task":"<id>","to":"bo"}` Also how an agent takes a Task: `to` is itself. | `not_woken` |
 | `{"op":"ask","turn":"<id>","task":"<id>","of":"bo","text":"…"}` `of` is a person or an agent. | `id` of the question, `not_woken` |
 | `{"op":"request","turn":"<id>","task":"<id>","text":"…"}` Requests the owner's approval. | `id` of the request |
@@ -64,6 +64,30 @@ Whoever acts is given as `"by": "<handle of a person>"` or `"turn": "<id of a tu
 | `{"op":"drop_need","by":"alice","task":"<id>","need":"<task id>"}` | `not_woken` |
 | `{"op":"task","by":"alice","task":"<id>"}` How the Task stands. | see below |
 | `{"op":"waiting_for","by":"alice"}` The Tasks that wait for that person. | `tasks`: their ids |
+
+**Docs** (DOCUMENTS)
+
+| Request | Answer, besides `ok` |
+|---|---|
+| `{"op":"create_doc","by":"alice","title":"…","text":"…",["in":<place>]}` `in` is its home, a channel or a direct conversation. Without it the Doc is to have none, so everyone sees it, also when a turn makes it. | `id` |
+| `{"op":"read_doc","by":"alice","doc":"<id>"}` The Doc with its comments. Whoever asks has then been shown all of them (DOCUMENTS 6). | see below |
+| `{"op":"read_doc","by":"alice","doc":"<id>","version":1}` An earlier version. Asked by the owner only. | `text` |
+| `{"op":"edit_doc","turn":"<id>","doc":"<id>","edits":[{"old":"…","new":"…"}],["reopen":true]}` A change by quoting (DOCUMENTS 2). `reopen`: also when the Doc is settled, which it then no longer is. | `version`: the number of the new one. `skipped`: the places in `edits`, from 0, of those that were not made |
+| `{"op":"write_doc","by":"alice","doc":"<id>","base":1,"text":"…",["keep_others":true],["reopen":true]}` The whole text, written from version `base` (DOCUMENTS 3). `keep_others`: the agent leaves what others wrote. | `version` |
+| `{"op":"settle_doc","by":"alice","doc":"<id>"}` | |
+| `{"op":"comment","by":"alice","doc":"<id>",["on":"…"],["reply_to":"<comment id>"],"text":"…"}` About the passage `on`, or a reply, or with neither about the whole Doc. Never both. | `id`, `not_woken` |
+| `{"op":"resolve","by":"alice","doc":"<id>","comment":"<id>"}` Resolves the comment thread that this comment began. | |
+
+The id of a comment is that of its message: `read`, `new` and `wakes` give the same one, and `name` and `links` take it as a message. When a change is refused because of unread comments, the one who asked has been shown them.
+
+**References** (REFERENCES)
+
+| Request | Answer, besides `ok` |
+|---|---|
+| `{"op":"name","of":<thing>}` How a text names that thing. | `id`: the name, such as `T-42` |
+| `{"op":"links","by":"alice","of":<thing>}` What points at it, as far as this reader can see. Never asked about a section. | `mentions`: the messages and Docs that name it, each once, in any order: `[{"message":"<id>"}, {"doc":"<id>"}]`. `count`: how many the reader is told there are. `tasks`: ids of Tasks. Of a message, those that came from it; of a Task, those that need it; of a Doc, those that are for it |
+
+A **thing** is `{"task": "<id>"}`, `{"doc": "<id>"}`, `{"doc": "<id>", "section": "<its heading>"}` or `{"message": "<id>"}`. The checks put the names you give into messages, comments, briefs and Docs, some with other characters right before or after them.
 
 **Coming back later** (WAKING 5.4)
 
@@ -113,21 +137,40 @@ So your implementation needs a clock that the driver can move. It stays moved wh
 - A brief, and the text a Task is reopened with, are messages. The checks do not mind whether they come before or after the event of the same change.
 - The `state` of a report is `created`, `waiting`, `done` or `canceled`. Its `text`, like that of an event, has to contain the words that were given with the change: the question, the answer, the request, the note, the result. What else it says is up to you. The event of a Task given to someone names them.
 - A thread nobody has replied to yet has no items.
+- `changed` stands on a message that carries versions of Docs (DOCUMENTS 8): `[{"doc": "<id>", "from": 1, "to": 3}]`, one entry for each stretch of versions that follow one another, in the order in which the Docs were made, then by version. `from` is the version before the first of them, 0 for a Doc that the turn has made. Leave `changed` out when there are none, or none that the reader may know of.
+- A comment is a message here like any other.
 - `ids` in the answer to `new` lists messages by id and reports by the id of their Task, those by others at least. Leave out events.
 
 ## `task`
 
 ```json
 {"ok": true, "state": "waiting", "assignee": "ada", "held_up": false,
+ "for": null,
  "waits": {"for": "alice", "kind": "approval", "id": "q2", "text": "May I merge it?"},
  "result": null,
  "decisions": [{"approved": false, "by": "alice", "asked_by": "ada", "request": "May I merge it now?", "note": "After the release."}]}
 ```
 
 - `state` is `open`, `waiting`, `done` or `canceled`. A finer state of yours counts as `open`.
+- `for`: the id of the Doc the Task is for, or `null`.
 - `held_up`: a Task it needs is not done (TASKS 6). Only that, not that it waits.
 - `waits` is `null` unless it waits; its `kind` is `answer` or `approval`. Of several things asked, give any one: the checks look at it only when there is one. `assignee`, `result` and `note` are `null` when there is none.
 - `decisions` has every approval and refusal in order.
+
+## `read_doc`
+
+```json
+{"ok": true, "text": "Ship in June.\n\nTell everyone.", "version": 2, "settled": false,
+ "comments": [
+   {"id": "m8", "by": "alice", "on": "Ship in May.", "text": "Too early.", "reply_to": null, "resolved": false, "changed_in": 2},
+   {"id": "m9", "by": "ada", "on": null, "text": "June, then.", "reply_to": "m8", "resolved": false, "changed_in": null}
+ ]}
+```
+
+- `text` is the whole text as it was written. The checks do not look at spaces and line breaks at its very end.
+- `comments` lists all of them, in the order in which they were made.
+- `on` is the passage as it was quoted, `null` for a reply and for a comment about the whole Doc.
+- `reply_to` is the first comment of the thread. The checks reply to no other, and look at `resolved` and `changed_in` only there. `changed_in` is the version in which the passage went, `null` while it stands.
 
 ## `wakes`
 
@@ -143,7 +186,7 @@ Starts every turn that can start now, and answers with them:
 - **Nothing starts a turn except this request.** Between two of them, calls pile up.
 - `in` is the place the turn belongs to. For a direct conversation it names the one who is not the agent.
 - `why` lists the reasons of the calls the turn is given, each once, in any order.
-- `messages` lists the ids of the messages that call on the agent and are given to the turn: only those that `send` answered with. Leave out what else the turn is shown, and texts that came with a change to a Task, such as a brief.
+- `messages` lists the ids of the messages that call on the agent and are given to the turn: only those that `send` or `comment` answered with. Leave out what else the turn is shown, and texts that came with a change to a Task, such as a brief.
 - The turn has then seen what it was given, briefs and texts of a reopening included (CONVERSATIONS 4).
 - `session` is the id of the session the turn is in. The driver makes these ids up, as an agent program would. The same id means that the model still has before it what earlier turns with that id were given and did. A driver that begins a new session for every turn is right as well (SESSIONS 6).
 - `input` is the whole text the agent program would be handed, letter by letter: memory, how the Task stands, why it was woken, the messages. Not the standing instructions. The checks look for words in it that a person or an agent wrote, without regard to case, and never for your own.

@@ -11,13 +11,15 @@ import type { OverviewMessage, OverviewRow, OverviewSection } from "../tasks/boa
 import { waitText, type WaitingFigure } from "../tasks/boardMetrics.ts";
 import { BackgroundFold, ProcessHint } from "./BoardBackground.tsx";
 import type { DeskProps } from "./BoardDesk.tsx";
+import { KeptPart } from "./KeptPart.tsx";
 import { LaterBackSlot } from "./LazyLater.tsx";
 import { PlaceLink } from "./TaskLink.tsx";
 import { Who } from "./Who.tsx";
 import { GTD_NAME } from "../tasks/gtdWords.ts";
 import { RefStub } from "./RefStub.tsx";
+import { useSession } from "./session.ts";
 
-type Settings = Pick<DeskProps, "background" | "phone" | "now" | "onSelectCard" | "onRegisterCard" | "selectedTaskRef"> & {
+type Settings = Pick<DeskProps, "background" | "phone" | "now" | "inboxFromKept" | "onSelectCard" | "onRegisterCard" | "selectedTaskRef"> & {
   /** Opens one request in Decisions, or the first a Task asks. */
   decide(id: string): void;
 };
@@ -33,7 +35,10 @@ function openFromCell(event: MouseEvent<HTMLDivElement>) {
 }
 
 function TaskLine({ row, section, settings }: { readonly row: OverviewRow; readonly section: OverviewSection["id"]; readonly settings: Settings }) {
-  const { card, ball, who, status, brief, tone, statusTitle, note, since, home } = row;
+  const { card, ball, who, brief, tone, statusTitle, note, since, home } = row;
+  const { fromKept = false } = useSession();
+  // As in `WorkLine` (`BoardDesk.tsx`): not known before the server has answered, so not said.
+  const status = fromKept && ball.kind === "unseen" ? "" : row.status;
   // In Upcoming, when it comes back leads and what comes next follows it: on one line together where the desk is wide,
   // and where it is narrow on top of a card, with its Home and unread count on the last line (T-1336).
   const upcoming = section === "upcoming";
@@ -134,7 +139,7 @@ function MessageLine({ entry, settings }: { readonly entry: OverviewMessage; rea
         <span className="overview-who" title={sender ? `@${sender}` : undefined}>{sender && <Who handle={sender} />}</span>
         {later ? (
           <span className="overview-state">
-            <span className="overview-status"><LaterBackSlot name={target} conversationId={conversationId} all={entry.multipleApprovals ? "approvals" : undefined} until={later} now={settings.now} /></span>
+            <span className="overview-status"><KeptPart when={settings.inboxFromKept}><LaterBackSlot name={target} conversationId={conversationId} all={entry.multipleApprovals ? "approvals" : undefined} until={later} now={settings.now} /></KeptPart></span>
             <span className="overview-note" title={where}>{where}</span>
           </span>
         ) : <span className="overview-status">{entry.approval ? "Approve" : "Reply"}</span>}

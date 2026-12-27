@@ -14,6 +14,7 @@ import {
   ago,
   allRuns,
   announced,
+  tasksAnnounced,
   anotherAgent,
   api,
   asRunOf,
@@ -904,6 +905,7 @@ describe("the workspace of a Task", () => {
     await orchestrator.handleFrame(workspace.runnerId, { type: "workspace:settled", task_ref: task.ref, path: worktree(task).path, outcome: "removed" });
     // The workroom got a line, and the Task has a worktree less: an open page shows both.
     expect(announced).toEqual([task.workroom_conversation_id, "tasks"]);
+    expect(tasksAnnounced).toEqual([[task.workroom_conversation_id]]);
     expect((await api.task(workspace.owner, task.ref)).body.task.workspaces).toEqual([]);
 
     // Said again, of a worktree that is no longer on record: nothing changed, nothing is announced.

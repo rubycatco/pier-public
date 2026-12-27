@@ -303,7 +303,7 @@ const docListStatuses = new Set<string>(DOC_LIST_STATUSES);
 
 /**
  * Which list a `GET /api/tasks`, `GET /api/docs` or `GET /api/inbox` is (T-1351), from the names of its parameters
- * and the fixed values of `status`, `kind`, `pinned` and `include_read` alone: never a target, a folder, a reference,
+ * and the fixed values of `status`, `kind`, `pinned`, `needs_me` and `include_read` alone: never a target, a folder, a reference,
  * a label or an id.
  */
 export function listVariant(route: string, url: string | undefined): string | undefined {
@@ -320,6 +320,7 @@ export function listVariant(route: string, url: string | undefined): string | un
   }
   const more = query.has("before") ? ":more" : "";
   if (route === "/api/inbox") {
+    if (query.get("needs_me") === "true") return "needs_me";
     const kind = query.get("kind");
     const which = kind === null ? "all" : conversationKinds.has(kind) ? kind : "other";
     return `${which}${query.get("include_read") === "true" ? ":read" : ""}${more}`;

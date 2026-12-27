@@ -34,9 +34,10 @@ export const docStatusSchema = z.enum(DOC_STATUSES);
 /**
  * `GET /api/inbox`: optional `kind` filters entries by conversation kind; `include_read=true` lists participated threads,
  * Tasks, and Docs (only threads with `kind=thread`) with keyset pagination. An agent's unread entries are those where it
- * owes a response unless `all=true`.
+ * owes a response unless `all=true`. `needs_me=true`, on its own, has only what waits on a person (`InboxNeeds`).
  */
 export const inboxQuerySchema = z.strictObject({
+  needs_me: z.literal("true").optional(),
   kind: conversationKindSchema.optional(),
   include_read: z.enum(["true", "false"]).optional(),
   all: z.enum(["true", "false"]).optional(),

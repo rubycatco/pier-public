@@ -1,5 +1,5 @@
-import { eq } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { and, eq, sql } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   type MessageTraceResponse,
@@ -11,12 +11,13 @@ import {
 } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { readStates, runners, runs, wakeTraces } from "../db/schema.ts";
-import { createActor, emptyDatabase, joinConversation, runsOf, seedWorkspace, type TestActor, type Workspace } from "../db/testing.ts";
+import { readStates, runners, runs, runTurnUsage, wakeTraces } from "../db/schema.ts";
+import { createActor, emptyDatabase, joinConversation, refuseTurnEnds, runsOf, seedWorkspace, type TestActor, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { MAX_INLINE_MESSAGE_TOKENS } from "./composeDelivery.ts";
 import { createOrchestrator, type Orchestrator } from "./orchestrator.ts";
+import { forgetOldTraces } from "./wakeTraces.ts";
 
 const NO_USAGE: TokenUsage = { input_new: 0, cache_read: 0, cache_write: 0, output: 0 };
 const MINUTE = 60_000;
@@ -151,6 +152,23 @@ export function describeWakeTraces(where: string, open: () => Promise<{ readonly
     if (run === undefined) throw new Error("no Run holds the slot");
     return run.id;
   }
+
+  /** The turns whose start is still on record. */
+  const startRecords = () => database.db.select({ turnSeq: wakeTraces.turnSeq }).from(wakeTraces).where(eq(wakeTraces.step, "turn_start")).orderBy(wakeTraces.seq);
+  /** The start each turn keeps in its own row. */
+  const kept = async () =>
+    (await database.db.select().from(runTurnUsage).orderBy(runTurnUsage.turnSeq)).map((turn) => turn.startedAt?.toISOString() ?? null);
+  /** Each turn's start and minutes, from its own row or else its record, as whoever shows a day reads them. */
+  const turns = () =>
+    database.db
+      .select({
+        turnSeq: runTurnUsage.turnSeq,
+        start: sql<string>`to_json(coalesce(${runTurnUsage.startedAt}, least(${wakeTraces.at}, ${runTurnUsage.endedAt})) AT TIME ZONE 'UTC')`,
+        minutes: sql<number>`extract(epoch FROM ${runTurnUsage.endedAt} - coalesce(${runTurnUsage.startedAt}, least(${wakeTraces.at}, ${runTurnUsage.endedAt}))) / 60`.mapWith(Number),
+      })
+      .from(runTurnUsage)
+      .leftJoin(wakeTraces, and(eq(wakeTraces.step, "turn_start"), eq(wakeTraces.runId, runTurnUsage.runId), eq(wakeTraces.turnSeq, runTurnUsage.turnSeq)))
+      .orderBy(runTurnUsage.turnSeq);
 
   describe(`what a message led to, ${where}`, () => {
     beforeEach(() => ready());
@@ -530,6 +548,79 @@ export function describeWakeTraces(where: string, open: () => Promise<{ readonly
       await ready();
       await orchestrator.reconcile();
       expect(await database.db.select().from(wakeTraces)).toEqual([]);
+    });
+
+    describe("when each turn started, once its record is forgotten", () => {
+      const WEEK = 7 * 24 * 60 * MINUTE;
+      let runId: string;
+
+      beforeEach(async () => {
+        const [run] = await database.db
+          .insert(runs)
+          .values({ agentId: workspace.agentId, targetConversationId: workspace.channelId, runnerId: workspace.runnerId, status: "idle" })
+          .returning({ id: runs.id });
+        runId = run?.id ?? "";
+      });
+
+      it("is the same as before, a start after its end counts as no time, and a turn that never ended is let go", async () => {
+        await turnStarts(runId, 1);
+        advance(10 * MINUTE);
+        await turnEnds(runId, { turnSeq: 1 });
+        // The machine's clock is behind the server's: the end it reports is before the start the server heard of.
+        await turnStarts(runId, 2);
+        await turnEnds(runId, { turnSeq: 2, endedAt: new Date(now.getTime() - MINUTE) });
+        await turnStarts(runId, 3);
+        await turnStarts(runId);
+
+        const before = await turns();
+        expect(before).toEqual([
+          { turnSeq: 1, start: "2026-12-07T08:00:00", minutes: 10 },
+          { turnSeq: 2, start: "2026-12-07T08:09:00", minutes: 0 },
+        ]);
+        expect(await kept()).toEqual([null, null]);
+
+        await forgetOldTraces(database.db, new Date(now.getTime() + WEEK + 1));
+        expect(await database.db.select().from(wakeTraces)).toEqual([]);
+        expect(await turns()).toEqual(before);
+        expect(await kept()).toEqual(["2026-12-07T08:00:00.000Z", "2026-12-07T08:09:00.000Z"]);
+      });
+
+      it("a start that cannot be kept is not forgotten either, and the next hour does both", async () => {
+        await turnStarts(runId, 1);
+        advance(10 * MINUTE);
+        await turnEnds(runId, { turnSeq: 1 });
+        advance(WEEK);
+        const allow = await refuseTurnEnds(database.db);
+        const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        try {
+          await orchestrator.reconcile();
+          expect(logged).toHaveBeenCalledWith(expect.stringContaining("Forgetting old records"), expect.anything());
+        } finally {
+          logged.mockRestore();
+          await allow();
+        }
+        expect(await startRecords()).toEqual([{ turnSeq: 1 }]);
+        expect(await kept()).toEqual([null]);
+
+        advance(60 * MINUTE);
+        await orchestrator.reconcile();
+        expect(await startRecords()).toEqual([]);
+        expect(await kept()).toEqual(["2026-12-07T08:00:00.000Z"]);
+      });
+
+      it("a start reported again after it was kept does not replace it", async () => {
+        await turnStarts(runId, 1);
+        advance(10 * MINUTE);
+        await turnEnds(runId, { turnSeq: 1 });
+        advance(WEEK);
+        await forgetOldTraces(database.db, now);
+        await turnStarts(runId, 1);
+        expect(await startRecords()).toEqual([{ turnSeq: 1 }]);
+
+        await forgetOldTraces(database.db, new Date(now.getTime() + WEEK + 1));
+        expect(await startRecords()).toEqual([]);
+        expect(await kept()).toEqual(["2026-12-07T08:00:00.000Z"]);
+      });
     });
   });
 }

@@ -624,6 +624,11 @@ export const runTurnUsage = pgTable(
       .notNull()
       .references(() => runs.id, { onDelete: "cascade" }),
     turnSeq: integer("turn_seq").notNull(),
+    /**
+     * When the server heard that the turn started, or `endedAt` where that is earlier. Set as the turn's `turn_start`
+     * record is forgotten (runs/wakeTraces.ts `forgetOldTraces`): NULL until then, and for a turn that had no such record.
+     */
+    startedAt: timestamp("started_at", { withTimezone: true }),
     /** By the daemon's clock when it said, else when the server heard. */
     endedAt: timestamp("ended_at", { withTimezone: true }).notNull(),
     inputTokens: bigint("input_tokens", { mode: "number" }).notNull(),
@@ -632,7 +637,11 @@ export const runTurnUsage = pgTable(
     outputTokens: bigint("output_tokens", { mode: "number" }).notNull(),
     usageByModel: jsonb("usage_by_model").$type<readonly ModelTokens[]>().notNull().default([]),
   },
-  (table) => [primaryKey({ columns: [table.runId, table.turnSeq] })],
+  (table) => [
+    primaryKey({ columns: [table.runId, table.turnSeq] }),
+    // Finds the turns of a day.
+    index("idx_run_turn_usage_ended_at").on(table.endedAt),
+  ],
 );
 
 /**

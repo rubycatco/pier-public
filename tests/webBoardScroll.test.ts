@@ -1,5 +1,6 @@
 /** The Board's Overview holds still while its reader scrolls it, though Tasks move on it meanwhile (T-1916). */
 
+import type { Page } from "playwright";
 import { expect } from "vitest";
 
 import type { TaskResponse } from "../packages/shared/src/protocol/index.ts";
@@ -16,6 +17,10 @@ interface Seen {
   readonly there: boolean;
   readonly at: number;
 }
+
+/** Once the page has read of `text`, whether it shows it or not. */
+const hears = (page: Page, text: string) =>
+  page.waitForResponse(async (response) => response.url().includes("/api/") && (await response.text().catch(() => "")).includes(text), { timeout: 10_000 });
 
 describeWeb("Scrolling the Board (T-1916)", () => {
   it("moves with the reader alone, and shows what changed above them once they stop", { timeout: 60_000 }, async ({
@@ -57,9 +62,9 @@ describeWeb("Scrolling the Board (T-1916)", () => {
         const { task } = await make("Paint the quay", workspace.agent.handle);
         await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" });
         await api("PATCH", `/api/tasks/${task.ref}`, { status: "waiting", waiting_on: "answer", waiting_note: "Which color?" }, workspace.agent.token);
-        // The header is not held: it says that the page knows of the request, while the list does not show it yet.
-        await page.getByRole("button", { name: /^Decisions.*1/ }).waitFor({ timeout: 10_000 });
+        await known;
       };
+      const known = hears(page, "Which color?");
       const asking = { over: false };
       const asked = ask().finally(() => { asking.over = true; });
       while (!asking.over) await turn(4);
@@ -80,6 +85,66 @@ describeWeb("Scrolling the Board (T-1916)", () => {
       expect(inList(all.at(-1)!)).toBeGreaterThan(inList(all[0]!) + 30);
     } finally {
       await context.close();
+    }
+  });
+
+  it("draws nothing of a phone's page while it is scrolled, and all that changed once it stops; a computer's goes on", { timeout: 90_000 }, async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const make = (title: string) => api<TaskResponse>("POST", "/api/tasks", { title, home: `#${workspace.channelName}`, assignee: workspace.agent.handle });
+    for (let n = 1; n <= 30; n++) await make(`Splice line ${n}`);
+    for (const phone of [true, false]) {
+      const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: phone ? 390 : 1280, height: 700 } });
+      try {
+        const page = await context.newPage();
+        await signIn(page);
+        await page.goto(`${server.url}/#/board`);
+        const desk = page.locator("[data-board-desk]");
+        await page.locator(".overview-line").nth(16).waitFor();
+        const decisions = page.getByRole("button", { name: /^Decisions/ });
+        const before = await decisions.textContent();
+        await page.waitForTimeout(400);
+        // From within the page, so that a busy test machine does not make a pause that ends the scroll.
+        await desk.evaluate((view) => {
+          const { requestAnimationFrame, MutationObserver, document } = view.ownerDocument.defaultView!;
+          const state = { changes: [] as string[], scrolls: true };
+          Object.assign(globalThis, { state });
+          let by = 2;
+          const step = () => {
+            if (!state.scrolls) return;
+            if (view.scrollTop + view.clientHeight >= view.scrollHeight - 2) by = -2;
+            if (view.scrollTop <= 2) by = 2;
+            view.scrollTop += by;
+            requestAnimationFrame(step);
+          };
+          view.addEventListener("scroll", () => {
+            new MutationObserver((all: readonly { type: string; target: { nodeName: string; textContent: string | null } }[]) => state.changes.push(...all.map(({ type, target }) => `${type} of ${target.nodeName}: ${target.textContent?.slice(0, 60)}`)))
+              .observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+          }, { once: true });
+          step();
+        });
+        const title = `Rig the mast ${phone ? "by phone" : "at the desk"}`;
+        const known = hears(page, title);
+        const { task } = await make(title);
+        await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" });
+        await api("PATCH", `/api/tasks/${task.ref}`, { status: "waiting", waiting_on: "answer", waiting_note: "Which rope?" }, workspace.agent.token);
+        await known;
+        const asked = desk.locator('[data-desk-section="requests"] .overview-line', { hasText: title });
+        if (phone) await page.waitForTimeout(500);
+        else await expect.poll(() => decisions.textContent()).not.toBe(before);
+        expect(await asked.count()).toBe(0);
+        const changes = await page.evaluate(() => {
+          const { state } = globalThis as unknown as { state: { changes: string[]; scrolls: boolean } };
+          state.scrolls = false;
+          return state.changes;
+        });
+        // Not only the list: drawing any of the page makes the scroll stutter on a phone.
+        if (phone) expect(changes).toEqual([]);
+        await asked.waitFor();
+        await expect.poll(() => decisions.textContent()).not.toBe(before);
+      } finally {
+        await context.close();
+      }
     }
   });
 

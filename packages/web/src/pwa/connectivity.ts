@@ -69,10 +69,14 @@ export interface ConnectivitySnapshot {
 
 const ONLINE_SNAPSHOT: ConnectivitySnapshot = { offline: false, canSend: true };
 const OFFLINE_SNAPSHOT: ConnectivitySnapshot = { offline: true, canSend: false };
+/** Drawn from what this browser kept, with the first `/api/me` still to answer: nothing says the server is gone. */
+const CONFIRMING_SNAPSHOT: ConnectivitySnapshot = { offline: false, canSend: false };
 
 export interface ConnectivityControllerOptions {
   readonly expectedActorId: string;
   readonly initialBrowserOnline?: boolean | undefined;
+  /** The page stands before the server said who is signed in (`kept/opening.ts`): `verifyNow` asks for the first time. */
+  readonly unconfirmed?: boolean | undefined;
   readonly retryBaseMs?: number | undefined;
   readonly retryMaxMs?: number | undefined;
   fetchMe(): Promise<Actor>;
@@ -96,7 +100,9 @@ export function createConnectivityController(options: ConnectivityControllerOpti
   const retryMaxMs = Math.max(retryBaseMs, options.retryMaxMs ?? 15_000);
   let browserOnline = options.initialBrowserOnline ?? true;
   let socketOffline = false;
-  let needsIdentityVerify = !browserOnline;
+  /** Until the first `/api/me` answered or failed. */
+  let confirming = options.unconfirmed === true;
+  let needsIdentityVerify = !browserOnline || confirming;
   let outageEpoch = 0;
   let verifyingEpoch: number | undefined;
   let retryAttempt = 0;
@@ -112,7 +118,9 @@ export function createConnectivityController(options: ConnectivityControllerOpti
   };
 
   const computeSnapshot = (): ConnectivitySnapshot =>
-    !disposed && browserOnline && !socketOffline && !needsIdentityVerify ? ONLINE_SNAPSHOT : OFFLINE_SNAPSHOT;
+    disposed || !browserOnline || socketOffline ? OFFLINE_SNAPSHOT
+    : !needsIdentityVerify ? ONLINE_SNAPSHOT
+    : confirming ? CONFIRMING_SNAPSHOT : OFFLINE_SNAPSHOT;
 
   let snapshot = computeSnapshot();
 
@@ -129,6 +137,7 @@ export function createConnectivityController(options: ConnectivityControllerOpti
     retryAttempt = 0;
     if (markSocketOffline) socketOffline = true;
     needsIdentityVerify = true;
+    confirming = false;
     outageEpoch += 1;
     verifyingEpoch = undefined;
     emitIfChanged();
@@ -162,6 +171,7 @@ export function createConnectivityController(options: ConnectivityControllerOpti
         return;
       }
       retryAttempt = 0;
+      confirming = false;
       needsIdentityVerify = false;
       verifyingEpoch = undefined;
       emitIfChanged();
@@ -177,6 +187,7 @@ export function createConnectivityController(options: ConnectivityControllerOpti
         return;
       }
       // Transient failure while online/live: keep writes blocked and retry with bounded exponential backoff.
+      confirming = false;
       emitIfChanged();
       scheduleRetry(epoch);
     }

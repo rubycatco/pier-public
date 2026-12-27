@@ -200,6 +200,7 @@ describeWeb("Requests that move by themselves (T-1810)", () => {
       const sent = sentBy(page);
       await signIn(page);
       await page.goto(`${server.url}/#/t/${task.ref}`);
+      await page.getByRole("button", { name: "Decide…" }).click();
       await page.locator(decline).waitFor();
       await settle(page);
       const aim = await middle(page.locator(decline));
@@ -211,6 +212,7 @@ describeWeb("Requests that move by themselves (T-1810)", () => {
       // What is written in a reply is the same in both windows, and so is whether it is open.
       const other = await context.newPage();
       await other.goto(`${server.url}/#/t/${task.ref}`);
+      await other.getByRole("button", { name: "Decide…" }).click();
       await other.getByRole("button", { name: "Other…" }).click();
       const field = page.locator("[data-task-waiting] textarea");
       await field.waitFor();
@@ -353,6 +355,8 @@ describeWeb("Requests that move by themselves (T-1810)", () => {
       await beside.waitFor();
       await page.keyboard.press("Escape");
       await beside.waitFor({ state: "detached" });
+      // The list is wider now. Until it has noted its new size it takes no scroll for the reader's and stays at its end.
+      await settle(page);
       expect(await tapAsItHoldsItsPlace(page, options, SCROLLED, 7)).toMatchObject({ button: "Table", through: false });
       expect(sent).toEqual([]);
       // As far as the reader has just turned the wheel, it is theirs, though its event is still to come.

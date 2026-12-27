@@ -12,7 +12,9 @@
 
 import { expect } from "vitest";
 
-import type { RunsResponse, TaskResponse, WakesResponse } from "../packages/shared/src/protocol/index.ts";
+import { runs as runRows } from "../packages/server/src/db/schema.ts";
+import { startRun } from "../packages/server/src/db/testing.ts";
+import { RUN_ID_HEADER, type RunsResponse, type TaskResponse, type WakesResponse } from "../packages/shared/src/protocol/index.ts";
 
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
@@ -23,7 +25,7 @@ function centerY(box: { y: number; height: number } | null): number {
 
 describeWeb("Board live Task status in WebKit (T-201)", () => {
   it("distinguishes scheduled wake, due, queued slot wait, active Run, Asking @agent, and nobody-on-it cards without false alarms on query failures", async ({
-    web: { api, browser, server, signIn, workspace },
+    web: { api, browser, database, server, signIn, workspace },
   }) => {
     const reviewerHandle = "reviewer201";
     await api("POST", "/api/agents", {
@@ -126,6 +128,17 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
     };
     let hasPr = false;
     let taskQueuedWakeMode: "server" | "null" | "omit" = "server";
+
+    const setter = await database.db.transaction((tx) => startRun(tx, workspace, { targetConversationId: workspace.channelId }));
+    /** Has the page read the wakes again: one is set. A message alone says that none changed (T-2122). */
+    const wakesChange = async (reason: string): Promise<void> => {
+      const response = await fetch(`${server.url}/api/wakes`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${workspace.runnerToken}`, [RUN_ID_HEADER]: setter.id, "content-type": "application/json" },
+        body: JSON.stringify({ in_seconds: 86_400, reason }),
+      });
+      expect(response.status, await response.text()).toBeLessThan(300);
+    };
 
     const context = await browser.newContext({
       serviceWorkers: "block",
@@ -232,14 +245,15 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       // Human-assigned in_progress Task never says nobody is on it.
       expect(await liveSlot(taskHuman.ref).count()).toBe(0);
 
-      // The workroom changes while the Board is open. A PR event has no corresponding Task status change.
+      // The Task's row changes while the Board is open, with its status as it was. The server names the Task, as it does
+      // for news of its pull request (web/changeEvents.test.ts).
       hasPr = true;
-      await api("POST", `/api/conversations/${taskB.ref}/messages`, { content: "Refresh PR evidence." });
+      await api("PATCH", `/api/tasks/${taskB.ref}`, { labels: { area: "previews" } });
       await expect.poll(() => cardIn("upcoming", taskB.ref).count()).toBe(1);
       expect(await card(taskB.ref).textContent()).toContain("PR #274 · CI/review");
       expect(await ball(taskB.ref)).toBe("pr");
       hasPr = false;
-      await api("POST", `/api/conversations/${taskB.ref}/messages`, { content: "Refresh after closing." });
+      await api("PATCH", `/api/tasks/${taskB.ref}`, { labels: { area: null } });
       await expect.poll(() => cardIn("nobody", taskB.ref).count()).toBe(1);
 
       // Step 2: taskA's wake becomes due -> shows `Due now`.
@@ -255,11 +269,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
           },
         ],
       };
-      // Trigger live invalidation of ["wakes"] via a real message event (conv:updated).
-      await api("POST", `/api/conversations/${encodeURIComponent(`#${workspace.channelName}`)}/messages`, {
-        content: "refresh wakes",
-        idempotency_key: "t201-refresh-1",
-      });
+      await wakesChange("refresh wakes");
       await expect.poll(async () => (await liveSlot(taskA.ref).textContent()) ?? "").toContain("Due now");
       // Due is still coming back until a Run starts.
       expect(await ball(taskA.ref)).toBe("time");
@@ -362,19 +372,13 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
 
       // Step 5a: Query failure on /api/wakes while stale empty `{ wakes: [] }` is cached must suppress `Nothing set to bring it back`.
       wakesMode = "fail";
-      await api("POST", `/api/conversations/${encodeURIComponent(`#${workspace.channelName}`)}/messages`, {
-        content: "trigger wakes refetch failure",
-        idempotency_key: "t201-refresh-2",
-      });
+      await wakesChange("trigger wakes refetch failure");
       await expect.poll(async () => await liveSlot(taskB.ref).count(), { timeout: 10_000 }).toBe(0);
       expect((await card(taskB.ref).textContent()) ?? "").not.toContain("Nothing set to bring it back");
 
       // Recover wakes -> nobody on it returns.
       wakesMode = "ok";
-      await api("POST", `/api/conversations/${encodeURIComponent(`#${workspace.channelName}`)}/messages`, {
-        content: "trigger wakes recovery",
-        idempotency_key: "t201-refresh-3",
-      });
+      await wakesChange("trigger wakes recovery");
       await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "", { timeout: 10_000 }).toBe(
         "nobody",
       );
@@ -420,6 +424,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       expect((await card(taskB.ref).textContent()) ?? "").not.toContain("Nothing set to bring it back");
     } finally {
       await context.close();
+      await database.db.update(runRows).set({ status: "stopped", endedAt: new Date() });
     }
   }, 35_000);
 

@@ -271,7 +271,7 @@ function tab(options: { readonly cooldownMs?: number } = {}) {
   return {
     step(
       next: { readonly entries?: readonly InboxEntry[]; readonly requests?: readonly InboxRequest[]; readonly tasks?: readonly Waiting[] },
-      how: { readonly live?: boolean; readonly hidden?: boolean; readonly enabled?: boolean; readonly minutes?: number } = {},
+      how: { readonly live?: boolean; readonly hidden?: boolean; readonly enabled?: boolean; readonly minutes?: number; readonly listed?: number } = {},
     ): boolean {
       clock += 1;
       if (next.entries !== undefined || next.requests !== undefined) {
@@ -286,6 +286,7 @@ function tab(options: { readonly cooldownMs?: number } = {}) {
         enabled: how.enabled ?? true, hidden: how.hidden ?? true, live: how.live ?? true,
         inbox, inboxUpdatedAt: inboxAt, waitingOnMeTasks: tasks, waitingUpdatedAt: tasksAt,
         now: T0 + (how.minutes ?? 0) * 60_000,
+        ...(how.listed === undefined ? {} : { listedAt: { inbox: T0 + how.listed * 60_000, tasks: T0 + how.listed * 60_000 } }),
       }).kind === "ring";
     },
   };
@@ -417,6 +418,30 @@ describe("harbour chime attention tracker (T-1186)", () => {
     expect(page.step({ requests: [asked("r1", at(60))] })).toBe(false);
     expect(page.step({ requests: [asked("r1")] }, { minutes: 60 - sec(5) })).toBe(false);
     expect(page.step({ entries: [entry("keel", "dm", 1, undefined, at(60 - sec(3)))] }, { minutes: 60 - sec(3) })).toBe(true);
+  });
+
+  it("does not ring for what a hidden tab's small read names and the full lists had left out, but for what came after them (T-2122)", () => {
+    const page = tab();
+    const old = { entries: [entry("keel", "dm", 7)], tasks: [waiting("t1", "e1")] };
+    expect(page.step({ entries: [], tasks: [] }, { hidden: false })).toBe(false);
+    // The full lists were read at minute 5; both of these are from minute 0.
+    expect(page.step(old, { minutes: 6, listed: 5 })).toBe(false);
+    expect(page.step({ entries: [...old.entries, entry("max", "dm", 2, undefined, at(6))] }, { minutes: 6, listed: 5 })).toBe(true);
+    // As many as before, one of them another; and sent while that full read was on its way.
+    expect(page.step({ entries: [...old.entries, entry("mia", "dm", 4, undefined, at(5 - sec(0.5)))] }, { minutes: 7, listed: 5 })).toBe(true);
+    // Back in view with the full lists, and hidden again: nothing of it is new.
+    expect(page.step({ entries: [entry("mia", "dm", 4), ...old.entries], tasks: old.tasks }, { hidden: false, minutes: 8 })).toBe(false);
+    expect(page.step({ entries: [...old.entries, entry("mia", "dm", 4)], tasks: old.tasks }, { minutes: 9, listed: 8 })).toBe(false);
+  });
+
+  it("rings once for what was sent before the tab was hidden and put off, when its time comes there, not when brought back by hand (T-2122)", () => {
+    for (const [minutes, rings] of [[60, true], [30, false]] as const) {
+      const page = tab();
+      expect(page.step({ entries: [], tasks: [waiting("t1", "e1", at(60))] }, { hidden: false })).toBe(false);
+      expect(page.step({ tasks: [waiting("t1", "e1", at(60))] }, { minutes: 10, listed: 5 })).toBe(false);
+      expect(page.step({ tasks: [waiting("t1", "e1")] }, { minutes, listed: 5 })).toBe(rings);
+      expect(page.step({ tasks: [waiting("t1", "e1")] }, { minutes: minutes + 1, listed: 5 })).toBe(false);
+    }
   });
 
   it("does not ring for three brought back by hand in the last minutes before their time, so a DM just after still does (tibo on #628)", () => {

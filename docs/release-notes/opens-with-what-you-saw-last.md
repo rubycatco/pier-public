@@ -1,0 +1,4 @@
+## Changed
+
+- Opening the web page shows the inbox, the Board or a channel at once, as you saw them last, and then brings them up to date in place. Until the server has answered, their buttons do nothing and nothing counts as read. Without a connection they stay to read.
+- For this the browser keeps a copy on the device: the inbox and Activity lists with their short previews, also of direct messages, the Board's Tasks, the names of channels, people and agents, and the last 20 messages of the ten channels you looked at last, with the short previews of the threads under them. It does not keep the direct conversations, threads and Task conversations themselves, nor Docs or attachments. The copy is deleted when you sign out, when your sign-in ends or is refused, and when someone else signs in on that browser. If a sign-in is ended from another device, this one can show the copy for a moment when it opens, and without a connection until the sign-in would have run out.

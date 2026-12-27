@@ -23,15 +23,16 @@ import { firstLoadAt, measureFirstLoad, webChangedSince } from "./web/firstLoad.
 
 /**
  * Ceilings of the channel page's first load and the fonts the service worker precaches, about 3% over what main measured
- * on 2026-12-23, once the portraits, the sign-in form, Activity and the Kit's lists loaded on their own (T-1744). What one change adds is judged below, against the branch it goes onto; these catch many small
- * additions together. Reaching one is the time to look for what can load later. Raise it, by about 3% again, with the
- * reason in the commit message.
+ * on 2026-12-23, once the portraits, the sign-in form, Activity and the Kit's lists loaded on their own (T-1744); the
+ * scripts' about 3% over what it measures since the page draws what the browser kept (T-2117, 2026-12-26). What one
+ * change adds is judged below, against the branch it goes onto; these catch many small additions together. Reaching one
+ * is the time to look for what can load later. Raise it, by about 3% again, with the reason in the commit message.
  */
 const WEB_BUNDLE_BUDGET: BundleBudgetLimits = {
-  maxEntryScriptBytes: 145_000,
-  maxEntryScriptBrotliBytes: 38_600,
-  maxInitialJsTotalBytes: 1_360_000,
-  maxInitialJsBrotliBytes: 374_000,
+  maxEntryScriptBytes: 151_000,
+  maxEntryScriptBrotliBytes: 40_400,
+  maxInitialJsTotalBytes: 1_400_000,
+  maxInitialJsBrotliBytes: 385_000,
   maxInitialCssTotalBytes: 244_000,
   maxInitialCssBrotliBytes: 31_600,
   // Only the two Latin weights of Ioskeley Mono are precached. Pier Sans loads when the workspace opens.
@@ -62,6 +63,7 @@ const FORBIDDEN_INITIAL_CHUNK_PREFIXES = [
   "/assets/Settings-",
   "/assets/Manage-",
   "/assets/ManageUsage-",
+  "/assets/Recap-",
   "/assets/Board-",
   "/assets/pageSky-",
   "/assets/Runs-",

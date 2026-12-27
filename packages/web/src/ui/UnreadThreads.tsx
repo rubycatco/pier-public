@@ -1,22 +1,11 @@
 import { Menu } from "@base-ui/react/menu";
-import { useContext, useRef } from "react";
+import { useRef } from "react";
 
 import { Icon, ICON_LABEL_BUTTON, UnreadBadge, Working } from "@pier/design/bits";
 import { POP, SURFACE } from "@pier/design/kit";
 
 import type { ThreadWorkingSummary } from "../messages/threadSignals.ts";
-import {
-  describeUnreadThread,
-  summarizeUnreadThreads,
-  type ReadThroughStep,
-  type UnreadThread,
-} from "../messages/unreadThreadQueue.ts";
-import { currentPushedFrom } from "../backTo.ts";
-import { unreadThreadHref } from "../messages/threadInbox.ts";
-import { oneLineTopic } from "../messages/threadTopic.ts";
-import { ALL_THREADS_HASH, hashForTarget, isPlainLeftClick, navigateHash, placeFromHash, THREADS_HASH } from "../routes.ts";
-import { PaneContext } from "./PaneContext.ts";
-import { RefStub } from "./RefStub.tsx";
+import { describeUnreadThread, summarizeUnreadThreads, type UnreadThread } from "../messages/unreadThreadQueue.ts";
 
 /**
  * The channel top bar's unread threads (T-1193): how many, and on a press the list of them in the order to read them,
@@ -91,76 +80,5 @@ export function UnreadThreadsMenu({
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.Root>
-  );
-}
-
-/**
- * Whether the thread on screen was opened from the Threads page (T-1213): beside it on a wide screen, or as a page of
- * its own on a phone, whose back control returns there. Its foot then offers the next unread thread anywhere.
- */
-export function useOpenedFromThreads(): boolean {
-  const pane = useContext(PaneContext);
-  const base = pane === null ? undefined : placeFromHash(pane.base);
-  const from = currentPushedFrom();
-  // Either of its views (T-1241).
-  return (base?.kind === "activity" && base.threads === true) || from === THREADS_HASH || from === ALL_THREADS_HASH;
-}
-
-/**
- * The foot of a thread opened unread (T-1193): the next unread thread of the same channel (`parent`), or of any when
- * it was opened from the Threads page (`parent` undefined, T-1213); after the last, that none is left. It takes the
- * open thread's place, so one close (or back) goes where the first was opened from however many were read (T-1193:10).
- */
-export function NextUnreadThread({ parent, step }: { readonly parent: string | undefined; readonly step: ReadThroughStep | undefined }) {
-  const pane = useContext(PaneContext);
-  if (step === undefined) return null;
-  if (step.kind === "done") {
-    return (
-      <p
-        role="status"
-        data-unread-threads-done
-        className="flex min-w-0 items-center gap-2 border-t border-hairline px-4 py-1.5 text-xs text-ink-600 dark:text-ink-300"
-      >
-        <Icon name="check" className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-        <span className="truncate">{parent === undefined ? "No more unread threads" : `No more unread threads in ${parent}`}</span>
-      </p>
-    );
-  }
-  const { next, left } = step;
-  const label = `Next unread thread, ${left === 1 ? "the last one" : `${left} left`}: ${describeUnreadThread(next)}`;
-  // From the Threads page, where its row there would open it (T-1213); in a channel, as before.
-  const href = parent === undefined ? unreadThreadHref(next.target, next.needsMeSeq) : hashForTarget(next.target);
-  // Beside a list the pane moves on in place; a thread opened as a page from Threads is replaced, keeping its way back.
-  const besidePage = pane !== null && (parent !== undefined || placeFromHash(pane.base)?.kind === "activity");
-  return (
-    <a
-      href={href}
-      data-next-unread-thread={next.seq}
-      aria-label={label}
-      title={label}
-      onClick={(event) => {
-        if (!isPlainLeftClick(event)) return;
-        if (besidePage) {
-          event.preventDefault();
-          pane.step(href);
-        } else if (parent === undefined) {
-          event.preventDefault();
-          navigateHash(href, "replace", history.state);
-        }
-      }}
-      className="flex min-w-0 items-center gap-2 border-t border-hairline px-4 py-1.5 text-xs text-ink-600 no-underline transition-colors hover:bg-ink-100/70 dark:text-ink-300 dark:hover:bg-ink-800/60"
-    >
-      <span className="shrink-0 font-medium text-ink-800 dark:text-ink-100">Next unread</span>
-      {parent === undefined ? (
-        // A channel's name may be long: it gives way, up to half the line, so the count and the arrow stay in view.
-        <RefStub text={next.target} cut className="max-w-1/2" />
-      ) : (
-        <span className="shrink-0 font-mono text-ink-500 tabular-nums dark:text-ink-400">#{next.seq}</span>
-      )}
-      <span className="min-w-0 flex-1 truncate">{oneLineTopic(next.topic) ?? next.latest?.text}</span>
-      <UnreadBadge unread={{ count: next.unread, capped: next.capped, mentioned: next.mentioned }} unit="new" />
-      <span className="shrink-0 text-ink-500 tabular-nums dark:text-ink-400">{left === 1 ? "last" : `${left} left`}</span>
-      <Icon name="next" className="size-3.5 shrink-0 text-ink-400" />
-    </a>
   );
 }

@@ -6,7 +6,6 @@ import { ChannelIcon, CHIP, Icon, TONE, UnreadBadge } from "@pier/design/bits";
 
 import { DOC_STATUS_LINE_SEPARATOR, docStatusLabel, docStatusLineParts, type DocRowColumns } from "../docs/docRow.ts";
 import type { DocFolderSelection, DocIndexRowView } from "../docs/docsIndex.ts";
-import { hashForDoc } from "../routes.ts";
 import { searchHighlights } from "../search.ts";
 import { formatCompactSidebarTime, formatFullDateTime } from "../time.ts";
 import { RefStub } from "./RefStub.tsx";
@@ -153,7 +152,7 @@ export function DocIndexRow({
     <li>
       <a
         ref={(element) => onRegisterRow(doc.ref, element)}
-        href={hashForDoc(doc.ref)}
+        href={row.href}
         data-doc-row={doc.ref}
         onClick={onOpen}
         className={`block min-h-11 px-3 py-2.5 transition-colors focus-visible:-outline-offset-2 sm:px-4 ${rowSurfaceClass(row)}`}

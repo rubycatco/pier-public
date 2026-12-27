@@ -44,6 +44,13 @@ function adjacentComposer(): HTMLTextAreaElement | undefined {
   return inputs.length === 1 ? inputs[0] : undefined;
 }
 
+/** Words selected to read them. Those selected in the editor keep no press elsewhere from moving the cursor. */
+function selectedToRead(): boolean {
+  const live = window.getSelection();
+  const at = live?.anchorNode;
+  return live?.isCollapsed === false && (at instanceof Element ? at : at?.parentElement)?.closest(".cm-content") == null;
+}
+
 export function DocBlockActions(props: Props) {
   const { scope, enabled, prose, paused, docRef, content, canEditBlock } = props;
   const { drafts } = useSession();
@@ -65,7 +72,7 @@ export function DocBlockActions(props: Props) {
     let selected = false;
     const down = (event: PointerEvent) => {
       clearTimeout(timer);
-      selected = window.getSelection()?.isCollapsed === false;
+      selected = root.querySelector(".doc-editor") === null && selectedToRead();
       if (event.target instanceof Node && !root.contains(event.target) && !bar.current?.contains(event.target)) dismiss();
     };
     const locate = (event: MouseEvent) => {
@@ -95,7 +102,7 @@ export function DocBlockActions(props: Props) {
     const click = (event: MouseEvent) => {
       clearTimeout(timer);
       if (event.detail > 1 || event.button || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented ||
-          (selected && !event.shiftKey) || (!event.shiftKey && window.getSelection()?.isCollapsed === false)) return;
+          (!event.shiftKey && (selected || selectedToRead()))) return;
       if (!(event.target instanceof HTMLElement) || event.target.closest("a,button,input,textarea,select,summary,[data-task-view],[role=button]")) return;
       const found = locate(event);
       if (!found) return;
@@ -110,7 +117,7 @@ export function DocBlockActions(props: Props) {
       if (!point || !canEditBlock) return;
       latest.current.onPrepare();
       const edit = () => {
-        if (!found.element.isConnected || (!event.shiftKey && window.getSelection()?.isCollapsed === false)) return;
+        if (!found.element.isConnected || (!event.shiftKey && selectedToRead())) return;
         dismiss();
         latest.current.onEdit({ ...point, extend: event.shiftKey });
       };

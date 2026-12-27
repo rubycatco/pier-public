@@ -15,7 +15,7 @@ import type {
 
 import { messageText } from "./messages/docReview.ts";
 import { marksMention } from "./messages/inboxSummary.ts";
-import type { ThreadUnreadMark } from "./messages/threadInbox.ts";
+import { threadsEntryUnread, type ThreadsEntryMark } from "./messages/threadInbox.ts";
 import { dmParentOfThread, isDmThreadConversation } from "./routes.ts";
 import { channelBareName, COLLAPSED_UNREAD_CAP, type PinnedSidebarEntry, type SidebarCollapsedState } from "./sidebar.ts";
 import { compareSidebarPlaces } from "./sidebarOrder.ts";
@@ -34,15 +34,13 @@ export function describeMobileUnread(unread: MobileUnread): string {
 }
 
 /**
- * The bottom bar's Threads badge (T-1207): how many threads have unread replies, `99+` past 99 as the Channels tab shows
- * its count, so a wide number never covers the icon; red when one mentions the reader. The tab's name keeps the exact number.
+ * The bottom bar's Threads badge (T-1207): how many threads have unread replies and Docs something for the reader, `99+` past 99 as the Channels tab shows
+ * its count, so a wide number never covers the icon; red when one mentions the reader, and for a Doc. The tab's name keeps
+ * the exact number.
  */
-export function mobileThreadsUnread(mark: ThreadUnreadMark): MobileUnread {
-  return {
-    count: Math.min(COLLAPSED_UNREAD_CAP, mark.threads),
-    capped: mark.threads > COLLAPSED_UNREAD_CAP,
-    mentioned: mark.mentioned,
-  };
+export function mobileThreadsUnread(mark: ThreadsEntryMark): MobileUnread {
+  const { count, capped, mentioned } = threadsEntryUnread(mark);
+  return { count: Math.min(COLLAPSED_UNREAD_CAP, count), capped: capped || count > COLLAPSED_UNREAD_CAP, mentioned };
 }
 
 export interface MobilePreview {

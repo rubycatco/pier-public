@@ -3,6 +3,7 @@
  * out on purpose: Pier's name and mark are for Pier.
  */
 export * from "./bits.tsx";
+export * from "./charts.tsx";
 export * from "./icons.ts";
 export * from "./kit.tsx";
 export * from "./kitSelect.tsx";

@@ -1,5 +1,6 @@
 import { docPassageSource } from "@pier/shared/protocol";
 
+import type { Format } from "./liveWrite.ts";
 import { parseDoc, type DocReadingScope } from "./toc.ts";
 
 export interface Span {
@@ -16,6 +17,8 @@ export interface EditPoint {
   readonly pos: number;
   readonly top?: number | undefined;
   readonly extend?: boolean | undefined;
+  /** What to make of the words from `pos` to `to`, which were selected while reading. */
+  readonly format?: { readonly what: Format; readonly to: number } | undefined;
 }
 
 /** The same units as the server's splitBlocks, with separators outside the editable range. */

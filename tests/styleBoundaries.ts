@@ -26,7 +26,7 @@ const PRESET_NAME = /^(?:[A-Z][A-Z\d]*_)*(?:BUTTON(?:_SM)?|FIELD|SELECT|MENU_ITE
 /** Kit components whose control takes its whole look from the page's classes. Those that add them to a preset are found. */
 const BARE_CONTROLS: Readonly<Record<string, string>> = { Select: "className", SuggestInput: "className" };
 /** The last three are where the controls were before the package, in the target branch of the change that moves them (T-1974). */
-const SHARED_FILES = new Set(["design/bits.tsx", "design/brand.tsx", "design/kit.tsx", "design/kitSelect.tsx", "ui/bits.tsx", "ui/kit.tsx", "ui/kitSelect.tsx"]);
+const SHARED_FILES = new Set(["design/bits.tsx", "design/brand.tsx", "design/charts.tsx", "design/kit.tsx", "design/kitSelect.tsx", "ui/bits.tsx", "ui/kit.tsx", "ui/kitSelect.tsx"]);
 /** The theme may style controls. */
 const THEME_FILES = new Set(["design/theme.css", "design/brand.css", "pixel/theme.css"]);
 

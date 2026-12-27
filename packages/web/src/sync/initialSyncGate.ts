@@ -11,6 +11,8 @@ import type { Liveness } from "./eventSocket.ts";
 
 /** Maximum time a cold load waits for the first `ready` before mounting the workspace anyway. */
 export const INITIAL_WS_WAIT_MS = 500;
+/** It is waited in steps. A page busy drawing what it kept hears no socket, and all that time counts as one of them. */
+const STEP_MS = 100;
 
 export interface InitialSyncGateOptions {
   readonly timeoutMs?: number | undefined;
@@ -48,9 +50,11 @@ export function createInitialSyncGate(options: InitialSyncGateOptions): InitialS
     options.onRelease();
   };
 
-  if (!released) {
-    timer = setTimeout(releaseBeforeReady, timeoutMs);
-  }
+  const wait = (left: number): void => {
+    const step = Math.min(left, STEP_MS);
+    timer = setTimeout(() => (left > step ? wait(left - step) : releaseBeforeReady()), step);
+  };
+  if (!released) wait(timeoutMs);
 
   return {
     get released() {

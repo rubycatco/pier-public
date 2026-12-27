@@ -8,7 +8,7 @@ A piece of work that someone answers for: which states it goes through, who may 
 - At most one **assignee**, a person or an agent.
 - A **state** (2).
 - A **workroom**: a conversation of its own. Its first message is the **brief**, if there is one: what is wanted, and all that whoever does it needs to know.
-- What it **needs** first (6), and where it **comes from** (7), if anywhere.
+- What it **needs** first (6), and where it **comes from** (7) or which Doc it is **for** (REFERENCES 4), if any.
 - What it waits for, while it waits (4), the decisions made on it (5), and its **result** once it has ended.
 
 ## 2. States
@@ -113,7 +113,7 @@ A Task can be made **from a message** that its maker can see. Then:
 
 A report is an entry of its own kind, added at the end like any other. An earlier one is never changed. It calls on nobody: not on those who follow the thread, not on the other one in a direct conversation. The people there find it new.
 
-A Task made from no message is seen by everyone.
+A Task made from no message is seen by everyone, unless it is for a Doc: then by whoever sees that Doc (REFERENCES 4).
 
 ## 8. The record in the workroom
 

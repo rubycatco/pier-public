@@ -4,8 +4,15 @@
  * Only the built static shell (HTML entry, content-hashed JS/CSS/WOFF2 bundles,
  * icons, and web app manifest) ever enters Cache Storage. Every `/api/*`,
  * `/ws/*`, `/auth/*`, `/git/*`, `/pair/*`, `/healthz`, and `/readyz` request
- * bypasses the worker completely so authenticated data and attachments never
- * rest in browser caches.
+ * bypasses the worker completely, so nothing the server says to a signed-in
+ * reader ever rests in Cache Storage.
+ *
+ * One thing it says does rest in this browser, and the page keeps that itself,
+ * never the worker (T-2117): the inbox with its short previews, the
+ * Board's Tasks, and the channels looked at last, in IndexedDB, so that opening
+ * Pier shows them at once. They are for one sign-in and are deleted when it ends
+ * (`../kept/kept.ts`). What is said in direct conversations, Docs and attachments
+ * are not kept; keeping any of them needs the owner's word first.
  *
  * Each build gets an atomic cache named `pier-shell-<version>`. A plain navigation
  * to the app (`/`, `/index.html`) gets this worker's cached `/index.html` at once,

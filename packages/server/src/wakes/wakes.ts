@@ -101,6 +101,14 @@ import { toMessageDto } from "../messages/queries.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
 import { DEFAULT_WAKE_DEPTH_LIMIT, SELF_WAKE, taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
 
+/**
+ * Said with a message or a change (`onMessageSent`, web/webHub.ts `conversationUpdated`) that is certain to have set,
+ * called off or moved on no wake, so that the pages do not read them again (T-2118). Left out wherever it is not
+ * certain: only this file, archiving a channel or an agent, and deleting a thread change wakes.
+ */
+export const WAKES_UNCHANGED = { wakesChanged: false } as const;
+export type WakesUnchanged = typeof WAKES_UNCHANGED;
+
 export interface WakeLimits {
   /** How many hops agents may wake agents by what they say; a wake, like a change to a Task, may go four times as far. */
   readonly depthLimit: number;
@@ -455,7 +463,7 @@ export async function listWakes(db: DbPool, actor: Actor, options: { readonly co
 
 /**
  * Posts the event of every wake whose time has come, each in a transaction of its own, and answers with the
- * conversations it posted into, or where a wake with a rule was moved on without a post. Safe to call as often as one likes: a wake's row is locked and looked at
+ * conversations it posted into, or where a wake was moved on or ended without a post. Safe to call as often as one likes: a wake's row is locked and looked at
  * again before anything is posted, so each wake has one event however many passes find it due, and a wake
  * with a rule one for each time it comes due.
  */
@@ -479,8 +487,8 @@ export async function fireDueWakes(db: DbPool, now: Date): Promise<string[]> {
 }
 
 /**
- * The conversation the wake's event was posted in, or a wake with a rule was moved on in; undefined when the wake
- * was no longer due, or had nothing to come back to. Exported for tests: a pass calls it through `fireDueWakes`.
+ * The conversation the wake's event was posted in, or a wake with a rule was moved on in, or that has nothing to come
+ * back to any more: those who see it had the wake listed. Undefined when the wake was no longer due. Exported for tests: a pass calls it through `fireDueWakes`.
  */
 export async function fireWake(tx: DbTx, wakeId: string, now: Date): Promise<string | undefined> {
   // Due is asked again under the lock: a wake with a rule that another pass has just moved on is still to come.
@@ -494,7 +502,7 @@ export async function fireWake(tx: DbTx, wakeId: string, now: Date): Promise<str
   const place = await placeToReturnTo(tx, wake.agentId, wake.conversationId);
   if (place === undefined || place.closedTask) {
     await tx.update(wakes).set({ canceledAt: now }).where(eq(wakes.id, wake.id));
-    if (place === undefined) return undefined;
+    if (place === undefined) return wake.conversationId;
     await record(tx, {
       conversationId: wake.conversationId,
       senderId: wake.agentId,
@@ -507,7 +515,7 @@ export async function fireWake(tx: DbTx, wakeId: string, now: Date): Promise<str
 
   if (!(await lockUnlessArchived(tx, place.lockIds))) {
     await tx.update(wakes).set({ canceledAt: now }).where(eq(wakes.id, wake.id));
-    return undefined;
+    return wake.conversationId;
   }
   const parsed = wake.every === null ? undefined : parseEvery(wake.every);
   const rule = parsed !== undefined && "rule" in parsed ? parsed.rule : undefined;

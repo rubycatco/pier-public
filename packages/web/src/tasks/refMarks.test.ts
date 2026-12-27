@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { TaskDto } from "@pier/shared/protocol";
 
-import { createRefMarks, heldFor, nextRead, refMark, SETTLED_FOR_MS, type AskedTasks, type HeldList } from "./refMarks.ts";
+import { createRefMarks, heldFor, nextRead, refMark, withChangedRows, type AskedTasks, type HeldList } from "./refMarks.ts";
 
 const task = (ref: string, status: TaskDto["status"]) => ({ ref, status }) as TaskDto;
 const list = (tasks: readonly TaskDto[], dataUpdatedAt: number, renewed: boolean): HeldList => ({ data: { tasks }, dataUpdatedAt, renewed });
@@ -27,24 +27,37 @@ describe("heldFor (T-1755)", () => {
 
 describe("nextRead", () => {
   const near = ["T-1", "T-2", "T-3", "T-4", "T-5"];
-  const before: AskedTasks = { tasks: [task("T-1", "todo"), task("T-2", "done")], missing: ["T-3"], settledAt: 1_000 };
+  const before: AskedTasks = { tasks: [task("T-1", "todo"), task("T-2", "done")], missing: ["T-3"] };
   // The page has stopped reading this list.
   const left = [list([task("T-4", "done")], 9, false)];
 
-  it("asks only about what came near, as long as no Task changed", () => {
-    expect(nextRead(near, undefined, left, false, 1_000)).toEqual({ kept: { tasks: [], missing: [], settledAt: 1_000 }, ask: ["T-1", "T-2", "T-3", "T-5"] });
-    expect(nextRead(near, before, left, false, 1_000 + SETTLED_FOR_MS)).toEqual({ kept: before, ask: ["T-5"] });
+  it("asks only about what came near, as long as it was told of each change", () => {
+    expect(nextRead(near, undefined, left, false)).toEqual({ kept: { tasks: [], missing: [] }, ask: ["T-1", "T-2", "T-3", "T-5"] });
+    expect(nextRead(near, before, left, false)).toEqual({ kept: before, ask: ["T-5"] });
   });
 
-  it("asks again about the open ones when some Task changed, and about the closed and missing ones after a while, as one may be opened again", () => {
-    const soon = nextRead(near, before, left, true, 999 + SETTLED_FOR_MS);
-    expect(soon.ask).toEqual(["T-1", "T-5"]);
-    expect(soon.kept).toEqual({ ...before, tasks: [before.tasks[1]] });
-    expect(nextRead(near, before, left, true, 1_000 + SETTLED_FOR_MS)).toEqual({ kept: { tasks: [], missing: [], settledAt: 1_000 + SETTLED_FOR_MS }, ask: near });
+  it("asks about all of them again when any may have changed, or which the reader sees", () => {
+    expect(nextRead(near, before, left, true)).toEqual({ kept: { tasks: [], missing: [] }, ask: near });
   });
 
   it("leaves to a list that the page reads again by itself what that list holds", () => {
-    expect(nextRead(["T-1", "T-2"], before, [list([task("T-1", "waiting"), task("T-2", "todo")], 9, true)], true, 1_000 + SETTLED_FOR_MS).ask).toEqual([]);
+    expect(nextRead(["T-1", "T-2"], before, [list([task("T-1", "waiting"), task("T-2", "todo")], 9, true)], true).ask).toEqual([]);
+  });
+});
+
+describe("withChangedRows (T-2122)", () => {
+  const asked: AskedTasks = { tasks: [task("T-1", "todo"), task("T-2", "done")], missing: ["T-3"] };
+
+  it("takes the rows of the Tasks it asked about and of no other, a missing one that is seen now included", () => {
+    expect(withChangedRows(asked, new Map([["T-1", task("T-1", "done")], ["T-3", task("T-3", "todo")], ["T-9", task("T-9", "todo")]]))).toEqual({
+      tasks: [task("T-2", "done"), task("T-1", "done"), task("T-3", "todo")],
+      missing: [],
+    });
+    expect(withChangedRows(asked, new Map([["T-9", null]]))).toBe(asked);
+  });
+
+  it("knows one the reader no longer sees as missing", () => {
+    expect(withChangedRows(asked, new Map([["T-2", null]]))).toEqual({ tasks: [task("T-1", "todo")], missing: ["T-3", "T-2"] });
   });
 });
 
@@ -66,6 +79,18 @@ describe("createRefMarks", () => {
     marks.publish(new Map([["T-1", { mark: "you", tone: "you", requests: ["a"] }]]));
     marks.publish(new Map([["T-1", { mark: "you", tone: "you", requests: ["b"] }]]));
     expect(marks.markOf("T-1")?.requests).toEqual(["b"]);
+  });
+
+  it("takes away the mark of a Task the reader no longer sees, requests and all, and has it again once they do (T-2122)", () => {
+    const marks = createRefMarks();
+    const drawn = vi.fn();
+    marks.subscribe("T-1", drawn);
+    const mine = new Map([["T-1", { mark: "you", tone: "you", requests: ["a"] }]] as const);
+    marks.publish(mine);
+    marks.publish(new Map(), ["T-1", "T-2"]);
+    expect([marks.markOf("T-1"), drawn.mock.calls.length]).toEqual([undefined, 2]);
+    marks.publish(mine);
+    expect([marks.markOf("T-1")?.requests, drawn.mock.calls.length]).toEqual([["a"], 3]);
   });
 
   it("tells only the numbers whose mark changed, and keeps the last mark of one it hears nothing about", () => {

@@ -51,6 +51,7 @@ import {
 } from "../docs/docsIndex.ts";
 import { docRowColumns } from "../docs/docRow.ts";
 import { returningList } from "../docs/visits.ts";
+import { answered } from "../kept/kept.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { channelBareName } from "../sidebar.ts";
 import { hashForDoc, hashForDocs, navigateHash, type DocsStatusTab } from "../routes.ts";
@@ -138,7 +139,7 @@ export function Docs({
     return byRef;
   }, [docInboxResponse, inboxResponse]);
 
-  const activeDocsSummary = docInboxResponse?.docs ?? inboxResponse?.docs;
+  const activeDocsSummary = docInboxResponse?.docs ?? answered(inbox)?.docs;
   const serverHasUnreadDocs =
     activeDocsSummary?.has_unread === true ||
     (activeDocsSummary?.needs_me ?? 0) > 0 ||

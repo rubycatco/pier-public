@@ -1,15 +1,27 @@
-import { EditorSelection, StateField, Transaction, type EditorState, type SelectionRange, type Text } from "@codemirror/state";
+import { EditorSelection, StateField, Transaction, type EditorState, type SelectionRange, type Line, type Text } from "@codemirror/state";
 import { Decoration, EditorView, keymap } from "@codemirror/view";
 
-import { blockAt, docBlocks, type Span } from "./docBlocks.ts";
+import { blockAt, docBlocks, type DocBlock, type Span } from "./docBlocks.ts";
+import { lineShape, rowCells } from "./liveLine.ts";
 
 export interface LiveSpan extends Span {
+  /** What the block is, when it is one: `paragraph`, `listItem`, `tableRow`, `code`… */
+  readonly kind: string | undefined;
   /** The rendered Markdown only changes when the cursor leaves this span. */
   readonly preview: Span & { readonly text: string };
 }
 
+/** The blocks of a Doc as they are written in: a table row is all of its line, since what is written before its first bar is a cell too. */
+export function writtenBlocks(text: string): DocBlock[] {
+  return docBlocks(text).map((block) => {
+    if (block.type !== "tableRow") return block;
+    const after = /^[ \t]*/.exec(text.slice(block.to))![0].length;
+    return { ...block, from: text.lastIndexOf("\n", block.from) + 1, to: block.to + after };
+  });
+}
+
 function reveal(text: string, selection: SelectionRange): LiveSpan {
-  const blocks = docBlocks(text);
+  const blocks = writtenBlocks(text);
   const start = blockAt(blocks, selection.from);
   const end = blockAt(blocks, selection.to);
   const from = start?.from ?? (selection.from === 0 ? 0 : text.lastIndexOf("\n", selection.from - 1) + 1);
@@ -17,7 +29,15 @@ function reveal(text: string, selection: SelectionRange): LiveSpan {
   // The editor keeps CRLF verbatim. Neither half of the break belongs to an empty line.
   const lineEnd = next < 0 ? text.length : next > selection.to && text[next - 1] === "\r" ? next - 1 : next;
   const to = end?.to ?? lineEnd;
-  return { from, to, preview: { from, to, text } };
+  return { from, to, kind: start === end ? start?.type : undefined, preview: { from, to, text } };
+}
+
+/** The line at `pos` now begins as another kind of block, or a line came or went: the page draws the blocks anew. */
+function reshaped(tr: Transaction, kind: string | undefined): boolean {
+  if (!tr.docChanged || kind === "code" || tr.isUserEvent("input.type.compose")) return false;
+  const [before, after] = [tr.startState.doc, tr.newDoc];
+  if (before.lines !== after.lines) return true;
+  return lineShape(before.lineAt(tr.startState.selection.main.head).text) !== lineShape(after.lineAt(tr.newSelection.main.head).text);
 }
 
 /**
@@ -38,9 +58,9 @@ export const liveSpan = StateField.define<LiveSpan>({
     const from = tr.changes.mapPos(previous.from, -1);
     const to = tr.changes.mapPos(previous.to, 1);
     const collapsed = selection.empty && !tr.startState.selection.main.empty && !tr.docChanged;
-    const restructure = tr.isUserEvent("input.split") || tr.isUserEvent("move.outline") || tr.isUserEvent("undo") || tr.isUserEvent("redo");
+    const restructure = tr.isUserEvent("input.split") || tr.isUserEvent("move.outline") || tr.isUserEvent("undo") || tr.isUserEvent("redo") || reshaped(tr, previous.kind);
     if (outside || collapsed || restructure || selection.from < from || selection.to > to) return reveal(tr.newDoc.toString(), selection);
-    return tr.docChanged ? { from, to, preview: previous.preview } : previous;
+    return tr.docChanged ? { from, to, kind: previous.kind, preview: previous.preview } : previous;
   },
   provide: (field) => EditorView.decorations.from(field, ({ from, to, preview }) => {
     const end = to + preview.text.length - preview.to;
@@ -59,7 +79,42 @@ export function lineBreak(doc: Text, at: number): string {
   return doc.line(line.to < doc.length || line.number === 1 ? line.number : line.number - 1).text.endsWith("\r") ? "\r\n" : "\n";
 }
 
-function move(view: EditorView, forward: boolean, extend: boolean, vertical: boolean): boolean {
+/** Where the words of a line end. The editor keeps the first half of a CRLF in it. */
+export const lineEnd = (line: Line): number => line.to - Number(line.text.endsWith("\r"));
+
+/** Puts `before` and `after` in place of a line, as a block apart from what stands right above and below it, with the cursor between the two. */
+export function blockOf(state: EditorState, at: number, before: string, after = "") {
+  const { doc } = state;
+  const line = doc.lineAt(at);
+  const end = lineBreak(doc, at);
+  const apart = (number: number): string => (number < 1 || number > doc.lines || doc.line(number).text.trim() === "" ? "" : end);
+  const above = `${apart(line.number - 1)}${before.replace(/\r?\n/g, end)}`;
+  return {
+    changes: { from: line.from, to: lineEnd(line), insert: `${above}${after.replace(/\r?\n/g, end)}${apart(line.number + 1)}` },
+    selection: { anchor: line.from + above.length },
+    // A step of its own to undo, and the block is drawn at once.
+    userEvent: "input.split",
+    scrollIntoView: true,
+  };
+}
+
+/** Where up or down puts the cursor in the line it comes to: as far in as it was, and in a table in the same column. */
+export function placeInLine(state: EditorState, neighbour: Span & { readonly type: string }, edge: number): number {
+  const { doc, selection: { main: { head } } } = state;
+  const { from, kind } = state.field(liveSpan);
+  const line = doc.lineAt(neighbour.type === "tableRow" ? neighbour.from : edge);
+  const here = doc.lineAt(kind === "tableRow" ? from : head);
+  const cells = kind === "tableRow" && neighbour.type === "tableRow" ? rowCells(here.text, head - here.from) : [];
+  const column = cells.findIndex((cell) => head <= here.from + cell.to);
+  const cell = rowCells(line.text)[column];
+  const target = cell === undefined
+    ? Math.min(neighbour.to, line.to, line.from + head - here.from)
+    : line.from + Math.min(cell.to, cell.from + head - here.from - cells[column]!.from);
+  return /[\uDC00-\uDFFF]/.test(line.text.charAt(target - line.from)) ? target - 1 : target;
+}
+
+/** `edges` is where the cursor may stand first and last in the block, when that is not all of it. */
+export function moveOut(view: EditorView, forward: boolean, extend: boolean, vertical: boolean, edges: Span = view.state.field(liveSpan)): boolean {
   const { state } = view;
   const { doc } = state;
   const selection = state.selection.main;
@@ -70,19 +125,15 @@ function move(view: EditorView, forward: boolean, extend: boolean, vertical: boo
     const next = view.moveVertically(selection, forward);
     if (next.head !== head && next.head >= from && next.head <= to) return false;
     const here = view.coordsAtPos(head);
-    const edge = view.coordsAtPos(forward ? to : from);
+    const edge = view.coordsAtPos(forward ? edges.to : edges.from);
     if (here && edge && Math.abs(here.top - edge.top) > view.defaultLineHeight * 0.5) return false;
-  } else if (head !== (forward ? to : from)) return false;
+  } else if (head !== (forward ? edges.to : edges.from)) return false;
   if (forward ? to === doc.length : from === 0) return false;
 
   const blocks = docBlocks(doc.toString());
   const neighbour = forward ? blocks.find((b) => b.from > to) : blocks.findLast((b) => b.to < from);
   let target = forward ? neighbour?.from ?? doc.length : neighbour?.to ?? 0;
-  if (vertical && neighbour) {
-    const line = doc.lineAt(target);
-    target = Math.min(neighbour.to, line.to, line.from + head - doc.lineAt(head).from);
-    if (/[\uDC00-\uDFFF]/.test(line.text.charAt(target - line.from))) target--;
-  }
+  if (vertical && neighbour) target = placeInLine(state, neighbour, target);
   view.dispatch({ selection: EditorSelection.single(extend ? selection.anchor : target, target), userEvent: "select.keyboard" });
   return true;
 }
@@ -91,7 +142,7 @@ function move(view: EditorView, forward: boolean, extend: boolean, vertical: boo
  * The ends of a line, and pressed again of the whole unwrapped line. The other blocks are hidden on the same line as the
  * ends of this one, so what CodeMirror takes for the end of the last line is the end of the Doc.
  */
-function toLineEnd(view: EditorView, forward: boolean, extend: boolean): boolean {
+export function toLineEnd(view: EditorView, forward: boolean, extend: boolean): boolean {
   const { state } = view;
   const { from, to } = state.field(liveSpan);
   const selection = state.selection.main;
@@ -123,8 +174,8 @@ function join(view: EditorView, back: boolean): boolean {
 export const liveKeys = keymap.of([
   ...["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].map((key, index) => ({
     key,
-    run: (view: EditorView) => move(view, index % 2 === 1, false, index < 2),
-    shift: (view: EditorView) => move(view, index % 2 === 1, true, index < 2),
+    run: (view: EditorView) => moveOut(view, index % 2 === 1, false, index < 2),
+    shift: (view: EditorView) => moveOut(view, index % 2 === 1, true, index < 2),
   })),
   ...[{ key: "Home" }, { key: "End" }, { mac: "Cmd-ArrowLeft" }, { mac: "Cmd-ArrowRight" }].map((key, index) => ({
     ...key,

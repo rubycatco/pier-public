@@ -47,6 +47,7 @@ import { askToMerge, listedAnswers, listedAnswersRefusal, mergedAnswer, mergedAn
 import { refuseUntakenAnswer } from "./answerTakenUp.ts";
 import { dropRetriesOfTask, endRun, givenOnTask, type EndedRun } from "../runs/runLifecycle.ts";
 import { WAKES_ASSIGNEE } from "../runs/wake.ts";
+import type { ShownByDependents } from "./changedTasks.ts";
 import { addDependencies, dependencyIdsOf, removeDependencies, tasksNoLongerHeldUp } from "./dependencies.ts";
 import { enqueueTaskPush } from "../push/queue.ts";
 import { findOrigin, postProjection } from "./projection.ts";
@@ -92,6 +93,10 @@ export interface TaskChange {
   readonly said?: MessageDto | undefined;
   /** Workrooms of the Tasks that were told nothing holds them up any more. */
   readonly unblockedWorkroomIds: readonly string[];
+  /** What of it changed that the Tasks depending on it show, when any did (tasks/changedTasks.ts). */
+  readonly shown?: ShownByDependents | undefined;
+  /** Wakes still to come in its workroom were called off, as it was closed. */
+  readonly calledOffWakes?: boolean | undefined;
   /** The events this left in workrooms for whoever has the Task there to hear of. Whether they woke anyone is another matter (runs/notWoken.ts). */
   readonly wakingEventIds?: readonly string[] | undefined;
   /** The version of the Doc a new Task's number was appended to (tasks/fromDoc.ts), told as a Doc edit is. */
@@ -512,9 +517,10 @@ export async function updateTask(
   }
 
   // What was set to come back to the Task ends with it, and reopening brings none back (wakes/wakes.ts).
+  let calledOff: string | undefined;
   let stoppedPanelRuns: readonly StoppedPanelRun[] | undefined;
   if (!isClosed(task.status) && isClosed(status)) {
-    const calledOff = await callOffWakesOfClosedTask(tx, task.workroomConversationId, actor.id, new Date());
+    calledOff = await callOffWakesOfClosedTask(tx, task.workroomConversationId, actor.id, new Date());
     if (calledOff !== undefined) changes.push(calledOff);
     stoppedPanelRuns = await cancelRunningPanelsOfClosedTask(tx, task.id, new Date());
   }
@@ -647,6 +653,8 @@ export async function updateTask(
     projection,
     said,
     unblockedWorkroomIds: unblocked.map((other) => other.workroomConversationId),
+    shown: status !== task.status ? "status" : body.title !== undefined && body.title !== task.title ? "title" : undefined,
+    calledOffWakes: calledOff !== undefined,
     wakingEventIds,
     editingChanged,
     ...(stoppedPanelRuns === undefined || stoppedPanelRuns.length === 0 ? {} : { stoppedPanelRuns }),

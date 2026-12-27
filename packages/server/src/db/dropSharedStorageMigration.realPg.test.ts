@@ -1,16 +1,13 @@
 /** Migration 0067 (T-1511) drops the tables of shared storage only while they are empty, also when a write is under way. */
 
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import type { Database, DbTx } from "./client.ts";
-import { MIGRATIONS_FOLDER } from "./migrations.ts";
+import type { Database } from "./client.ts";
 import { refuseSharedStorage } from "./sharedStorage.ts";
-import { createRealPgDatabase, seedWorkspace, type RealPgDatabase } from "./testing.ts";
+import { applyMigration, createRealPgDatabase, seedWorkspace, type RealPgDatabase } from "./testing.ts";
 
 let server: RealPgDatabase;
 let database: Database;
@@ -24,12 +21,7 @@ afterAll(async () => {
   await server.drop();
 });
 
-/** Applies a migration's statements as the migrator does, in the caller's transaction. */
-async function apply(tx: DbTx, tag: string): Promise<void> {
-  const text = await readFile(join(MIGRATIONS_FOLDER, `${tag}.sql`), "utf8");
-  for (const statement of text.split("--> statement-breakpoint")) await tx.execute(sql.raw(statement));
-}
-const drop = () => database.db.transaction((tx) => apply(tx, "0067_drop_shared_storage"));
+const drop = () => database.db.transaction((tx) => applyMigration(tx, "0067_drop_shared_storage"));
 const tables = async (): Promise<unknown> =>
   ((await database.db.execute(sql`SELECT "tablename" FROM "pg_tables" WHERE "tablename" IN ('memory_bundles', 'server_leader', 'shared_storage') ORDER BY 1`)) as {
     rows: { tablename: string }[];
@@ -47,8 +39,8 @@ const refusal = async (dropping: Promise<void>): Promise<string> =>
 beforeEach(async () => {
   await database.db.transaction(async (tx) => {
     await tx.execute(sql`DROP TABLE IF EXISTS "memory_bundles", "server_leader", "shared_storage"`);
-    await apply(tx, "0049_shared_memory");
-    await apply(tx, "0051_server_leader");
+    await applyMigration(tx, "0049_shared_memory");
+    await applyMigration(tx, "0051_server_leader");
   });
 });
 
@@ -75,7 +67,7 @@ describe("migration 0067, shared storage dropped", () => {
       await tx.execute(sql`INSERT INTO "memory_bundles" VALUES (${agentId}, '\\x00')`);
       dropping = refusal(database.db.transaction(async (other) => {
         await other.execute(sql`SELECT set_config('application_name', ${lock}, true)`);
-        await apply(other, "0067_drop_shared_storage");
+        await applyMigration(other, "0067_drop_shared_storage");
       }));
       await expect
         .poll(async () => ((await database.db.execute(sql`SELECT 1 FROM "pg_stat_activity" WHERE "application_name" = ${lock} AND "wait_event_type" = 'Lock'`)) as { rows: unknown[] }).rows.length)

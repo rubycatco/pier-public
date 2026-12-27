@@ -124,6 +124,8 @@ export interface MenuAction {
   readonly label: string;
   /** Reddens it: it gives something up. */
   readonly danger?: boolean;
+  /** Stays in its place, and does nothing yet. */
+  readonly disabled?: boolean;
   /** Skips returning focus to the menu trigger on close when `onSelect` moves focus into a dialog or pane. */
   readonly handsOffFocus?: boolean;
   onSelect(): void;
@@ -145,13 +147,13 @@ export function MoreMenu({
   readonly triggerClassName?: string;
   readonly triggerRef?: Ref<HTMLButtonElement> | undefined;
 }) {
-  const handingOffFocusRef = useRef(false);
+  const [handingOffFocus, setHandingOffFocus] = useState(false);
   if (actions.length === 0) return null;
   const triggerBase = /\bsize-6\b/.test(triggerClassName) ? ICON_BUTTON_SM : ICON_BUTTON;
   return (
     <Menu.Root
       onOpenChange={(open) => {
-        if (open) handingOffFocusRef.current = false;
+        if (open) setHandingOffFocus(false);
       }}
     >
       <Tip label={label}>
@@ -167,14 +169,16 @@ export function MoreMenu({
       <Menu.Portal>
         <Menu.Positioner className="z-50 outline-none" sideOffset={4} align={align}>
           <Menu.Popup
-            finalFocus={() => !handingOffFocusRef.current}
+            // Not a function or an element: to those the focus goes even when the reader has put it elsewhere by then.
+            finalFocus={!handingOffFocus}
             className={`${SURFACE} ${POP} min-w-44 max-w-[calc(100vw-1rem)] p-1`}
           >
             {actions.map((action) => (
               <Menu.Item
                 key={action.label}
+                disabled={action.disabled === true}
                 onClick={() => {
-                  handingOffFocusRef.current = action.handsOffFocus === true;
+                  setHandingOffFocus(action.handsOffFocus === true);
                   action.onSelect();
                 }}
                 className={`${MENU_ITEM} ${action.danger === true ? `${ALERT_TEXT} data-highlighted:bg-amber-50 dark:data-highlighted:bg-amber-950/60` : ""}`}

@@ -14,6 +14,8 @@ import {
   type ApplyChangeOptions,
 } from "../messages/timelineStore.ts";
 import { installForegroundResume } from "../pwa/connectivity.ts";
+import { liveTasks } from "../ui/LazyPanels.tsx";
+import { addChange, bothChanges, changeKey } from "./changeEvents.ts";
 import { createRunActivityUpdates } from "./runActivityUpdates.ts";
 import { connectEvents, RESUME_COALESCE_MS, type ChangeEvent, type Liveness } from "./eventSocket.ts";
 import { createInitialSyncGate } from "./initialSyncGate.ts";
@@ -22,8 +24,12 @@ import {
   DIRTY_OR_FAILED_NON_TIMELINES,
   isBackgroundLiveQuery,
   LIVE_RUNS,
+  NEEDS_ME_KEY,
+  needsMeRefused,
   RESUME_FALLBACK_QUERIES,
+  wholeTasks,
 } from "./queryRefresh.ts";
+import type { createTaskRows } from "./taskRows.ts";
 
 export const LIVE_SYNC_MAX_RETRIES = 2;
 export const LIVE_SYNC_RETRY_BASE_MS = 1_000;
@@ -69,14 +75,6 @@ const CAUSE_OF_EVENT: Record<ChangeEvent["type"], FetchCause> = {
 /** Why everything is asked for again: the socket said `ready`, the page came back, or who is signed in was confirmed. */
 export type RefreshCause = Extract<FetchCause, "ready" | "resume" | "verified">;
 
-/** Events with the same key in one batch are one: so each Doc a batch names keeps its own (T-700). */
-function changeKey(event: ChangeEvent): string {
-  if (event.type === "thread:deleted") return `thread:deleted:${event.thread_id}`;
-  if ("conversation_id" in event) return `${event.type}:${event.conversation_id}`;
-  if (event.type === "doc:updated" && event.doc_ref !== undefined) return `${event.type}:${event.doc_ref}`;
-  return event.type;
-}
-
 export interface LiveSyncControllerOptions {
   readonly api: Api;
   readonly queries: QueryClient;
@@ -112,17 +110,26 @@ export interface LiveSyncController {
   /** Refreshes `LIVE_RUNS` once on Board mount if a `task:updated` occurred off-Board while background processes existed. */
   flushBackgroundLinksIfDirty(): void;
   setLiveness(liveness: Liveness): void;
+  /** From now on, reads of a Task that an event names only its row (`taskRows.ts`); before, every list of Tasks. */
+  readRowsWith(create: typeof createTaskRows): void;
   cancelRetries(): void;
   dispose(): void;
 }
 
+/** Reads what an event asks for; the whole refresh has none. */
+type RunJob = (event: ChangeEvent) => Promise<void>;
+interface JobWork {
+  readonly event: ChangeEvent | undefined;
+  readonly run: RunJob;
+}
+
 interface SyncJob {
   readonly key: string;
-  event: ChangeEvent | undefined;
-  run: () => Promise<void>;
+  work: JobWork;
+  /** What came while `work` was in flight. On its own once that is done; with it when it failed, to try both again. */
+  next: JobWork | undefined;
   epoch: number;
   inFlight: boolean;
-  rerunAfterFlight: boolean;
   failures: number;
   retryTimer: ReturnType<typeof setTimeout> | undefined;
 }
@@ -133,6 +140,11 @@ interface PendingBatch {
   readonly waiters: (() => void)[];
   readonly timer: ReturnType<typeof setTimeout>;
 }
+
+const bothWorks = (before: JobWork | undefined, { event, run }: JobWork): JobWork => ({
+  event: event === undefined ? undefined : bothChanges(before?.event, event),
+  run,
+});
 
 const resolveAll = (waiters: readonly (() => void)[]): void => {
   for (const resolve of waiters) resolve();
@@ -158,14 +170,16 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
 
   const canSync = (): boolean => !disposed && !socketOffline && options.shouldSync?.() !== false;
   const isHidden = (): boolean => options.isVisible?.() === false;
-  const canFetchQuery = (query: Query): boolean => canSync() && (!isHidden() || isBackgroundLiveQuery(query));
+  const canFetchQuery = (query: Query): boolean => canSync() && (!isHidden() || isBackgroundLiveQuery(query, needsMeRefused(options.queries)));
   // A list fetching when an event comes is fetched again once that fetch is done, unless the page went offline,
   // signed out, is confirming who is signed in, or is hidden for a non-background query (in which case it is marked
   // stale after settling, so returning to the foreground catches it up).
   const refresher = createQueryRefresher(options.queries, { canFetch: canFetchQuery });
   const activity = createRunActivityUpdates(options.queries);
+  let taskRows = wholeTasks(refresher);
 
   const applyOptions = (): ApplyChangeOptions => ({
+    taskRows,
     deferTimelines: isHidden(),
     onDeferTimeline: (event) => deferredTimelines.set(changeKey(event), event),
     isBoardVisible: options.isBoardVisible,
@@ -187,7 +201,7 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
     clearJobTimer(job);
     job.epoch += 1;
     job.inFlight = false;
-    job.rerunAfterFlight = false;
+    job.next = undefined;
     jobs.delete(key);
   };
 
@@ -207,6 +221,7 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
   const cancelRetries = (): void => {
     dropBatch();
     activity.forget();
+    taskRows.forget();
     for (const key of jobs.keys()) dropJob(key);
   };
 
@@ -219,12 +234,13 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
     job.inFlight = true;
     const epoch = job.epoch;
     try {
-      await job.run();
+      await job.work.run(job.work.event as ChangeEvent);
       if (disposed || jobs.get(job.key) !== job || job.epoch !== epoch) return;
       job.inFlight = false;
       job.failures = 0;
-      if (job.rerunAfterFlight && canSync()) {
-        job.rerunAfterFlight = false;
+      if (job.next !== undefined && canSync()) {
+        job.work = job.next;
+        job.next = undefined;
         void execute(job);
         return;
       }
@@ -232,7 +248,8 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
     } catch (error) {
       if (disposed || jobs.get(job.key) !== job || job.epoch !== epoch) return;
       job.inFlight = false;
-      job.rerunAfterFlight = false;
+      if (job.next !== undefined) job.work = bothWorks(job.work, job.next);
+      job.next = undefined;
       if (isUnauthenticatedError(error)) {
         cancelRetries();
         options.onUnauthenticated();
@@ -256,7 +273,7 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
         }, delayMs);
         return;
       }
-      const failedEvent = job.event;
+      const failedEvent = job.work.event;
       const failedKey = job.key;
       dropJob(job.key);
       // Remember exhausted jobs so the next foreground resume retries them without waiting for a disconnect.
@@ -270,27 +287,15 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
     }
   };
 
-  const schedule = (key: string, event: ChangeEvent | undefined, run: () => Promise<void>): void => {
+  const schedule = (key: string, event: ChangeEvent | undefined, run: RunJob): void => {
     if (!canSync()) return;
     const existing = jobs.get(key);
     if (existing !== undefined) {
-      existing.event = event;
-      existing.run = run;
-      if (existing.inFlight) {
-        existing.rerunAfterFlight = true;
-      }
+      if (existing.inFlight) existing.next = bothWorks(existing.next, { event, run });
+      else existing.work = bothWorks(existing.work, { event, run });
       return;
     }
-    const job: SyncJob = {
-      key,
-      event,
-      run,
-      epoch: 1,
-      inFlight: false,
-      rerunAfterFlight: false,
-      failures: 0,
-      retryTimer: undefined,
-    };
+    const job: SyncJob = { key, work: { event, run }, next: undefined, epoch: 1, inFlight: false, failures: 0, retryTimer: undefined };
     jobs.set(key, job);
     void execute(job);
   };
@@ -321,9 +326,9 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
       return;
     }
     for (const [key, event] of current.events) {
-      // Read live visibility when the job actually runs (including rerunAfterFlight and retries), never from batch time.
-      schedule(key, event, () =>
-        withFetchCause(CAUSE_OF_EVENT[event.type], () => applyChange(options.api, options.queries, event, refresher, applyOptions())),
+      // Read live visibility when the job actually runs (including what follows one in flight, and retries), never from batch time.
+      schedule(key, event, (each) =>
+        withFetchCause(CAUSE_OF_EVENT[each.type], () => applyChange(options.api, options.queries, each, refresher, applyOptions())),
       );
     }
     if (current.mutations.length > 0) {
@@ -341,12 +346,12 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
     const pending = [...deferredTimelines.entries()];
     deferredTimelines.clear();
     for (const [key, event] of pending) {
-      schedule(key, event, () => {
+      schedule(key, event, (each) => {
         if (isHidden()) {
-          deferredTimelines.set(key, event);
+          deferredTimelines.set(key, each);
           return Promise.resolve();
         }
-        return withFetchCause(cause, () => applyDeferredTimelineEvent(options.api, options.queries, event, refresher));
+        return withFetchCause(cause, () => applyDeferredTimelineEvent(options.api, options.queries, each, refresher));
       });
     }
   };
@@ -359,6 +364,7 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
         flushBatch();
         if (needsFullResume) {
           activity.forget();
+          taskRows.forget();
           needsFullResume = false;
           deferredTimelines.clear();
           backgroundLinksDirty = false;
@@ -374,15 +380,19 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
         const filters = refreshOptions?.dirtyOnly === true
           ? [DIRTY_OR_FAILED_NON_TIMELINES]
           : [DIRTY_OR_FAILED_NON_TIMELINES, RESUME_FALLBACK_QUERIES];
-        void withFetchCause("resume", () =>
-          Promise.all([refresher.refresh(...filters), reopenFailedTimelines(options.queries)]),
-        ).catch(report);
+        void withFetchCause("resume", () => {
+          taskRows.flush();
+          return Promise.all([refresher.refresh(...filters), reopenFailedTimelines(options.queries)]);
+        }).catch(report);
         drainDeferredTimelines("resume");
         return true;
       }
       // Reconnect / verified full refresh covers everything.
       activity.forget();
       flushBatch();
+      taskRows.forget();
+      // Another server may answer now: the hidden tab's small read is tried again.
+      if (needsMeRefused(options.queries)) void options.queries.resetQueries({ queryKey: NEEDS_ME_KEY, exact: true });
       needsFullResume = false;
       deferredTimelines.clear();
       backgroundLinksDirty = false;
@@ -400,7 +410,7 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
         if (event.activity !== undefined) return activity.show(event.activity);
         activity.forget();
       }
-      ensureBatch().events.set(changeKey(event), event);
+      addChange(ensureBatch().events, event);
     },
     invalidateAfterMutation(...filters) {
       if (disposed || filters.length === 0) return Promise.resolve();
@@ -432,6 +442,9 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
         socketOffline = false;
       }
     },
+    readRowsWith(create) {
+      taskRows = create(options.api, options.queries, refresher, () => canSync() && !isHidden());
+    },
     cancelRetries,
     dispose() {
       disposed = true;
@@ -452,6 +465,8 @@ export interface LiveSyncOptions {
   /** Receives the active `refresh()` trigger while mounted so post-outage `/api/me` verification shares bounded retry. */
   readonly refreshRef?: MutableRefObject<(() => void) | undefined> | undefined;
   onLivenessChange?(liveness: Liveness): void;
+  /** What `initialSyncReady` says, at the moment it does and not once the page has drawn it. May be said again. */
+  onInitialSyncReady?(): void;
   onSyncFailed?(what: string, error: unknown): void;
 }
 
@@ -501,6 +516,8 @@ export function useLiveSync(api: Api, onUnauthenticated: (key?: string) => void,
       onSyncFailed: (what, error) => optionsRef.current.onSyncFailed?.(what, error),
     });
     controllerRef.current = controller;
+    // Not in the first load (T-1603). Until it is here, or where it cannot be loaded, every list of Tasks is read again.
+    void liveTasks.load().then(({ createTaskRows }) => controller.readRowsWith(createTaskRows), () => undefined);
     let lastRefreshAt = -Infinity;
     const triggerRefresh = (refreshOptions: {
       readonly skipIfInFlight?: boolean | undefined;
@@ -521,8 +538,10 @@ export function useLiveSync(api: Api, onUnauthenticated: (key?: string) => void,
       onRelease: () => {
         initialSyncReadyRef.current = true;
         setInitialSyncReady(true);
+        optionsRef.current.onInitialSyncReady?.();
       },
     });
+    if (gate.released) optionsRef.current.onInitialSyncReady?.();
 
     const events = connectEvents({
       sessionKey: api.sessionKey,

@@ -6,6 +6,7 @@ import { ALERT, PRIMARY_BUTTON } from "@pier/design/bits";
 import { ApiError, createApi } from "./api/client.ts";
 import { endSignIn, rememberSignIn, signIn } from "./api/signIn.ts";
 import { emailLinkOf } from "./emailLink.ts";
+import { deleteKept, openKept, type Kept } from "./kept/kept.ts";
 import { loadPortraits } from "./pixel/portraitSheet.ts";
 import { isTransientServerError } from "./pwa/connectivity.ts";
 import { pageReleaseTracker } from "./release.ts";
@@ -13,6 +14,8 @@ import { serverClock } from "./serverClock.ts";
 import {
   clearToken, loadSessionActor, loadSessionKey, loadToken, SESSION_KEY, type SessionActorHint,
 } from "./session.ts";
+import { KeptBoundary } from "./ui/KeptPart.tsx";
+import { preloadPlace } from "./ui/LazyRoutes.tsx";
 import { createLazyComponent, LazySlot } from "./ui/LazySlot.tsx";
 import { OfflineDraftShell } from "./ui/OfflineDraftShell.tsx";
 import { Workspace } from "./ui/Workspace.tsx";
@@ -25,17 +28,19 @@ export type SignOutReason = "asked" | "refused" | "changed";
 export type LeavePage = (reason: SignOutReason, key: string, actorId: string) => void;
 
 type BootState =
-  | { readonly kind: "checking"; readonly cold?: boolean }
+  /** `anew`: what this browser kept is not drawn, since the page has just broken on it. */
+  | { readonly kind: "checking"; readonly cold?: boolean; readonly anew?: boolean }
   | { readonly kind: "leaving" }
   | { readonly kind: "failed"; readonly sessionKey: string | undefined }
   | { readonly kind: "signed_out"; readonly notice?: string | undefined }
   | { readonly kind: "offline_drafts"; readonly actor: SessionActorHint; readonly sessionKey: string }
-  | { readonly kind: "signed_in"; readonly me: MeResponse; readonly sessionKey: string };
+  /** With `kept`, the page stands on what this browser kept, and asks for itself who is signed in. */
+  | { readonly kind: "signed_in"; readonly me: MeResponse; readonly sessionKey: string; readonly kept?: Kept | undefined };
 
 /** A different key always starts a fresh check. Only a cold start can fall back to this key's own offline drafts. */
-async function checkSignIn(key: string | undefined, cold: boolean): Promise<BootState> {
+async function checkSignIn(key: string | undefined, cold: boolean, asked: Promise<MeResponse>): Promise<BootState> {
   try {
-    const me = await createApi(undefined).me();
+    const me = await asked;
     if (key === undefined) return { kind: "signed_out" };
     if (!(await rememberSignIn(key, me))) return { kind: "checking" };
     return { kind: "signed_in", me, sessionKey: key };
@@ -80,10 +85,19 @@ export function App() {
       }
       if (cancelled) return;
       const key = loadSessionKey();
+      const asked = createApi(undefined).me();
       // Fetched while the server is asked who this is, so that neither waits for the other.
-      if (key === undefined) LazyLogin.preload();
-      else loadPortraits();
-      const resolved = await checkSignIn(key, state.cold === true);
+      if (key === undefined) {
+        LazyLogin.preload();
+        void deleteKept();
+      } else {
+        loadPortraits();
+        preloadPlace(window.location.hash);
+        const kept = state.cold === true && state.anew !== true ? await openKept(key, asked) : undefined;
+        if (cancelled) return;
+        if (kept !== undefined && loadSessionKey() === key) return setState({ kind: "signed_in", me: kept.me, sessionKey: key, kept });
+      }
+      const resolved = await checkSignIn(key, state.cold === true, asked);
       if (cancelled) return;
       if (resolved.kind === "signed_out") {
         void createApi(undefined).version().then(info => pageReleaseTracker.observe(info), () => undefined);
@@ -141,6 +155,16 @@ export function App() {
     });
   }, [recheck]);
 
+  const showDrafts = useCallback((sessionKey: string) => {
+    const actor = loadSessionActor();
+    if (actor === undefined || loadSessionKey() !== sessionKey) return recheck();
+    setState({ kind: "offline_drafts", actor, sessionKey });
+  }, [recheck]);
+  const startAnew = useCallback(() => {
+    void deleteKept();
+    setState({ kind: "checking", cold: true, anew: true });
+  }, []);
+
   if (emailLink !== undefined) {
     return (
       <LazySlot resetKey={`email-link:${emailLink.token}`} label="this page">
@@ -181,5 +205,9 @@ export function App() {
     );
   }
 
-  return <Workspace key={state.sessionKey} initialMe={state.me} sessionKey={state.sessionKey} onLeave={leave} />;
+  return (
+    <KeptBoundary key={state.sessionKey} kept={state.kept} onBroken={startAnew}>
+      <Workspace initialMe={state.me} sessionKey={state.sessionKey} kept={state.kept} onLeave={leave} onShowDrafts={showDrafts} />
+    </KeptBoundary>
+  );
 }

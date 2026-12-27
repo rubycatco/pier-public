@@ -51,7 +51,7 @@ export function hasPendingDocComments({ comments, unseen_comments }: DocComments
 }
 
 /**
- * Clears cached `unseen_comments` after `POST /api/docs/:ref/read` only when comments were actually shown on
+ * Clears cached `unseen_comments` and `for_me` after `POST /api/docs/:ref/read` only when comments were actually shown on
  * screen and the returned `last_read_seq` covers the cache's current `comment_seq`.
  */
 export function applyDocReadToComments(
@@ -68,7 +68,7 @@ export function applyDocReadToComments(
   ) {
     return current;
   }
-  return { ...current, unseen_comments: 0 };
+  return { ...current, unseen_comments: 0, ...(current.for_me === undefined ? {} : { for_me: [] }) };
 }
 
 export type QuoteCheck =

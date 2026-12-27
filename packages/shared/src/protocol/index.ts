@@ -46,6 +46,7 @@ export * from "./outcome.ts";
 export * from "./panels.ts";
 export * from "./consult.ts";
 export * from "./sidebar.ts";
+export * from "./recap.ts";
 export * from "./refs.ts";
 export * from "./requests.ts";
 export * from "./memory.ts";

@@ -18,8 +18,8 @@ import {
 import { Wordmark } from "@pier/design/brand";
 import { MENU_ITEM, POP, reportFailure, SURFACE } from "@pier/design/kit";
 
-import { marksMention, sidebarActionIndicator } from "../messages/inboxSummary.ts";
-import { threadsEntryMark, threadUnreadByParent, type ThreadUnreadMark } from "../messages/threadInbox.ts";
+import { marksMention } from "../messages/inboxSummary.ts";
+import { threadsEntryMark, threadsEntryUnread, threadUnreadByParent, type ThreadUnreadMark } from "../messages/threadInbox.ts";
 import type { BoardLink } from "../tasks/boardNavigation.ts";
 import {
   DOCS_HASH,
@@ -436,7 +436,7 @@ export function Sidebar({
   const { pinnedEntries, unpinnedChannels, unpinnedOthers } = sections;
   const navRef = useRef<HTMLElement>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const handingFocusToDialogRef = useRef(false);
+  const [handingFocusToDialog, setHandingFocusToDialog] = useState(false);
   const pendingFocusPinRef = useRef<{ readonly id: string; readonly kind: "channel" | "doc" | "dm" } | undefined>(undefined);
 
   const inboxResponse = useInbox().data;
@@ -457,13 +457,12 @@ export function Sidebar({
   }, [inbox, inboxResponse?.entries]);
   const threadInboxEntries = useThreadInbox().data?.entries;
   const threadMarks = useMemo(() => threadUnreadByParent(threadInboxEntries, openTarget), [threadInboxEntries, openTarget]);
-  const threadsMark = threadsEntryMark(threadInboxEntries, openTarget);
+  const threadsMark = threadsEntryMark(threadInboxEntries, openTarget, inboxResponse?.docs);
   const openDocRef = place?.kind === "doc" ? place.ref.toUpperCase() : undefined;
   const openPinnedDoc = openDocRef !== undefined && pinnedDocRefSet.has(openDocRef);
   const threadsOpen = place?.kind === "activity" && place.threads === true;
   const boardOpen = place?.kind === "board" && channelView === undefined;
   const docsOpen = (place?.kind === "docs" && channelView === undefined) || (place?.kind === "doc" && !openPinnedDoc);
-  const docsAction = sidebarActionIndicator(inboxResponse?.docs);
   const runs = useRuns().data?.runs;
   const atWork = useMemo(() => runs?.filter((run) => run.status !== "idle") ?? [], [runs]);
   const footerPlaces = useMemo(
@@ -609,10 +608,10 @@ export function Sidebar({
           <ul className="mt-1 mb-2 w-full space-y-1 px-1">
             <NavItem
               href={THREADS_HASH} open={threadsOpen} sigil="thread" label="Threads"
-              unread={threadsMark === undefined ? undefined : { count: threadsMark.threads, capped: false, mentioned: threadsMark.mentioned }}
+              unread={threadsMark && threadsEntryUnread(threadsMark)}
             />
             <NavItem open={boardOpen} sigil="board" label="Board" {...boardLink} />
-            <NavItem href={DOCS_HASH} open={docsOpen} sigil="docs" label="Docs" action={docsAction} />
+            <NavItem href={DOCS_HASH} open={docsOpen} sigil="docs" label="Docs" />
             <NavItem href={SAVED_HASH} open={place?.kind === "saved"} sigil="saved" label="Saved" />
             <NavItem href={SEARCH_HASH} open={place?.kind === "search"} sigil="search" label="Search" />
           </ul>
@@ -620,7 +619,7 @@ export function Sidebar({
           <Menu.Root
             open={accountMenuOpen}
             onOpenChange={(open) => {
-              if (open) handingFocusToDialogRef.current = false;
+              if (open) setHandingFocusToDialog(false);
               setAccountMenuOpen(open);
             }}
           >
@@ -636,13 +635,13 @@ export function Sidebar({
             <Menu.Portal>
               <Menu.Positioner side="top" align="start" sideOffset={6} className="z-50 outline-none">
                 <Menu.Popup
-                  finalFocus={() => !handingFocusToDialogRef.current}
+                  finalFocus={!handingFocusToDialog}
                   className={`${SURFACE} ${POP} max-h-[calc(var(--available-height)-var(--safe-top))] w-[var(--anchor-width)] min-w-52 max-w-[calc(100vw-0.75rem-var(--safe-left)-var(--safe-right))] overflow-y-auto overscroll-contain p-1`}
                 >
                   <AccountMenuItems
                     open={accountMenuOpen}
                     onWillOpenDialog={() => {
-                      handingFocusToDialogRef.current = true;
+                      setHandingFocusToDialog(true);
                     }}
                     onOpenReleaseFromMenu={onOpenReleaseFromMenu}
                     onOpenShortcuts={onOpenShortcuts}

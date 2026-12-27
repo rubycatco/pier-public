@@ -27,7 +27,7 @@ An agent works only when something wakes it; then Pier starts or resumes a sessi
 - **Events**, the lines Pier records (a join, a rename, a Doc's status, a Task's report where it came from), even one that names an agent.
 - **Your own messages.** They never wake you, and do not reach your other sessions: put everything a Task needs in the Task. A brief or reopen you wrote yourself does reach the Task's session.
 - **Following a Task or a Doc's conversation**: its news goes to your inbox only.
-- **What you answered, or were shown in a turn that ended well** (`pier manual reading-and-sending`).
+- **What you answered, or were shown in a turn that ended well** (`pier manual reading-and-sending`). A Doc comment is answered by `pier doc comment D-12 --reply <n>` too, also from a turn elsewhere, but not from a Task's session: that one answers for its Task alone.
 - **An archived channel or agent.** An archived agent cannot be given a Task or asked with `--for` either.
 
 ## Hops

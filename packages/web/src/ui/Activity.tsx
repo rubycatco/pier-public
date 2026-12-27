@@ -59,6 +59,8 @@ import { ActivityLaterRowSlot, LaterFoldSlot } from "./LazyLater.tsx";
 import { messageOf, useActivity, useDisplayTimeZone, useDocInbox, useNow, useSession, useThreadInbox } from "./session.ts";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
 import { scrollItself, showItself } from "./pageScroll.ts";
+import { answered } from "../kept/kept.ts";
+import { KeptPart } from "./KeptPart.tsx";
 import { useRequestsGuard } from "./requestGuard.ts";
 import { useReadReports } from "./TaskReports.tsx";
 import { MAX_AVATARS, WorkingAgents } from "./WorkingAgents.tsx";
@@ -83,7 +85,7 @@ const KIND_FILTER_OPTIONS: readonly { readonly value: ActivityKindFilter; readon
  */
 export function Activity({ taskRef }: ActivityProps) {
   const activity = useActivity();
-  const { sources, actors: actorsQuery, runs: runsQuery, open, waiting, inbox, inboxError, wakes } = useLiveWork();
+  const { sources, actors: actorsQuery, runs: runsQuery, open, waiting, inbox, inboxError, inboxFromKept, wakes } = useLiveWork();
   const checkOlderDocs = activity.hasNextPage && (activity.data?.pages[0]?.docs?.needs_me ?? 0) > 0;
   const olderDocs = useDocInbox(checkOlderDocs);
   const unreadDocs = olderDocs.data;
@@ -170,8 +172,10 @@ export function Activity({ taskRef }: ActivityProps) {
   );
   const requestCount = countRequests(rows, filter.kind);
   // Mentions and direct messages arrive through the unread inbox, independently of the history and Tasks.
-  const requestsLoaded = activity.data !== undefined && inbox !== undefined && waiting.data !== undefined &&
+  const requestsThere = activity.data !== undefined && inbox !== undefined && waiting.data !== undefined &&
     (!checkOlderDocs || unreadDocs !== undefined);
+  // What the browser kept fills the list, but does not say how many wait, nor that none does.
+  const requestsLoaded = requestsThere && !activity.isPlaceholderData && !inboxFromKept && !waiting.isPlaceholderData;
   const unconfirmed = requestsLoaded && filter.kind === "all" && requestCount === 0 && !canConfirmNoRequests(inbox);
   const requestError = inboxError || waiting.isError || waiting.data?.truncated === true || (checkOlderDocs && olderDocs.isError) || unconfirmed;
   const requestsReady = requestsLoaded && !requestError && !activity.isError;
@@ -321,7 +325,7 @@ export function Activity({ taskRef }: ActivityProps) {
   const foldEmpty = showSummary && requestCount === 0 && later.length === 0;
   const timeline = dayGroups.filter((group) => group.key !== "requests" && group.key !== "later");
   // Questions and comments keep their room while there are few of them, however many mentions and messages wait too.
-  const compact = !requestsReady || questions.length > 3;
+  const compact = !requestsThere || requestError || activity.isError || questions.length > 3;
   const senders = useMemo(
     () => new Map(actorsQuery.data?.actors.map((actor) => [actor.handle, { agent: actor.kind !== "human", seed: actor.avatar_seed ?? null }])),
     [actorsQuery.data],
@@ -425,29 +429,29 @@ export function Activity({ taskRef }: ActivityProps) {
                 </button>
               </div>
               {questions.length > 0 && (
-                <ul ref={questionsRef} {...requestGuard} className={LIST_PANEL}>
+                <KeptPart when={waiting.isPlaceholderData || inboxFromKept}><ul ref={questionsRef} {...requestGuard} className={LIST_PANEL}>
                   {questions.map((row) => (
                     <ActivityRequestRow key={(row.request && requestKeys.get(row.request.task)) ?? row.id} row={row} compact={compact} backHref={baseHash} onRegisterRow={(_, element) => registerRow(row.id, element)} onOpenTask={openTaskFromList} />
                   ))}
-                </ul>
+                </ul></KeptPart>
               )}
               {mentions.length > 0 && (
-                <ul aria-label="Mentions and messages" data-activity-mentions className={`${questions.length > 0 ? "mt-3" : ""} ${LIST_PANEL}`}>
+                <KeptPart when={inboxFromKept}><ul aria-label="Mentions and messages" data-activity-mentions className={`${questions.length > 0 ? "mt-3" : ""} ${LIST_PANEL}`}>
                   {mentions.map((row) => (
                     <ActivityMentionRow key={row.id} row={row} senderOf={senderOf} onRegisterRow={(_, element) => registerRow(row.id, element)} onOpenTask={openTaskFromList} />
                   ))}
-                </ul>
+                </ul></KeptPart>
               )}
-              <LaterFoldSlot count={later.length} className={questions.length + mentions.length > 0 ? "mt-2" : ""}>
+              <KeptPart when={waiting.isPlaceholderData || inboxFromKept}><LaterFoldSlot count={later.length} className={questions.length + mentions.length > 0 ? "mt-2" : ""}>
                 <ul aria-label="Later" className={`mt-1 ${LIST_PANEL}`}>
                   {later.map((row) => <ActivityLaterRowSlot key={row.id} row={row} now={nowMs} onOpenTask={openTaskFromList} />)}
                 </ul>
-              </LaterFoldSlot>
+              </LaterFoldSlot></KeptPart>
             </section>}
             {!onlyRequests && timeline.length === 0 && !(unreadThreads ? threadInbox.isError : activity.isError) && (
               <div className={EMPTY_LIST}>
                 {unreadThreads
-                  ? threadInbox.data === undefined ? "Loading…" : "No unread threads."
+                  ? answered(threadInbox) === undefined ? "Loading…" : "No unread threads."
                   : requestError ? "Some requests could not be loaded." : activity.isPending || !requestsReady || (!ready && !incomplete)
                     ? "Loading…" : describeEmptyActivityFilter(filter, filteredRows.length > 0)}
                 {(filter.onlyAttention || filter.kind !== "all") && (
@@ -463,7 +467,7 @@ export function Activity({ taskRef }: ActivityProps) {
                 )}
               </div>
             )}
-            <div className="activity-timeline space-y-4 md:mt-5 empty:hidden">
+            <KeptPart when={unreadThreads ? threadInbox.isPlaceholderData : activity.isPlaceholderData || inboxFromKept}><div className="activity-timeline space-y-4 md:mt-5 empty:hidden">
               {timeline.map((group) => (
                 <section key={group.key} aria-label={group.label} data-activity-day={group.label}>
                   <h2 className={`px-1 select-none ${SECTION_TITLE}`}>{group.label}</h2>
@@ -476,7 +480,7 @@ export function Activity({ taskRef }: ActivityProps) {
                   </ul>
                 </section>
               ))}
-            </div>
+            </div></KeptPart>
             {hasOlder && (
               <div className="flex justify-center py-5">
                 <button type="button" className={OUTLINE_BUTTON} disabled={activity.isFetchingNextPage} onClick={() => void activity.fetchNextPage()}>

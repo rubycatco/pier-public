@@ -18,7 +18,7 @@ In the standing instructions of every session, first:
 
 > Work others may later cite belongs in a channel; copy no one's direct messages there without leave.
 
-> To point to one message, write its conversation and its number: `T-42:5`, `#general:12`, `#general:12:3` for reply 3 in that thread.
+> To point to one message, write its conversation and its number: `T-42:5`, `D-12:5`, `#general:12`, `#general:12:3` for reply 3 in that thread.
 
 > A Task (`T-42`, also its conversation) is a piece of work with one owner and a status, and each Task of yours is worked on in a session of its own. That session knows only what is written in the Task, so put all it needs in the brief as you make it, not "as above".
 
@@ -283,3 +283,33 @@ To an agent that still wants to send or change something when its turn was lost,
 > Run `<id>` is no longer live. Stop working: nothing further from this Run will be accepted.
 
 ("Run" is Pier's word for the program at work, SESSIONS 1. The `<why>` that people see is one short line: what a program says when it fails may quote what the agent was reading.)
+
+## 13. About a Doc
+
+A comment, as the message that calls on the agent (DOCUMENTS 5). The first line names all it calls on, and "for `<agent>` to answer" is there only when there is one that is to answer:
+
+> A comment on `<Doc>` (version `<n>`) for `<those it calls on>`:
+>
+> [`<number>`] on "`<the passage>`", for `<agent>` to answer:
+> `<the comment>`
+>
+> pier doc show `<Doc>` shows them with the text. A comment that says who is to answer is for that agent, and only it may edit the Doc for it. Read the latest Doc and the open thread first. Answer a question about the passage, or a requested change, in the Doc, unless the person asks otherwise: correct a verified error in place, or add the answer right after the passage as "> **your-handle**: ...", five lines at most; give a longer one its own section and link to it there. For discussion, thanks or a request to reply only, leave the text alone and reply only if needed. If the quote has moved or the request is unclear, check with pier doc comment `<Doc>` --reply `<number>` "..." before editing. Close the thread with pier doc resolve `<Doc>` `<number>` only once you have verified the edit and no reply still needs attention. Leave comments for others open, and answer the rest with --reply.
+
+A new session in the Doc's conversation is shown, before why it was woken, which Doc that is:
+
+```
+<pier-doc ref="D-12" version="3" status="working" open_comments="1">
+Title:
+  | Plan for May
+</pier-doc>
+```
+
+("working" is Pier's word for open.) When its change is refused:
+
+> Nothing changed: you had not seen [`<number>`] on the text you are changing. Here are all the comments; take them into account, then run the same command again.
+
+> Nothing changed. `<Doc>` was settled at version `<n>`, so nothing was written. If it should change all the same, run the same command with --reopen; `<Doc>` then is working again.
+
+> Nothing was written to `<Doc>`: your text changes or removes what others wrote last. Sending it again changes nothing. Change those places by quoting them (pier doc edit --old ... --new ...), or submit with keep_others to leave them as they are.
+
+> Nothing was written to `<Doc>`: since your base version it was changed where you changed it too. Take its version `<n>`, make your change to that, and submit again.

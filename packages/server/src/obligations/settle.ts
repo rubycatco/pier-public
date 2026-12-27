@@ -6,7 +6,8 @@
  *   in full or as one too long to show that it was told to read (`PendingDelivery.announced`), or read it where its
  *   Run serves the conversation (`markRead`). A question is only marked given, since only an answer settles it. A Run
  *   given up on counts as given all it was handed, and one stopped what its runtime had taken of that (T-1799).
- * - The agent answers there, having seen it (`settleByReply`); a reply in a thread answers the message it hangs from.
+ * - The agent answers there, having seen it (`settleByReply`), by a message or by comments on the Doc whose conversation it
+ *   is; a reply in a thread answers the message it hangs from.
  * - A question is answered, decided, asked anew or withdrawn, or its Task is closed (`settleQuestion`).
  * - A Task changes hands (`handOn`) or is closed (`closeTask`).
  * - A person's reply is passed to the Task reporting in its thread (`settlePassed`).

@@ -55,7 +55,7 @@ function makeDoc(overrides: Partial<DocDto> & { readonly ref: string; readonly t
   };
 }
 
-function makeInboxEntry(ref: string, unread: number, options: { mentioned?: boolean; needsMe?: boolean } = {}): InboxEntry {
+function makeInboxEntry(ref: string, unread: number, options: { mentioned?: boolean; needsMe?: boolean; first?: number } = {}): InboxEntry {
   return {
     conversation: { id: `conv-${ref}`, kind: "doc", name: null, target: ref },
     unread,
@@ -72,6 +72,7 @@ function makeInboxEntry(ref: string, unread: number, options: { mentioned?: bool
             version: 1,
             open_comments: 1,
             needs_me: options.needsMe,
+            ...(options.first === undefined ? {} : { for_me: { number: options.first, author: "keel", text: "Only on staging.", count: 1 } }),
           },
         }),
   };
@@ -134,6 +135,16 @@ describe("Docs index filtering, grouping, sorting, and keyboard stepping", () =>
     ["D-2", makeInboxEntry("D-2", 2, { mentioned: true, needsMe: true })],
     ["D-3", makeInboxEntry("D-3", 1, { mentioned: true })],
   ]);
+
+  it("opens a row at the first unread comment for the reader, and at the top when only its text or its Discussion has news (T-2172)", () => {
+    const { mainRows } = arrangeDocsIndex({
+      docs: [d4, d3],
+      inboxByRef: new Map([["D-3", makeInboxEntry("D-3", 2, { needsMe: true, first: 12 })], ["D-4", makeInboxEntry("D-4", 1, { needsMe: false })]]),
+      draftRefs: new Set(),
+      filter: DEFAULT_DOC_INDEX_FILTER,
+    });
+    expect(mainRows.map((row) => row.href)).toEqual(["#/d/D-4", "#/d/D-3?comment=12"]);
+  });
 
   it("hides archived Docs by default, places pinned Docs in pinned_at order at the top, and sorts main rows by updated_at", () => {
     const arranged = arrangeDocsIndex({

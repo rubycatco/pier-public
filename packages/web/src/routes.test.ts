@@ -19,6 +19,7 @@ import {
   hashForScheduled,
   hashForUsage,
   hashForManageSection,
+  hashForRecap,
   hashForSearch,
   hashForTarget,
   INBOX_HASH,
@@ -255,6 +256,9 @@ describe("the place in the URL", () => {
       kind: "usage",
       filters: {},
     });
+    expect(placeFromHash("#/recap")).toEqual({ kind: "recap" });
+    expect(placeFromHash(hashForRecap("2026-12-26"))).toEqual({ kind: "recap", day: "2026-12-26" });
+    expect(placeFromHash("#/recap?day=2026-02-30")).toEqual({ kind: "recap" });
     expect(placeFromHash("#/pair/abcd-efgh")).toEqual({ kind: "computers", pairCode: "ABCD-EFGH" });
     expect(placeFromHash("#/pair/")).toBeUndefined();
     expect(placeFromHash("#/pair/<script>")).toBeUndefined();

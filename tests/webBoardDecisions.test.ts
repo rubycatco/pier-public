@@ -386,6 +386,7 @@ describeWeb("Board decisions (T-1100)", () => {
       for (const path of ["board", `t/${task.ref}`]) {
         await page.goto(`${server.url}/#/${path}`);
         if (path === "board") await page.locator(`[data-task-card="${task.ref}"]`).click();
+        else await page.getByRole("button", { name: "Answer the question…" }).click();
         const answers = page.getByRole("group", { name: "Is the list right?", exact: true });
         await answers.waitFor();
         const last = page.getByText("Step 60", { exact: true });

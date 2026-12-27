@@ -21,6 +21,7 @@ import {
   LIST_PANEL,
   PANEL,
 } from "@pier/design/bits";
+import { SERIES_FILL } from "@pier/design/charts";
 import { Segmented } from "@pier/design/Segmented";
 
 import { exactCount, runtimeName } from "../agents/agentDetails.ts";
@@ -59,7 +60,7 @@ import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { TO_CHANNELS } from "./ReturningBackLink.tsx";
 import { PageHeader } from "./PageSky.tsx";
 import { DailyUsageChart } from "./DailyUsageChart.tsx";
-import { NOTE, SWATCH_BG, TokenText, UsageSummary } from "./UsageSummary.tsx";
+import { NOTE, TokenText, UsageSummary } from "./UsageSummary.tsx";
 import { messageOf, useDisplayTimeZone, useManagedAgents, useRunners, useWorkspaceUsage } from "./session.ts";
 
 const BREAKDOWN_SHORT_LABEL: Readonly<Record<ChartBreakdown, string>> = {
@@ -444,7 +445,7 @@ function AgentBreakdown({
                   >
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5">
-                        <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-[2px] ${usage ? SWATCH_BG[usage.swatch] : ""}`} />
+                        <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-[2px] ${usage ? SERIES_FILL[usage.swatch] : ""}`} />
                         <Avatar handle={handle} agent size="tiny" seed={settings?.avatar_seed ?? series?.agent_avatar_seed} />
                         <span className="font-medium" title={name ?? undefined}>@{handle}</span>
                       </span>
@@ -507,7 +508,7 @@ function AgentBreakdown({
 function ShareBar({ share, swatch }: { readonly share: number; readonly swatch: BarSwatch }) {
   return (
     <span aria-hidden="true" className="h-2 min-w-0 flex-1 overflow-hidden rounded-sm bg-ink-100 dark:bg-ink-800">
-      <span style={{ width: `${share}%` }} className={`block h-full rounded-sm ${SWATCH_BG[swatch]}`} />
+      <span style={{ width: `${share}%` }} className={`block h-full rounded-sm ${SERIES_FILL[swatch]}`} />
     </span>
   );
 }
@@ -519,7 +520,7 @@ function SeriesIdentity({
   readonly series: WorkspaceUsageSeriesDto;
   readonly swatch: BarSwatch;
 }) {
-  const dot = <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-[2px] ${SWATCH_BG[swatch]}`} />;
+  const dot = <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-[2px] ${SERIES_FILL[swatch]}`} />;
 
   if (series.dimension === "model") {
     return (
@@ -577,7 +578,7 @@ function TokenKindBreakdown({ summary, metric }: { readonly summary: UsageSummar
           <li key={key} className="px-3 py-3 sm:px-4">
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <span className="inline-flex items-center gap-2 font-medium">
-                <span aria-hidden="true" className={`size-2.5 rounded-xs ${SWATCH_BG[swatch]}`} />{label}
+                <span aria-hidden="true" className={`size-2.5 rounded-xs ${SERIES_FILL[swatch]}`} />{label}
               </span>
               <span className="flex items-baseline gap-2 tabular-nums">
                 <TokenText item={item} className="font-semibold" />

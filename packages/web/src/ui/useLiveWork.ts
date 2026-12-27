@@ -32,7 +32,7 @@ export function useLiveSources(withWakes = true) {
 export function useLiveWork() {
   const open = useTasks("open");
   const waiting = useTasksWaitingOnMe();
-  const { data: inbox, isError: inboxError } = useInbox();
+  const { data: inbox, isError: inboxError, isPlaceholderData: inboxFromKept } = useInbox();
   const { live, actors, agents, runs, wakes } = useLiveSources();
 
   const sources = useMemo(() => ({
@@ -41,7 +41,7 @@ export function useLiveWork() {
     inbox: inbox?.entries ?? [],
     // Read or not, a request in a message waits until decided: Activity lists it as the Board's Decisions do (T-1186).
     requests: inbox?.requests,
-    tasksFresh: !open.isError && open.data !== undefined,
-  }), [open.data, open.isError, waiting.data, inbox, live]);
-  return { sources, open, waiting, inbox, inboxError, actors, agents, runs, wakes };
+    tasksFresh: !open.isError && open.data !== undefined && !open.isPlaceholderData,
+  }), [open.data, open.isError, open.isPlaceholderData, waiting.data, inbox, live]);
+  return { sources, open, waiting, inbox, inboxError, inboxFromKept, actors, agents, runs, wakes };
 }

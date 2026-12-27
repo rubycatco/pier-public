@@ -1,6 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { useCallback, useContext, useMemo, useState } from "react";
+import { useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 
 import type { MessageDto, ReceiptDto } from "@pier/shared/protocol";
 import { Icon, LINK, MESSAGE_ROW } from "@pier/design/bits";
@@ -13,6 +13,7 @@ import {
   describeReceiptAvatars,
   formatInlineReceiptTitle,
   needsBroadcastTrace,
+  onlyThinking,
   receiptAvatars,
   runsThinkingOn,
   thinkingInThread,
@@ -59,12 +60,16 @@ export function ReceiptAvatars({
   threadRunIds,
   thinkingOnly,
   onDetails,
+  children,
 }: {
   /** Channel bylines use a count that opens details. Keep live transcript buttons beside it. */
   readonly onDetails?: ((opener: HTMLElement) => void) | undefined;
   readonly message: Pick<MessageDto, "id" | "conversation_id">;
   readonly receipts: readonly ReceiptDto[];
-  readonly thinkingOnly: boolean;
+  /** Show nobody but who is thinking, or of these handles only who is: they have answered (T-2149). */
+  readonly thinkingOnly: boolean | ReadonlySet<string>;
+  /** What more there is to say of these recipients; shown only with them. */
+  readonly children?: ReactNode;
   /** By handle, Runs at work in the thread under the message; recipients among them show as thinking (T-948). */
   readonly threadRunIds?: ReadonlyMap<string, string> | undefined;
 }) {
@@ -102,7 +107,8 @@ export function ReceiptAvatars({
   const seedOf = (actorId: string) => seeds?.find((actor) => actor.id === actorId)?.avatar_seed;
 
   if (avatars.length === 0) return null;
-  const only = receipts.length === 1 && !thinkingOnly ? waits.get(receipts[0]!.handle) : undefined;
+  const awaited = receipts.filter(({ handle }) => !onlyThinking(thinkingOnly, handle));
+  const only = awaited.length === 1 ? waits.get(awaited[0]!.handle) : undefined;
   const wait = only?.inTask ? undefined : only;
   const place = wait?.target ? busyPlaceName(wait.target, channel) : undefined;
   const delivery = onDetails && !thinkingOnly ? deliverySummary(receipts, wait) : undefined;
@@ -146,7 +152,17 @@ export function ReceiptAvatars({
       {wait?.target && (
         <BusyPlace target={wait.target} title={wait.text} className={`-ml-1 min-w-8 shrink-[9999] truncate text-[11px] ${LINK}`}>{place}</BusyPlace>
       )}
+      {children}
     </span>
+  );
+}
+
+/** Under the reader's own message, once the server has recorded that it woke nobody (`useUnwokenMessage`). */
+export function UnwokenHint() {
+  return (
+    <p role="status" className="mt-1 text-xs leading-4 text-ink-600 dark:text-ink-400">
+      No agent was woken. Mention one with @.
+    </p>
   );
 }
 

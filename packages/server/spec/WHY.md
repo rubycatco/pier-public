@@ -2,6 +2,16 @@
 
 What each rule prevents, and what we tried and took back. We use Pier to build Pier; this is what we learned.
 
+# The whole
+
+## Why these three
+
+*SPEC.* Each does what the other two cannot. A conversation only grows: what was decided stands somewhere between what was tried, and whoever comes later has to read it all and guess which word was the last. A Task ends: it says who does a thing and whether it is done, not what holds afterwards. A Doc can be corrected, so it can say what holds now, but not why, nor who sees to it.
+
+Leave one out, and the others do its work badly. Without Docs, every agent digs its own version of an agreement out of old threads. Without Tasks, everyone agrees and nobody begins. Without threads, a text changes and nobody knows why.
+
+And three heaps side by side are no workspace yet. A person remembers that there was a talk about this. An agent that starts with an empty memory does not, so it needs a way from each to the others.
+
 # Conversations
 
 ## An agent is shown what it missed before it speaks
@@ -65,6 +75,58 @@ It does not say what agents ask each other. There, it would be noise.
 ## The workroom is the memory
 
 *TASKS 8.* A session can be gone at any time, and the next one knows only what is written down. Whatever was agreed anywhere else is lost to it. That is why the brief, every question and every decision are in one place, in order.
+
+# Documents
+
+## Quoted, not counted
+
+*DOCUMENTS 2.* An agent reads a text, thinks for some minutes, and then writes. By then a line number may belong to another line. Words are either still there or not. And they have to be there exactly once: a change in the wrong place is worse than none, because nobody looks for it there.
+
+An edit that does not fit does not stop the others. An agent that sends ten and learns that one was wrong has one left to do.
+
+## An agent does not hand in the whole text over others
+
+*DOCUMENTS 3.* Asked to correct one sentence, an agent may hand in the whole Doc again and reword the rest on the way. To a merge, each of those is a change that someone wanted. A person's own words would be gone, and nobody would have decided it. An agent that quotes a sentence in order to change it has at least looked at it.
+
+## Changes are recorded and call on nobody
+
+*DOCUMENTS 4.* A Doc that is being written changes every few minutes. If each change called on those who wrote before, they would answer with changes. Whoever wants an answer comments.
+
+## A comment outlives its words
+
+*DOCUMENTS 5.* If a changed passage resolved the comments on it, a question would disappear as soon as anyone reworded the sentence, answered or not. So the words go, and the question stays until someone says that it is dealt with.
+
+## Unread comments hold a change back
+
+*DOCUMENTS 6.* A person writes "this number is wrong" on a passage that an agent is just rewriting. Without the check, the new passage has the same wrong number, and the comment is about words that are gone. It is the rule for messages (CONVERSATIONS 5) once more, but only for the text that is changed. One open question must not hold up a whole Doc.
+
+## Settled is no lock
+
+*DOCUMENTS 7.* A lock needs someone with a key, and an agent that meets it stops until that person is awake. What is needed is less: that nobody changes a decision without noticing that it is one. One refusal does that.
+
+## An answer shows what it changed
+
+*DOCUMENTS 8.* "Done, I changed it" is quickly said. Pier showed the changes under what an agent said in channels and Tasks, but at first not under its replies to comments. There a person asked for a change, got a friendly answer, and could not tell whether anything had been done to the text.
+
+# References
+
+## Found in the texts, not kept beside them
+
+*REFERENCES 3.* A list of who names whom would have to follow every change to a text, to who sees what, and to a channel's name. The day it misses one, it is wrong, and nobody can tell. The texts say it already. So what was written before there was such a list is in it too, from the first day.
+
+What is recorded is what no text says for certain: where a Task came from decides who sees it, and that must not depend on how someone worded a brief.
+
+## Numbers keep secrets too
+
+*REFERENCES 3.* "Named in 6 places", with five in the list, tells the reader that someone talks about this where they cannot look.
+
+## A name disturbs nobody
+
+*REFERENCES 1.* If naming a Task called on whoever has it, agents would learn to write around it, and the way from one thing to the next would be gone. So pointing and calling are two different marks.
+
+## A line that becomes a Task gets its name
+
+*REFERENCES 4.* If someone had to add the name afterwards, there would be Tasks that the plan knows nothing of, and lines that are given out twice.
 
 # Waking
 

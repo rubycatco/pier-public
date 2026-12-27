@@ -47,6 +47,9 @@ export type BoardColumnId = (typeof BOARD_COLUMNS)[number]["id"];
 /** How many Tasks the board asks the server for: those not closed, and those closed. */
 export const OPEN_TASKS_FETCHED = 200;
 export const CLOSED_TASKS_FETCHED = 30;
+/** The same for the closed ones offered while writing a reference, and for those with a pull request not live yet. */
+export const COMPLETION_TASKS_FETCHED = 200;
+export const UNDEPLOYED_TASKS_FETCHED = 200;
 
 export interface TaskCard {
   readonly task: TaskDto;

@@ -31,7 +31,7 @@ function openFromCell(event: MouseEvent<HTMLDivElement>) {
 }
 
 function ReviewLine({ row, settings }: { readonly row: ReviewRow; readonly settings: ReviewSettings }) {
-  const { api, drafts, taskDrafts, refreshAfterMutation } = useSession();
+  const { api, drafts, taskDrafts, refreshAfterMutation, fromKept = false } = useSession();
   const [busy, setBusy] = useState(false);
   const { card, status, since, sinceTitle, nudge, actions } = row;
   const { task } = card;
@@ -110,7 +110,7 @@ function ReviewLine({ row, settings }: { readonly row: ReviewRow; readonly setti
               <button
                 type="button"
                 className={DANGER_BUTTON}
-                disabled={busy}
+                disabled={busy || fromKept}
                 onClick={() => void change({ status: "canceled", ...(conclusion === "" ? {} : { result: conclusion }) })}
               >Cancel Task</button>
               <button type="button" className={QUIET_BUTTON} disabled={busy} onClick={keepOpen}>Keep it open</button>
@@ -122,7 +122,7 @@ function ReviewLine({ row, settings }: { readonly row: ReviewRow; readonly setti
               <button
                 key={action}
                 type="button"
-                disabled={busy}
+                disabled={busy || (fromKept && action !== "nudge")}
                 className={action === "nudge" || action === "start" ? OUTLINE_BUTTON : QUIET_BUTTON}
                 title={action === "nudge" && nudge !== null ? `Open ${ref} with a message to @${nudge}` : undefined}
                 onClick={() => void act(action)}

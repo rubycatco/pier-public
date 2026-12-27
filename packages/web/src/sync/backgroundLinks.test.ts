@@ -90,7 +90,7 @@ function setupCache(initialRuns: RunsResponse, initialTasks: readonly TaskDto[])
 
   const refresher = createQueryRefresher(queries);
   const refreshTasks = (waitForFollowUp: boolean) =>
-    refresher.refresh({ ...queryPrefix("tasks"), ...(waitForFollowUp ? { waitForFollowUp: true } : {}) });
+    refresher.refresh({ ...queryPrefix("tasks"), ...(waitForFollowUp ? { waitForFollowUp: true } : {}) }).then(() => true);
 
   return {
     queries,
@@ -134,6 +134,18 @@ describe("background process Task links after task:updated", () => {
     expect(dirty).toBe(1);
     expect(env.runsFetches).toEqual([]);
     expect(env.taskFetches).toHaveLength(1);
+  });
+
+  it("refreshes LIVE_RUNS on-Board when the Tasks held could not be brought up to date, as they may be renamed (T-2122)", async () => {
+    const env = setupCache(
+      { runs: [], background: [bg({ target: "T-10", tasks: [{ ref: "T-10", title: "Build cache" }] })] },
+      [taskDto("T-10", "Build cache")],
+    );
+    await settle();
+    env.runsFetches.length = 0;
+    await syncBackgroundLinksAfterTaskUpdate(env.queries, env.refresher, () => Promise.resolve(false), { isBoardVisible: () => true });
+    await settle();
+    expect(env.runsFetches).toEqual(["task"]);
   });
 
   it("skips LIVE_RUNS on-Board when non-thread background Task titles are unchanged, without fetching extra Tasks", async () => {
@@ -240,7 +252,7 @@ describe("background process Task links after task:updated", () => {
     await syncBackgroundLinksAfterTaskUpdate(
       queries,
       refresher,
-      () => refresher.refresh(queryPrefix("tasks")),
+      () => refresher.refresh(queryPrefix("tasks")).then(() => true),
       { isBoardVisible: () => true },
     );
     expect(runsFetches).toEqual(["-"]);
@@ -278,7 +290,7 @@ describe("background process Task links after task:updated", () => {
     await syncBackgroundLinksAfterTaskUpdate(
       queries,
       refresher,
-      () => refresher.refresh(queryPrefix("tasks")),
+      () => refresher.refresh(queryPrefix("tasks")).then(() => true),
       { isBoardVisible: () => true },
     );
     firstRuns.resolve({ runs: [] });

@@ -43,7 +43,7 @@ import { serveMemoryRepositories } from "../memory/memoryRepositories.ts";
 import { sayWhoIsArchived, sayWhoWasNotWoken } from "../runs/notWoken.ts";
 import type { EndedRun } from "../runs/runLifecycle.ts";
 import type { TaskChange } from "../tasks/updateTask.ts";
-import { DEFAULT_WAKE_LIMITS, type WakeLimits } from "../wakes/wakes.ts";
+import { DEFAULT_WAKE_LIMITS, type WakeLimits, type WakesUnchanged } from "../wakes/wakes.ts";
 import { liveReleasesOf, type LiveReleases, type RuntimeRelease } from "../release.ts";
 import { serveActors } from "./actorRoutes.ts";
 import { serveAgents } from "./agentRoutes.ts";
@@ -60,6 +60,7 @@ import { serveMessages } from "./messageRoutes.ts";
 import { serveLater } from "./laterRoutes.ts";
 import { serveSaved } from "./savedRoutes.ts";
 import { serveSidebar } from "./sidebarRoutes.ts";
+import { serveRecap } from "./recapRoutes.ts";
 import { serveRefs } from "./refsRoutes.ts";
 import { serveRequests } from "./requestRoutes.ts";
 import { serveRunners } from "./runnerRoutes.ts";
@@ -85,8 +86,10 @@ export interface AppDependencies {
   readonly peopleReady?: (() => Promise<boolean>) | undefined;
   /** True once the process has been asked to stop; readiness then fails. */
   readonly isDraining: () => boolean;
-  /** Called after a new message has been committed. */
-  readonly onMessageSent?: (message: MessageDto) => void;
+  /** Called after a new message has been committed; `WAKES_UNCHANGED` when what it came with changed no wake. */
+  readonly onMessageSent?: (message: MessageDto, said?: WakesUnchanged) => void;
+  /** A wake was called off with no message to say so, where it was set: who sees that conversation had it listed. */
+  readonly onWakeCalledOff?: (conversationId: string) => void;
   /** After a change to Docs: with `actorId` to that actor's pins only, with `doc` to that one Doc alone (T-700). */
   readonly onDocChanged?: (actorId?: string, doc?: { readonly ref: string; readonly conversationId: string }) => void;
   /** Called after an actor's profile changed (such as their avatar seed). */
@@ -102,10 +105,12 @@ export interface AppDependencies {
    * it (T-1137).
    */
   readonly onReachChanged?: (conversationId: string) => void;
+  /** These actors joined or left a channel: which Tasks and wakes each sees changed (T-2118). */
+  readonly onMembershipChanged?: (actorIds: readonly string[]) => void;
   /** Called after an actor's personal unread counts or inbox state changed. */
   readonly onInboxChanged?: (actorId: string) => void;
-  /** A person put off what waits on them, or brought it back (inbox/later.ts): their inbox and the Tasks changed. */
-  readonly onLaterChanged?: (actorId: string) => void;
+  /** A person put off what waits on them there, or brought it back (inbox/later.ts): their inbox and the Task of that workroom changed. */
+  readonly onLaterChanged?: (actorId: string, conversationId: string) => void;
   /**
    * The owner deleted a thread under a message of `conversationId` (conversations/threadDelete.ts): tells those who see
    * that conversation, so pages drop the thread and read the message at `rootSeq` again.
@@ -171,12 +176,14 @@ export function createApp({
   peopleReady = peopleRowsReady(db),
   isDraining,
   onMessageSent,
+  onWakeCalledOff,
   onTaskChanged,
   onDocChanged,
   onActorsChanged,
   onChannelsChanged,
   onChannelArchivedChanged,
   onReachChanged,
+  onMembershipChanged,
   onInboxChanged,
   onLaterChanged,
   onChannelRenamed,
@@ -304,6 +311,7 @@ export function createApp({
 
   serveManual(app, { release });
   serveActors(app, { db, smallBody, onActorsChanged, memoryRoot, now });
+  serveRecap(app, { db, now });
   // What waits on a person, listed, read or put off, once the record it is read from is checked.
   app.use("/api/inbox/*", async (c, next) => {
     if (!(await peopleReady())) return c.json(errorBody("NOT_READY", "The server is still starting. Try again."), 503);
@@ -312,13 +320,13 @@ export function createApp({
   serveInbox(app, { db, wakeDepthLimit: wakeLimits.depthLimit });
   serveRunners(app, { db, liveness, runtimeUsage, runnerPauses, onRunnerChanged });
   serveAgents(app, { db, now, onActorsChanged, onRunEnded });
-  serveChannels(app, { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded });
+  serveChannels(app, { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onMembershipChanged, onDocChanged, onRunEnded });
   const fileStore = attachmentStore ?? (attachmentsRoot === undefined ? undefined : diskStore(attachmentsRoot));
   const files = fileStore === undefined ? undefined : attachmentFiles(db, fileStore);
   serveThreadDeletion(app, { db, now, files, onRunEnded, onThreadDeleted, onInboxChanged });
   serveRuns(app, { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, panels, onRunEnded, onRunsChanged });
   servePanels(app, { db, panels });
-  serveWakes(app, { db, wakeLimits, now, onMessageSent });
+  serveWakes(app, { db, wakeLimits, now, onMessageSent, onWakeCalledOff });
   const searchTurn = searchTurns(db);
   app.get("/api/search", async (c) => {
     const query = valid(parseWith(searchQuerySchema, c.req.query()));
@@ -326,7 +334,7 @@ export function createApp({
   });
   serveRefs(app, { db, liveReleases });
 
-  serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, onRunsChanged, notWokenBy, wakeDepthLimit: wakeLimits.depthLimit });
+  serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, onMembershipChanged, onRunsChanged, notWokenBy, wakeDepthLimit: wakeLimits.depthLimit });
   serveTasks(app, { db, now, liveReleases, runActivity, waitingWakes, taskPrs, runnerPauses, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy });
   serveRequests(app, { db, now, onMessageSent, onActorsChanged, onRunEnded, onRunsChanged });
   serveRuntimeAccounts(app, runtimeAccounts);
@@ -335,7 +343,7 @@ export function createApp({
   serveConversationUsage(app, { db, runLogs });
   serveAgentMcp(app, { db, runLogs });
   serveSidebar(app, { db, onChannelsChanged, onActorsChanged, onDocChanged });
-  serveDocs(app, { db, onMessageSent, onDocChanged, onInboxChanged, onRunsChanged, notWokenBy });
+  serveDocs(app, { db, onMessageSent, onDocChanged, onInboxChanged, onReceiptsChanged, onRunsChanged, notWokenBy });
 
   if (files !== undefined) serveAttachments(app, { db, files });
   if (memoryRoot !== undefined) serveMemoryRepositories(app, { db, root: memoryRoot });

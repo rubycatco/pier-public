@@ -46,7 +46,7 @@ With `--from-msg '#ch:12'` (or a message in a direct conversation) the Task's Ho
 The label `outcome=D-12` puts a Task under the Doc that says what the work is for. The Doc's page, `pier doc show D-12` and the Board's By work view then show the progress of all its Tasks.
 
 - A Task made in the session of a labelled Task gets the label too, unless its Home would show it to someone who cannot see that Task. `--label outcome=D-9` gives another, `--no-label outcome` none. Later: `pier task update T-n --label …`.
-- `pier task create "<title>" --from-doc D-12 --quote "<text of the line>" --brief <file>` makes a Task from a line of a Doc: its Home and label come from the Doc, the brief starts with the quote, and ` (T-n)` is added to that line. The text must occur once, on one line, outside code. Not with `--from-msg`.
+- `pier task create "<title>" --from-doc D-12 --quote "<text of the line>" --brief <file>` makes a Task from a line of a Doc: its Home and label come from the Doc, the brief starts with the quote, and ` (T-n)` is added to that line. The text must occur once, on one line, outside code. Comments there that you have not seen are shown first: read them, then run it again. Not with `--from-msg`.
 
 ## Dependencies
 

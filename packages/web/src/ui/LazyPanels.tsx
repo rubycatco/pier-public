@@ -1,3 +1,4 @@
+import { createRetryableLoader } from "../pwa/lazyChunk.ts";
 import { hashForTarget } from "../routes.ts";
 import type { RefMarks } from "../tasks/refMarks.ts";
 import type { AgentDetailsProps } from "./AgentDetails.tsx";
@@ -6,6 +7,12 @@ import type { DecisionContextProps } from "./DecisionContext.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import type { SignInNoticesProps } from "./SignInNotices.tsx";
 import type { TaskPaneProps } from "./TaskPane.tsx";
+
+/**
+ * Loads `liveTasks.ts`, for all that use it. Where it cannot be loaded they do without, and the page is not reloaded for
+ * it, as it may be for a plain `import()` (`installPreloadErrorRecovery`).
+ */
+export const liveTasks = createRetryableLoader(() => import("./liveTasks.ts"));
 
 // Lazy-loaded secondary panels opened on demand from Conversation, Board, or Activity.
 const LazyAgentDetails = createLazyComponent(async () => (await import("./AgentDetails.tsx")).AgentDetails);
@@ -17,7 +24,7 @@ const LazyTaskPane = createLazyComponent(async () => (await import("./TaskPane.t
 const LazyTaskPanel = createLazyComponent(async () => (await import("./TaskPanel.tsx")).TaskPanel);
 const LazyTaskPhoneStrip = createLazyComponent(async () => (await import("./TaskPhonePanel.tsx")).TaskPhoneStrip);
 const LazyTaskPhoneOverview = createLazyComponent(async () => (await import("./TaskPhonePanel.tsx")).TaskPhoneOverview);
-const LazyRefMarksFeed = createLazyComponent(async () => (await import("./RefMarksFeed.tsx")).RefMarksFeed);
+const LazyRefMarksFeed = createLazyComponent(async () => (await liveTasks.load()).RefMarksFeed);
 const LazySignInNoticesView = createLazyComponent(async () => (await import("./SignInNotices.tsx")).SignInNotices);
 
 /**

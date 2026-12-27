@@ -1,11 +1,11 @@
 import { Menu } from "@base-ui/react/menu";
-import { useMemo, useRef, useState, type MouseEventHandler, type ReactNode, type Ref } from "react";
+import { useMemo, useState, type MouseEventHandler, type ReactNode, type Ref } from "react";
 
 import { Icon } from "@pier/design/bits";
 import { POP, SURFACE } from "@pier/design/kit";
 
-import { sidebarActionIndicator, type SidebarActionIndicator } from "../messages/inboxSummary.ts";
-import { describeThreadUnreadMark, threadsEntryMark } from "../messages/threadInbox.ts";
+import type { SidebarActionIndicator } from "../messages/inboxSummary.ts";
+import { describeThreadsEntryMark, threadsEntryMark } from "../messages/threadInbox.ts";
 import { describeMobileUnread, mobileThreadsUnread } from "../mobileSidebar.ts";
 import { CHANNELS_HASH, DOCS_HASH, THREADS_HASH, type Place } from "../routes.ts";
 import {
@@ -142,7 +142,7 @@ export function MobileBottomNav({
 }: MobileBottomNavProps) {
   const { me } = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
-  const handingFocusToDialogRef = useRef(false);
+  const [handingFocusToDialog, setHandingFocusToDialog] = useState(false);
 
   const { effectiveChannels } = useChannelPins();
   const others = (useActors().data?.actors ?? []).filter((actor) => actor.id !== me.id && !isArchived(actor));
@@ -165,9 +165,8 @@ export function MobileBottomNav({
   );
 
   const activeTab = mobileNavActiveTab(place);
-  // The same count as the desktop sidebar's Threads entry: threads with unread replies, the one open now left out.
-  const threadsMark = threadsEntryMark(useThreadInbox().data?.entries, openTarget);
-  const docsAction = sidebarActionIndicator(inboxResponse?.docs);
+  // The same count as the desktop sidebar's Threads entry: threads with unread replies, the one open now left out, and Docs.
+  const threadsMark = threadsEntryMark(useThreadInbox().data?.entries, openTarget, inboxResponse?.docs);
   const channelsSummary = useMemo(
     () =>
       summarizeMobileChannelsTab({
@@ -217,7 +216,7 @@ export function MobileBottomNav({
           navId="threads"
           href={THREADS_HASH}
           label="Threads"
-          ariaLabel={threadsMark === undefined ? "Threads" : `Threads, ${describeThreadUnreadMark(threadsMark)}`}
+          ariaLabel={threadsMark === undefined ? "Threads" : `Threads, ${describeThreadsEntryMark(threadsMark)}`}
           open={activeTab === "threads"}
           current={activeTab === "threads"}
           badge={threadsMark !== undefined && <MobileUnreadBadge unread={mobileThreadsUnread(threadsMark)} compact />}
@@ -245,12 +244,11 @@ export function MobileBottomNav({
           label="Docs"
           open={activeTab === "docs"}
           current={place?.kind === "docs" && activeTab === "docs"}
-          action={docsAction}
         />
         <Menu.Root
           open={menuOpen}
           onOpenChange={(nextOpen) => {
-            if (nextOpen) handingFocusToDialogRef.current = false;
+            if (nextOpen) setHandingFocusToDialog(false);
             setMenuOpen(nextOpen);
           }}
         >
@@ -279,7 +277,7 @@ export function MobileBottomNav({
               className="z-50 outline-none md:hidden"
             >
               <Menu.Popup
-                finalFocus={() => !handingFocusToDialogRef.current}
+                finalFocus={!handingFocusToDialog}
                 className={`${SURFACE} ${POP} max-h-[calc(var(--available-height)-var(--safe-top))] w-64 max-w-[calc(100vw-0.75rem-var(--safe-left)-var(--safe-right))] overflow-y-auto overscroll-contain p-1`}
               >
                 <div className="flex items-center gap-2.5 px-2 py-1.5">
@@ -299,7 +297,7 @@ export function MobileBottomNav({
                   open={menuOpen}
                   footerPlaces={footerPlaces}
                   onWillOpenDialog={() => {
-                    handingFocusToDialogRef.current = true;
+                    setHandingFocusToDialog(true);
                   }}
                   onOpenReleaseFromMenu={onOpenReleaseFromMenu}
                   onOpenShortcuts={onOpenShortcuts}

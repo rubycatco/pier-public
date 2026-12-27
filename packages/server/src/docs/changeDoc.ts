@@ -77,7 +77,7 @@ import { appendMessage } from "../messages/appendMessage.ts";
 import { toMessageDto } from "../messages/queries.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { blameBlocks, splitBlocks } from "./blocks.ts";
-import { DOC_STATUS_EVENT_KEY, publishDrafts, refuseIfUnreadComments } from "./comments.ts";
+import { DOC_STATUS_EVENT_KEY, publishDrafts, refuseIfUnreadComments, type Publishing } from "./comments.ts";
 import { startsEditing } from "./docChanges.ts";
 import { lockDoc, type LockedDoc } from "./docLock.ts";
 import { getDoc } from "./docView.ts";
@@ -267,13 +267,15 @@ export async function writeQuotedChange(
   return writeVersion(tx, writer, doc, { content, baseVersion: doc.version, summary, note: "" });
 }
 
-export interface DocSubmission extends DocChange {
+export interface DocSubmission extends Omit<DocChange, "startsEditing"> {
   readonly changed: boolean;
   readonly merged: boolean;
   readonly kept: readonly KeptDocBlock[];
   readonly published: readonly DocCommentDto[];
   /** The message that published the drafts, if any were. */
   readonly review: MessageDto | undefined;
+  /** The Docs an agent's Run is `editing` changed, by the text and the drafts together: the live Runs are to be read again. */
+  readonly editingChanged: boolean;
 }
 
 /**
@@ -282,7 +284,7 @@ export interface DocSubmission extends DocChange {
  * changed the same blocks differently; and for an agent, where its text would
  * change or remove blocks someone else wrote last, unless it keeps those.
  */
-export async function submitDoc(tx: DbTx, writer: Actor, reference: string, body: SubmitDocBody): Promise<DocSubmission> {
+export async function submitDoc(tx: DbTx, writer: Actor, reference: string, body: SubmitDocBody, publishing: Omit<Publishing, "justStored"> = {}): Promise<DocSubmission> {
   const doc = await lockDoc(tx, writer, reference);
   if (body.base_version > doc.version) {
     throw new InvalidRequestError(`${doc.ref} has no version ${body.base_version}; its latest is ${doc.version}.`);
@@ -324,16 +326,18 @@ export async function submitDoc(tx: DbTx, writer: Actor, reference: string, body
   const kept = await keptBlocks(tx, result.kept);
   // Published against the Doc as it ends up, so that the review mentions who wrote that text.
   const withDrafts = async (written: DocChange, changed: boolean, merged: boolean): Promise<DocSubmission> => {
-    const review = body.publish_drafts === true ? await publishDrafts(tx, writer, await lockDoc(tx, writer, doc.id)) : undefined;
+    const editsNow = written.startsEditing === true;
+    const justStored = changed ? { docId: doc.id, version: written.doc.version, startsEditing: editsNow } : undefined;
+    const review = body.publish_drafts === true ? await publishDrafts(tx, writer, await lockDoc(tx, writer, doc.id), { ...publishing, justStored }) : undefined;
     return {
       doc: review === undefined ? written.doc : await getDoc(tx, writer.id, doc.id),
       event: written.event,
-      startsEditing: written.startsEditing ?? false,
       changed,
       merged,
       kept,
       published: review?.comments ?? [],
       review: review?.message,
+      editingChanged: review?.editingChanged ?? editsNow,
     };
   };
   if (result.content === doc.content) {

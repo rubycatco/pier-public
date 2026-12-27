@@ -115,7 +115,7 @@ import { runsToEnd } from "./runsToEnd.ts";
 import { signOfLife } from "./runLease.ts";
 import { workspaceSettled, workspacesToSettle } from "../tasks/workspaces.ts";
 import { CURRENT_PRICE_VERSION } from "../usage/prices.ts";
-import { fireDueWakes } from "../wakes/wakes.ts";
+import { fireDueWakes, WAKES_UNCHANGED, type WakesUnchanged } from "../wakes/wakes.ts";
 import { quietTaskCheck, type BringsBack } from "../tasks/checkIn.ts";
 import { wasPassedToTask } from "../messages/passToTask.ts";
 import {
@@ -171,11 +171,11 @@ export interface OrchestratorOptions {
   /** Only what a Run at work is doing changed (`runActivity`). */
   readonly onRunActivity?: (run: { readonly id: string; readonly conversationId: string }) => void;
   /** The orchestrator itself posted into a conversation: the notice of a failed Run, an agent's wake that came due. */
-  readonly onConversationUpdated?: (conversationId: string) => void;
+  readonly onConversationUpdated?: (conversationId: string, said?: WakesUnchanged) => void;
   /** Whether a background process brings an agent back to its Task (background/backgroundWakes.ts): then Pier does not check in. */
   readonly bringsBack?: BringsBack;
-  /** The orchestrator itself changed a Task: a daemon said what became of one of its worktrees. */
-  readonly onTasksChanged?: () => void;
+  /** What Tasks show changed, by workroom: a daemon said what became of a worktree, or what waits there changed; some may be no Task's. */
+  readonly onTasksChanged?: (workroomIds: readonly string[]) => void;
   /** Ephemeral per-Run activity summaries reported by connected daemons. */
   readonly runActivity?: RunActivityRegistry;
   /** What needs an agent but got no Run in the last pass, and why. */
@@ -566,15 +566,15 @@ export function createOrchestrator({
   async function recallNowAndThen(): Promise<void> {
     const now = config.now();
     if (now.getTime() - recalledAt < RECALL_EVERY_MS) return;
-    for (const workroomId of await recallUnanswered(db, now, config.wakeDepthLimit)) onConversationUpdated?.(workroomId);
+    for (const workroomId of await recallUnanswered(db, now, config.wakeDepthLimit)) onConversationUpdated?.(workroomId, WAKES_UNCHANGED);
     recalledAt = now.getTime();
   }
 
   function showWaiting(waiting: readonly WaitingWake[]): void {
-    if (waitingWakes.replace(waiting)) {
-      onRunsChanged?.();
-      onTasksChanged?.();
-    }
+    const changedIn = waitingWakes.replace(waiting);
+    if (changedIn === undefined) return;
+    onRunsChanged?.();
+    onTasksChanged?.(changedIn);
   }
 
   /**
@@ -927,7 +927,7 @@ export function createOrchestrator({
     if (ended === undefined) return;
     send(ended.runnerId, { type: "run:stop", run_id: runId, reason: "ended" });
     onRunsChanged?.();
-    if (toldConversation) onConversationUpdated?.(ended.targetConversationId);
+    if (toldConversation) onConversationUpdated?.(ended.targetConversationId, WAKES_UNCHANGED);
     await traces.record([
       {
         step: "failed",
@@ -999,8 +999,8 @@ export function createOrchestrator({
   async function settled(runnerId: string, frame: WorkspaceSettledFrame): Promise<void> {
     const workroomId = await db.transaction((tx) => workspaceSettled(tx, runnerId, frame));
     if (workroomId === undefined) return;
-    onConversationUpdated?.(workroomId);
-    onTasksChanged?.();
+    onConversationUpdated?.(workroomId, WAKES_UNCHANGED);
+    onTasksChanged?.([workroomId]);
   }
 
   function selectLiveRuns(where: ReturnType<typeof and>): Promise<LiveRun[]> {

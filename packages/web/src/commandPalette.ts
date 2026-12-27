@@ -17,6 +17,7 @@ import {
   BOARD_HASH,
   COMPUTERS_HASH,
   USAGE_HASH,
+  RECAP_HASH,
   SCHEDULED_HASH,
   DECISIONS_HASH,
   THREADS_HASH,
@@ -89,6 +90,7 @@ const PAGES: readonly PaletteItem[] = [
   page("scheduled", "Scheduled", SCHEDULED_HASH, undefined, ["wakes", "calendar", "repeating", "timers"]),
   page("computers", "Computers", COMPUTERS_HASH, undefined, ["pair", "runners", "account limits"]),
   page("usage", "Token usage", USAGE_HASH, undefined, ["tokens", "cost"]),
+  page("recap", "Day recap", RECAP_HASH, undefined, ["yesterday", "today", "daily", "report", "timeline"]),
   page("manage", "Manage", MANAGE_HASH, undefined, ["agents", "channels", "github"]),
   page("settings", "Settings", SETTINGS_HASH, undefined, ["preferences", "time zone", "avatar", "notifications", "chime", "idle"]),
 ];

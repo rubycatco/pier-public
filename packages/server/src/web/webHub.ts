@@ -14,7 +14,7 @@ import type { IncomingMessage } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 
 import { parseFrame, webClientFrameSchema } from "@pier/shared/core";
-import { HEARTBEAT_INTERVAL_MS, WEB_CLOSE_UNAUTHENTICATED, type WebServerFrame } from "@pier/shared/protocol";
+import { HEARTBEAT_INTERVAL_MS, MAX_TASK_REFS_QUERIED, WEB_CLOSE_UNAUTHENTICATED, type WebServerFrame } from "@pier/shared/protocol";
 
 import { operations, timeTick } from "../slowOperations.ts";
 import { isOwner } from "../auth/permissions.ts";
@@ -24,6 +24,8 @@ import { actorsWhoSee } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import type { UpgradeHandler } from "../http/upgrades.ts";
 import type { RunActivityEntry } from "../runs/runActivity.ts";
+import { changedTaskRefs, type ChangedTasks } from "../tasks/changedTasks.ts";
+import type { WakesUnchanged } from "../wakes/wakes.ts";
 
 export interface WebHubOptions {
   readonly db: DbPool;
@@ -35,8 +37,11 @@ export interface WebHubOptions {
 export interface WebHub {
   /** Takes an upgrade request for `WEB_SOCKET_PATH`. */
   readonly handleUpgrade: UpgradeHandler;
-  /** A message was stored in the conversation: every connected actor who may see it is told. */
-  conversationUpdated(conversationId: string): void;
+  /**
+   * A message was stored in the conversation: every connected actor who may see it is told. With `WAKES_UNCHANGED` the
+   * pages do not read the wakes again (T-2118).
+   */
+  conversationUpdated(conversationId: string, said?: WakesUnchanged): void;
   /** Receipts of messages in the conversation changed: everyone connected who can see it is told. */
   receiptsUpdated(conversationId: string): void;
   /** The channel was renamed: everyone connected who can see it is told. */
@@ -50,8 +55,13 @@ export interface WebHub {
    * are told what `current` has, and nothing when it has none by the time they are known.
    */
   runActivityChanged(runId: string, conversationId: string, current: () => RunActivityEntry | undefined): void;
-  /** A Task was made or changed: everyone connected is told that one was, and not which. */
-  tasksChanged(): void;
+  /**
+   * Tasks were made or changed: each connected actor is told which of them it may see, and nothing when it sees none.
+   * Without `changed`, any may have: everyone connected is told that, and not which (T-2118).
+   */
+  tasksChanged(changed?: ChangedTasks): void;
+  /** Which Tasks these actors see changed, as they joined or left a channel: tells their connections, and not which. */
+  tasksChangedFor(actorIds: readonly string[]): void;
   /** Docs, or personal Doc preferences, changed, and not one Doc's alone: tells that actor's connections, or everyone when omitted. */
   docsChanged(actorId?: string): void;
   /** One Doc, its text or comments changed: tells, naming it, only connected actors who may see it (T-700). */
@@ -220,8 +230,8 @@ export function createWebHub(options: WebHubOptions): WebHub {
       sockets.handleUpgrade(request, socket, head, accept);
     },
 
-    conversationUpdated(conversationId) {
-      tellWhoSees(conversationId, { type: "conv:updated", conversation_id: conversationId });
+    conversationUpdated(conversationId, said) {
+      tellWhoSees(conversationId, { type: "conv:updated", conversation_id: conversationId, ...(said === undefined ? {} : { wakes_changed: said.wakesChanged }) });
     },
 
     receiptsUpdated(conversationId) {
@@ -248,8 +258,31 @@ export function createWebHub(options: WebHubOptions): WebHub {
       operations.exit(tellActivity, runId).catch((error: unknown) => console.error("Telling browsers what a Run is doing failed:", error));
     },
 
-    tasksChanged() {
-      for (const connection of signedIn()) transmit(connection.socket, { type: "task:updated" });
+    tasksChanged(changed) {
+      const anyTask = (): void => {
+        for (const connection of signedIn()) transmit(connection.socket, { type: "task:updated" });
+      };
+      if (changed === undefined) return anyTask();
+      const actorIds = [...new Set(signedIn().map((connection) => connection.actorId))];
+      if (actorIds.length === 0) return;
+      operations.exit(changedTaskRefs, options.db, changed, actorIds).then(
+        (refsOf) => {
+          for (const connection of signedIn()) {
+            const refs = refsOf.get(connection.actorId);
+            if (refs === undefined) continue;
+            transmit(connection.socket, { type: "task:updated", ...(refs.length > MAX_TASK_REFS_QUERIED ? {} : { task_refs: refs }) });
+          }
+        },
+        (error: unknown) => {
+          // Told of any Task, a page reads too much; told nothing, it would show what is no longer so.
+          console.error("Finding whom to tell of changed Tasks failed:", error);
+          anyTask();
+        },
+      );
+    },
+
+    tasksChangedFor(actorIds) {
+      for (const connection of signedIn()) if (actorIds.includes(connection.actorId)) transmit(connection.socket, { type: "task:updated" });
     },
 
     docsChanged(actorId) {

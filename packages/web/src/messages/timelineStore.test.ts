@@ -1,9 +1,12 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ConversationDto, MessageDto, ReadMessagesResponse, ReceiptDto, ReceiptsResponse, TaskDto } from "@pier/shared/protocol";
+import type { ConversationDto, MessageDto, ReadMessagesResponse, ReceiptDto, ReceiptsResponse, TaskDto, TasksResponse } from "@pier/shared/protocol";
 
 import { ApiError, type Api, type PageQuery } from "../api/client.ts";
+import type { ChangeEvent } from "../sync/eventSocket.ts";
+import { queryRefresherOf } from "../sync/queryRefresh.ts";
+import { createTaskRows } from "../sync/taskRows.ts";
 import { buildTimelineItems } from "./activity.ts";
 import { type HeldPreview, SEND_PREVIEW } from "./sendPreviewQuery.ts";
 import { NOT_STARTED, type Timeline } from "./timeline.ts";
@@ -624,7 +627,14 @@ describe("receipts", () => {
 });
 
 const taskRun = (id: string, status: string) => ({ id, conversation: { id }, status, for_task: true });
-const task = (room: string, status = "in_progress") => ({ workroom_conversation_id: room, status });
+const task = (room: string, status = "in_progress", ref = "T-1") => ({ ref, workroom_conversation_id: room, status });
+/** As the page does once `taskRows.ts` is loaded: the Tasks an event names are read alone. */
+const changeByRows = (api: Api, queries: QueryClient, event: ChangeEvent): Promise<void> => {
+  const refresher = queryRefresherOf(queries);
+  return applyChange(api, queries, event, refresher, { taskRows: createTaskRows(api, queries, refresher) });
+};
+const waits = (ref: string, room: string, waiting_later_until: string | null) =>
+  ({ ...task(room, "waiting", ref), waiting_on: "answer", waiting_for: "alice", waiting_for_kind: "human", waiting_later_until });
 
 describe("what the server announces", () => {
   it("a new message: the open timeline of that conversation catches up, and unread counts are fetched again", async () => {
@@ -860,60 +870,76 @@ describe("what the server announces", () => {
     }
   });
 
-  it("refreshes the open list only as an open Task's Run stops working", async () => {
-    const { api } = serverWith({});
+  it("reads an open Task's row again only as its Run stops working, whatever else was patched meanwhile (T-2122)", async () => {
     const queries = new QueryClient();
     const open = ["tasks", "open"];
-    const one = ["tasks", "one", "T-1"];
-    const tasks = { tasks: [task("room")] };
-    const fetchOpen = vi.fn(() => tasks);
-    const stopList = new QueryObserver(queries, { queryKey: open, initialData: tasks, queryFn: fetchOpen, staleTime: Infinity }).subscribe(() => undefined);
-    queries.setQueryData(one, { task: task("room") });
-    let runs = [taskRun("room", "running"), taskRun("other", "running")];
+    const held = [task("other-room", "in_progress", "T-2"), task("room")];
+    let quiet = 0;
+    const tasksByRefs = vi.fn(async (refs: readonly string[]) => ({ tasks: held.filter(({ ref }) => refs.includes(ref)).map((each) => ({ ...each, quiet_since: `quiet ${++quiet}` })), truncated: false }));
+    const api = { tasksByRefs } as unknown as Api;
+    queries.setQueryData(open, { tasks: held, truncated: false });
+    queries.setQueryData(["tasks", "one", "T-1"], { task: task("room") });
+    let runs = [taskRun("room", "running"), taskRun("elsewhere", "running")];
     const stopRuns = new QueryObserver(queries, {
       queryKey: ["runs"], initialData: { runs }, queryFn: () => ({ runs }), staleTime: Infinity,
     }).subscribe(() => undefined);
     const change = async (status?: string) => {
       runs = status === undefined ? [] : [taskRun("room", status)];
-      await applyChange(api, queries, { type: "run:status" });
-      return fetchOpen.mock.calls.length;
+      await changeByRows(api, queries, { type: "run:status" });
+      return tasksByRefs.mock.calls.length;
     };
+    const quietSince = () => queries.getQueryData<TasksResponse>(open)?.tasks.map(({ quiet_since }) => quiet_since);
     try {
       expect(await change("running")).toBe(0); // The other room's Run ended.
       expect(await change("idle")).toBe(1);
+      expect(quietSince()).toEqual([undefined, "quiet 1"]);
       expect(await change("idle")).toBe(1);
       expect(await change("starting")).toBe(1);
       expect(await change()).toBe(2);
       expect(await change()).toBe(2);
-      expect(queries.getQueryState(one)?.isInvalidated).toBe(false);
+      expect(queries.getQueryState(["tasks", "one", "T-1"])?.isInvalidated).toBe(false);
       expect(await change("running")).toBe(2);
+      // Another Task changes in the same batch, and puts a row in the list the Runs are compared for.
       runs = [];
-      await Promise.all([applyChange(api, queries, { type: "run:status" }), applyChange(api, queries, { type: "task:updated" })]);
-      expect(fetchOpen).toHaveBeenCalledTimes(3);
+      const refresher = queryRefresherOf(queries);
+      const taskRows = createTaskRows(api, queries, refresher);
+      await Promise.all([
+        applyChange(api, queries, { type: "run:status" }, refresher, { taskRows }),
+        applyChange(api, queries, { type: "task:updated", task_refs: ["T-2"] }, refresher, { taskRows }),
+      ]);
+      expect(tasksByRefs.mock.calls.slice(2)).toEqual([[["T-2"]], [["T-1"]]]);
+      expect(quietSince()).toEqual(["quiet 3", "quiet 4"]);
     } finally {
       stopRuns();
-      stopList();
     }
   });
 
   it("includes the follow-up if a read of the Runs was already on its way when a Task fell quiet", async () => {
-    const { api } = serverWith({});
     const queries = new QueryClient();
+    const tasksByRefs = vi.fn(async () => ({ tasks: [], truncated: false }));
     const active = { runs: [taskRun("room", "running")] };
     const first = Promise.withResolvers<typeof active>();
     const read = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue({ runs: [] });
     const stop = new QueryObserver(queries, { queryKey: ["runs"], initialData: active, queryFn: read }).subscribe(() => undefined);
-    queries.setQueryData(["tasks", "open"], { tasks: [task("room")] });
+    queries.setQueryData(["tasks", "open"], { tasks: [task("room")], truncated: false });
     try {
-      const event = applyChange(api, queries, { type: "run:status" });
+      const event = changeByRows({ tasksByRefs } as unknown as Api, queries, { type: "run:status" });
       await Promise.resolve();
       first.resolve(active);
       await event;
       expect(read).toHaveBeenCalledTimes(2);
-      expect(queries.getQueryState(["tasks", "open"])?.isInvalidated).toBe(true);
+      expect(tasksByRefs.mock.calls).toEqual([[["T-1"]]]);
     } finally {
       stop();
     }
+  });
+
+  it("while hidden, has the open Tasks read on return after any change of Runs, as a whole turn may pass unseen", async () => {
+    const queries = new QueryClient();
+    queries.setQueryData(["runs"], { runs: [] });
+    queries.setQueryData(["tasks", "open"], { tasks: [task("room")], truncated: false });
+    await applyChange({} as Api, queries, { type: "run:status" }, undefined, { deferTimelines: true });
+    expect(queries.getQueryState(["tasks", "open"])?.isInvalidated).toBe(true);
   });
 
   it("refreshes the individual Task for its own workroom, even outside the newest open list", async () => {
@@ -942,91 +968,75 @@ describe("what the server announces", () => {
     expect(state()).toEqual([true, true]);
   });
 
-  it("refreshes PR watches and what the day did only on an open workroom event", async () => {
+  it("reads no list of Tasks for what is said in a workroom, and no wakes where none changed (T-2122)", async () => {
     const { api } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");
-    const key = ["tasks", "open"];
-    const day = ["tasks", "day", "2026-12-11T16:00:00.000Z", "2026-12-12T16:00:00.000Z"];
-    queries.setQueryData(key, { tasks: [{ workroom_conversation_id: "room" }] });
-    queries.setQueryData(day, { entries: [] });
-    await applyChange(api, queries, { type: "conv:updated", conversation_id: "elsewhere" });
-    expect([queries.getQueryState(key)?.isInvalidated, queries.getQueryState(day)?.isInvalidated]).toEqual([false, false]);
+    const keys = [["tasks", "open"], ["tasks", "outcome", "D-4"], ["tasks", "view", "group=home&limit=200"], ["tasks", "origin", 0, "m-1"], ["tasks", "waiting on me"], ["wakes", "all"]];
+    for (const key of keys) queries.setQueryData(key, { tasks: [task("room")], truncated: false });
+    const state = () => keys.map((key) => queries.getQueryState(key)?.isInvalidated);
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: "room", wakes_changed: false });
+    expect(state()).toEqual([false, false, false, false, false, false]);
     await applyChange(api, queries, { type: "conv:updated", conversation_id: "room" });
-    expect([queries.getQueryState(key)?.isInvalidated, queries.getQueryState(day)?.isInvalidated]).toEqual([true, true]);
+    expect(state()).toEqual([false, false, false, false, false, true]);
   });
 
-  it("refreshes what an agent at work last said, and only the lists under messages that the open list does not cover (T-1525)", async () => {
+  it("refreshes what an agent at work last said, while something on screen tells how Tasks stand (T-1525)", async () => {
     const { api } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");
-    const lists = [["tasks", "origin", 0, "m-1"], ["tasks", "origin", 1, "m-2"], ["tasks", "origin", "threads", "m-3"]];
-    const state = () => [["runs"], ...lists].map((key) => queries.getQueryState(key)?.isInvalidated);
-    const hold = () => {
-      queries.setQueryData(["tasks", "open"], { tasks: [task("room")] });
-      queries.setQueryData(["runs"], { runs: [{ status: "running", conversation: { id: "room" } }, { status: "idle", conversation: { id: "old" } }, { status: "running", conversation: null }] });
-      queries.setQueryData(lists[0]!, { tasks: [task("room"), task("old")] });
-      queries.setQueryData(lists[1]!, { tasks: [task("closed", "done")] });
-      queries.setQueryData(lists[2]!, { tasks: [task("old")] });
-    };
     const announced = async (conversation_id: string) => {
-      hold();
+      queries.setQueryData(["runs"], { runs: [{ status: "running", conversation: { id: "room" } }, { status: "idle", conversation: { id: "old" } }, { status: "running", conversation: null }] });
       await applyChange(api, queries, { type: "conv:updated", conversation_id });
-      return state();
+      return queries.getQueryState(["runs"])?.isInvalidated;
     };
-    // Nothing on screen tells how Tasks stand: the Runs are left alone.
-    expect(await announced("room")).toEqual([false, false, false, false]);
+    expect(await announced("room")).toBe(false);
     const lines = new QueryObserver(queries, { queryKey: ["wakes", "all"], queryFn: () => ({ wakes: [] }) }).subscribe(() => undefined);
-    // Its Run says something new without changing state; the open list, asked again anyway, brings the Task.
-    expect(await announced("room")).toEqual([true, false, false, false]);
-    // No Run there, and past the newest open Tasks: the lists that hold it, a pull request's watch being theirs to tell.
-    expect(await announced("old")).toEqual([false, true, false, true]);
-    expect(await announced("closed")).toEqual([false, false, false, false]);
-    expect(await announced("elsewhere")).toEqual([false, false, false, false]);
+    // Its Run says something new without changing state.
+    expect([await announced("room"), await announced("old"), await announced("elsewhere")]).toEqual([true, false, false]);
     lines();
   });
 
-  it("refreshes what waits on the person when news comes to a Task they put off (T-687)", async () => {
-    const { api } = serverWith({ "#general": 2 });
-    const queries = await opened(api, "#general");
+  it("reads the row of a Task the person put off when news comes to it, which ends its Later (T-687)", async () => {
+    const { api: server } = serverWith({ "#general": 2 });
+    const queries = await opened(server, "#general");
     const key = ["tasks", "waiting on me"];
-    queries.setQueryData(["tasks", "open"], { tasks: [] });
-    queries.setQueryData(key, { tasks: [
-      { workroom_conversation_id: "awaited", waiting_later_until: null },
-      { workroom_conversation_id: "put-off", waiting_later_until: "2026-12-15T00:00:00.000Z" },
-    ] });
-    await applyChange(api, queries, { type: "conv:updated", conversation_id: "awaited" });
-    expect(queries.getQueryState(key)?.isInvalidated).toBe(false);
-    await applyChange(api, queries, { type: "conv:updated", conversation_id: "put-off" });
-    expect(queries.getQueryState(key)?.isInvalidated).toBe(true);
+    queries.setQueryData(["me"], { actor: { handle: "alice" } });
+    queries.setQueryData(key, { tasks: [waits("T-9", "awaited", null), waits("T-4", "put-off", "2026-12-15T00:00:00.000Z")], truncated: false });
+    const tasksByRefs = vi.fn(async () => ({ tasks: [waits("T-4", "put-off", null)], truncated: false }));
+    const api = { ...server, tasksByRefs } as unknown as Api;
+    await changeByRows(api, queries, { type: "conv:updated", conversation_id: "awaited" });
+    expect(tasksByRefs).not.toHaveBeenCalled();
+    await changeByRows(api, queries, { type: "conv:updated", conversation_id: "put-off" });
+    expect(tasksByRefs.mock.calls).toEqual([[["T-4"]]]);
+    expect(queries.getQueryData<TasksResponse>(key)?.tasks.map(({ waiting_later_until }) => waiting_later_until)).toEqual([null, null]);
   });
 
-  it("refreshes a Doc's progress on an event in one of its Tasks' workrooms, closed ones too", async () => {
-    const { api } = serverWith({ "#general": 2 });
-    const queries = await opened(api, "#general");
-    const mine = ["tasks", "outcome", "D-4"];
-    const other = ["tasks", "outcome", "D-5"];
-    queries.setQueryData(["tasks", "open"], { tasks: [] });
-    queries.setQueryData(mine, { tasks: [{ workroom_conversation_id: "done-room" }] });
-    queries.setQueryData(other, { tasks: [{ workroom_conversation_id: "another" }] });
-    await applyChange(api, queries, { type: "conv:updated", conversation_id: "done-room" });
-    expect([queries.getQueryState(mine)?.isInvalidated, queries.getQueryState(other)?.isInvalidated]).toEqual([true, false]);
+  it("reads of a change that names its Tasks their rows and their own pages, and neither the lists nor the inbox again (T-2122)", async () => {
+    const queries = new QueryClient();
+    const stale = invalidated(queries, "inbox", "wakes");
+    const renamed = { ...task("room", "in_progress", "T-7"), title: "Renamed" };
+    const tasksByRefs = vi.fn(async () => ({ tasks: [renamed], truncated: false }));
+    const held = [["tasks", "open"], ["tasks", "origin", 0, "m-1"], ["tasks", "refs", "T-7,T-8"]];
+    for (const key of held) queries.setQueryData(key, { tasks: [{ ...task("room", "in_progress", "T-7"), origin_message_id: "m-1" }], truncated: false });
+    for (const ref of ["T-7", "T-8"]) queries.setQueryData(["tasks", "one", ref], "fresh");
+    tasksByRefs.mockResolvedValue({ tasks: [{ ...renamed, origin_message_id: "m-1" } as typeof renamed], truncated: false });
+    await changeByRows({ tasksByRefs } as unknown as Api, queries, { type: "task:updated", task_refs: ["T-7"] });
+    expect(held.map((key) => queries.getQueryData<TasksResponse>(key)?.tasks[0]?.title)).toEqual(["Renamed", "Renamed", "Renamed"]);
+    expect([...held, ["tasks", "one", "T-7"], ["tasks", "one", "T-8"]].map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([false, false, false, true, false]);
+    expect([stale(), tasksByRefs.mock.calls]).toEqual([[], [[["T-7"]]]]);
   });
 
-  it("refreshes a Doc's pier-view block on an event in one of its Tasks' workrooms, as a PR watch starts or ends", async () => {
-    const { api } = serverWith({ "#general": 2 });
-    const queries = await opened(api, "#general");
-    const mine = ["tasks", "view", "group=home&limit=200"];
-    const other = ["tasks", "view", "status=done&limit=200"];
-    queries.setQueryData(["tasks", "open"], { tasks: [] });
-    queries.setQueryData(mine, { tasks: [{ workroom_conversation_id: "room" }] });
-    queries.setQueryData(other, { tasks: [{ workroom_conversation_id: "another" }] });
-    await applyChange(api, queries, { type: "conv:updated", conversation_id: "room" });
-    expect([queries.getQueryState(mine)?.isInvalidated, queries.getQueryState(other)?.isInvalidated]).toEqual([true, false]);
+  it("has every list of Tasks read again for a named one while what reads rows is not loaded", async () => {
+    const queries = new QueryClient();
+    const keys = [["tasks", "open"], ["tasks", "waiting on me"], ["tasks", "one", "T-8"], ["inbox"]];
+    for (const key of keys) queries.setQueryData(key, { tasks: [] });
+    await applyChange({} as Api, queries, { type: "task:updated", task_refs: ["T-7"] });
+    expect(keys.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, false]);
   });
 
-  it("refreshes Task lists, individual Tasks and the inbox summary without rereading transcripts when a Task changes", async () => {
+  it("refreshes Task lists, individual Tasks, wakes and the inbox summary without rereading transcripts when any Task may have changed", async () => {
     const { api, asked } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");
-    const stale = invalidated(queries, "inbox", "runs");
+    const stale = invalidated(queries, "inbox", "runs", "wakes");
     const tools = ["agent-mcp", "keel"];
     queries.setQueryData(tools, "fresh");
     const held = [["tasks", "open"], ["tasks", "closed"], ["tasks", "one", "T-7"], ["tasks", "origin", 0, "m-1"], ["tasks", "refs", "T-7"]];
@@ -1037,7 +1047,7 @@ describe("what the server announces", () => {
 
     for (const key of held) expect(queries.getQueryState(key)?.isInvalidated).toBe(true);
     expect(queries.getQueryState(tools)?.isInvalidated).toBe(false);
-    expect([asked, stale()]).toEqual([[], ["inbox"]]);
+    expect([asked, stale()]).toEqual([[], ["inbox", "wakes"]]);
   });
 
   it("refreshes the links on background processes when a Task is made or a channel or agent name changes", async () => {

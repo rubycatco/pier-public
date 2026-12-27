@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { CHART_SECTION } from "./chartSamples.tsx";
 import { CONTROL_SECTIONS } from "./controlSamples.tsx";
 import { SHEET_SECTION } from "./sheetSamples.tsx";
 import { STATUS_SECTIONS } from "./statusSamples.tsx";
@@ -8,7 +9,7 @@ import { STATUS_SECTIONS } from "./statusSamples.tsx";
 export interface KitSample {
   /** The export, as a page imports it. `tests/uiKitSamples.test.ts` wants one sample for each. */
   readonly name: string;
-  readonly from: "@pier/design/bits" | "@pier/design/kit" | "@pier/design/kitSelect" | "@pier/design/Segmented";
+  readonly from: "@pier/design/bits" | "@pier/design/charts" | "@pier/design/kit" | "@pier/design/kitSelect" | "@pier/design/Segmented";
   /** When to reach for it. */
   readonly use: string;
   /** How a page writes it. */
@@ -27,4 +28,4 @@ export interface KitSection {
  * The samples of this package, grouped by need. The public page (`site/`) and the UI Kit of whoever builds Pier
  * (`packages/web/kit.html`) both show them, so they use nothing but the package.
  */
-export const KIT_SECTIONS: readonly KitSection[] = [...CONTROL_SECTIONS, SHEET_SECTION, ...STATUS_SECTIONS];
+export const KIT_SECTIONS: readonly KitSection[] = [...CONTROL_SECTIONS, SHEET_SECTION, ...STATUS_SECTIONS, CHART_SECTION];

@@ -14,7 +14,7 @@ import {
 import { shortAge } from "../runs/activity.ts";
 import { sameCalendarDay } from "../time.ts";
 import { Avatar } from "./Avatar.tsx";
-import { useDisplayTimeZone, useNow, useSession } from "./session.ts";
+import { useDisplayTimeZone, useNow, useSession, useThreadInbox } from "./session.ts";
 import { TimelineTasksContext } from "./rowThread.ts";
 import { SharedProgress } from "./ShortTaskLines.tsx";
 import { TaskReportLines, useReadReports } from "./TaskReports.tsx";
@@ -95,6 +95,8 @@ export function ReplyBar({
     : `${LEGACY_BAR} ${tone === "open" ? "bg-paper ring-line" : QUIET_BAR}`;
   const tasks = useContext(TimelineTasksContext);
   const { read, onSeen } = useReadReports();
+  // The channel can be the server's already while `inbox` is still what the browser kept: then nothing counts as seen.
+  const inboxFromKept = useThreadInbox().isPlaceholderData;
   const readHere = withoutReopenedReports(read, tasks).values().next().value;
   // What was read here stays while it is the thread's last word: not once someone replied, or the Task is at work again.
   const stays = inbox !== undefined || readHere?.reports.at(-1)?.seq === summary?.preview?.report?.seq;
@@ -188,7 +190,7 @@ export function ReplyBar({
             <TaskReportLines
               reports={preview.reports}
               taskFor={(ref) => tasks.get(ref)}
-              onSeen={unread && inbox?.task_reports !== undefined ? (seen) => onSeen(inbox, seen) : undefined}
+              onSeen={!inboxFromKept && unread && inbox?.task_reports !== undefined ? (seen) => onSeen(inbox, seen) : undefined}
             />
           )}
         </span>

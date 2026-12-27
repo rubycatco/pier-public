@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
 
 import { MAX_TASK_NOTE_LENGTH, MAX_TASK_RESULT_LENGTH, type TaskDto } from "@pier/shared/protocol";
 import {
@@ -17,7 +17,7 @@ import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { waitsOnMeNow } from "../tasks/board.ts";
 import { answerButtonLabel } from "../tasks/questionCard.ts";
 import { approvesImmediately } from "../tasks/approval.ts";
-import { foldsOnPhone, offeredOptions } from "../tasks/waitingOptions.ts";
+import { canFold, offeredOptions } from "../tasks/waitingOptions.ts";
 import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
 import { formatTime } from "../time.ts";
 import { mayReply, useAskActions } from "./askActions.ts";
@@ -25,10 +25,10 @@ import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { QuestionCardForm, QuestionTitle } from "./QuestionCardForm.tsx";
 import { ReferencesChip } from "./References.tsx";
 import { useReaderChanges, useRequestGuard, useRequestsGuard } from "./requestGuard.ts";
-import { keepReply, PINNED_HEADING, usePinnedRequest } from "./requestLayout.ts";
+import { crowdsMessages, keepReply, PINNED_HEADING, usePinnedRequest } from "./requestLayout.ts";
 import { AllContextButton } from "./decisionContextOpen.tsx";
 import { DecisionDiscuss, useDiscussElsewhere } from "./DiscussRequest.tsx";
-import { useCoarsePointer, useSession } from "./session.ts";
+import { useCoarsePointer, useCompactViewport, useSession } from "./session.ts";
 import { SetPinnedRequest } from "./TaskUpdates.tsx";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { WhoText } from "./Who.tsx";
@@ -190,10 +190,27 @@ export function TaskWaitingBox({
   const onSubmitDecision = (choice: TaskReplyChoice): void => void send(choice);
   const request = requestKeyForTask(task);
   const { me, taskDrafts } = useSession();
+  const phone = variant === "phone";
+  const compact = useCompactViewport();
+  // Beside the Board or a channel and on the Task's page: as it opened, however the window changes under the reader.
+  const [wide] = useState(!compact && (variant === "banner" || variant === "card"));
+  const hasDecisionControls = mayDecide || answerable;
+  const options = offeredOptions(task, { answerable, mayDecide });
+  // Several questions asked at once (T-473): the one asked answers them on the card; anyone else may look at them.
+  const questions = task.waiting_on === "answer" ? (task.waiting_questions ?? []) : [];
+  // On a phone a long request opens folded, so the Task's own conversation stays in view (T-711). On a wider screen only
+  // one that leaves the conversation too little does, and "Show less" folds any (T-2051).
+  // Long as written, even where ready answers have it shown whole.
+  const long = useMemo(() => splitWaitingPrompt(task.waiting_note, { whole: false }).hasMore, [task.waiting_note]);
+  const foldable = canFold({ long, questions: questions.length, options });
+  // Few words can take much room too, such as three long ready answers in a narrow pane.
+  const [tall, setTall] = useState(false);
+  const folds = hasDecisionControls && (phone || wide) && (foldable || tall);
+  const picked = taskDrafts.get(task.ref, request).picks !== undefined;
   // A phone's folded card opens where a reply was already begun on it: a reply box opened from elsewhere, or answers
-  // picked on its questions (after a reload too). Only a folding card reads this; any other is open on a phone.
+  // picked on its questions (after a reload too). A wide one is open until it proves too tall.
   const [toggledFor, setToggledFor] = useState<string | null>(() =>
-    variant === "phone" && request !== null && ((deciding !== undefined && !stacked) || taskDrafts.get(task.ref, request).picks !== undefined) ? request : null,
+    folds && (wide || (deciding !== undefined && !stacked) || picked) ? request : null,
   );
   const toggleFor = (next: string | null): void => {
     noteChange();
@@ -202,34 +219,53 @@ export function TaskWaitingBox({
   const [seenDeciding, setSeenDeciding] = useState(deciding);
   // A reply begun beside other requests stays open as it is once this is the only one left.
   const [begunBeside, setBegunBeside] = useState(deciding !== undefined && stacked !== undefined);
-  const hasDecisionControls = mayDecide || answerable;
   // The answer controls stay after Later, and on an approval asked of someone else. The red dot does not.
   const waitsNow = waitsOnMeNow(task, me.handle);
   const toggled = toggledFor !== null && toggledFor === request;
-  const options = offeredOptions(task, { answerable, mayDecide });
   const immediate = mayDecide && approvesImmediately(task, note);
-  // Several questions asked at once (T-473): the one asked answers them on the card; anyone else may look at them.
-  const questions = task.waiting_on === "answer" ? (task.waiting_questions ?? []) : [];
   const asksQuestions = questions.length > 0;
   const question = questions.length === 1 ? questions[0] : undefined;
   const whole = task.waiting_action != null || options.length > 0;
   const prompt = useMemo(() => splitWaitingPrompt(task.waiting_note, { whole }), [task.waiting_note, whole]);
-  const phone = variant === "phone";
-  // On a phone a long request opens folded, so the Task's own conversation stays in view (T-711).
-  // Long as written, even where ready answers have it shown whole.
-  const long = useMemo(() => splitWaitingPrompt(task.waiting_note, { whole: false }).hasMore, [task.waiting_note]);
-  const folds = phone && hasDecisionControls && foldsOnPhone({ long, questions: questions.length, options });
-  // Choosing a reply opens a folded card; "Show less" folds it again, the reply kept, until it is opened again. Beside
-  // others it folds the card instead: how the request begins stays in sight above the reply and the keyboard.
+  // Choosing a reply opens a folded card; "Show less" folds it again, the reply kept, until it is opened again. On a phone,
+  // beside others, it folds the card instead: how the request begins stays in sight above the reply and the keyboard.
   if (deciding !== seenDeciding) {
     setSeenDeciding(deciding);
     setBegunBeside(deciding !== undefined && stacked !== undefined);
-    if (folds && deciding !== undefined) setToggledFor(stacked ? null : request);
+    if (folds && deciding !== undefined) setToggledFor(phone && stacked ? null : request);
   }
   const expanded = folds ? toggled : hasDecisionControls ? !toggled : toggled;
   const folded = folds && !expanded;
-  const writingFolded = folded && deciding !== undefined && (stacked !== undefined || begunBeside);
+  const writingFolded = phone && folded && deciding !== undefined && (stacked !== undefined || begunBeside);
   const guard = useRequestGuard(JSON.stringify([task.ref, request, folded, deciding]), request);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const settled = useRef(false);
+  // Before it is drawn, and only once: what comes later, such as another request, another height or Later, folds nothing
+  // the reader may be reading. A reply begun here or elsewhere keeps it open.
+  useLayoutEffect(() => {
+    if (settled.current) return;
+    settled.current = true;
+    if (!wide || !hasDecisionControls) return;
+    const begun = taskDrafts.takeOpening(task.ref, request) || deciding !== undefined || picked || note !== "";
+    if (!cardRef.current || !crowdsMessages(cardRef.current, { beside: foldable })) return;
+    setTall(true);
+    setToggledFor(begun ? request : null);
+  });
+  // An answer on its way is known only to what sent it, so that stays until the answer is in or has failed.
+  const [sending, setSending] = useState(false);
+  // The button pressed goes as the card folds or opens: the focus it had goes to the one that undoes it.
+  const foldButton = useRef<HTMLButtonElement>(null);
+  const openButton = useRef<HTMLButtonElement>(null);
+  const hadFocus = useRef(false);
+  const holdFocus = ({ currentTarget }: MouseEvent): void => {
+    hadFocus.current = currentTarget === document.activeElement;
+  };
+  useLayoutEffect(() => {
+    if (!hadFocus.current) return;
+    hadFocus.current = false;
+    // A reply that opened has taken it.
+    if (!cardRef.current?.contains(document.activeElement)) (folded ? openButton : foldButton).current?.focus({ preventScroll: true });
+  }, [folded]);
   const heading = waitingHeading(task);
   const shownText = expanded ? prompt.full : prompt.headline;
   const board = variant === "board";
@@ -267,7 +303,8 @@ export function TaskWaitingBox({
     setDeciding(undefined);
   }, [deciding, setDeciding]);
 
-  useEscapeLayer(hasDecisionControls && deciding !== undefined && !busy, cancelDecision, "overlay");
+  // One folded away is not what Escape is meant for.
+  useEscapeLayer(hasDecisionControls && deciding !== undefined && !busy && (!folded || writingFolded), cancelDecision, "overlay");
 
   useLayoutEffect(() => {
     if (!hasDecisionControls || deciding !== undefined || pendingFocusChoiceRef.current === undefined) {
@@ -278,7 +315,8 @@ export function TaskWaitingBox({
     target?.focus({ preventScroll: true });
   }, [hasDecisionControls, deciding]);
 
-  const openFolded = (): void => {
+  const openFolded = (event: MouseEvent): void => {
+    holdFocus(event);
     // A plain question opens straight to its answer box; anything else opens to read and choose.
     toggleFor(request);
     if (deciding === undefined && answerable && options.length === 0 && !asksQuestions) setDeciding("answer");
@@ -318,9 +356,14 @@ export function TaskWaitingBox({
         {task.waiting_note !== null && <AllContextButton task={task} className="-my-1 last:-mr-2" />}
         {(folds ? expanded || writingFolded : prompt.hasMore && (deciding !== undefined || hasDecisionControls)) && (
           <button
+            ref={foldButton}
             type="button"
             aria-expanded={expanded}
-            onClick={() => toggleFor(toggled ? null : request)}
+            disabled={folds && (busy || sending)}
+            onClick={(event) => {
+              if (folds) holdFocus(event);
+              toggleFor(toggled ? null : request);
+            }}
             className={LINK_BUTTON}
           >
             {expanded ? "Show less" : "Show full request"}
@@ -351,7 +394,7 @@ export function TaskWaitingBox({
       <FoldedRequest task={task} />
       {writingFolded ? form : (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" className={ANSWER_BUTTON} disabled={busy} onClick={openFolded}>
+          <button ref={openButton} type="button" aria-expanded={false} className={ANSWER_BUTTON} disabled={busy} onClick={openFolded}>
             {asksQuestions ? answerButtonLabel(questions.length) : mayDecide ? "Decide…" : "Answer…"}
           </button>
           {discussButton}
@@ -370,7 +413,7 @@ export function TaskWaitingBox({
         <p className="mb-1.5 text-xs text-ink-500 dark:text-ink-400">Preset decisions take effect immediately.</p>
       )}
       {asksQuestions && deciding === undefined && (
-        <QuestionCardForm task={task} questions={questions} answerable={answerable} disabled={busy} onAnswerInWords={() => setDeciding("answer")} />
+        <QuestionCardForm task={task} questions={questions} answerable={answerable} disabled={busy} onAnswerInWords={() => setDeciding("answer")} onSending={setSending} />
       )}
       {form || (
         (mayDecide || (prompt.hasMore && !hasDecisionControls) || (answerable && !asksQuestions) || discussHere) && (
@@ -384,6 +427,7 @@ export function TaskWaitingBox({
                   decisionButtonRefs.current[answerable ? "answer" : "approve"] = node;
                 }}
                 onOther={() => setDeciding(answerable ? "answer" : "approve")}
+                onSending={setSending}
               />
             )}
             {answerable && options.length === 0 && !asksQuestions && (
@@ -470,6 +514,7 @@ export function TaskWaitingBox({
   return (
     <div
       key={request}
+      ref={cardRef}
       {...guard}
       data-task-waiting={task.ref}
       data-request-card={request ?? ""}

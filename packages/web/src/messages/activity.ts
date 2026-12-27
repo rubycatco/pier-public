@@ -175,8 +175,9 @@ function taskRefBatches(refs: ReadonlySet<string>): (readonly string[])[] {
   return batches;
 }
 
-const DOC_EDIT_EVENT = /^Changed (D-[1-9]\d{0,14}) to version (\d+)\b/;
+export const DOC_EDIT_EVENT = /^Changed (D-[1-9]\d{0,14}) to version (\d+)\b/;
 const DOC_ANY_EVENT = /^(?:Created|Changed|Settled|Archived) (D-[1-9]\d{0,14})\b|^(D-[1-9]\d{0,14}) is working again\b|^(?:Resolved|Reopened) comment \[\d+\] on (D-[1-9]\d{0,14})\b/;
+
 const JOIN_EVENT = /^added (@[A-Za-z0-9][A-Za-z0-9_-]{0,31}(?:, @[A-Za-z0-9][A-Za-z0-9_-]{0,31})*) to #([^\s#]+)$/;
 
 export interface ParsedJoinEvent {

@@ -61,6 +61,7 @@ import { BoardMetrics, useBoardMetrics } from "./BoardMetrics.tsx";
 import { waitingFigure } from "../tasks/boardMetrics.ts";
 import { CHANNEL_STRIP, ChannelViewHeading, ChannelViewPhoneLine } from "./ChannelViewHeading.tsx";
 import { BoardDesk } from "./BoardDesk.tsx";
+import { KeptPart } from "./KeptPart.tsx";
 import { decisionsWaitingNow } from "../messages/ownerRequests.ts";
 import { describeTaskActivity, doingNow } from "../runs/activity.ts";
 import { ballOf } from "../tasks/ball.ts";
@@ -114,12 +115,12 @@ export function Board({
   const phone = useMediaQuery("(width < 40rem)");
   const [revealFilters, setRevealFilters] = useState(false);
   const openTaskRef = taskRef?.toUpperCase();
-  const { open: hasRightPane, show } = usePane();
-  const { sources, open, inbox, inboxError, actors: actorsQuery, waiting, runs: live } = useLiveWork();
+  const { open: hasRightPane, wide: roomForPane, show } = usePane();
+  const { sources, open, inbox, inboxError, inboxFromKept, actors: actorsQuery, waiting, runs: live } = useLiveWork();
   const { runs } = sources;
   const closed = useTasks("closed");
   const channels = useChannels().data?.channels ?? [];
-  const hasUnreadTasks = inbox?.board?.has_unread === true;
+  const hasUnreadTasks = !inboxFromKept && inbox?.board?.has_unread === true;
   const [markingAllRead, setMarkingAllRead] = useState(false);
   const openTaskDialog = useContext(NewTaskContext);
   const [made, setMade] = useState<string>();
@@ -544,7 +545,8 @@ export function Board({
   };
   const requestNote = emptyRequestNote({
     scoped: home !== undefined || outcome !== undefined || hasDropdownFilters,
-    loading: inbox === undefined || waiting.data === undefined,
+    // What the browser kept shows requests, but never that there is none.
+    loading: inbox === undefined || inboxFromKept || waiting.data === undefined || waiting.isPlaceholderData,
     incomplete: inboxError || waiting.isError || open.isError || open.data?.truncated === true || waiting.data?.truncated === true,
     waitingCount,
   });
@@ -673,7 +675,7 @@ export function Board({
             )}
           </header>
           {desk !== undefined && closed.data !== undefined ? (
-            <TaskSidebarContext value={openCardFromClick}>
+            <TaskSidebarContext value={openCardFromClick}><KeptPart when={waiting.isPlaceholderData || (!onlyMine && open.isPlaceholderData)}>
               <BoardDesk
                 metrics={figures && <BoardMetrics figures={figures} phone={phone} onShowClosed={showClosed} />}
                 oldest={figures && waitingFigure(asksOfReader, waitingRequests, now)}
@@ -682,7 +684,9 @@ export function Board({
                 decisions={{ items, cursor, left: left && { decision: left, sending: reply === "sending" }, select, step, someday: desk.someday }}
                 background={background}
                 phone={phone}
+                alone={!roomForPane && !hasRightPane}
                 requestNote={requestNote}
+                inboxFromKept={inboxFromKept}
                 desk={desk.desk}
                 work={desk.work}
                 filtered={hasDropdownFilters || home !== undefined}
@@ -712,7 +716,7 @@ export function Board({
                 onRegisterCard={registerCard}
                 onSelectCard={openCardFromClick}
               />
-            </TaskSidebarContext>
+            </KeptPart></TaskSidebarContext>
           ) : failure === null ? (
             <p className="m-auto text-sm text-ink-500">Loading…</p>
           ) : (

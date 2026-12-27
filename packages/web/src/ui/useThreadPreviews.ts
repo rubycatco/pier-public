@@ -10,11 +10,13 @@ export const threadsKey = (channel: string) => ["threads", channel] as const;
 const EMPTY: readonly MessageDto[] = [];
 
 /** Keep an active query for socket invalidations, without fetching the channel-wide list on entry. */
-export function useChannelThreads({ target, address, enabled, timeline, details, open }: {
+export function useChannelThreads({ target, address, enabled, timeline, fromKept, details, open }: {
   readonly target: string;
   readonly address: string;
   readonly enabled: boolean;
   readonly timeline: Timeline | undefined;
+  /** `timeline` is what the browser kept: nothing is asked for its messages, since the page on its way brings its own. */
+  readonly fromKept: boolean;
   readonly details: boolean;
   readonly open: number | undefined;
 }) {
@@ -22,8 +24,8 @@ export function useChannelThreads({ target, address, enabled, timeline, details,
   const queries = useQueryClient();
   const messages = timeline?.messages ?? EMPTY;
   const summaries = timeline?.thread_summaries;
-  const needsList = summaries === undefined || details ||
-    (open !== undefined && !messages.some((message) => message.conv_seq === open));
+  const needsList = !fromKept && (summaries === undefined || details ||
+    (open !== undefined && !messages.some((message) => message.conv_seq === open)));
   // Before the first page resolves, a reply may have invalidated the query under the route name or UUID.
   const changed = queries.getQueryState(threadsKey(target))?.isInvalidated;
   const threadList = useQuery<ThreadsResponse | null>({
@@ -41,7 +43,7 @@ export function useChannelThreads({ target, address, enabled, timeline, details,
     if (enabled && needsList && data === null) void refetch({ cancelRefetch: false });
   }, [enabled, needsList, data, refetch]);
   const loaded = useMemo(() => loadedThreads(listed, messages), [listed, messages]);
-  const threadPreviews = useThreadPreviews(enabled ? address : undefined, loaded, previews);
+  const threadPreviews = useThreadPreviews(enabled && !fromKept ? address : undefined, loaded, previews);
   // A report can have come from a reply, so a lookup by the channel message alone would miss it.
   const reportRefs = useMemo(() => [...threadPreviews.values()].flatMap(({ report }) => report ? [report.task_ref] : []), [threadPreviews]);
   return { threadList, listedThreads: listed, threadPreviews, reportRefs };

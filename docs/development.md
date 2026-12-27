@@ -12,9 +12,19 @@ docker compose -f deploy/docker-compose.yml up -d --wait   # Postgres 17 on 127.
 pnpm check        # typecheck + lint + test + test:pg
 ```
 
+- `pnpm check` runs all four steps in order locally, summarizes each result and exits nonzero if any failed. An interrupt stops the remaining steps. In CI, both static checks run first. If either fails, both test suites are marked as skipped to save CI minutes. Once tests start, a failed `test` still lets `test:pg` run.
 - `pnpm test` needs no services: database tests run on in-process PGlite.
 - `pnpm test:pg` runs the locking and concurrency tests (`*.realPg.test.ts`) on a real server. Each test file creates and drops its own database. It uses `DATABASE_URL`, or the compose server above when that is unset. On a slower or busy machine, run `CI=1 pnpm test:pg` to use the 20 s test and 30 s hook timeouts instead of Vitest's local 5 s and 10 s defaults.
 - `pnpm --filter @pier/server db:generate` writes the next SQL migration after a schema change.
+
+### Local test runs
+
+On one computer, two Vitest runs of more than five files can build and test at a time across an OS user's worktrees. Others print the holders and their PIDs as they wait. The next free slot goes to a waiting process that acquires it, with no guarantee of arrival order. Exiting releases the slot even after a crash. Watch mode, smaller selections, reruns and CI (`GITHUB_ACTIONS=true` or `CI=true`) skip the queue. The local `CI=1` timeout setting still queues.
+
+After a full local run, `pnpm test:failed` uses the most recent full run of each suite in this worktree. Keep Postgres and the local S3 service available for `test:pg`. The command starts a fresh Vitest process per suite with one worker, each project's recorded test and hook timeouts and no automatic retry. A file runs together because later tests can depend on earlier ones. A targeted run or a rerun leaves the original list alone. A local `pnpm check` reserves both reports before starting tests. If it stops before the second suite, `test:failed` flags the missing report. Running either suite separately replaces just its own report, so check the dates and commits printed for both.
+
+- The original and rerun print separate JSON paths under `node_modules/.cache/pier-tests/`. Compare the cases, load averages and occupied slots. An unhandled error includes the originating file in the rerun, even when all its tests passed. An error without a known file leaves the run incomplete. A remaining timeout is inconclusive. A missing failed case or an incomplete run cannot yield a clean rerun.
+- On macOS and Linux the locks and a local `runs.jsonl` log live in `/var/tmp/pier-tests-<uid>/`. The log records waits, load, holders and rerun counts. It contains no test output or database addresses. Compare a rerun with its original only if the checkout stayed the same. A changed commit, tracked diff or new file's name, size or modification time marks a change. Outside git the comparison is unknown.
 
 ## A local server
 

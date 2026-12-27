@@ -70,8 +70,7 @@ export async function channelJoinedByMention(
 }
 
 /**
- * Puts those the handles name in the channel, unless they are in it already or are the sender: the handles of those
- * it put there. Call it holding the channel's lock, before working out whom the message mentions: in a private
+ * Puts those the handles name in the channel, unless they are in it already or are the sender: those it put there. Call it holding the channel's lock, before working out whom the message mentions: in a private
  * channel only those in it can be mentioned.
  */
 export async function joinMentioned(
@@ -79,7 +78,7 @@ export async function joinMentioned(
   sender: Pick<Mentioner, "id">,
   channel: ChannelToJoin,
   handles: readonly string[],
-): Promise<readonly string[]> {
+): Promise<readonly { readonly id: string; readonly handle: string }[]> {
   const outside = await namedOutside(tx, sender, channel, handles);
   if (outside.length === 0) return [];
 
@@ -89,7 +88,7 @@ export async function joinMentioned(
     .onConflictDoNothing()
     .returning({ actorId: conversationMembers.actorId });
   const addedIds = new Set(added.map((row) => row.actorId));
-  return outside.filter((actor) => addedIds.has(actor.id)).map((actor) => actor.handle);
+  return outside.filter((actor) => addedIds.has(actor.id));
 }
 
 /** Those the handles name whom the sender's mention puts in the channel: not in it yet, and not the sender. */

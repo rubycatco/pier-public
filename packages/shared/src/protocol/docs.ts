@@ -429,6 +429,11 @@ export interface DocCommentsResponse {
    */
   readonly unseen_comments?: number | undefined;
   /**
+   * For a person: the numbers of those that are for them, in the order they were published. Where several were published
+   * together, the first that is for them.
+   */
+  readonly for_me?: readonly number[] | undefined;
+  /**
    * Highest `event_seq` among all published comments returned in `comments` (`0` when there are none),
    * passed back to `POST /api/docs/:ref/read` as `comment_seq` so an older draft published later (with a
    * smaller `comment_number` but a higher publication `event_seq`) stays unread until displayed.

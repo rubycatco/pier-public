@@ -1,13 +1,17 @@
 /**
  * Makes the public package `@rubycatco/pier-design` as npm would get it (T-1974):
  *
- *   pnpm --filter @pier/design build:package [folder]
+ *   pnpm --filter @pier/design build:package [folder] [release manifest]
  *
  * The folder, `build/design-package/` unless named, gets `package/` and the `pier-design.tgz` npm makes of it. Nothing
  * is published. The package is written from what Pier itself uses: the exports of `src/index.ts`, the stylesheets of
- * `src/`, the samples, and "One look" of the UI Kit guide. Its version is Pier's.
+ * `src/`, the samples, and "One look" of the UI Kit guide.
+ *
+ * Its version is that of the release of Pier it is packed from, which `release/manifest.json` names. Between releases it
+ * has none, and npm refuses to publish it.
  */
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -131,15 +135,14 @@ For people: ${portraits(HUMAN_PORTRAITS)}.
 const major = (range = "") => range.replace(/^\^(\d+)\..*$/, "^$1.0.0");
 
 /** What npm needs to know. Of React it takes any release of the major version that Pier runs. */
-async function manifest(): Promise<object> {
-  const own = JSON.parse(await source("package.json")) as { license: string; dependencies: Record<string, string>; devDependencies: Record<string, string> };
-  const { version } = JSON.parse(await readFile(join(repo, "packages/runner/package.json"), "utf8")) as { version: string };
+async function manifest(release: string): Promise<object> {
+  const own = JSON.parse(await source("package.json")) as { version: string; license: string; dependencies: Record<string, string>; devDependencies: Record<string, string> };
+  const version = existsSync(release) ? (JSON.parse(await readFile(release, "utf8")) as { build: { version: string } }).build.version.replace(/^v/, "") : undefined;
   const css = ["fonts.css", "portraits.css", "styles.css", "tailwind.css", "tokens.css"];
   return {
     name: NAME,
-    version,
-    // Nobody publishes it by mistake. Its first version on npm needs the owner's word (D-320 §6).
-    private: true,
+    version: version ?? own.version,
+    ...(version === undefined && { private: true }),
     license: own.license,
     description: "The look of Pier: colors, typefaces, controls, icons and portraits for React",
     homepage: "https://github.com/rubycatco/pier-public/tree/main/packages/design",
@@ -154,7 +157,7 @@ async function manifest(): Promise<object> {
   };
 }
 
-async function pack(destination: string): Promise<string> {
+async function pack(destination: string, release: string): Promise<string> {
   const out = join(destination, "package");
   await rm(out, { recursive: true, force: true });
   await mkdir(join(out, "fonts"), { recursive: true });
@@ -193,7 +196,7 @@ async function pack(destination: string): Promise<string> {
     forTailwind().then((css) => write("tailwind.css", css)),
     source("src/fonts.css").then((css) => write("fonts.css", css)),
     llms(readme).then((text) => write("llms.txt", text)),
-    manifest().then((json) => write("package.json", `${JSON.stringify(json, null, 2)}\n`)),
+    manifest(release).then((json) => write("package.json", `${JSON.stringify(json, null, 2)}\n`)),
     write("README.md", readme),
     cp(join(repo, "LICENSE"), join(out, "LICENSE")),
     notice().then((text) => write("NOTICE", text)),
@@ -222,4 +225,5 @@ ${tailwind.trim()}
 `;
 }
 
-console.log(await pack(resolve(process.argv[2] ?? join(repo, "build/design-package"))));
+const [destination = join(repo, "build/design-package"), release = join(repo, "release/manifest.json")] = process.argv.slice(2);
+console.log(await pack(resolve(destination), resolve(release)));

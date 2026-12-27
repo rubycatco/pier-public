@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 
 import type { DeviceNotificationsState } from "./PushSettings.tsx";
 import { pushTargetPath } from "../pushTarget.ts";
-import type { Place } from "../routes.ts";
+import { isImplicitRootHash, placeFromHash, type Place } from "../routes.ts";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { PageSkyAhead } from "./PageSky.tsx";
 
@@ -19,6 +19,7 @@ const LazyManageUsage = createLazyComponent(async () => (await import("./ManageU
 const LazyNotificationTarget = createLazyComponent(
   async () => (await import("./NotificationTarget.tsx")).NotificationTarget,
 );
+const LazyRecap = createLazyComponent(async () => (await import("./Recap.tsx")).Recap);
 const LazyRuns = createLazyComponent(async () => (await import("./Runs.tsx")).Runs);
 const LazySaved = createLazyComponent(async () => (await import("./Saved.tsx")).Saved);
 const LazyScheduled = createLazyComponent(async () => (await import("./Scheduled.tsx")).Scheduled);
@@ -27,6 +28,15 @@ const LazyThreads = createLazyComponent(async () => (await import("./Threads.tsx
 
 /** Fetches Activity ahead: it is a tap away from everywhere, and should open without a loading line. */
 export const preloadActivity = (): void => LazyActivity.preload();
+
+/** Fetches ahead what the page opens at, while the server is asked who is signed in. No address may lead to two of them. */
+export function preloadPlace(hash: string): void {
+  const anywhere = isImplicitRootHash(hash);
+  const place = placeFromHash(hash);
+  if (anywhere || place?.kind === "board") LazyBoard.preload();
+  if (anywhere || (place?.kind === "activity" && place.threads === true)) LazyThreads.preload();
+  if (place?.kind === "activity" && place.threads !== true) LazyActivity.preload();
+}
 
 export function LazyActivityPage({ taskRef }: { readonly taskRef: string | undefined }) {
   return (
@@ -82,6 +92,8 @@ export function LazyPlaceView({
         <LazyManagement place={place} />
       ) : place.kind === "usage" ? (
         <LazyManageUsage filters={place.filters} />
+      ) : place.kind === "recap" ? (
+        <LazyRecap day={place.day} />
       ) : place.kind === "scheduled" ? (
         <LazyScheduled filters={place.filters} />
       ) : (

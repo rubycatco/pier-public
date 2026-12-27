@@ -139,6 +139,22 @@ export function fitQuestions(card: HTMLElement, view: HTMLElement) {
   showReply(view);
 }
 
+/**
+ * How much of its column, the side pane or the page, what a Task asks may take and still open whole (T-2051). The messages
+ * then keep about a third of what the two share. Of 60 requests asked in a day and a half, 50 fit in a pane 829px wide and
+ * 833px high: the tallest of them takes 452px, the next 501px.
+ */
+const MOST_OF_COLUMN = 0.56;
+
+/** Whether `card`, or with `beside` all the requests above a Task's messages, open, is too tall to leave those room. */
+export function crowdsMessages(card: HTMLElement, { beside }: { readonly beside: boolean }): boolean {
+  const column = card.closest("[data-side-pane], main");
+  const cards = (beside && card.closest("[data-task-requests]")?.querySelectorAll<HTMLElement>("[data-request-card]")) || [card];
+  // By what each holds: the column may have cut it short.
+  const height = [...cards].reduce((sum, each) => sum + each.scrollHeight + each.offsetHeight - each.clientHeight, 0);
+  return column !== null && height > column.clientHeight * MOST_OF_COLUMN;
+}
+
 /** The heading `usePinnedRequest` keeps in view. Give it the padding of what scrolls as its own, and `data-in-view:-top-…` the same. */
 export const PINNED_HEADING = "z-1 bg-inherit data-in-view:sticky";
 

@@ -6,9 +6,9 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { Api } from "../api/client.ts";
 import { channelCompletionName, completionAt, matchActors, matchChannels } from "../messages/mention.ts";
 import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
-import { OPEN_TASKS_FETCHED } from "../tasks/board.ts";
+import { COMPLETION_TASKS_FETCHED, OPEN_TASKS_FETCHED } from "../tasks/board.ts";
 import { blockAt, docBlocks } from "./docBlocks.ts";
-import { lineBreak } from "./liveDoc.ts";
+import { blockOf } from "./liveDoc.ts";
 
 type Reference = { readonly ref: string; readonly title: string };
 
@@ -31,37 +31,50 @@ export function taskViewChoices(typed: string, home: string | undefined): { read
     ...(home?.startsWith("#") ? [{ label: `Open in ${home}`, filter: `home=${home}` }] : []),
   ];
   // From the beginning of one of its words, so that a path or a comment typed there closes the list.
-  return all.filter(({ label }) => ` ${label.toLowerCase()}`.includes(` ${typed.toLowerCase()}`));
+  return all.filter(({ label }) => ` tasks ${label.toLowerCase()}`.includes(` ${typed.toLowerCase()}`));
 }
 
-/** Puts the block in place of the line, with an empty line on both sides, and the caret on a line after it. */
 export function insertTaskView(state: EditorState, at: number, filter: string) {
-  const { doc } = state;
-  const line = doc.lineAt(at);
-  const end = lineBreak(doc, at);
-  const blank = (number: number) => number < 1 || number > doc.lines || doc.line(number).text.trim() === "";
-  const block = ["```pier-view", `filter: ${filter}`, "layout: list", "show: assignee", "```", "", ""].join(end);
-  const insert = `${blank(line.number - 1) ? "" : end}${block}`;
-  return {
-    changes: { from: line.from, to: line.from + line.text.trimEnd().length, insert: `${insert}${blank(line.number + 1) ? "" : end}` },
-    selection: { anchor: line.from + insert.length },
-    // A step of its own to undo, and the block is drawn at once.
-    userEvent: "input.split",
-    scrollIntoView: true,
-  };
+  return blockOf(state, at, ["```pier-view", `filter: ${filter}`, "layout: list", "show: assignee", "```", "", ""].join("\n"));
 }
 
-function taskViews(state: EditorState, pos: number, home: string | undefined): { from: number; options: Completion[]; filter: false } | null {
+/** The blocks `/` puts in place of an empty line, with the cursor between the two halves of `text`. `shortcut` is what to type instead. */
+const BLOCKS: readonly { readonly label: string; readonly shortcut: string; readonly words: string; readonly text: readonly [before: string, after?: string] }[] = [
+  { label: "Heading", shortcut: "##", words: "title h2 section", text: ["## "] },
+  { label: "Small heading", shortcut: "###", words: "subheading h3", text: ["### "] },
+  { label: "List", shortcut: "-", words: "bullet bulleted", text: ["- "] },
+  { label: "To-do list", shortcut: "[]", words: "todo checkbox", text: ["- [ ] "] },
+  { label: "Numbered list", shortcut: "1.", words: "ordered", text: ["1. "] },
+  { label: "Table", shortcut: "", words: "grid", text: ["| ", " |  |\n| --- | --- |\n|  |  |"] },
+  { label: "Quote", shortcut: ">", words: "blockquote", text: ["> "] },
+  { label: "Code", shortcut: "```", words: "block", text: ["```\n", "\n```"] },
+  { label: "Line", shortcut: "", words: "divider rule", text: ["---\n\n"] },
+];
+
+/** The blocks whose name, or a word for it, begins with what is typed; those named so come first, so `/ta` is a table before it is Tasks. */
+export function blockChoicesFor(typed: string) {
+  const wanted = typed.toLowerCase();
+  const named = ({ label }: { readonly label: string }): number => (label.toLowerCase().startsWith(wanted) ? 0 : 1);
+  return BLOCKS.filter(({ label, words }) => ` ${label} ${words}`.toLowerCase().includes(` ${wanted}`)).toSorted((a, b) => named(a) - named(b));
+}
+
+function blockChoices(state: EditorState, pos: number, home: string | undefined): { from: number; options: Completion[]; filter: false } | null {
   const line = state.doc.lineAt(pos);
   const typed = SLASH.exec(line.text.slice(0, pos - line.from))?.[1];
   if (typed === undefined || line.text.slice(pos - line.from).trim() !== "") return null;
   // Not in code, a list or a quote, where the block would be text or break them up.
   if (blockAt(docBlocks(state.doc.toString()), pos)?.type !== "paragraph") return null;
-  const options = taskViewChoices(typed, home).map(({ label, filter }) => ({
+  const blocks = blockChoicesFor(typed).map(({ label, shortcut, text }): Completion => ({
+    label,
+    detail: shortcut,
+    apply: (view: EditorView) => view.dispatch(blockOf(view.state, view.state.selection.main.head, ...text)),
+  }));
+  const views = taskViewChoices(typed, home).map(({ label, filter }): Completion => ({
     label,
     detail: "Tasks",
     apply: (view: EditorView) => view.dispatch(insertTaskView(view.state, view.state.selection.main.head, filter)),
   }));
+  const options = [...blocks, ...views];
   return options.length === 0 ? null : { from: line.from, options, filter: false };
 }
 
@@ -78,7 +91,7 @@ const clearOfSaveBar = tooltips({
 export function docCompletion(api: Api, queries: QueryClient, home: () => string | undefined) {
   const complete: CompletionSource = async ({ state, pos }) => {
     if (state.readOnly || !state.selection.main.empty) return null;
-    const views = taskViews(state, pos, home());
+    const views = blockChoices(state, pos, home());
     if (views !== null) return views;
     const line = state.doc.lineAt(pos);
     const prefix = line.text.slice(0, pos - line.from);
@@ -102,7 +115,7 @@ export function docCompletion(api: Api, queries: QueryClient, home: () => string
       } else {
         const [open, closed] = await Promise.all([
           queries.fetchQuery({ queryKey: ["tasks", "open"], queryFn: () => api.tasks("open", OPEN_TASKS_FETCHED), staleTime }),
-          queries.fetchQuery({ queryKey: ["tasks", "closed", "completion"], queryFn: () => api.tasks("closed", 200), staleTime }),
+          queries.fetchQuery({ queryKey: ["tasks", "closed", "completion"], queryFn: () => api.tasks("closed", COMPLETION_TASKS_FETCHED), staleTime }),
         ]);
         options = referenceOptions([...open.tasks, ...closed.tasks], ref![2]!);
       }

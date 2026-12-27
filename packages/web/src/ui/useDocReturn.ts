@@ -32,9 +32,10 @@ export function useDocReturn(
   const openDoc = (event: MouseEvent<HTMLAnchorElement>) => {
     if (!isPlainLeftClick(event)) return;
     const ref = event.currentTarget.dataset.docRow;
-    if (ref === undefined || scroller.current === null) return;
+    const href = event.currentTarget.getAttribute("href");
+    if (ref === undefined || href === null || scroller.current === null) return;
     event.preventDefault();
-    openFromDocs(api, { hash: location.hash, filter, ref, index: visible.indexOf(ref), scrollTop: scroller.current.scrollTop });
+    openFromDocs(api, { hash: location.hash, filter, ref, index: visible.indexOf(ref), scrollTop: scroller.current.scrollTop }, href);
   };
   return { scroller, openDoc };
 }

@@ -193,7 +193,7 @@ export function describePeopleAtStart(
         .onConflictDoUpdate({ target: [readStates.actorId, readStates.targetKind, readStates.targetId], set: { laterUntil: sql`now() - interval '1 second'`, laterSeq: 1 } });
       const returned: string[] = [];
       const oncePolled = async (ready: boolean) => {
-        const stop = startPushDelivery(database.db, { ready: async () => ready, onLaterReturned: (ids) => returned.push(...ids) });
+        const stop = startPushDelivery(database.db, { ready: async () => ready, onLaterReturned: (rows) => returned.push(...rows.map((row) => row.actorId)) });
         await stop();
       };
       await oncePolled(false);

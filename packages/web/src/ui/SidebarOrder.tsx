@@ -4,7 +4,8 @@ import type { SidebarSection } from "@pier/shared/protocol";
 import { reportFailure } from "@pier/design/kit";
 
 import { isArchived } from "../agents/archived.ts";
-import { buildPinnedSidebarEntries, channelBareName, splitSidebarChannels } from "../sidebar.ts";
+import { answered } from "../kept/kept.ts";
+import { buildPinnedSidebarEntries, channelBareName, splitSidebarChannels, type ChannelPinTarget } from "../sidebar.ts";
 import {
   createSidebarOrderController,
   describeMove,
@@ -70,13 +71,14 @@ function useSidebarOrderController(): SidebarOrderController {
  * in yet: a section is only reordered whole, never from a list still loading.
  */
 export function useSidebarSections() {
-  const { effectiveChannels: pinnedChannels, pinnedIds, isPinned, togglePin } = useChannelPins();
+  const { effectiveChannels: pinnedChannels, pinnedIds, isPinned, togglePin: pinChannel } = useChannelPins();
   const { effectiveDocs: pinnedDocs, pinnedDocRefSet, loaded: docsIn } = useDocPins();
-  const { effectiveOthers: everyOther, pinnedActorIds, isDmPinned } = useDmPins();
+  const { effectiveOthers: everyOther, pinnedActorIds, isDmPinned, togglePin: pinDm } = useDmPins();
   const order = useSidebarOrderController();
   const places = useSyncExternalStore(order.subscribe, order.getSnapshot);
-  const channelsIn = useChannels().data !== undefined;
-  const actorsIn = useActors().data !== undefined;
+  // Not from what the browser kept: a place given there would be counted from rows that may have moved.
+  const channelsIn = answered(useChannels()) !== undefined;
+  const actorsIn = answered(useActors()) !== undefined;
 
   const effectiveChannels = useMemo(() => withPlaces(pinnedChannels, places, (channel) => channel.id), [pinnedChannels, places]);
   const effectiveDocs = useMemo(() => withPlaces(pinnedDocs, places, (doc) => doc.conversation_id), [pinnedDocs, places]);
@@ -140,7 +142,7 @@ export function useSidebarSections() {
     pinnedDocRefSet,
     isPinned,
     isDmPinned,
-    togglePin,
+    togglePin: (row: ChannelPinTarget, next?: boolean) => (row.kind === "dm" ? pinDm : pinChannel)(row, next),
     pinnedEntries,
     unpinnedChannels,
     unpinnedOthers,

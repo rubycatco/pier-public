@@ -1,15 +1,18 @@
 /**
  * A channel's unread threads as one queue to read through (T-1193): the list the channel's top bar opens, the
  * "next unread thread" a thread offers at its foot, and what both say to a screen reader. The threads come from
- * the thread inbox (`threadInbox.ts`), so the queue empties as each thread is read, wherever it was read.
+ * the thread inbox (`threadInbox.ts`), so the queue empties as each thread is read, wherever it was read. The queue of
+ * everything unread, for what was opened from the Threads page, is `unreadEverywhere.ts`.
  */
 
 import type { InboxEntry } from "@pier/shared/protocol";
 
+import type { DocForMe } from "../docs/docsForMe.ts";
 import { threadOf } from "../routes.ts";
-import { needsMeSeqOf, unreadThreadEntries } from "./threadInbox.ts";
+import { byReadingOrder, needsMeSeqOf, unreadThreadEntries } from "./threadInbox.ts";
 
 export interface UnreadThread {
+  readonly kind: "thread";
   /** The `conv_seq` of the message the thread is under. */
   readonly seq: number;
   /** `#general:12` or `@keel:4`. */
@@ -31,10 +34,11 @@ const oneLine = (text: string | undefined): string | undefined => {
   return line === undefined || line === "" ? undefined : line;
 };
 
-function toUnreadThread(entry: InboxEntry, seq: number): UnreadThread {
+export function toUnreadThread(entry: InboxEntry, seq: number): UnreadThread {
   const latest = entry.last_message;
   const latestText = oneLine(latest?.text);
   return {
+    kind: "thread",
     seq,
     target: entry.conversation.target,
     topic: oneLine(entry.topic),
@@ -46,11 +50,6 @@ function toUnreadThread(entry: InboxEntry, seq: number): UnreadThread {
     lastChatAt: entry.last_chat_at,
   };
 }
-
-/** Those that mention the reader first, then the one with the latest reply (the order `unreadThreadEntries` gives). */
-const mentionsFirst = (queue: readonly UnreadThread[]): readonly UnreadThread[] =>
-  // A stable sort keeps the latest reply first among the mentioned and among the rest.
-  queue.toSorted((a, b) => Number(b.mentioned) - Number(a.mentioned));
 
 /**
  * The unread threads under `parent` (`#general`, `@keel`) in the order to read them: those that mention the reader
@@ -67,24 +66,11 @@ export function unreadThreadQueue(
     const where = threadOf(entry.conversation.target);
     if (where?.channel === parent && where.seq !== leaveOut) queue.push(toUnreadThread(entry, where.seq));
   }
-  return mentionsFirst(queue);
+  return queue.toSorted(byReadingOrder);
 }
 
-/**
- * Every unread thread, wherever it is, in the same order: what a thread opened from the Threads page offers next
- * (T-1213). `leaveOut` is the target of the thread open now.
- */
-export function unreadThreadsEverywhere(
-  entries: readonly InboxEntry[] | undefined,
-  leaveOut?: string | undefined,
-): readonly UnreadThread[] {
-  const queue: UnreadThread[] = [];
-  for (const entry of unreadThreadEntries(entries)) {
-    const where = threadOf(entry.conversation.target);
-    if (where !== undefined && entry.conversation.target !== leaveOut) queue.push(toUnreadThread(entry, where.seq));
-  }
-  return mentionsFirst(queue);
-}
+/** What the Threads page has to read next: an unread thread, or a Doc with something for the reader (T-2172). */
+export type UnreadItem = UnreadThread | DocForMe;
 
 /** What the top bar's control says about the queue; undefined when nothing is unread. */
 export interface UnreadThreadsSummary {
@@ -102,12 +88,13 @@ export function summarizeUnreadThreads(queue: readonly UnreadThread[], parent: s
   return { count: queue.length, mentioned: mentions > 0, label: `${threads} in ${parent}${mentioning}` };
 }
 
-const describeUnread = (thread: Pick<UnreadThread, "unread" | "capped">): string => `${thread.unread}${thread.capped ? "+" : ""} new`;
+const describeUnread = (thread: Pick<UnreadItem, "unread" | "capped">): string => `${thread.unread}${thread.capped ? "+" : ""} new`;
 
 /** A row of the list, for a screen reader: `#general:12, 2 new, mentions you: Why did the backup take 40 minutes?` */
-export function describeUnreadThread(thread: UnreadThread): string {
+export function describeUnreadThread(thread: UnreadItem): string {
   const about = thread.topic ?? thread.latest?.text;
-  return `${thread.target}, ${describeUnread(thread)}${thread.mentioned ? ", mentions you" : ""}${about === undefined ? "" : `: ${about}`}`;
+  const forMe = thread.kind === "doc" && thread.about === "comment" ? ", for you" : thread.mentioned ? ", mentions you" : "";
+  return `${thread.target}, ${describeUnread(thread)}${forMe}${about === undefined ? "" : `: ${about}`}`;
 }
 
 /**
@@ -118,11 +105,11 @@ export function describeUnreadThread(thread: UnreadThread): string {
  * it was opened, which is looked up rather than read through.
  */
 export type ReadThroughStep =
-  | { readonly kind: "next"; readonly next: UnreadThread; readonly left: number }
+  | { readonly kind: "next"; readonly next: UnreadItem; readonly left: number }
   | { readonly kind: "done" };
 
 export function readThroughStep(
-  others: readonly UnreadThread[],
+  others: readonly UnreadItem[],
   open: { readonly wasUnread: boolean; readonly isUnread: boolean | undefined },
 ): ReadThroughStep | undefined {
   if (!open.wasUnread || open.isUnread !== false) return undefined;

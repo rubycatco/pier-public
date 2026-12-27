@@ -5,6 +5,8 @@ import type { Actor } from "../auth/tokens.ts";
 import type { Database } from "../db/client.ts";
 import { conversationMembers, conversations, messages, obligations, readStates, runs } from "../db/schema.ts";
 import { createActor, createConversation, createPgliteDatabase, emptyDatabase, insertTask, seedWorkspace, startRun, type TestActor, type Workspace } from "../db/testing.ts";
+import { createDoc, submitDoc } from "../docs/changeDoc.ts";
+import { createComment, publishReview, updateComment } from "../docs/comments.ts";
 import { acknowledgeDeliveries } from "../runs/runLifecycle.ts";
 import { DEFAULT_WAKE_DEPTH_LIMIT, findNeeds, SELF_WAKE } from "../runs/wake.ts";
 import { appendMessage } from "./appendMessage.ts";
@@ -306,5 +308,152 @@ describe("a topic in a channel, answered in its thread from a Run at work elsewh
     await topics("person");
     await answer(channel, { seen: { upToSeq: 2, messageIds: [] } });
     expect(await toWake()).toEqual({ [workspace.channelId]: [2] });
+  });
+});
+
+/** The Doc the agent wrote, and what is said of it: each comment's number, and the message it was published with. */
+async function docOfIts() {
+  const { doc } = await database.db.transaction((tx) => createDoc(tx, busy, { title: "Release plan", content: "One.\n\nTwo.\n\nThree.", home: null }));
+  const comment = (as: Actor, body: string, more: { reply_to?: number; draft?: boolean; quote?: string } = {}, evidence: Parameters<typeof createComment>[4] = {}) =>
+    database.db.transaction((tx) => createComment(tx, as, doc.ref, { body, ...more }, evidence));
+  return {
+    ref: doc.ref,
+    id: doc.conversation_id,
+    asked: async (body: string, as = owner, reply_to?: number) => {
+      const { comments, message } = await comment(as, body, reply_to === undefined ? {} : { reply_to });
+      if (comments[0] === undefined || message === undefined) throw new Error("Nothing was published");
+      return { number: comments[0].number, seq: message.conv_seq, id: message.id };
+    },
+    draft: async (as: Actor, body: string, reply_to?: number) => (await comment(as, body, { draft: true, ...(reply_to === undefined ? {} : { reply_to }) })).comments[0]?.number ?? 0,
+    /** The agent answers a comment by a comment, with what its daemon says the Run has seen of the Doc's conversation. */
+    reply: (to: number, evidence?: Parameters<typeof createComment>[4]) => comment(busy, "It is so.", { reply_to: to }, evidence),
+    comment,
+    publish: (as = busy) => database.db.transaction((tx) => publishReview(tx, as, doc.ref)),
+  };
+}
+
+describe("a comment on a Doc, answered by a comment from a Run at work elsewhere (T-2183)", () => {
+  it("is done with, and read, by a reply to it, whatever else is known of what the Run has seen", async () => {
+    const doc = await docOfIts();
+    const first = await doc.asked("Why one?");
+    expect(await toWake()).toEqual({ [doc.id]: [first.seq] });
+
+    const changes: ReceiptChanges = new Set();
+    await doc.reply(first.number, { changes });
+    expect(await toWake()).toEqual({});
+    expect(await receipt(first.id)).toBe("read");
+    expect([...changes]).toEqual([doc.id]);
+  });
+
+  it("leaves what it is not known to have seen, before the one it answers and after", async () => {
+    const doc = await docOfIts();
+    const [first, second, third] = [await doc.asked("Why one?"), await doc.asked("Why two?"), await doc.asked("Why three?")];
+    await doc.reply(second.number);
+    expect(await toWake()).toEqual({ [doc.id]: [first.seq, third.seq] });
+    expect(await receipt(first.id)).toBe("pending");
+  });
+
+  it("settles with it what the Run had seen there, and not what came after", async () => {
+    const doc = await docOfIts();
+    const [first, second, third] = [await doc.asked("Why one?"), await doc.asked("Why two?"), await doc.asked("Why three?")];
+    await doc.reply(first.number, { seen: { upToSeq: second.seq, messageIds: [] } });
+    expect(await toWake()).toEqual({ [doc.id]: [third.seq] });
+    expect([await receipt(second.id), await receipt(third.id)]).toEqual(["read", "pending"]);
+  });
+
+  it("is done with by any comment once the Run had seen it, as by a message there, and by none before", async () => {
+    const doc = await docOfIts();
+    const asked = await doc.asked("Please review this.");
+    await doc.comment(busy, "This is thin.", { quote: "Two." });
+    expect(await toWake()).toEqual({ [doc.id]: [asked.seq] });
+    await doc.comment(busy, "So is this.", { quote: "Three." }, { seen: { upToSeq: asked.seq, messageIds: [] } });
+    expect(await toWake()).toEqual({});
+  });
+
+  it("is left by a draft, and each is done with once the drafts that answer them are published, alone or with the text", async () => {
+    const doc = await docOfIts();
+    const [first, second, third] = [await doc.asked("Why one?"), await doc.asked("Why two?"), await doc.asked("Why three?")];
+    await doc.draft(busy, "Because.", first.number);
+    await doc.draft(busy, "Because.", third.number);
+    expect(await toWake()).toEqual({ [doc.id]: [first.seq, second.seq, third.seq] });
+    await doc.publish();
+    expect(await toWake()).toEqual({ [doc.id]: [second.seq] });
+
+    const fourth = await doc.asked("And four?");
+    await doc.draft(busy, "Rewritten.", second.number);
+    const text = { base_version: 1, content: "One.\n\nTwo.\n\nThree.", publish_drafts: true };
+    await database.db.transaction((tx) => submitDoc(tx, busy, doc.ref, text, { seen: { upToSeq: fourth.seq, messageIds: [] } }));
+    expect(await toWake()).toEqual({});
+  });
+
+  it("still wakes the agent until all the comments published with it are answered, together or one by one", async () => {
+    const doc = await docOfIts();
+    const critic: Actor = { id: colleague.id, kind: "agent", handle: colleague.handle, role: "member" };
+    const review = async (...replyTo: readonly (number | undefined)[]) => {
+      const numbers: number[] = [];
+      for (const to of replyTo) numbers.push(await doc.draft(critic, "Why?", to));
+      return { numbers, seq: (await doc.publish(critic)).message?.conv_seq };
+    };
+    const first = await review(undefined, undefined);
+    await doc.reply(first.numbers[0] ?? 0);
+    expect(await toWake()).toEqual({ [doc.id]: [first.seq] });
+    await doc.reply(first.numbers[1] ?? 0);
+    expect(await toWake()).toEqual({});
+
+    // Also in threads that are there already.
+    const second = await review(...first.numbers);
+    await doc.reply(second.numbers[0] ?? 0);
+    expect(await toWake()).toEqual({ [doc.id]: [second.seq] });
+    for (const number of second.numbers) await doc.draft(busy, "Because.", number);
+    await doc.publish();
+    expect(await toWake()).toEqual({});
+    const third = await review(...first.numbers);
+    for (const number of third.numbers) await doc.reply(number);
+    expect(await toWake()).toEqual({});
+  });
+
+  it("counts an answer only for the comment it names, not for the one its thread began with", async () => {
+    const doc = await docOfIts();
+    const numbers = [await doc.draft(owner, "Why one?"), await doc.draft(owner, "Why two?")];
+    const review = (await doc.publish(owner)).message?.conv_seq;
+    const inThread = await doc.asked("I wonder too.", { id: colleague.id, kind: "agent", handle: colleague.handle, role: "member" }, numbers[0]);
+    await doc.reply(inThread.number);
+    await doc.reply(numbers[1] ?? 0);
+    expect(await toWake()).toEqual({ [doc.id]: [review] });
+  });
+
+  it("still wakes the agent when it only resolves it", async () => {
+    const doc = await docOfIts();
+    const asked = await doc.asked("Why one?");
+    await database.db.transaction((tx) => updateComment(tx, busy, doc.ref, asked.number, { resolved: true }));
+    expect(await toWake()).toEqual({ [doc.id]: [asked.seq] });
+  });
+
+  it("still wakes the agent when a Run of its for a Task answers it, or a part of it", async () => {
+    const doc = await docOfIts();
+    const numbers = [await doc.draft(owner, "Why one?"), await doc.draft(owner, "Why two?")];
+    const review = (await doc.publish(owner)).message?.conv_seq ?? 0;
+    const outsideTasks = busy;
+    const task = await database.db.transaction(async (tx) => {
+      const own = await insertTask(tx, workspace.ownerId, { assigneeId: workspace.agentId, status: "in_progress", homeId: workspace.channelId });
+      return startRun(tx, workspace, { taskId: own.id, targetConversationId: own.workroomId });
+    });
+    busy = { ...busy, run: { id: task.id, runnerId: workspace.runnerId } };
+    for (const number of numbers) await doc.reply(number, { seen: { upToSeq: review, messageIds: [] } });
+    expect((await toWake())[doc.id]).toEqual([review]);
+
+    busy = outsideTasks;
+    await doc.reply(numbers[1] ?? 0);
+    expect((await toWake())[doc.id]).toEqual([review]);
+    await doc.reply(numbers[0] ?? 0);
+    expect((await toWake())[doc.id]).toBeUndefined();
+  });
+
+  it("is done with by a reply with the agent's own token, outside a Run", async () => {
+    const doc = await docOfIts();
+    const asked = await doc.asked("Why one?");
+    const { run: _, ...itself } = busy;
+    await doc.comment(itself, "Because.", { reply_to: asked.number });
+    expect(await toWake()).toEqual({});
   });
 });

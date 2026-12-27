@@ -303,7 +303,7 @@ export const SEARCH_FIELD =
 export const LINK =
   "font-medium text-ink-900 underline decoration-signal-400 underline-offset-[3px] hover:decoration-2 dark:text-ink-50 dark:decoration-signal-500";
 /** A button that shows the rest of a text in its place, written as a link. */
-export const LINK_BUTTON = `${LINK} cursor-pointer text-xs`;
+export const LINK_BUTTON = `${LINK} cursor-pointer text-xs disabled:cursor-not-allowed disabled:opacity-55`;
 /** Words that lead somewhere and keep their own look, such as a line of history. They darken under the pointer. */
 export const TEXT_BUTTON = "cursor-pointer text-left hover:text-ink-950 dark:hover:text-white";
 /** A sheet of paper laid on the harbor, with one dark line around it. Its field and button share the line's ink. */
@@ -478,6 +478,8 @@ export const DECLINE_BUTTON =
   `${ANSWER_SHAPE} border-2 border-ink-950 bg-paper text-ink-950 hover:bg-ink-100 dark:border-ink-50 dark:text-ink-50 dark:hover:bg-ink-800`;
 /** Choices share the available width in two columns. Other and the explanation span both. Decisions stand in a wrapping row instead. */
 export const ANSWER_GRID = "grid w-full min-w-0 grid-cols-2 items-stretch gap-2";
+/** The same in one column, for choices with long explanations where half the width would break them into many short lines. */
+export const ANSWER_LIST = "grid w-full min-w-0 grid-cols-1 items-stretch gap-2";
 
 /** The frame alone, for a card that shares its padding with a heading that stays in view. */
 const QUESTION_FRAME = "border-2 border-ink-950 bg-paper dark:border-ink-50";

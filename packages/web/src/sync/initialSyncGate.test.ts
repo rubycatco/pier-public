@@ -79,6 +79,18 @@ describe("initial sync gate (cold-start double-fetch avoidance)", () => {
     gate.dispose();
   });
 
+  it("does not take the time the page was busy drawing, and heard no socket, for waiting", async () => {
+    vi.useRealTimers();
+    const gate = createInitialSyncGate({ timeoutMs: 400, onRelease: () => undefined });
+    const until = performance.now() + 420;
+    while (performance.now() < until);
+    // What was due meanwhile runs now, before the page hears that the socket is ready.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(gate.released).toBe(false);
+    expect(gate.onReady()).toBe(false);
+    gate.dispose();
+  });
+
   it("starts released when initiallyReleased is true and always catches up on ready", () => {
     const onRelease = vi.fn();
     const gate = createInitialSyncGate({ initiallyReleased: true, onRelease });

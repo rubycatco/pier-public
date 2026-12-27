@@ -31,8 +31,22 @@ export interface Ball {
   readonly age?: string | undefined;
 }
 
+/** The Board asks for the same lines each time it draws, and counting the letters of a long note takes a while (T-1916). */
+const headlines = new Map<string, string | null>();
+const HEADLINES_KEPT = 500;
+
 /** One plain line of a waiting note: its first line, without Markdown marks. */
 export function plainHeadline(note: string | null | undefined): string | null {
+  if (!note) return null;
+  let line = headlines.get(note);
+  if (line === undefined) {
+    if (headlines.size >= HEADLINES_KEPT) headlines.clear();
+    headlines.set(note, line = toPlainHeadline(note));
+  }
+  return line;
+}
+
+function toPlainHeadline(note: string): string | null {
   const { headline } = splitWaitingPrompt(note);
   if (headline === null) return null;
   const plain = headline

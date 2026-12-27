@@ -1,20 +1,12 @@
 import type { UsageCost, UsageSummaryDto, UsageValue } from "@pier/shared/protocol";
 import { PANEL } from "@pier/design/bits";
+import { Figure, Figures, SERIES_FILL } from "@pier/design/charts";
 
 import { exactCount } from "../agents/agentDetails.ts";
 import { costParts, describeInputComposition, exactCost, exactTokenValue, formatCacheHitRate, tokenParts } from "../agents/agentUsage.ts";
 import { metricValue, trendPoints, type ChartDayBar, type BarSwatch } from "../usage/workspaceUsage.ts";
 
 export const NOTE = "text-xs text-ink-500 dark:text-ink-400";
-export const SWATCH_BG: Readonly<Record<BarSwatch, string>> = {
-  sky: "bg-sky-700 dark:bg-sky-500",
-  signal: "bg-signal-400",
-  teal: "bg-teal-500 dark:bg-teal-400",
-  amber: "bg-amber-400",
-  violet: "bg-violet-400",
-  stone: "bg-slate-400 dark:bg-slate-500",
-};
-
 export function TokenText({ item, className = "" }: { readonly item: UsageValue; readonly className?: string }) {
   const { main, note } = tokenParts(item);
   return (
@@ -43,44 +35,39 @@ export function UsageSummary({ summary, bars }: { readonly summary: UsageSummary
   const total = metricValue(tokens, "all");
   const split = describeInputComposition(tokens);
   const composition = split?.partial ? null : split;
-  const value = "mt-0.5 text-xl font-semibold tracking-tight wrap-anywhere sm:text-2xl";
-  const metric = "@container relative min-w-0 bg-paper px-3 py-2.5 sm:px-4 sm:py-3 dark:bg-ink-950";
   const estimate = costParts(cost);
   return (
     <div className={`${PANEL} min-w-0 overflow-hidden tabular-nums`}>
-      <dl className="grid grid-cols-2 gap-px bg-ink-200 @2xl:grid-cols-4 dark:bg-ink-800">
-        <div className={metric}>
-          <dt className={NOTE}>Total tokens</dt>
-          <Trend values={daily.map((day) => metricValue(day.tokens, "all").value)} className="text-ink-600 dark:text-ink-300" />
-          <dd className={`${value}`}><TokenText item={total} /></dd>
-          <dd className={`mt-0.5 ${NOTE}`}>
-            {days && days > 1 && total.value !== null
-              ? <><TokenText item={{ ...total, value: Math.round(total.value / days) }} /> / day</>
-              : "Input + output"}
-          </dd>
-        </div>
-        <div className={metric}>
-          <dt className={NOTE}>Estimated cost</dt>
-          <Trend values={daily.map((day) => day.cost.usd)} className="text-amber-600 dark:text-amber-400" />
-          <dd title={exactCost(cost)} className={value}>{estimate.main}</dd>
-          <dd className={`mt-0.5 ${NOTE}`}>
-            {estimate.note ? <span className="text-amber-800 dark:text-amber-300">Partial estimate</span>
-              : cost.usd === null ? "Not priced" : "API list prices"}
-          </dd>
-        </div>
-        <div className={metric}>
-          <dt className={NOTE}>Input tokens</dt>
-          <Trend values={daily.map((day) => day.tokens.input.value)} className="text-teal-600 dark:text-teal-400" />
-          <dd className={value}><TokenText item={tokens.input} /></dd>
-          <dd className={`mt-0.5 ${NOTE}`}>Cache hit · {formatCacheHitRate(tokens)}</dd>
-        </div>
-        <div className={metric}>
-          <dt className={NOTE}>Output tokens</dt>
-          <Trend values={daily.map((day) => day.tokens.output.value)} className="text-violet-500 dark:text-violet-400" />
-          <dd className={value}><TokenText item={tokens.output} /></dd>
-          <dd className={`mt-0.5 ${NOTE}`}>{exactCount(runs)} {runs === 1 ? "Run" : "Runs"} started</dd>
-        </div>
-      </dl>
+      <Figures>
+        <Figure
+          name="Total tokens"
+          value={<TokenText item={total} />}
+          note={days && days > 1 && total.value !== null
+            ? <><TokenText item={{ ...total, value: Math.round(total.value / days) }} /> / day</>
+            : "Input + output"}
+          trend={<Trend values={daily.map((day) => metricValue(day.tokens, "all").value)} className="text-ink-600 dark:text-ink-300" />}
+        />
+        <Figure
+          name="Estimated cost"
+          value={estimate.main}
+          title={exactCost(cost)}
+          note={estimate.note ? <span className="text-amber-800 dark:text-amber-300">Partial estimate</span>
+            : cost.usd === null ? "Not priced" : "API list prices"}
+          trend={<Trend values={daily.map((day) => day.cost.usd)} className="text-amber-600 dark:text-amber-400" />}
+        />
+        <Figure
+          name="Input tokens"
+          value={<TokenText item={tokens.input} />}
+          note={<>Cache hit · {formatCacheHitRate(tokens)}</>}
+          trend={<Trend values={daily.map((day) => day.tokens.input.value)} className="text-teal-600 dark:text-teal-400" />}
+        />
+        <Figure
+          name="Output tokens"
+          value={<TokenText item={tokens.output} />}
+          note={<>{exactCount(runs)} {runs === 1 ? "Run" : "Runs"} started</>}
+          trend={<Trend values={daily.map((day) => day.tokens.output.value)} className="text-violet-500 dark:text-violet-400" />}
+        />
+      </Figures>
       <div className="border-t border-hairline px-3 py-2.5 sm:px-4">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs">
           <h3 className="font-medium text-ink-600 dark:text-ink-300">Token composition</h3>
@@ -92,9 +79,9 @@ export function UsageSummary({ summary, bars }: { readonly summary: UsageSummary
         </div>
         {composition && (
           <div aria-hidden="true" className="mt-2 flex h-1.5 overflow-hidden rounded-sm">
-            <span style={{ width: `${composition.inputNewPct}%` }} className={SWATCH_BG.sky} />
-            <span style={{ width: `${composition.cacheWritePct}%` }} className={SWATCH_BG.amber} />
-            <span style={{ width: `${composition.cacheReadPct}%` }} className={SWATCH_BG.teal} />
+            <span style={{ width: `${composition.inputNewPct}%` }} className={SERIES_FILL.sky} />
+            <span style={{ width: `${composition.cacheWritePct}%` }} className={SERIES_FILL.amber} />
+            <span style={{ width: `${composition.cacheReadPct}%` }} className={SERIES_FILL.teal} />
           </div>
         )}
       </div>
@@ -106,7 +93,7 @@ function Part({ name, item, color }: { readonly name: string; readonly item: Usa
   return (
     <div className="min-w-0 items-baseline gap-1.5 @2xl:flex">
       <dt className="flex items-center gap-1 text-ink-600 dark:text-ink-300">
-        <span aria-hidden="true" className={`size-2 shrink-0 rounded-xs ${SWATCH_BG[color]}`} />{name}
+        <span aria-hidden="true" className={`size-2 shrink-0 rounded-xs ${SERIES_FILL[color]}`} />{name}
       </dt>
       <dd className="font-medium"><TokenText item={item} /></dd>
     </div>

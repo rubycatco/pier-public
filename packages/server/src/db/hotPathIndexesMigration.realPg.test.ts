@@ -8,9 +8,8 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Database } from "./client.ts";
-import { migrateDatabase } from "./migrations.ts";
 import { sqlStateOf } from "./sqlState.ts";
-import { createRealPgDatabase, seedWorkspace, type RealPgDatabase, type Workspace } from "./testing.ts";
+import { applyMigration, createRealPgDatabase, seedWorkspace, type RealPgDatabase, type Workspace } from "./testing.ts";
 
 const MIGRATION_0070_INDEXES = [
   "idx_tasks_origin_message",
@@ -49,14 +48,11 @@ async function existing0070Indexes(): Promise<string[]> {
 
 describe("migration 0070 NOWAIT table locks (T-1741)", () => {
   it("fails fast with 55P03 against an in-flight createTask write, rolls back cleanly, and succeeds on retry", async () => {
-    // Rewind the throwaway database to migration 0069 so `migrateDatabase` applies 0070 for real.
+    // As before migration 0070, which is then applied for real, and none of those after it.
     await database.db.transaction(async (tx) => {
       for (const name of MIGRATION_0070_INDEXES) await tx.execute(sql.raw(`DROP INDEX IF EXISTS "${name}"`));
-      await tx.execute(sql`
-        DELETE FROM "drizzle"."__drizzle_migrations"
-        WHERE "id" = (SELECT max("id") FROM "drizzle"."__drizzle_migrations")
-      `);
     });
+    const migrate0070 = () => database.db.transaction((tx) => applyMigration(tx, "0070_hot_path_indexes_and_doc_ref_keys"));
     expect(await existing0070Indexes()).toEqual([]);
 
     // Simulate `createTask`: insert into `conversations` first (ROW EXCLUSIVE on `conversations`),
@@ -80,7 +76,7 @@ describe("migration 0070 NOWAIT table locks (T-1741)", () => {
     try {
       let caught: unknown;
       try {
-        await migrateDatabase(server.url);
+        await migrate0070();
       } catch (error) {
         caught = error;
       }
@@ -92,7 +88,7 @@ describe("migration 0070 NOWAIT table locks (T-1741)", () => {
 
     // The in-flight business write commits without deadlocking (no 40P01), and the retry creates all 8 indexes.
     await businessWrite;
-    await migrateDatabase(server.url);
+    await migrate0070();
     expect(await existing0070Indexes()).toEqual([...MIGRATION_0070_INDEXES].toSorted());
   });
 });

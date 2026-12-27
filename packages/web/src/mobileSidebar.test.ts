@@ -21,9 +21,14 @@ it("describes the unread count once, including caps and mentions", () => {
 });
 
 it("caps the Threads tab's count at 99+ as the Channels tab does, keeping the mention (T-1207)", () => {
-  expect(mobileThreadsUnread({ threads: 6, mentioned: true })).toEqual({ count: 6, capped: false, mentioned: true });
-  expect(mobileThreadsUnread({ threads: 99, mentioned: false })).toEqual({ count: 99, capped: false, mentioned: false });
-  expect(mobileThreadsUnread({ threads: 100, mentioned: true })).toEqual({ count: 99, capped: true, mentioned: true });
+  const none = { docs: 0, capped: false };
+  expect(mobileThreadsUnread({ threads: 6, mentioned: true, ...none })).toEqual({ count: 6, capped: false, mentioned: true });
+  expect(mobileThreadsUnread({ threads: 99, mentioned: false, ...none })).toEqual({ count: 99, capped: false, mentioned: false });
+  expect(mobileThreadsUnread({ threads: 100, mentioned: true, ...none })).toEqual({ count: 99, capped: true, mentioned: true });
+  // With the Docs that have something for the reader, each once (T-2172).
+  expect(mobileThreadsUnread({ threads: 2, mentioned: false, docs: 1, capped: false })).toEqual({ count: 3, capped: false, mentioned: true });
+  expect(mobileThreadsUnread({ threads: 2, mentioned: false, docs: 98, capped: false })).toEqual({ count: 99, capped: true, mentioned: true });
+  expect(mobileThreadsUnread({ threads: 0, mentioned: false, docs: 99, capped: true })).toEqual({ count: 99, capped: true, mentioned: true });
 });
 
 const makeChannel = (id: string, name: string, extra: Partial<MobileChannelCandidate> = {}): MobileChannelCandidate => ({

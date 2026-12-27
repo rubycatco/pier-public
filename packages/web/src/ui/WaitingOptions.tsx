@@ -24,27 +24,31 @@ export function WaitingOptionButtons({
   disabled = false,
   otherRef,
   onOther,
+  onSending,
 }: {
   readonly task: TaskDto;
   readonly options: readonly TaskWaitingOption[];
   readonly disabled?: boolean;
   readonly otherRef?: Ref<HTMLButtonElement> | undefined;
   onOther(event: MouseEvent<HTMLButtonElement>): void;
+  /** While an answer is on its way, these must stay: they alone know that it is. */
+  onSending?: ((sending: boolean) => void) | undefined;
 }) {
-  const { api, taskDrafts, refreshAfterMutation } = useSession();
+  const { api, taskDrafts, refreshAfterMutation, fromKept = false } = useSession();
   const queries = useQueryClient();
   const [sending, setSending] = useState<string | undefined>(undefined);
   // The activity list may still have the old row after the answer is accepted.
   const [answered, setAnswered] = useState<string>();
   const request = requestKeyForTask(task);
   const question = JSON.stringify([task.ref, request]);
-  const locked = disabled || sending !== undefined || answered === question;
+  const locked = disabled || fromKept || sending !== undefined || answered === question;
   // A preset would replace the note, including a condition collapsed with Escape on another view.
   const hasNote = useAskDraft(task, request).note !== "" && task.waiting_on === "approval";
   if (options.length === 0) return null;
 
   const choose = async (option: TaskWaitingOption): Promise<void> => {
     setSending(option.text);
+    onSending?.(true);
     const asked = task.waiting_event_id === null ? {} : { waiting_event_id: task.waiting_event_id };
     try {
       const changed =
@@ -60,6 +64,7 @@ export function WaitingOptionButtons({
       void refreshAfterMutation(queryPrefix("tasks"));
     }
     setSending(undefined);
+    onSending?.(false);
   };
 
   const tap = (option: TaskWaitingOption) => ({

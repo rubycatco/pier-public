@@ -1,6 +1,7 @@
 import { configDefaults, defineConfig } from "vitest/config";
 
 import { CI_TIMEOUTS } from "./tests/ciTimeouts.ts";
+import { localTests } from "./tests/local/plugin.ts";
 import { RetriedReporter } from "./tests/retriedReporter.ts";
 import { SkippedReporter } from "./tests/skippedReporter.ts";
 import { TimeBudgetReporter } from "./tests/timeBudget.ts";
@@ -10,6 +11,7 @@ const WEBKIT_TESTS = "tests/web*.test.ts";
 // `pnpm test`: everything that needs no running services.
 // Tests that need a real Postgres server are `*.realPg.test.ts`, and an S3 server `*.realS3.test.ts`; see vitest.realpg.config.ts.
 export default defineConfig({
+  plugins: [localTests("test")],
   test: {
     ...CI_TIMEOUTS,
     // vitest's own, one that says which page tests were left out here, and in GitHub Actions one that names the tests

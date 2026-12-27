@@ -274,6 +274,7 @@ describe("sidebarFooterPlaces", () => {
       { kind: "scheduled", href: "#/scheduled", label: "Scheduled", open: false },
       { kind: "computers", href: "#/computers", label: "Computers", open: false },
       { kind: "usage", href: "#/usage", label: "Token usage", open: false },
+      { kind: "recap", href: "#/recap", label: "Day recap", open: false },
       { kind: "manage", href: "#/manage", label: "Manage", open: false },
       { kind: "settings", href: "#/settings", label: "Settings", open: false },
     ]);
@@ -538,7 +539,7 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
     expect(primaryChannelTarget([archive])).toBe("#archive");
   });
 
-  it("lands mobile / on #/threads when a thread has unread replies, waits while pending, and lands on primary channel otherwise (T-1207)", () => {
+  it("lands mobile / on #/threads when a thread has unread replies or a Doc something for the reader, waits while pending, and lands on primary channel otherwise (T-1207)", () => {
     const caughtUpInbox = {
       entries: [],
       threads: { unread: 0, unread_capped: false, mentioned: false },
@@ -551,12 +552,14 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
       board: { needs_me: 1, needs_me_capped: false, has_unread: true },
       docs: { needs_me: 0, needs_me_capped: false, has_unread: false },
     };
-    // Task and Doc updates, read or waiting, no longer pull a phone to Activity: the Board and Docs tabs count them.
+    // Tasks, waiting or not, and Docs that only changed pull a phone nowhere: the Board tab counts the first.
     const tasksAndDocsOnly = {
       ...caughtUpInbox,
       board: { needs_me: 2, needs_me_capped: false, has_unread: true },
-      docs: { needs_me: 1, needs_me_capped: false, has_unread: true },
+      docs: { needs_me: 0, needs_me_capped: false, has_unread: true },
     };
+    // A comment for the reader is on Threads (T-2172).
+    const docForMe = { ...caughtUpInbox, docs: { needs_me: 1, needs_me_capped: false, has_unread: true } };
 
     // Waits for inbox even if channels settled first, so unread threads are never skipped.
     expect(
@@ -575,6 +578,14 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
         inboxSettled: true,
         channels: undefined,
         channelsSettled: false,
+      }),
+    ).toBe("#/threads");
+    expect(
+      resolveMobileDefaultLanding({
+        inbox: docForMe,
+        inboxSettled: true,
+        channels: [archive, dev, general, dogfood],
+        channelsSettled: true,
       }),
     ).toBe("#/threads");
     expect(
@@ -643,6 +654,7 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
     expect(mobileNavActiveTab({ kind: "manage" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "computers" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "usage", filters: {} })).toBe("more");
+    expect(mobileNavActiveTab({ kind: "recap" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "scheduled", filters: {} })).toBe("more");
   });
 

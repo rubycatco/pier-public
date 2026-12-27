@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 
 import type { MessageDto, TaskDto, TasksResponse } from "@pier/shared/protocol";
 
-import { originRequests, type ThreadsPageItem } from "../messages/threadsPage.ts";
+import { originRequests, type ThreadItem } from "../messages/threadsPage.ts";
 import { openThreadRoot, threadRootKey } from "../messages/timelineStore.ts";
 import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import { fetchOrder, freshestTasks } from "../tasks/freshest.ts";
@@ -20,7 +20,7 @@ import { useSession, useTasks, useTasksWaitingOnMe } from "./session.ts";
  * so the rows waiting on the open thread's go on either way.
  */
 export function useThreadRoots(
-  items: readonly ThreadsPageItem[],
+  items: readonly ThreadItem[],
   near: ReadonlySet<string>,
   held: boolean,
   open: string | undefined,

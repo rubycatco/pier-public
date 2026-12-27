@@ -19,13 +19,13 @@ import { promisify } from "node:util";
 
 import { eq, inArray, sql } from "drizzle-orm";
 
-import { ACTIVE_RUN_STATUSES, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER } from "@pier/shared/protocol";
-import type { AgentMemoryFileResponse, AgentMemoryLogResponse, AgentMemoryResponse, DeliveredMessages, MessageDto, ReadMessagesResponse, RunDeliverFrame, RunStartFrame, ServerFrame, TaskDto, TokenUsage, UnseenMessagesResponse } from "@pier/shared/protocol";
+import { ACTIVE_RUN_STATUSES, outcomeOf, REFS_PATH, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER } from "@pier/shared/protocol";
+import type { AgentMemoryFileResponse, AgentMemoryLogResponse, AgentMemoryResponse, DeliveredMessages, MessageDto, ReadMessagesResponse, RefsResponse, RunDeliverFrame, RunStartFrame, ServerFrame, TaskDto, TokenUsage, UnseenMessagesResponse } from "@pier/shared/protocol";
 
 import { gitMemory, type AgentMemory } from "../../daemon/src/memory/agentMemory.ts";
 import { SeenCursors } from "../../daemon/src/proxy/seenCursors.ts";
 import { connectDatabase } from "../src/db/client.ts";
-import { conversations, messages, obligations, runners, runs, tasks, wakeTraces, wakeTraceSources, actors } from "../src/db/schema.ts";
+import { conversations, docComments, docs, messages, obligations, runners, runs, tasks, wakeTraces, wakeTraceSources, actors } from "../src/db/schema.ts";
 import { createActor, createConversation, emptyDatabase, firstRow, localTestServerUrl, seedWorkspace } from "../src/db/testing.ts";
 import { createApp } from "../src/http/app.ts";
 import { apiClient, type ApiResult } from "../src/http/testing.ts";
@@ -223,10 +223,13 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
     return { target: row.target, seq: row.seq };
   }
   const refOf = async (taskId: string): Promise<string> => `T-${firstRow(await database.db.select({ number: tasks.taskNumber }).from(tasks).where(eq(tasks.id, taskId))).number}`;
+  const docRefOf = async (docId: string): Promise<string> => `D-${firstRow(await database.db.select({ number: docs.docNumber }).from(docs).where(eq(docs.id, docId))).number}`;
+  const idOfDoc = async (ref: string): Promise<string> => firstRow(await database.db.select({ id: docs.id }).from(docs).where(eq(docs.docNumber, Number(ref.slice(2))))).id;
   async function targetOf(place: Record<string, string>): Promise<string> {
     if (place.channel !== undefined) return `#${place.channel}`;
     if (place.direct !== undefined) return `@${place.direct}`;
     if (place.task !== undefined) return refOf(place.task);
+    if (place.doc !== undefined) return docRefOf(place.doc);
     const root = await placeOf(text(place.thread));
     return `${root.target}:${root.seq}`;
   }
@@ -235,7 +238,13 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
   /** An entry of a conversation as DRIVER.md shows it. */
   async function itemOf(message: MessageDto): Promise<Record<string, unknown>> {
     const said = { by: message.sender_handle, text: message.content };
-    if (message.kind === "chat") return { kind: "message", id: message.id, ...said };
+    if (message.kind === "chat") {
+      const carried = (message.doc_changes ?? []).map(async (each) => {
+        const doc = await idOfDoc(each.doc_ref);
+        return each.spans.map(({ from, to }) => ({ doc, from: from ?? 0, to }));
+      });
+      return { kind: "message", id: message.id, ...said, ...(carried.length === 0 ? {} : { changed: (await Promise.all(carried)).flat() }) };
+    }
     if (message.kind !== "projection") return { kind: "event", ...said };
     const state = [["waits for", "waiting"], ["is done", "done"], ["was canceled", "canceled"]].find(([words]) => message.content.startsWith(`${message.task_ref} ${words}`))?.[1] ?? "created";
     return { kind: "report", task: await idOfTask(text(message.task_ref)), state, ...said };
@@ -251,6 +260,7 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
       const members = (await database.db.execute(sql`SELECT a.id, a.handle FROM conversation_members m JOIN actors a ON a.id = m.actor_id WHERE m.conversation_id = ${conversationId}`)) as unknown as { rows: { id: string; handle: string }[] };
       return { direct: members.rows.find((member) => member.id !== agentId)?.handle ?? "" };
     }
+    if (place.kind === "doc") return { doc: firstRow(await database.db.select({ id: docs.id }).from(docs).where(eq(docs.conversationId, conversationId))).id };
     return { task: firstRow(await database.db.select({ id: tasks.id }).from(tasks).where(eq(tasks.workroomConversationId, conversationId))).id };
   }
 
@@ -321,7 +331,8 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
     async read(request) {
       const caller = callerOf(request);
       const target = await targetOf(request.in as Record<string, string>);
-      const result = await api.read(caller, target, request.newest === undefined ? "" : `?limit=${request.newest}`);
+      // With previews, as the page reads: only then Pier says which versions of a Doc a message carries.
+      const result = await api.read(caller, target, `?include_previews=true${request.newest === undefined ? "" : `&limit=${request.newest}`}`);
       // Pier has no thread before its first reply, and says so.
       if (result.error?.message.includes("has no replies yet") === true) return { items: [] };
       const page = done(result);
@@ -338,13 +349,13 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
     async create_task(request) {
       const needs = await Promise.all(((request.needs as string[] | undefined) ?? []).map(refOf));
       const body = done(
-        await api.createTask(callerOf(request), {
+        await shownUnread(request, request.for, await api.createTask(callerOf(request), {
           title: text(request.title),
-          ...(request.from === undefined ? { home: null } : { from_message: await citedOf(text(request.from)) }),
+          ...(request.from !== undefined ? { from_message: await citedOf(text(request.from)) } : request.for === undefined ? { home: null } : { from_doc: { doc: await docRefOf(text(request.for)), ...(request.line === undefined ? {} : { quote: request.line }) } }),
           ...(request.assignee === undefined ? {} : { assignee: request.assignee }),
           ...(request.brief === undefined ? {} : { brief: request.brief }),
           ...(needs.length === 0 ? {} : { depends_on: needs }),
-        }),
+        })),
       );
       return { id: body.task.id, ...notWoken(body) };
     },
@@ -383,6 +394,7 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
         held_up: task.depends_on.some((other) => other.status !== "done"),
         waits: task.waiting_on === null ? null : { for: task.waiting_for, kind: task.waiting_on, id: task.waiting_event_id, text: task.waiting_note },
         result: task.result?.summary ?? null,
+        for: outcomeOf(task.labels) === undefined ? null : await idOfDoc(text(outcomeOf(task.labels))),
         decisions: task.decisions.map((each) => ({ approved: each.decision === "approved", by: each.decided_by, asked_by: each.requested_by, request: each.request, note: each.note })),
       };
     },
@@ -407,6 +419,70 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
       const caller = callerOf(request);
       const body = { note: request.text };
       return notWoken(done(await api.call<Parameters<typeof notWoken>[0]>(caller.token, "POST", `/api/tasks/${await refOf(text(request.task))}/reopen`, { body, headers: caller.runId === undefined ? {} : { "x-pier-run-id": caller.runId } })));
+    },
+
+    async create_doc(request) {
+      const { doc } = done(await api.createDoc(callerOf(request), { title: text(request.title), content: text(request.text), home: request.in === undefined ? null : await targetOf(request.in as Record<string, string>) }));
+      return { id: doc.id };
+    },
+    async read_doc(request) {
+      const [caller, ref] = [callerOf(request), await docRefOf(text(request.doc))];
+      if (request.version !== undefined) {
+        // Pier shows earlier versions to the owner alone, and on the page.
+        return { text: done(await api.docVersion(await api.webLogin(caller), ref, String(request.version))).content, version: request.version };
+      }
+      const { doc, content } = done(await api.doc(caller, ref));
+      // As `pier doc show` does: the text and the comments, which counts as having been shown them.
+      return { text: content, version: doc.version, settled: doc.status === "settled", comments: await commentsOf(caller, text(request.doc)) };
+    },
+    async edit_doc(request) {
+      const edits = (request.edits as { readonly old: string; readonly new: string }[]).map((edit) => ({ old_text: edit.old, new_text: edit.new }));
+      return changed(request, await api.editDoc(callerOf(request), await docRefOf(text(request.doc)), { edits, ...(request.reopen === true ? { reopen: true } : {}) }));
+    },
+    async write_doc(request) {
+      const body = { base_version: request.base, content: request.text, ...(request.keep_others === true ? { keep_others: true } : {}), ...(request.reopen === true ? { reopen: true } : {}) };
+      return changed(request, await api.submitDoc(callerOf(request), await docRefOf(text(request.doc)), body));
+    },
+    async settle_doc(request) {
+      done(await api.updateDoc(callerOf(request), await docRefOf(text(request.doc)), { status: "settled" }));
+      return {};
+    },
+    async comment(request) {
+      const doc = text(request.doc);
+      const about = request.on !== undefined ? { quote: request.on } : request.reply_to !== undefined ? { reply_to: await numberOf(doc, text(request.reply_to)) } : {};
+      const [caller, ref] = [callerOf(request), await docRefOf(doc)];
+      const cursor = caller.runId === undefined ? undefined : seenBy(caller.runId).cursorFor(ref);
+      const body = done(await api.comment(caller, ref, { body: request.text, ...about }, cursor));
+      const id = (await commentIds(doc)).get(body.comment.number) ?? "";
+      world().sent.push(id);
+      return { id, ...notWoken(body) };
+    },
+    async resolve(request) {
+      const doc = text(request.doc);
+      done(await api.resolveComment(callerOf(request), await docRefOf(doc), await numberOf(doc, text(request.comment))));
+      return {};
+    },
+    async name(request) {
+      return { id: await nameOf(request.of as Record<string, string>) };
+    },
+    async links(request) {
+      const caller = callerOf(request);
+      const of = request.of as Record<string, string>;
+      const ref = await nameOf(of);
+      const { sources, total } = done(await api.call<RefsResponse>(caller.token, "GET", `${REFS_PATH}?ref=${encodeURIComponent(ref)}&limit=100`, { headers: caller.runId === undefined ? {} : { "x-pier-run-id": caller.runId } }));
+      if (total > sources.length) throw new Error(`${ref} is named ${total} times, more than this reads at once.`);
+      const from = await Promise.all(
+        sources.flatMap((source) => (source.kind === "task" ? [] : [source])).map(async (source) => (source.kind === "doc" ? { doc: await idOfDoc(source.ref) } : { message: await idOfMessage(caller, source.conversation_target, source.seq ?? 0) })),
+      );
+      const made = sources.flatMap((source) => (source.kind === "task" ? [source.ref] : []));
+      // What is recorded around a Task or a Doc is a list of its own in Pier, with what came from the messages there.
+      const relation = of.task === undefined ? "outcome" : "needed_by";
+      const around = of.message === undefined ? done(await api.links(caller, ref)) : undefined;
+      if (around?.truncated === true) throw new Error(`More is recorded around ${ref} than this reads at once.`);
+      const recorded = (around?.edges ?? []).flatMap((edge) => (edge.from === ref && edge.relations.includes(relation) ? [edge.to] : []));
+      // Pier lists and counts every line of a Doc that names it; here the Doc is there once.
+      const mentions = [...new Map(from.map((each) => [Object.values(each)[0], each])).values()];
+      return { mentions, count: total - made.length - (from.length - mentions.length), tasks: await Promise.all([...made, ...recorded].map(idOfTask)) };
     },
 
     async wakes() {
@@ -530,6 +606,54 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
       return { text: (await at()).content, versions: (await Promise.all(versions)).flat() };
     },
   };
+
+  /** The ids of the messages the Doc's comments were published with, by the comment's number. */
+  async function commentIds(docId: string): Promise<Map<number, string>> {
+    const rows = await database.db
+      .select({ number: docComments.commentNumber, id: messages.id })
+      .from(docComments)
+      .innerJoin(docs, eq(docs.id, docComments.docId))
+      .innerJoin(messages, sql`${messages.conversationId} = ${docs.conversationId} AND ${messages.convSeq} = ${docComments.eventSeq}`)
+      .where(eq(docComments.docId, docId));
+    return new Map(rows.map((row) => [row.number, row.id]));
+  }
+  async function numberOf(docId: string, commentId: string): Promise<number> {
+    const found = [...(await commentIds(docId))].find(([, id]) => id === commentId);
+    if (found === undefined) throw new Error(`No comment ${commentId}`);
+    return found[0];
+  }
+  async function commentsOf(caller: Caller, docId: string): Promise<Record<string, unknown>[]> {
+    const { comments } = done(await api.comments(caller, await docRefOf(docId)));
+    const ids = await commentIds(docId);
+    return comments.map((each) => ({
+      id: ids.get(each.number), by: each.author, text: each.body, on: each.anchor?.quote ?? null, reply_to: each.reply_to === null ? null : ids.get(each.reply_to),
+      resolved: each.resolved !== null, changed_in: each.anchor?.changed_in_version ?? null,
+    }));
+  }
+  /** When comments it had not seen hold a change to a Doc back, the command line shows them. */
+  async function shownUnread<T>(request: Request, doc: unknown, result: ApiResult<T>): Promise<ApiResult<T>> {
+    if (result.error?.code === "UNREAD_COMMENTS") await commentsOf(callerOf(request), text(doc));
+    return result;
+  }
+  /** What became of a change to a Doc. */
+  async function changed(request: Request, result: Awaited<ReturnType<typeof api.editDoc>> | Awaited<ReturnType<typeof api.submitDoc>>): Promise<Record<string, unknown>> {
+    const body = done(await shownUnread<{ readonly doc: { readonly version: number }; readonly refused?: readonly { readonly index: number }[] }>(request, request.doc, result));
+    return { version: body.doc.version, skipped: (body.refused ?? []).map((each) => each.index) };
+  }
+  const idOfMessage = async (caller: Caller, target: string, seq: number): Promise<string> => done(await api.read(caller, target, `?after=${seq - 1}&limit=1&peek=true`)).messages[0]?.id ?? "";
+  /** How a text names it. A message of a direct conversation is named by both its two. */
+  async function nameOf(of: Record<string, string>): Promise<string> {
+    if (of.task !== undefined) return refOf(of.task);
+    if (of.doc !== undefined) return `${await docRefOf(of.doc)}${of.section === undefined ? "" : ` §1「${of.section}」`}`;
+    const row = firstRow(await database.db.select().from(messages).innerJoin(conversations, eq(conversations.id, messages.conversationId)).where(eq(messages.id, text(of.message))));
+    const { kind } = row.conversations;
+    if (kind === "channel") return `#${row.conversations.name}:${row.messages.convSeq}`;
+    if (kind === "thread") return `${await targetOf({ thread: text(row.conversations.parentMessageId) })}:${row.messages.convSeq}`;
+    const where = await whereIs(row.conversations.id, "");
+    if (kind !== "dm") return `${await targetOf(where)}:${row.messages.convSeq}`;
+    const members = (await database.db.execute(sql`SELECT a.handle FROM conversation_members m JOIN actors a ON a.id = m.actor_id WHERE m.conversation_id = ${row.conversations.id} ORDER BY a.handle`)) as unknown as { rows: { handle: string }[] };
+    return `dm:${members.rows.map((member) => member.handle).join("+")}:${row.messages.convSeq}`;
+  }
 
   /** The daemon has said which deliveries the agent program took, before the turn ends or is stopped. The others are `untaken`. */
   async function sayWhatWasTaken(turn: Turn, request: Request): Promise<readonly [took: Handed[], late: Handed[]]> {

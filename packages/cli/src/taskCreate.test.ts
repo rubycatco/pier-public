@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { UsageError, type Client } from "./api.ts";
+import { ApiError, UsageError, type Client } from "./api.ts";
 import { TASK_HELP, taskCommand } from "./task.ts";
 
 const fail = (): never => {
@@ -92,6 +92,24 @@ describe("a Task made from a Doc (T-897)", () => {
     await taskCommand(context, ["create", "Split it", "--from-doc", "D-7", "--no-label", "outcome"]);
     expect(shown[0]).not.toContain("comes from");
     expect(shown[0]).not.toContain("appended");
+  });
+
+  it("shows the comments that hold the quoted line back, so that the same command goes through", async () => {
+    const { shown, read, context } = fromDoc({ labels: {} });
+    const comment = {
+      number: 3, author: "alice", reply_to: null, state: "published", anchor: { quote: "then ship.", heading: "Split @ada", start: 40, end: 50, changed_in_version: null },
+      body: "Not yet.", version: 1, resolved: null, created_at: "2026-12-26T21:00:00Z",
+    };
+    const held = new ApiError(409, { error: { code: "UNREAD_COMMENTS", message: "There are comments." }, comments: [comment] });
+    const client: Client = {
+      ...context.client,
+      get: <T>(path: string): Promise<T> => (path.endsWith("/comments") ? (read.push(path), Promise.resolve({ comments: [comment] } as T)) : context.client.get<T>(path)),
+      post: () => Promise.reject(held),
+    };
+    expect(await taskCommand({ ...context, client }, ["create", "Split it", "--from-doc", "D-7", "--quote", "then ship."])).toBe(1);
+    expect(read.at(-1)).toBe("/api/docs/D-7/comments");
+    expect(shown[0]).toContain("Nothing changed: you had not seen [3]");
+    expect(shown[0]).toContain("Not yet.");
   });
 
   it("refuses a quote without a Doc, a Doc and a message, and a Doc named otherwise", async () => {

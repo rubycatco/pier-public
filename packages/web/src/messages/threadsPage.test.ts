@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_ORIGIN_MESSAGES_QUERIED, type InboxEntry, type InboxResponse, type RunDto, type TaskDto } from "@pier/shared/protocol";
+import { MAX_ORIGIN_MESSAGES_QUERIED, type InboxDocSummary, type InboxEntry, type InboxResponse, type RunDto, type TaskDto } from "@pier/shared/protocol";
 
 import {
   allThreadsPage,
@@ -12,9 +12,11 @@ import {
   threadsPageQueue,
   type ThreadsPageNow,
 } from "./threadsPage.ts";
+import { docsForMe } from "../docs/docsForMe.ts";
+import { hashForTarget } from "../routes.ts";
 import { keepRead } from "./taskReports.ts";
 import { oneLineTopic } from "./threadTopic.ts";
-import { unreadThreadsEverywhere } from "./unreadThreadQueue.ts";
+import { unreadEverywhere } from "./unreadEverywhere.ts";
 
 function thread(target: string, unread: number, at: string, extra: Partial<InboxEntry> = {}): InboxEntry {
   return {
@@ -24,6 +26,16 @@ function thread(target: string, unread: number, at: string, extra: Partial<Inbox
     mentioned: false,
     last_chat_at: at,
     ...extra,
+  };
+}
+
+function docEntry(doc: Pick<InboxDocSummary, "needs_me" | "for_me" | "discussion">): InboxEntry {
+  return {
+    ...thread("D-4", 4, "2026-12-18T10:30:00.000Z"),
+    conversation: { id: "id-D-4", kind: "doc", name: null, target: "D-4" },
+    needs_me: true,
+    needs_me_message: { sender_handle: "marlow", kind: "chat", text: "@ada which one?", seq: 7, created_at: "2026-12-18T10:00:00.000Z" },
+    doc: { title: "Release plan", status: "working", version: 2, open_comments: 1, ...doc },
   };
 }
 
@@ -80,7 +92,7 @@ describe("the Threads page's list (T-1213)", () => {
   it("lists every unread thread, those that mention the reader first, then the latest reply, as a thread offers next", () => {
     const queue = threadsPageQueue(entries);
     expect(targets(queue)).toEqual(["#general:3", "#research:2", "#general:2", "#ops:2"]);
-    expect(targets(queue)).toEqual(targets(unreadThreadsEverywhere(entries)));
+    expect(targets(queue)).toEqual(targets(unreadEverywhere(entries, [])));
     expect(threadsPageQueue(undefined)).toEqual([]);
   });
 
@@ -95,12 +107,12 @@ describe("the Threads page's list (T-1213)", () => {
       latest: { sender: "juno", text: "We already have most of that." },
       unread: 2,
       mentioned: false,
-      needsMeSeq: undefined,
+      href: hashForTarget("#research:2"),
       working: [],
       place: { kind: "channel", name: "research" },
     });
     // The thread opens at the message that needs the reader.
-    expect(general3).toMatchObject({ mentioned: true, needsMeSeq: 5, topic: undefined, latest: undefined });
+    expect(general3).toMatchObject({ mentioned: true, href: `${hashForTarget("#general:3")}?m=5`, topic: undefined, latest: undefined });
     expect(general2?.working).toEqual(["keel", "pele"]);
     // Private by the channel list. A Task's report is its line, not "the newest reply".
     expect(ops).toMatchObject({
@@ -211,7 +223,7 @@ describe("the Threads page's list (T-1213)", () => {
     // The mentioned thread is read: it leaves the inbox, but not the page.
     const afterRead = threadsForVisit(opened, threadsPageQueue(entries.filter((entry) => entry.conversation.target !== "#general:3")));
     expect(targets(afterRead)).toEqual(targets(opened));
-    expect(afterRead[0]).toMatchObject({ target: "#general:3", readHere: true, unread: 0, mentioned: false, needsMeSeq: undefined });
+    expect(afterRead[0]).toMatchObject({ target: "#general:3", readHere: true, unread: 0, mentioned: false, href: hashForTarget("#general:3") });
     expect(describeThreadsPage(afterRead)).toBe("3 unread");
     // Read again the next time round: it stays as it was.
     expect(threadsForVisit(afterRead, threadsPageQueue(entries.slice(2)))[0]).toBe(afterRead[0]);
@@ -258,10 +270,34 @@ describe("the Threads page's list (T-1213)", () => {
     const all = allThreadsPage([page([read, research, mention, channel, workroom], "cursor"), page([backup, ops, research, older])]);
     expect(targets(all)).toEqual(["#general:6", "#research:2", "#general:3", "#general:2", "#ops:2", "#design:4"]);
     expect(all.map((item) => [item.unread, item.mentioned])).toEqual([[0, false], [2, false], [2, true], [1, false], [1, false], [0, false]]);
-    expect(all.find((item) => item.target === "#general:3")?.needsMeSeq).toBe(5);
+    expect(all.find((item) => item.target === "#general:3")?.href).toBe(`${hashForTarget("#general:3")}?m=5`);
     expect(all.at(-1)).toMatchObject({ parent: "#design", seq: 4, topic: "Which avatar set do we ship?" });
     expect(all.some((item) => item.readHere)).toBe(false);
     expect(allThreadsPage(undefined)).toEqual([]);
+  });
+
+  describe("with Docs that have something for the reader (T-2172)", () => {
+    const comments = docEntry({ needs_me: true, for_me: { number: 12, author: "keel", text: "Only on staging.", count: 2 } });
+    const mention = docEntry({ needs_me: false, discussion: { unread: 3, unread_capped: false, mentioned: true } });
+
+    it("lists a Doc among the threads that mention the reader, opening at the comment for them", () => {
+      const queue = threadsPageQueue(entries, docsForMe([comments]));
+      expect(targets(queue)).toEqual(["D-4", "#general:3", "#research:2", "#general:2", "#ops:2"]);
+      expect(liveThreadsPage(queue, now({ runs: [run("keel", "id-D-4")] }))[0]).toMatchObject({
+        kind: "doc", about: "comment", href: "#/d/D-4?comment=12", topic: "Release plan", place: { kind: "doc", name: "D-4" },
+        latest: { sender: "keel", text: "Only on staging." }, unread: 2, mentioned: true, working: ["keel"], reports: undefined,
+      });
+      expect(describeThreadsPage(queue)).toBe("5 unread · 2 for you");
+    });
+
+    it("turns to the message that mentions the reader once the comments are read, in its place, then stays as read", () => {
+      const opened = threadsForVisit([], threadsPageQueue(entries, docsForMe([comments])));
+      const turned = threadsForVisit(opened, threadsPageQueue(entries, docsForMe([mention])));
+      expect(turned[0]).toMatchObject({ target: "D-4", about: "mention", href: `${hashForTarget("D-4")}?m=7`, latest: { sender: "marlow", text: "@ada which one?" }, unread: 3 });
+      expect(describeThreadsPage(turned)).toBe("5 unread · 2 mention you");
+      const read = threadsForVisit(turned, threadsPageQueue(entries));
+      expect(read[0]).toMatchObject({ target: "D-4", readHere: true, unread: 0, mentioned: false, href: `${hashForTarget("D-4")}?m=7` });
+    });
   });
 
   it("says in the header how many are unread and how many mention the reader", () => {

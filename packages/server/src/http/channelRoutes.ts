@@ -41,7 +41,7 @@ import { beforeParsing, jsonBody, valid, type Env } from "./requestHelpers.ts";
 
 export function serveChannels(
   app: Hono<Env>,
-  { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded }: {
+  { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onMembershipChanged, onDocChanged, onRunEnded }: {
     readonly db: DbPool;
     readonly now: () => Date;
     readonly onMessageSent: AppDependencies["onMessageSent"];
@@ -49,6 +49,7 @@ export function serveChannels(
     readonly onChannelsChanged: AppDependencies["onChannelsChanged"];
     readonly onChannelArchivedChanged: AppDependencies["onChannelArchivedChanged"];
     readonly onReachChanged: AppDependencies["onReachChanged"];
+    readonly onMembershipChanged: AppDependencies["onMembershipChanged"];
     readonly onDocChanged: AppDependencies["onDocChanged"];
     readonly onRunEnded: AppDependencies["onRunEnded"];
   },
@@ -102,6 +103,7 @@ export function serveChannels(
       onChannelsChanged?.(actorId);
       onDocChanged?.(actorId);
     }
+    if (addedIds.length > 0) onMembershipChanged?.(addedIds);
     const { members } = await channelMembers(db, c.var.actor, channel);
     return c.json({ channel: `#${channel}`, added, already_in: alreadyIn, members } satisfies ChannelMembershipResponse);
   });
@@ -122,6 +124,7 @@ export function serveChannels(
     if (removedId !== undefined) {
       onChannelsChanged?.(removedId);
       onDocChanged?.(removedId);
+      onMembershipChanged?.([removedId]);
     }
     // Who took itself out of a private channel no longer sees who is in it: the removal stands all the same.
     const members = callerSees ? (await channelMembers(db, c.var.actor, channel)).members : null;

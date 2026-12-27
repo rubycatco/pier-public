@@ -29,6 +29,7 @@ import { hasUnreadThreads } from "./messages/inboxSummary.ts";
 import {
   CHANNELS_HASH,
   COMPUTERS_HASH,
+  RECAP_HASH,
   USAGE_HASH,
   SCHEDULED_HASH,
   dmParentOfThread,
@@ -559,12 +560,12 @@ export function channelBareName(
 
 // --- Workspace destinations: the desktop row above the account and the phone's More menu ---
 
-export type SidebarFooterPlaceKind = "saved" | "runs" | "scheduled" | "computers" | "usage" | "manage" | "settings";
+export type SidebarFooterPlaceKind = "saved" | "runs" | "scheduled" | "computers" | "usage" | "recap" | "manage" | "settings";
 
 export interface SidebarFooterPlaceItem {
   readonly kind: SidebarFooterPlaceKind;
   readonly href: string;
-  readonly label: "Saved" | "Runs" | "Scheduled" | "Computers" | "Token usage" | "Manage" | "Settings";
+  readonly label: "Saved" | "Runs" | "Scheduled" | "Computers" | "Token usage" | "Day recap" | "Manage" | "Settings";
   readonly open: boolean;
   readonly working?: string | undefined;
   readonly workingCount?: number | undefined;
@@ -589,6 +590,7 @@ export function sidebarFooterPlaces(options: {
     { kind: "scheduled", href: SCHEDULED_HASH, label: "Scheduled", open: place?.kind === "scheduled" },
     { kind: "computers", href: COMPUTERS_HASH, label: "Computers", open: place?.kind === "computers" },
     { kind: "usage", href: USAGE_HASH, label: "Token usage", open: place?.kind === "usage" },
+    { kind: "recap", href: RECAP_HASH, label: "Day recap", open: place?.kind === "recap" },
     { kind: "manage", href: MANAGE_HASH, label: "Manage", open: place?.kind === "manage" },
     { kind: "settings", href: SETTINGS_HASH, label: "Settings", open: place?.kind === "settings" },
   ];
@@ -643,14 +645,15 @@ export interface MobileDefaultLandingInput {
 
 /**
  * Resolves where a narrow screen (`< 768px`) lands when opened at `/` without a destination hash or a decision waiting:
- * - `#/threads` as soon as `inbox` reports a followed thread with unread replies (T-1207; Tasks and Docs pull nowhere),
- * - `undefined` while waiting on `inbox` (or on `channels` once no thread is known to be unread),
- * - `#/c/<primary>` once no thread is unread and a visible channel exists,
+ * - `#/threads` as soon as `inbox` reports what its entry counts: a followed thread with unread replies (T-1207), or a Doc
+ *   with something for the reader (T-2172; Tasks and other changes to Docs pull nowhere),
+ * - `undefined` while waiting on `inbox` (or on `channels` once nothing there is known to be unread),
+ * - `#/c/<primary>` once nothing there is unread and a visible channel exists,
  * - `#/` (the explicit conversation list) when settled with no visible channels.
  */
 export function resolveMobileDefaultLanding(input: MobileDefaultLandingInput): string | undefined {
   const { inbox, inboxSettled, channels, channelsSettled } = input;
-  if (hasUnreadThreads(inbox)) {
+  if (hasUnreadThreads(inbox) || (inbox?.docs?.needs_me ?? 0) > 0) {
     return THREADS_HASH;
   }
   if (!inboxSettled) return undefined;
@@ -684,6 +687,7 @@ export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId | u
     case "manage":
     case "computers":
     case "usage":
+    case "recap":
     case "scheduled":
       return "more";
     case "conversation":

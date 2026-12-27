@@ -43,10 +43,10 @@ import { createHarbourChimeTracker, harbourChimePlayer } from "../pwa/harbourChi
 import { serverClock } from "../serverClock.ts";
 import { renamedHash, renamedTarget } from "../channels/renamed.ts";
 import { useFollowRenamedAgents } from "./followRenamedAgents.ts";
-import { DECISIONS_HASH, hashForTarget, isImplicitRootHash, landAt, navigateHash, streamOf } from "../routes.ts";
+import { navigateHash, streamOf } from "../routes.ts";
 import { asksOfMe } from "../tasks/board.ts";
 import { boardNavigation } from "../tasks/boardNavigation.ts";
-import { firstScreen } from "../firstScreen.ts";
+import { answered, keepLists, type Kept } from "../kept/kept.ts";
 import { loadSessionKey, SESSION_KEY } from "../session.ts";
 import { crewOn } from "../skyCrew.ts";
 import { calendarDateParts } from "../time.ts";
@@ -54,7 +54,6 @@ import { setCrew } from "../windowSky.ts";
 import {
   createChannelPinController,
   createSidebarCollapsedStore,
-  resolveMobileDefaultLanding,
   sidebarCollapsedStorageKey,
   type ChannelPinController,
   type SidebarCollapsedStore,
@@ -65,7 +64,6 @@ import { useLiveSync } from "../sync/useLiveSync.ts";
 import { createOwnReplies } from "../tasks/ownReplies.ts";
 import {
   createBoardViewStore,
-  INITIAL_BOARD_VIEW,
   createTaskFormDraftStore,
   taskFormDraftStorageKey,
   type BoardViewStore,
@@ -83,6 +81,7 @@ import { useDeviceNotifications } from "./PushSettings.tsx";
 import { LazyRefMarks, LazySignInNotices } from "./LazyPanels.tsx";
 import { RefMarksContext } from "./RefStub.tsx";
 import { DecisionContextHost } from "./decisionContextOpen.tsx";
+import { useLanding } from "./useLanding.ts";
 import { useSessionDeadline } from "./useSessionDeadline.ts";
 import { ReleaseDialog, StaleReleaseBanner } from "./ReleaseInfo.tsx";
 import {
@@ -101,6 +100,7 @@ import {
   useTasksWaitingOnMe,
   type Session,
 } from "./session.ts";
+import { useNeedsNow } from "./useNeedsNow.ts";
 import { updateBadge } from "../pwa/pushBinding.ts";
 import { useSameValue } from "./sameValue.ts";
 import { Sidebar } from "./Sidebar.tsx";
@@ -109,19 +109,24 @@ export interface WorkspaceProps {
   readonly initialMe: MeResponse;
   readonly sessionKey: string;
   readonly onLeave: LeavePage;
+  /** What this browser kept, drawn until the server answers. The server has not confirmed `initialMe` then. */
+  readonly kept?: Kept | undefined;
+  /** Cannot reach the server, and has nothing to show here: the drafts saved on this device, as without anything kept. */
+  readonly onShowDrafts: (sessionKey: string) => void;
 }
 
-const newQueryClient = (me: MeResponse): QueryClient => {
-  const client = createPageQueryClient();
+const newQueryClient = (me: MeResponse, kept: Kept | undefined): QueryClient => {
+  const client = createPageQueryClient(kept);
   client.setQueryData<MeResponse>(["me"], me);
   return client;
 };
 
 /** Everything a signed-in user sees. */
-export function Workspace({ initialMe, sessionKey, onLeave }: WorkspaceProps) {
+export function Workspace({ initialMe, sessionKey, onLeave, kept, onShowDrafts }: WorkspaceProps) {
   const initialActor = initialMe.actor;
   const sessionExpiresAt = initialMe.session_expires_at;
-  const [queries] = useState(() => newQueryClient(initialMe));
+  const [queries] = useState(() => newQueryClient(initialMe, kept));
+  const opening = kept?.opening;
   const [drafts] = useState(() => createDraftStore({ actorId: initialActor.id, sessionKey }));
   const [taskDrafts] = useState(() => createTaskFormDraftStore({ actorId: initialActor.id, sessionKey }));
   const [docDrafts] = useState(() => createDocEditDraftStore({ actorId: initialActor.id, sessionKey }));
@@ -202,39 +207,53 @@ export function Workspace({ initialMe, sessionKey, onLeave }: WorkspaceProps) {
     });
   });
 
+  /** False when the page has ended already. What was written stays on this device. */
+  const end = useCallback((): boolean => {
+    if (leftRef.current) return false;
+    leftRef.current = true;
+    connectivityRef.current?.dispose();
+    for (const store of [drafts, taskDrafts, docDrafts, docCommentDrafts]) store.dispose({ clearPersisted: false });
+    boardView.dispose();
+    channelPins.dispose();
+    restoreStaticFavicon(document);
+    return true;
+  }, [boardView, channelPins, docCommentDrafts, docDrafts, drafts, taskDrafts]);
   const leave = useCallback(
     (reason: SignOutReason, key = signedInKey.current) => {
-      if (leftRef.current) return;
-      leftRef.current = true;
-      connectivityRef.current?.dispose();
-      for (const store of [drafts, taskDrafts, docDrafts, docCommentDrafts]) store.dispose({ clearPersisted: false });
-      boardView.dispose();
-      channelPins.dispose();
-      restoreStaticFavicon(document);
-      onLeave(reason, key, initialActor.id);
+      if (end()) onLeave(reason, key, initialActor.id);
     },
-    [boardView, channelPins, docCommentDrafts, docDrafts, drafts, initialActor.id, onLeave, taskDrafts],
+    [end, initialActor.id, onLeave],
   );
+  const showDrafts = useCallback(() => {
+    if (end()) onShowDrafts(signedInKey.current);
+  }, [end, onShowDrafts]);
   const refused = useCallback((key?: string) => leave("refused", key), [leave]);
   const switched = useCallback(() => leave("changed"), [leave]);
   const asked = useCallback(() => leave("asked"), [leave]);
   useSessionDeadline(deadline.key, deadline.expiresAt, refused);
 
+  const verified = useCallback(async (key: string, me: MeResponse): Promise<void> => {
+    if (!(await rememberSignIn(key, me))) throw new Error("This sign-in has changed.");
+    if (me.actor.id !== initialActor.id) return switched();
+    if (me.session_expires_at !== undefined) {
+      setDeadline(old => old.key === key && old.expiresAt === me.session_expires_at ? old : { key, expiresAt: me.session_expires_at });
+    }
+  }, [initialActor.id, switched]);
+
   // A refusal always belongs to the key the request sent. The page may already be running under its renewal.
   const api = useMemo(() => createApi(undefined, {
     sessionKey,
     actorId: initialActor.id,
+    opening,
     onUnauthenticated: refused,
     onSessionChanged: switched,
-    onVerified: async (key, me) => {
-      if (!(await rememberSignIn(key, me))) throw new Error("This sign-in has changed.");
-      if (me.actor.id !== initialActor.id) return switched();
-      if (me.session_expires_at !== undefined) {
-        setDeadline(old => old.key === key && old.expiresAt === me.session_expires_at ? old : { key, expiresAt: me.session_expires_at });
-      }
-    },
-  }), [refused, switched, initialActor.id, sessionKey]);
+    onVerified: verified,
+  }), [refused, switched, verified, initialActor.id, opening, sessionKey]);
   apiRef.current = api;
+  useEffect(() => keepLists(queries, () => {
+    const key = api.sessionKey();
+    return key === undefined ? undefined : { sessionKey: key, actorId: initialActor.id };
+  }, kept), [api, initialActor.id, kept, queries]);
 
   const signedInAgain = useCallback(() => {
     const key = api.sessionKey();
@@ -245,13 +264,26 @@ export function Workspace({ initialMe, sessionKey, onLeave }: WorkspaceProps) {
     void queries.invalidateQueries({ queryKey: ["me"] });
   }, [api, queries, switched]);
 
-  const [connectivity] = useState(() =>
-    createConnectivityController({
+  const [connectivity] = useState(() => {
+    let answer: MeResponse | undefined;
+    let early = kept?.asked;
+    /** The first time it is the answer the page began to ask for before it was drawn. */
+    const ask = async (): Promise<MeResponse> => {
+      const first = early;
+      early = undefined;
+      if (first === undefined) return api.me();
+      await first.then((me) => verified(sessionKey, me));
+      return first;
+    };
+    return createConnectivityController({
       expectedActorId: initialActor.id,
       initialBrowserOnline: typeof navigator === "undefined" ? true : navigator.onLine !== false,
-      fetchMe: async () => (await api.me()).actor,
+      unconfirmed: opening !== undefined,
+      fetchMe: async () => (answer = await ask()).actor,
       onVerified: (who) => {
-        queries.setQueryData<MeResponse>(["me"], (old) => ({ ...old, actor: who }));
+        queries.setQueryData<MeResponse>(["me"], (old) => ({ ...old, ...answer, actor: who }));
+        // What waited for this now goes, and it is all of what the page shows.
+        if (opening?.confirmed()) return;
         if (liveRefreshRef.current !== undefined) {
           liveRefreshRef.current();
         } else {
@@ -260,8 +292,8 @@ export function Workspace({ initialMe, sessionKey, onLeave }: WorkspaceProps) {
       },
       onActorChanged: switched,
       onUnauthenticated: refused,
-    }),
-  );
+    });
+  });
   connectivityRef.current = connectivity;
 
   useEffect(() => {
@@ -295,6 +327,7 @@ export function Workspace({ initialMe, sessionKey, onLeave }: WorkspaceProps) {
     window.addEventListener("offline", onOffline);
     window.addEventListener("storage", onStorage);
     follow();
+    if (opening?.mayWrite() === false) void connectivity.verifyNow();
     const stopResume = installForegroundResume(() => {
       follow();
       if (typeof navigator !== "undefined") {
@@ -308,7 +341,7 @@ export function Workspace({ initialMe, sessionKey, onLeave }: WorkspaceProps) {
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("storage", onStorage);
     };
-  }, [connectivity, drafts, initialActor.id, signedInAgain, switched, sidebarCollapsed, taskDrafts]);
+  }, [connectivity, drafts, initialActor.id, opening, signedInAgain, switched, sidebarCollapsed, taskDrafts]);
 
   return (
     <QueryClientProvider client={queries}>
@@ -325,6 +358,8 @@ export function Workspace({ initialMe, sessionKey, onLeave }: WorkspaceProps) {
         connectivity={connectivity}
         liveRefreshRef={liveRefreshRef}
         mutationRefreshRef={mutationRefreshRef}
+        kept={kept}
+        onShowDrafts={showDrafts}
         onRefused={refused}
         onSignOut={asked}
         onSignedInAgain={signedInAgain}
@@ -346,6 +381,8 @@ interface SignedInProps {
   readonly connectivity: ConnectivityController;
   readonly liveRefreshRef: MutableRefObject<(() => void) | undefined>;
   readonly mutationRefreshRef: MutableRefObject<((...filters: QueryFilters[]) => Promise<void>) | undefined>;
+  readonly kept: Kept | undefined;
+  onShowDrafts(): void;
   onRefused(key?: string): void;
   onSignOut(): void;
   onSignedInAgain(): void;
@@ -364,6 +401,8 @@ function SignedIn({
   connectivity,
   liveRefreshRef,
   mutationRefreshRef,
+  kept,
+  onShowDrafts,
   onRefused,
   onSignOut,
   onSignedInAgain,
@@ -386,9 +425,13 @@ function SignedIn({
     offline,
     refreshRef: liveRefreshRef,
     onLivenessChange: (next) => connectivity.setLiveness(next),
+    onInitialSyncReady: () => kept?.opening.connected(),
     onSyncFailed: (what, error) => reportFailure(what, messageOf(error)),
   });
   mutationRefreshRef.current = invalidateAfterMutation;
+  // The socket is opened first (`useLiveSync`), and connects while what was kept is drawn: every read waits for both.
+  const [socketOpened, setSocketOpened] = useState(false);
+  useEffect(() => setSocketOpened(true), []);
 
   const session = useMemo<Session | undefined>(
     () =>
@@ -416,7 +459,7 @@ function SignedIn({
     [actor, noted, boardView, ownReplies, canSend, channelPins, docCommentDrafts, docDrafts, drafts, initialActor.id, invalidateAfterMutation, offline, onSignOut, onSignedInAgain, reportNetworkFailure, setBoardVisible, sidebarCollapsed, taskDrafts],
   );
 
-  if (session === undefined || !initialSyncReady) {
+  if (session === undefined || !(kept === undefined ? initialSyncReady : socketOpened)) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
         {me.error === null ? (
@@ -443,24 +486,25 @@ function SignedIn({
     <SessionContext value={session}>
       <KitProvider>
         <ImagePreviewProvider>
-          <Shell liveness={liveness} />
+          <Shell liveness={liveness} kept={kept?.opening.mayWrite() === false ? kept : undefined} onShowDrafts={onShowDrafts} />
         </ImagePreviewProvider>
       </KitProvider>
     </SessionContext>
   );
 }
 
-function Shell({ liveness }: { readonly liveness: Liveness }) {
+function Shell({ liveness, kept, onShowDrafts }: {
+  readonly liveness: Liveness;
+  /** Until the server has confirmed the reader, what there is to show. */
+  readonly kept: Kept | undefined;
+  onShowDrafts(): void;
+}) {
   // Subscribe at the shell root so changing the display time zone (here or in another tab) re-renders every visible timestamp.
   useDisplayTimeZone();
   const { me, offline, drafts, boardView } = useSession();
-  const rawHash = useLocationHash();
-  const place = usePlace();
-  const nowhere = place === undefined;
   const desktopSidebar = useDesktopSidebarLayout();
   const channelsQuery = useChannels();
   const channelsList = channelsQuery.data?.channels;
-  const firstChannel = channelsList?.at(0)?.target;
   // The list changes with every message sent somewhere. A new set of the same names would parse every text on the page again.
   const knownChannels = useSameValue(useMemo(() => channelNamesFromList(channelsList), [channelsList]));
   const pierRefsContext = useMemo(
@@ -474,6 +518,13 @@ function Shell({ liveness }: { readonly liveness: Liveness }) {
   const waitingOnMeQuery = useTasksWaitingOnMe();
   // Each thing a Task asks the reader waits, counts and rings on its own.
   const waitingOnMeTasks = useMemo(() => waitingOnMeQuery.data?.tasks.flatMap((task) => asksOfMe(task, me.handle)), [waitingOnMeQuery.data, me.handle]);
+  const { place, hash: placeHash, resolving: resolvingMobileLanding } = useLanding({
+    rawHash: useLocationHash(),
+    place: usePlace(),
+    desktop: desktopSidebar,
+    boardView,
+    lists: { inbox: inboxQuery, waiting: waitingOnMeQuery, channels: channelsQuery, waitingOnMe: (tasks) => tasks?.flatMap((task) => asksOfMe(task, me.handle)) },
+  });
   const boardLink = boardNavigation(boardView, waitingOnMeTasks, inbox);
   const crew = offline || liveness === "offline" ? undefined : crewOn(calendarDateParts(new Date()), runsList, waitingOnMeTasks, inbox);
   useEffect(() => {
@@ -481,7 +532,9 @@ function Shell({ liveness }: { readonly liveness: Liveness }) {
     return () => setCrew(undefined);
   }, [crew?.working, crew?.waiting]);
   const pageVisible = usePageVisible();
-  const attention = inboxAttention(inbox);
+  // The title, the badge, the tab's mark and the chime tell of now.
+  const needs = useNeedsNow(inboxQuery, waitingOnMeQuery, waitingOnMeTasks);
+  const attention = inboxAttention(needs.inbox);
   const deviceNotifications = useDeviceNotifications();
   const [chimeTracker] = useState(() => createHarbourChimeTracker());
   const accountTriggerRef = useRef<HTMLButtonElement>(null);
@@ -499,92 +552,41 @@ function Shell({ liveness }: { readonly liveness: Liveness }) {
   const queries = useQueryClient();
   // A channel was renamed: what is kept under its old name moves to the new one, and so does the page, unless both
   // names hold a draft for the conversation it shows (neither is written over; the old address still works).
-  // Never redirect an open tab whose loaded conversation id is no longer in `channelsList` (e.g. an archived channel
+  // Never redirect an open tab whose loaded conversation id is no longer in `channelsNow` (e.g. an archived channel
   // whose name was later reused and renamed by another channel).
+  const channelsNow = answered(channelsQuery)?.channels;
   useEffect(() => {
-    if (channelsList === undefined) return;
+    if (channelsNow === undefined) return;
     for (const target of drafts.targets()) {
-      const renamed = renamedTarget(target, channelsList);
+      const renamed = renamedTarget(target, channelsNow);
       if (renamed !== undefined) drafts.adopt(target, renamed);
     }
     const shown = place?.kind === "conversation" ? place.target : undefined;
-    const hash = renamedHash(location.hash, channelsList);
+    const hash = renamedHash(location.hash, channelsNow);
     if (shown === undefined || hash === undefined) return;
     const heldConversation = queries.getQueryData<Timeline>(timelineKey(streamOf(shown)))?.conversation;
-    if (heldConversation !== undefined && !channelsList.some((channel) => channel.id === heldConversation.id)) {
+    if (heldConversation !== undefined && !channelsNow.some((channel) => channel.id === heldConversation.id)) {
       return;
     }
-    const renamed = renamedTarget(shown, channelsList);
-    const stream = renamedTarget(streamOf(shown), channelsList);
+    const renamed = renamedTarget(shown, channelsNow);
+    const stream = renamedTarget(streamOf(shown), channelsNow);
     const clear = (renamed === undefined || drafts.adopt(shown, renamed)) && (stream === undefined || drafts.adopt(streamOf(shown), stream));
     if (clear) navigateHash(hash, "replace");
-  }, [channelsList, drafts, place, queries]);
+  }, [channelsNow, drafts, place, queries]);
 
   // An agent was renamed (T-752): as a channel above, its drafts and the page move to its handle now.
   useFollowRenamedAgents(drafts, place?.kind === "conversation" ? place.target : undefined);
 
-  // Opened with no hash at all: Decisions when a decision waits on the reader (T-1186), once the lists say so. Not
-  // when they went elsewhere meanwhile (`landAt` and this check leave the address and the Board's filters alone).
-  const implicitEntry = nowhere && isImplicitRootHash(rawHash);
-  const opening = useMemo(
-    () =>
-      implicitEntry
-        ? firstScreen({
-            requests: inbox?.requests,
-            inboxSettled: !inboxQuery.isPending,
-            waitingOnMe: waitingOnMeTasks,
-            waitingSettled: !waitingOnMeQuery.isPending,
-          })
-        : undefined,
-    [implicitEntry, inbox?.requests, inboxQuery.isPending, waitingOnMeTasks, waitingOnMeQuery.isPending],
-  );
-  useEffect(() => {
-    if (opening !== "decisions" || location.hash !== rawHash) return;
-    boardView.update(INITIAL_BOARD_VIEW);
-    navigateHash(DECISIONS_HASH, "replace");
-  }, [boardView, opening, rawHash]);
-
-  // A wide window has room for a conversation next to the list: open one instead of an empty half.
-  useEffect(() => {
-    if (desktopSidebar && nowhere && firstChannel !== undefined && (!implicitEntry || opening === "elsewhere")) {
-      landAt(hashForTarget(firstChannel), rawHash);
-    }
-  }, [desktopSidebar, nowhere, firstChannel, rawHash, implicitEntry, opening]);
-
-  // On a phone (`< 768px`), opening `/` without a destination hash and no decision waiting lands on Threads when a
-  // followed thread has unread replies, or directly on the primary channel when none has (T-1207); explicit `#/` stays
-  // on the list.
-  const mobileImplicitEntry = !desktopSidebar && implicitEntry;
-  const mobileLandingHash = useMemo(
-    () =>
-      mobileImplicitEntry && opening === "elsewhere"
-        ? resolveMobileDefaultLanding({
-            inbox,
-            inboxSettled: !inboxQuery.isPending,
-            channels: channelsList,
-            channelsSettled: !channelsQuery.isPending,
-          })
-        : undefined,
-    [mobileImplicitEntry, opening, inbox, inboxQuery.isPending, channelsList, channelsQuery.isPending],
-  );
-  const resolvingMobileLanding = mobileImplicitEntry && mobileLandingHash === undefined;
-
-  useEffect(() => {
-    if (mobileLandingHash !== undefined) {
-      landAt(mobileLandingHash, rawHash);
-    }
-  }, [mobileLandingHash, rawHash]);
-
   // A summary cut at 99 says so (`N+`); the device's badge is set only from a loaded inbox, never cleared for a failure.
   useEffect(() => {
     document.title = attention.count > 0 ? `(${attention.count}${attention.capped ? "+" : ""}) Pier` : "Pier";
-    if (inbox && !offline) void updateBadge(navigator, attention.count);
-  }, [attention.capped, attention.count, inbox, offline]);
+    if (needs.inbox && !offline) void updateBadge(navigator, attention.count);
+  }, [attention.capped, attention.count, needs.inbox, offline]);
 
-  const hasBeaconData = inbox !== undefined || runsList !== undefined || waitingOnMeTasks !== undefined;
+  const hasBeaconData = needs.inbox !== undefined || runsList !== undefined || needs.waitingOnMeTasks !== undefined;
   const beaconState = useMemo(
-    () => deriveBeaconFaviconState({ inbox, runs: runsList, waitingOnMeTasks }),
-    [inbox, runsList, waitingOnMeTasks],
+    () => deriveBeaconFaviconState({ inbox: needs.inbox, runs: runsList, waitingOnMeTasks: needs.waitingOnMeTasks }),
+    [needs, runsList],
   );
 
   useEffect(() => {
@@ -598,31 +600,38 @@ function Shell({ liveness }: { readonly liveness: Liveness }) {
       enabled: deviceNotifications.chimeEnabled,
       hidden: !pageVisible && document.visibilityState === "hidden",
       live: !offline && liveness === "live",
-      inbox,
-      inboxUpdatedAt: inboxQuery.dataUpdatedAt,
-      waitingOnMeTasks,
-      waitingUpdatedAt: waitingOnMeQuery.dataUpdatedAt,
+      ...needs,
       now: serverClock.now(),
     });
     if (decision.kind === "ring") void harbourChimePlayer.play({ requireHidden: true });
   }, [
     chimeTracker,
     deviceNotifications.chimeEnabled,
-    inbox,
-    inboxQuery.dataUpdatedAt,
     liveness,
+    needs,
     offline,
     pageVisible,
-    waitingOnMeQuery.dataUpdatedAt,
-    waitingOnMeTasks,
   ]);
+
+  // Out of reach before the server confirmed the reader: what was kept can be read, and the drafts saved on this
+  // device can always be opened. A place with nothing to show opens them itself.
+  const stranded = kept !== undefined && offline;
+  const [openedAt] = useState(place);
+  useEffect(() => {
+    if (stranded && (resolvingMobileLanding || !kept.fills(openedAt))) onShowDrafts();
+  }, [stranded, resolvingMobileLanding, kept, openedAt, onShowDrafts]);
 
   const [refMarks, setRefMarks] = useState<RefMarks>();
   const notices = (
     <>
       {offline || liveness === "offline" ? (
         <p role="status" className={`${NOTICE_BAR} px-4 py-2 text-center text-[13px] font-medium`}>
-          The connection to the server is lost. Your draft stays saved here; sending resumes once the connection is back.
+          {stranded
+            ? "The server cannot be reached. This is what you saw last here, and it can only be read."
+            : "The connection to the server is lost. Your draft stays saved here; sending resumes once the connection is back."}
+          {stranded && drafts.targets().length > 0 && (
+            <button type="button" className={`${QUIET_BUTTON} ml-2`} onClick={onShowDrafts}>Open saved drafts</button>
+          )}
         </p>
       ) : (
         <StaleReleaseBanner
@@ -678,12 +687,12 @@ function Shell({ liveness }: { readonly liveness: Liveness }) {
           />
           <main
             className={`min-h-0 min-w-0 flex-1 flex-col pt-[var(--safe-top)] md:pb-[var(--safe-bottom)] ${
-              nowhere && !resolvingMobileLanding ? "hidden md:flex" : "flex"
+              place === undefined && !resolvingMobileLanding ? "hidden md:flex" : "flex"
             }`}
           >
             {!desktopSidebar && notices}
             <DecisionContextHost />
-            <WorkspacePanes hash={rawHash}>
+            <WorkspacePanes hash={placeHash}>
               {place === undefined ? (
                 <>
                   <PageSkyAhead />

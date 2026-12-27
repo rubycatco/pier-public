@@ -20,10 +20,13 @@
  * when all that asked for it meanwhile had that one cause, and `followup` when they had several or one not known.
  */
 
-import { QueryCache, QueryClient, type Query, type QueryFilters } from "@tanstack/react-query";
+import { defaultScheduler, hashKey, notifyManager, QueryCache, QueryClient, type DefaultedQueryObserverOptions, type Query, type QueryFilters } from "@tanstack/react-query";
 import type { FetchCause, FirstFetchCause } from "@pier/shared/protocol";
 import { ApiError } from "../api/client.ts";
 import { currentFetchCause, withFetchCause } from "../api/fetchCause.ts";
+import type { Kept } from "../kept/kept.ts";
+import { whenStill } from "../scrollHold.ts";
+import type { TaskRows } from "./taskRows.ts";
 
 type RefreshFilter = QueryFilters & {
   /** A caller comparing the data before and after this refresh needs the follow-up too. */
@@ -114,16 +117,21 @@ export const PAGE_QUERY_DEFAULTS = {
 /** Queries kept fresh by `/ws/web` events stay fresh until invalidated by an event, a mutation, or a reconnect (T-1743). */
 export const LIVE_QUERY_STALE_TIME = Infinity;
 
+/** What waits on the reader and no more (`GET /api/inbox?needs_me=true`): null when it cannot be had. */
+export const NEEDS_ME_KEY = ["inbox", "needs me"] as const;
+/** The full lists that say it, and what else there is. */
+export const WHOLE_NEEDS = [{ queryKey: ["inbox"], exact: true }, { queryKey: ["tasks", "waiting on me"], exact: true }] as const;
+
+/** Whether the server, on this connection, does not know the small read (T-2122): one from before it, put back. */
+export const needsMeRefused = (queries: QueryClient): boolean => queries.getQueryData(NEEDS_ME_KEY) === null;
+
 /**
- * The two exact queries kept live while a tab is hidden (T-1743): the title's unread count, OS badge, attention
- * favicon, and the harbour chime (which rings only while hidden) read these two. Every other query is marked stale
- * while hidden and refetched when the tab comes back into view.
+ * What a hidden tab keeps reading (T-1743, T-2122): what the title's count, the badge, the favicon and the harbour chime
+ * (which rings only while hidden) need, in one small read; the full lists instead where the server refused it. Every
+ * other query is marked stale while hidden and fetched when the tab comes back into view.
  */
-export function isBackgroundLiveQuery(query: Pick<Query, "queryKey">): boolean {
-  const { queryKey } = query;
-  if (queryKey.length === 1 && queryKey[0] === "inbox") return true;
-  if (queryKey.length === 2 && queryKey[0] === "tasks" && queryKey[1] === "waiting on me") return true;
-  return false;
+export function isBackgroundLiveQuery({ queryKey }: Pick<Query, "queryKey">, refused: boolean): boolean {
+  return (refused ? WHOLE_NEEDS : [{ queryKey: NEEDS_ME_KEY }]).some((live) => hashKey(live.queryKey) === hashKey(queryKey));
 }
 
 /** Active queries whose data can change without a `/ws/web` event (or on rolling time windows), refreshed on healthy resume (T-1743). */
@@ -152,9 +160,31 @@ export const DIRTY_OR_FAILED_NON_TIMELINES: QueryFilters = {
       (query.state.data === undefined && query.state.status === "error" && query.state.fetchStatus === "idle")),
 };
 
-/** The query client of a signed-in page. */
-export const createPageQueryClient = (): QueryClient =>
-  new QueryClient({ queryCache: new CausedQueryCache(), defaultOptions: { queries: PAGE_QUERY_DEFAULTS } });
+/**
+ * Draws what this browser kept in place of each list still to come. As a placeholder it never enters the cache, so it is
+ * fetched as if nothing were there and nobody takes it for the server's answer: `isPlaceholderData` tells it apart.
+ * `isPending` and `status` do not, and it goes away when the fetch fails for good.
+ */
+class PageQueryClient extends QueryClient {
+  readonly #kept: Kept | undefined;
+
+  constructor(kept: Kept | undefined) {
+    super({ queryCache: new CausedQueryCache(), defaultOptions: { queries: PAGE_QUERY_DEFAULTS } });
+    this.#kept = kept;
+  }
+
+  override defaultQueryOptions(options: never): never {
+    const defaulted = super.defaultQueryOptions(options) as DefaultedQueryObserverOptions;
+    const list = defaulted.placeholderData === undefined ? this.#kept?.draw(defaulted.queryHash) : undefined;
+    return (list === undefined ? defaulted : { ...defaulted, placeholderData: list }) as never;
+  }
+}
+
+/** The query client of a signed-in page. What it reads is drawn once the reader has stopped scrolling a list that holds still (T-1916). */
+export function createPageQueryClient(kept?: Kept): QueryClient {
+  notifyManager.setScheduler((notify) => defaultScheduler(() => whenStill(notify)));
+  return new PageQueryClient(kept);
+}
 
 /**
  * Updates cached query data in place without resetting its timestamp or clearing an existing `isInvalidated` mark
@@ -291,6 +321,16 @@ export const ALL_BUT_TIMELINES: QueryFilters = { predicate: (query) => query.que
 
 /** A query and all the more specific queries with the same prefix. */
 export const queryPrefix = (...queryKey: string[]): QueryFilters => ({ queryKey });
+
+/** Stands in for `taskRows.ts` where that is not loaded: any Task named has every list of Tasks read again. */
+export const wholeTasks = (refresher: QueryRefresher): TaskRows => ({
+  async read(refs) {
+    if (refs.length > 0) await refresher.refresh(queryPrefix("tasks"));
+    return true;
+  },
+  flush: () => undefined,
+  forget: () => undefined,
+});
 
 /** A DM's id arrives with its first preview. During that fetch we do not know yet which one changed. */
 export const mobilePreviewQuery = (id: string): QueryFilters => ({

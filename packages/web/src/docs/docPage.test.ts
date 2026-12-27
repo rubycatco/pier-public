@@ -94,6 +94,8 @@ describe("the Doc pages", () => {
     // Comments shown and server cursor covers cached comment_seq: clear unseen_comments to 0.
     expect(applyDocReadToComments(unseen, 5, 5)).toEqual({ ...unseen, unseen_comments: 0 });
     expect(applyDocReadToComments(unseen, 5, 7)).toEqual({ ...unseen, unseen_comments: 0 });
+    // Which of them were for the reader goes with them: opened again, the Doc has nothing new (T-2172).
+    expect(applyDocReadToComments({ ...unseen, for_me: [1] }, 5, 5)).toEqual({ ...unseen, unseen_comments: 0, for_me: [] });
   });
 
   it("take a selection as a quote only when it occurs once in the text as written", () => {

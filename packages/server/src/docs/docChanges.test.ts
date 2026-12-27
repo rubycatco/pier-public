@@ -265,6 +265,125 @@ describe("a Run woken in a channel", () => {
   });
 });
 
+/** A Doc a person has commented on, with a Run of the agent's at work in its conversation, which has read the comment. */
+async function docWithRun() {
+  const doc = await make(workspace.owner);
+  const asked = ok(await api.comment(workspace.owner, doc.ref, { body: "Please rewrite this." })).comment.number;
+  const run = await inTx((tx) => startRun(tx, workspace, { targetConversationId: doc.conversation_id }));
+  ok(await api.comments(run.asRun, doc.ref));
+  return { doc, asked, run, asRun: run.asRun };
+}
+/** What each message that published comments shows of Docs, in order: here nothing else is said in the Doc's conversation. */
+const underReviews = async (caller: Caller, ref: string) =>
+  (await page(caller, ref)).filter((message) => message.kind === "chat").map((message) => message.doc_changes);
+const draft = async (caller: Caller, ref: string, body: string) => ok(await api.comment(caller, ref, { body, draft: true }));
+
+/** Each way comments are published, by whoever has drafts on the Doc or, for the first, none. */
+const WAYS = {
+  "a comment": async (caller: Caller, ref: string) => ok(await api.comment(caller, ref, { body: "Rewritten." })),
+  "drafts published together": async (caller: Caller, ref: string) => ok(await api.publishReview(caller, ref)),
+  "drafts sent with the Doc's text": async (caller: Caller, ref: string) => {
+    const { doc, content } = ok(await api.doc(caller, ref));
+    return ok(await api.submitDoc(caller, ref, { base_version: doc.version, content: `${content}\n\nlast`, publish_drafts: true }));
+  },
+} as const;
+const EACH_WAY = Object.keys(WAYS) as (keyof typeof WAYS)[];
+
+describe("under comments on the Doc whose conversation the Run works in", () => {
+  it("shows what it changed under its first answer, not again under the next, and tells the page once", async () => {
+    const { doc, asked, run, asRun } = await docWithRun();
+    runsChanged = 0;
+    await change(asRun, doc.ref, "one", "1");
+    expect(await editing(workspace.owner, run.id)).toEqual([{ doc_ref: doc.ref, title: "Release plan" }]);
+    expect(runsChanged).toBe(1);
+
+    ok(await api.comment(asRun, doc.ref, { reply_to: asked, body: "Rewritten." }));
+    expect(await editing(workspace.owner, run.id)).toBeUndefined();
+    expect(runsChanged).toBe(2);
+    ok(await api.comment(asRun, doc.ref, { reply_to: asked, body: "Shorter, too." }));
+    expect(runsChanged).toBe(2);
+
+    const line = { doc_ref: doc.ref, title: "Release plan", spans: [{ from: 1, to: 2 }], added: 1, removed: 1 };
+    expect(await underReviews(workspace.owner, doc.ref)).toEqual([undefined, [line], undefined]);
+  });
+
+  it.each(EACH_WAY)("goes by one rule for %s, and a draft says nothing", async (way) => {
+    const { doc, run, asRun } = await docWithRun();
+    const other = await make(workspace.owner, { title: "Notes" });
+    await change(asRun, doc.ref, "one", "1");
+    await change(asRun, other.ref, "two", "2");
+    runsChanged = 0;
+    if (way !== "a comment") {
+      await draft(asRun, doc.ref, "Rewritten.");
+      await draft(asRun, doc.ref, "See the notes.");
+      expect(await editing(workspace.owner, run.id)).toHaveLength(2);
+      expect(await underReviews(workspace.owner, doc.ref)).toEqual([undefined]);
+      expect(runsChanged).toBe(0);
+    }
+
+    await WAYS[way](asRun, doc.ref);
+    expect(await editing(workspace.owner, run.id)).toBeUndefined();
+    expect(runsChanged).toBe(1);
+    const to = way === "drafts sent with the Doc's text" ? 3 : 2;
+    expect(await underReviews(workspace.owner, doc.ref)).toMatchObject([
+      undefined,
+      [{ doc_ref: doc.ref, spans: [{ from: 1, to }] }, { doc_ref: other.ref, spans: [{ from: 1, to: 2 }] }],
+    ]);
+  });
+
+  it("tells the page nothing of text that came with the comments that speak of it, only of what showed before", async () => {
+    const { doc, run, asRun } = await docWithRun();
+    runsChanged = 0;
+    await draft(asRun, doc.ref, "One line more.");
+    await WAYS["drafts sent with the Doc's text"](asRun, doc.ref);
+    expect(await underReviews(workspace.owner, doc.ref)).toMatchObject([undefined, [{ spans: [{ from: 1, to: 2 }], added: 1, removed: 0 }]]);
+    expect(await editing(workspace.owner, run.id)).toBeUndefined();
+    expect(runsChanged).toBe(0);
+
+    // Without a draft to publish, the text alone is what it is at.
+    await WAYS["drafts sent with the Doc's text"](asRun, doc.ref);
+    expect(await editing(workspace.owner, run.id)).toHaveLength(1);
+    expect(runsChanged).toBe(1);
+  });
+
+  it.each(EACH_WAY)("takes nothing for %s by a Run that works elsewhere, on a Task or in a thread", async (way) => {
+    const doc = await make(workspace.owner);
+    const [task, thread] = [await taskWithRun(), await threadWithRun()];
+    for (const [at, { run, asRun }] of [[task.ref, task], [thread.at, thread]] as const) {
+      const plan = await make(workspace.owner, { title: "Plan" });
+      // oxlint-disable-next-line no-await-in-loop -- one after the other.
+      await change(asRun, plan.ref, "one", "1");
+      // oxlint-disable-next-line no-await-in-loop -- as above.
+      if (way !== "a comment") await draft(asRun, doc.ref, "Rewritten.");
+      runsChanged = 0;
+      // oxlint-disable-next-line no-await-in-loop -- as above.
+      await WAYS[way](asRun, doc.ref);
+      const withText = way === "drafts sent with the Doc's text";
+      // oxlint-disable-next-line no-await-in-loop -- as above.
+      expect((await editing(workspace.owner, run.id))?.map((each) => each.doc_ref)).toEqual([...(withText ? [doc.ref] : []), plan.ref]);
+      expect(runsChanged).toBe(withText ? 1 : 0);
+
+      // What it says where it works takes them.
+      // oxlint-disable-next-line no-await-in-loop -- as above.
+      await say(asRun, at, "Done.");
+      // oxlint-disable-next-line no-await-in-loop -- as above.
+      expect((await lines(workspace.owner, at))["Done."]).toHaveLength(withText ? 2 : 1);
+    }
+    expect(await underReviews(workspace.owner, doc.ref)).toEqual([undefined, undefined]);
+  });
+
+  it("leaves out a Doc for whoever cannot see it", async () => {
+    const other = await inTx((tx) => createActor(tx, "human"));
+    const home = await privately(workspace.ownerId, workspace.agentId);
+    const { doc, asRun } = await docWithRun();
+    const secret = await make(workspace.owner, { title: "Raises", home: `#${home.name}` });
+    await change(asRun, secret.ref, "one", "1");
+    ok(await api.comment(asRun, doc.ref, { body: "Moved out of here." }));
+    expect(await underReviews(other, doc.ref)).toEqual([undefined, undefined]);
+    expect(await underReviews(workspace.owner, doc.ref)).toMatchObject([undefined, [{ doc_ref: secret.ref }]]);
+  });
+});
+
 describe("on a Task", () => {
   it("goes under its messages, its question and its result, and not under its other records or what it says elsewhere", async () => {
     const source = await say(workspace.owner, channel, "Please change the plan.");

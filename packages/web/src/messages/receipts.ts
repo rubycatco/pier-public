@@ -247,14 +247,18 @@ const AVATAR_WORDS: Readonly<Record<ReceiptAvatarState, string>> = {
   pending: "has not received it yet",
 };
 
+/** Whether a recipient is shown only while thinking: everyone or nobody, or those of the handles given. */
+export const onlyThinking = (which: boolean | ReadonlySet<string>, handle: string): boolean => (typeof which === "boolean" ? which : which.has(handle));
+
 /**
  * One avatar per recipient, in the order the server gives them (by handle), so they do not move as states change.
  * Only an agent with a Run in `thinking` (from `runsThinkingOn`) and a receipt past `pending` is `thinking`.
+ * `thinkingOnly` leaves out who is not, of all or of the handles it holds.
  */
 export function receiptAvatars(
   receipts: readonly ReceiptDto[],
   thinking: ReadonlyMap<string, string> = new Map(),
-  thinkingOnly = false,
+  thinkingOnly: boolean | ReadonlySet<string> = false,
   waits?: ReadonlyMap<string, ReceiptWait>,
 ): ReceiptAvatar[] {
   const avatars = receipts.map((receipt): ReceiptAvatar => {
@@ -270,7 +274,7 @@ export function receiptAvatars(
       label: `@${receipt.handle} ${AVATAR_WORDS[state]}${why === undefined ? "" : `: ${why}`}`,
     };
   });
-  return thinkingOnly ? avatars.filter((avatar) => avatar.state === "thinking") : avatars;
+  return avatars.filter((avatar) => avatar.state === "thinking" || !onlyThinking(thinkingOnly, avatar.handle));
 }
 
 /** The accessible name of the whole row, such as `Receipts: @tibo is thinking, @max has read it`. */

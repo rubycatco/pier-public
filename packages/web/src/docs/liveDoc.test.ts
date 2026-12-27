@@ -1,7 +1,8 @@
 import { EditorState, Text } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 
-import { currentOffset, liveSpan } from "./liveDoc.ts";
+import { docBlocks } from "./docBlocks.ts";
+import { currentOffset, liveSpan, placeInLine } from "./liveDoc.ts";
 
 describe("The editable Doc passage", () => {
   for (const separator of ["\n\n", "\r\n\r\n"]) {
@@ -28,4 +29,23 @@ describe("The editable Doc passage", () => {
       }
     });
   }
+});
+
+const into = (text: string, at: number, block: number): string => {
+  const state = EditorState.create({ doc: text, selection: { anchor: at }, extensions: liveSpan });
+  const neighbour = docBlocks(text)[block]!;
+  const target = placeInLine(state, neighbour, neighbour.from);
+  return `${text.slice(0, target)}¦${text.slice(target)}`;
+};
+
+describe("Up and down out of a block", () => {
+  it("stays in the column of a table, and never lands inside a letter", () => {
+    const table = "| a | long |\n| --- | --- |\n| 🐦 | d |";
+    expect(into(table, 3, 1)).toBe(table.replace("🐦", "¦🐦"));
+    expect(into(table, table.indexOf("long") + 4, 1)).toBe(table.replace("d |", "d¦ |"));
+  });
+  it("keeps as far into the line elsewhere", () => {
+    expect(into("abcd\n\nefgh", 2, 1)).toBe("abcd\n\nef¦gh");
+    expect(into("abcd\n\n🐦h", 1, 1)).toBe("abcd\n\n¦🐦h");
+  });
 });

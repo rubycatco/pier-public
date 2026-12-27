@@ -108,7 +108,8 @@ export interface CreatePanelsOptions {
   readonly onRunsChanged?: () => void;
   /** Only what a panel's model run is doing changed: `activity`, as stored. */
   readonly onRunActivity?: (run: { readonly id: string; readonly conversationId: string; readonly activity: RunActivityEntry }) => void;
-  readonly onTasksChanged?: () => void;
+  /** The Tasks of these workrooms show another review. */
+  readonly onTasksChanged?: (workroomIds: readonly string[]) => void;
   readonly onConversationUpdated?: (conversationId: string) => void;
   readonly onInboxChanged?: (actorId: string) => void;
   readonly onTaskWake?: () => void;
@@ -168,7 +169,7 @@ export function createPanels(options: CreatePanelsOptions): Panels {
     stopRuns(outcome.stoppedRuns, "ended");
     notifyWaiters(outcome.panelId);
     options.onRunsChanged?.();
-    if (outcome.taskId !== null) options.onTasksChanged?.();
+    if (outcome.taskId !== null) options.onTasksChanged?.([outcome.conversationId]);
     if (outcome.status !== "canceled") {
       options.onConversationUpdated?.(outcome.conversationId);
       for (const actorId of new Set(outcome.inboxActorIds)) options.onInboxChanged?.(actorId);
@@ -457,7 +458,7 @@ export function createPanels(options: CreatePanelsOptions): Panels {
       });
 
       if (!created.replayed) {
-        options.onTasksChanged?.();
+        options.onTasksChanged?.([initialTask.workroomId]);
         await dispatchPanelStarts(created.panel.id, created.dispatches);
       }
       return { panel: created.panel, ...(created.replayed ? { replayed: true } : {}) };
@@ -474,6 +475,7 @@ export function createPanels(options: CreatePanelsOptions): Panels {
           status: tasks.status,
           assigneeId: tasks.assigneeId,
           labels: tasks.labels,
+          workroomId: tasks.workroomConversationId,
         })
         .from(tasks)
         .where(eq(tasks.id, taskId));
@@ -591,7 +593,7 @@ export function createPanels(options: CreatePanelsOptions): Panels {
             incrementalDiff: material.incremental_diff,
           });
           if (started !== undefined) {
-            options.onTasksChanged?.();
+            options.onTasksChanged?.([taskSnap.workroomId]);
             // oxlint-disable-next-line no-await-in-loop -- Stops the loop right after starting this Task's one review.
             await dispatchPanelStarts(started.panelId, started.dispatches);
             return;
@@ -625,7 +627,9 @@ export function createPanels(options: CreatePanelsOptions): Panels {
     async settleAfterStop(panelId) {
       notifyWaiters(panelId);
       options.onRunsChanged?.();
-      options.onTasksChanged?.();
+      // One of its runs ended, whether or not that settles it.
+      const [panel] = await db.select({ conversationId: panels.conversationId }).from(panels).where(eq(panels.id, panelId));
+      if (panel !== undefined) options.onTasksChanged?.([panel.conversationId]);
       const settled = await trySettlePanel(db, panelId, {
         wakeDepthLimit: options.wakeDepthLimit,
         now: now(),

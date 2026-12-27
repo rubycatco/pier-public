@@ -14,12 +14,12 @@ import { shortLine } from "../tasks/shortLine.ts";
 import { useDisplayTimeZone, useNow, useSession } from "./session.ts";
 import { useLiveSources } from "./useLiveWork.ts";
 
-/** Under `tasks`, so the page reads it again when it hears of a change to some Task. */
+/** Under `tasks`, so the page keeps it up to date as Tasks change (`sync/taskRows.ts`). */
 const OWN = ["tasks", "marks"] as const;
 /** The other lists under `tasks` that hold whole Tasks. */
 const LISTS: ReadonlySet<unknown> = new Set(["open", "closed", "waiting on me", "origin", "refs", "outcome"]);
 
-const NOTHING: AskedTasks = { tasks: [], missing: [], settledAt: 0 };
+const NOTHING: AskedTasks = { tasks: [], missing: [] };
 
 const taskLists = (cache: QueryCache) => cache.findAll({ queryKey: ["tasks"] }).filter(({ queryKey }) => LISTS.has(queryKey[1]));
 
@@ -56,7 +56,7 @@ export function RefMarksFeed({ onReady }: { onReady(marks: RefMarks): void }) {
     queryFn: async (): Promise<AskedTasks> => {
       const own = cache.find({ queryKey: OWN })?.state;
       const changed = own?.isInvalidated === true;
-      const { kept, ask: asked } = nextRead(marks.near(), own?.data as AskedTasks | undefined, heldLists(cache, !changed), changed, Date.now());
+      const { kept, ask: asked } = nextRead(marks.near(), own?.data as AskedTasks | undefined, heldLists(cache, !changed), changed);
       asking.current = asked;
       const tasks: TaskDto[] = [];
       for (let at = 0; at < asked.length; at += MAX_TASK_REFS_QUERIED) {
@@ -66,7 +66,6 @@ export function RefMarksFeed({ onReady }: { onReady(marks: RefMarks): void }) {
       return {
         tasks: [...kept.tasks.filter(({ ref }) => !given.has(ref)), ...tasks],
         missing: [...kept.missing, ...asked.filter((ref) => !given.has(ref))],
-        settledAt: kept.settledAt,
       };
     },
   });
@@ -87,7 +86,7 @@ export function RefMarksFeed({ onReady }: { onReady(marks: RefMarks): void }) {
   useEffect(() => {
     const next = new Map<string, RefMark>();
     for (const [ref, task] of held) next.set(ref, refMark(task, shortLine(task, { ...live, now, zone, tasksFresh: true }), me.handle));
-    marks.publish(next);
-  }, [marks, held, live, now, zone, me.handle]);
+    marks.publish(next, data.missing);
+  }, [marks, held, data.missing, live, now, zone, me.handle]);
   return null;
 }

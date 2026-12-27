@@ -9,6 +9,7 @@ import type { DbTx } from "../db/client.ts";
 import { docs, docVersions, type BlockBlame } from "../db/schema.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { blameBlocks, splitBlocks } from "./blocks.ts";
+import type { SpeakingRun } from "./docChanges.ts";
 import { getDoc } from "./docView.ts";
 
 /** A Doc held under its row lock, with its latest version. */
@@ -23,6 +24,8 @@ export interface LockedDoc {
   readonly content: string;
   readonly blame: readonly BlockBlame[];
   readonly wakeDepth: number;
+  /** The live Run that is at it; none for a person, or an agent's own token. */
+  readonly run: SpeakingRun | undefined;
 }
 
 /** The Doc a change was made to, as browsers are told of it, naming it to those who may see it (`WebHub.docChanged`). */
@@ -54,5 +57,13 @@ export async function lockDoc(tx: DbTx, writer: Actor, reference: string): Promi
   if (current === undefined) throw new Error(`${visible.ref} has no version ${doc.version}`);
   // Aligned with the blocks as this parser cuts them, as reading does.
   const blame = blameBlocks(splitBlocks(current.content), current.blame, { authorId: current.authorId, version: doc.version });
-  return { id: visible.id, ref: visible.ref, ...doc, content: current.content, blame, wakeDepth: wakeDepthOf(writer, run) };
+  return {
+    id: visible.id,
+    ref: visible.ref,
+    ...doc,
+    content: current.content,
+    blame,
+    wakeDepth: wakeDepthOf(writer, run),
+    run: writer.run === undefined || run === undefined ? undefined : { ...run, id: writer.run.id },
+  };
 }

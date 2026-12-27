@@ -8,6 +8,7 @@ import type { Timeline } from "../messages/timeline.ts";
 import { openTimeline, timelineKey } from "../messages/timelineStore.ts";
 import { createConnectivityController } from "../pwa/connectivity.ts";
 import { connectEvents, RESUME_COALESCE_MS, RESUME_PROBE_TIMEOUT_MS, type SocketLike, type SocketListener } from "./eventSocket.ts";
+import { NEEDS_ME_KEY } from "./queryRefresh.ts";
 import {
   createLiveSyncController,
   LIVE_SYNC_BATCH_MS,
@@ -564,7 +565,7 @@ it("does not coalesce deletions under different messages of one channel", async 
 });
 
 describe("background tab deferral, timeline failure recovery, and mutation batching (T-1743)", () => {
-  it("fetches only exact inbox and waiting-on-me while hidden, then catches up dirty lists, saved fallback, and timelines on return", async () => {
+  it("fetches only what waits on the reader while hidden (T-2122), then catches up dirty lists, saved fallback, and timelines on return", async () => {
     const { api, asked, counts, receipts } = createFakeServer({ "#general": 2 });
     const queries = await openConversations(api, "#general");
     // Give message 1 an unread receipt so `conv:receipts` genuinely queries `/receipts`.
@@ -596,6 +597,7 @@ describe("background tab deferral, timeline failure recovery, and mutation batch
       });
       watching.push(obs.subscribe(() => undefined));
     };
+    watch(NEEDS_ME_KEY);
     watch(["inbox"]);
     watch(["inbox", "all"]);
     watch(["tasks", "waiting on me"], { tasks: [] });
@@ -630,8 +632,8 @@ describe("background tab deferral, timeline failure recovery, and mutation batch
     sync.apply({ type: "conv:receipts", conversation_id: general.id });
     await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
 
-    // Only exact ["inbox"] and ["tasks", "waiting on me"] stay live while hidden; everything else does 0 HTTP.
-    expect(fetched.toSorted()).toEqual(["inbox", "tasks/waiting on me"]);
+    // One small read says what waits on the reader; everything else, the full inbox included, does 0 HTTP.
+    expect(fetched).toEqual(["inbox/needs me"]);
     expect(asked).toEqual([]);
     expect(receipts).toHaveBeenCalledTimes(0);
 
@@ -642,12 +644,14 @@ describe("background tab deferral, timeline failure recovery, and mutation batch
     await vi.advanceTimersByTimeAsync(10);
     expect(fetched.toSorted()).toEqual([
       "docs/list",
+      "inbox",
       "inbox/all",
       "manage/agents",
       "runs",
       "runs/agent/max/usage/24h/",
       "runs/workspace-usage/7d/UTC/2026-12-23",
       "tasks/open",
+      "tasks/waiting on me",
     ]);
     expect(seqsOf(queries, "#general")).toEqual([1, 2, 3]);
     expect(receipts).toHaveBeenCalled();
@@ -907,7 +911,7 @@ describe("background tab deferral, timeline failure recovery, and mutation batch
     let visible = false;
     const gate = Promise.withResolvers<void>();
     const obs = new QueryObserver(queries, {
-      queryKey: ["inbox"],
+      queryKey: NEEDS_ME_KEY,
       queryFn: async () => {
         const snapshot = counts["#general"];
         if (snapshot === 3) await gate.promise;
@@ -931,7 +935,7 @@ describe("background tab deferral, timeline failure recovery, and mutation batch
     gate.resolve();
     await vi.advanceTimersByTimeAsync(30_000);
     expect(seqsOf(queries, "#general")).toEqual([1, 2, 3, 4]);
-    expect(queries.getQueryData(["inbox"])).toBe(4);
+    expect(queries.getQueryData(NEEDS_ME_KEY)).toBe(4);
     sync.dispose();
   });
 

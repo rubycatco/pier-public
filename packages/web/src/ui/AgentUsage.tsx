@@ -16,7 +16,6 @@ import {
   LINK,
   LIST_CHOICE,
   LIST_PANEL,
-  METER_FILL,
   OUTLINE_BUTTON,
   PANEL,
   PRESSED_BUTTON,
@@ -25,6 +24,7 @@ import {
   TONE,
   Working,
 } from "@pier/design/bits";
+import { Meter } from "@pier/design/charts";
 import { Segmented } from "@pier/design/Segmented";
 
 import { exactCount, lasted, RUN_STATUS_LABEL, runtimeName } from "../agents/agentDetails.ts";
@@ -379,12 +379,7 @@ function GroupRow({
           </span>
         </div>
         {share !== null && (
-          <div aria-hidden="true" className="mt-1.5 h-1.5 overflow-hidden bg-ink-200 dark:bg-ink-800">
-            <div
-              className={`h-full ${METER_FILL.normal}`}
-              style={{ width: `${share * 100}%` }}
-            />
-          </div>
+          <div className="mt-1.5"><Meter share={share} /></div>
         )}
         </div>
       </button>

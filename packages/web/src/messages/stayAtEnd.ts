@@ -17,6 +17,8 @@ export interface EndKeeper {
   scrolled(height: number, atEnd: boolean, viewHeight?: number): void;
   /** What is in the list (or the box showing it) changed height. Answers whether to go to the end. */
   resized(height: number, viewHeight?: number): boolean;
+  /** The browser scrolled the list by itself as something in it was replaced. Answers whether to go back to the end. */
+  pulled(height: number, atEnd: boolean, viewHeight?: number): boolean;
 }
 
 export function keepEnd(height: number, atEnd: boolean, viewHeight = 0): EndKeeper {
@@ -34,5 +36,6 @@ export function keepEnd(height: number, atEnd: boolean, viewHeight = 0): EndKeep
       seenViewHeight = viewNow;
       return kept;
     },
+    pulled: (now, end, viewNow = seenViewHeight) => kept && !end && now === seenHeight && viewNow === seenViewHeight,
   };
 }

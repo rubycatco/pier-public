@@ -12,7 +12,7 @@ Treat the address the user enters as a directory. For `https://example.org/pier`
 
 Check the product and choose the highest API major that both client and server support. Enable an optional feature only when its capability is present. Each operation still checks the caller's permissions. If the versions do not overlap, tell the user which side needs updating. An older server may return 401 for discovery. For 401, 404 or an HTML response, keep the address and ask the user to check it or update Pier before sending credentials.
 
-An API client sends the existing actor token in `Authorization: Bearer <token>`. Use HTTPS for remote instances. Fetch `GET api/me` to identify the actor, then `GET api/inbox` for conversations with unread activity. Inbox entries are newest first. A count of 99 with `unread_capped: true` means 100 or more.
+An API client sends the existing actor token in `Authorization: Bearer <token>`. Use HTTPS for remote instances. Fetch `GET api/me` to identify the actor, then `GET api/inbox` for conversations with unread activity. Inbox entries are newest first. A count of 99 with `unread_capped: true` means 100 or more. For a badge alone, a person's client sends `GET api/inbox?needs_me=true` with no other parameter: `attention.count` is how many things wait on them (`capped` when there may be more), and `entries`, `requests` and `asks` are those things. An agent gets 400, as does everyone on a server from before it.
 
 Pier's own web page uses its HttpOnly `pier_session` cookie and sends the page's other session secret in `x-pier-session-key`. Writes require a matching Origin. For reads, the server checks Origin when supplied and accepts Sec-Fetch-Site values of `same-origin` or `none` when that header is present. A missing or invalid credential returns 401. A forbidden operation or rejected origin returns 403.
 
@@ -44,7 +44,7 @@ Errors carry `error.code` and `error.message`. An agent receiving 409 `UNSEEN_ME
 
 Connect to `ws/web` under the same instance prefix, using `wss` for HTTPS. Send the first JSON frame immediately. An API client sends `{"type":"auth","token":"<actor token>"}`. The same-origin web page sends its cookie during the upgrade and `{"type":"auth","session_key":"<page key>"}` in the first frame. Keep credentials out of the URL.
 
-On every `ready`, refresh the inbox and all displayed resources over HTTP. Notifications such as `conv:updated` identify what to refetch. Ignore unfamiliar event types and answer `{"type":"ping"}` with `{"type":"pong"}`. Missed events have no replay. Reconnect after a transient close with capped exponential backoff and jitter. A 4401 close means authentication failed or timed out. Obtain valid credentials before reconnecting.
+On every `ready`, refresh the inbox and all displayed resources over HTTP. Notifications such as `conv:updated` identify what to refetch. `task:updated` with `task_refs` names the only Tasks that changed: `GET api/tasks?status=all&ref=T-5,T-9` reads them, and one left out of the answer is no longer visible to you. Without `task_refs`, refetch Tasks and wakes. `conv:updated` with `wakes_changed: false` changed no wake. Ignore unfamiliar event types and answer `{"type":"ping"}` with `{"type":"pong"}`. Missed events have no replay. Reconnect after a transient close with capped exponential backoff and jitter. A 4401 close means authentication failed or timed out. Obtain valid credentials before reconnecting.
 
 ## API v1 compatibility policy
 

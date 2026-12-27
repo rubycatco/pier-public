@@ -6,6 +6,7 @@ import {
   ALERT_TEXT,
   ANSWER_BUTTON,
   ANSWER_GRID,
+  ANSWER_LIST,
   AskedOfYou,
   DECLINE_BUTTON,
   FIELD,
@@ -80,12 +81,15 @@ export function QuestionCardForm({
   answerable,
   disabled = false,
   onAnswerInWords,
+  onSending,
 }: {
   readonly task: TaskDto;
   readonly questions: readonly TaskWaitingQuestion[];
   readonly answerable: boolean;
   readonly disabled?: boolean;
   onAnswerInWords(): void;
+  /** While the answers are on their way, the card must stay: it alone knows that they are. */
+  onSending(sending: boolean): void;
 }) {
   const { api, me, taskDrafts, refreshAfterMutation } = useSession();
   const queries = useQueryClient();
@@ -155,6 +159,7 @@ export function QuestionCardForm({
 
   const send = async (answering: readonly QuestionDraft[]): Promise<void> => {
     setSending(true);
+    onSending(true);
     const asked = task.waiting_event_id === null ? {} : { waiting_event_id: task.waiting_event_id };
     try {
       const changed = await api.answerTask(task.ref, { answer: answerOfDrafts(questions, answering), ...asked });
@@ -166,6 +171,7 @@ export function QuestionCardForm({
       void refreshAfterMutation(queryPrefix("tasks"));
     }
     setSending(false);
+    onSending(false);
   };
 
   const submit = (): void => {
@@ -202,7 +208,8 @@ export function QuestionCardForm({
   const onOtherKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (event.key !== "Enter" || event.shiftKey || composition.isComposingKey(event.nativeEvent)) return;
     event.preventDefault();
-    submit();
+    // Held down since it opened the card or this field, it says nothing about what is written here.
+    if (!event.repeat) submit();
   };
 
   const single = questions.length === 1;
@@ -237,10 +244,12 @@ export function QuestionCardForm({
           const missing = tried && !isAnswered(draft);
           // One that waits its turn is still measured. It reaches up from the bottom, where nothing scrolls to it.
           const shown = !steps || index === at;
+          // Beside another question it has half of the card.
+          const half = !single && !steps && !question.detail;
           // Keep the options in a list when several questions share a narrow pane or the explanations are long.
-          const stack = question.options.some(({ detail }) => detail && detail.length > 28)
-            ? "@max-[40rem]/questions:grid-cols-1"
-            : !single && !steps ? "sm:@max-[40rem]/questions:grid-cols-1" : "";
+          const answers = question.options.some(({ detail }) => detail && detail.length > 28)
+            ? half ? ANSWER_LIST : `${ANSWER_GRID} @max-[40rem]/questions:grid-cols-1`
+            : !single && !steps ? `${ANSWER_GRID} sm:@max-[40rem]/questions:grid-cols-1` : ANSWER_GRID;
           return (
             <fieldset
               key={`${index}:${question.text}`}
@@ -254,7 +263,7 @@ export function QuestionCardForm({
               <QuestionHeading key={request} question={question} index={index} single={single} numbered={!steps} shown={shown} missing={missing} yours={waitsOnMeNow(task, me.handle)} />
               <div data-answers-under-details={question.detail && shown ? "" : undefined}>
                 <div
-                  className={`${ANSWER_GRID} ${stack}`}
+                  className={answers}
                   role={tap(question) === "one" ? "radiogroup" : "group"}
                   aria-label={question.text}
                 >

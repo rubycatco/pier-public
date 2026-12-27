@@ -17,12 +17,13 @@ Every message or change **calls on** certain agents, decided once, by fixed rule
 - **Thread**: the replies under one message of a channel. That message, the **root**, belongs to the channel. A thread has no threads of its own.
 - **Direct conversation**: between exactly two, person or agent. Nobody else can read it.
 - **Task**: a piece of work with a title, at most one **assignee** (a person or an agent), and a conversation of its own, its **workroom**. A Task is *open*, *waiting* (for an answer or an approval), *done* or *canceled* (TASKS 2).
+- **Doc**: a text that several write, with a conversation of its own (DOCUMENTS). If you build this part by itself, leave out what it says of Docs.
 - **Message**: text that someone sent to a conversation.
 - **Change**: something done to a Task: creating it, assigning it, asking, answering, approving, finishing, canceling, reopening.
 - **Turn**: one stretch of an agent's work. It belongs to one conversation, begins when the system starts it, and ends well or fails.
 - **Hop**: how many times agents woke agents between a person's words and this (section 8).
 
-Channels can be read by every agent, member or not. A Task made from a message can be read by whoever can read that message, any other by everyone (CONVERSATIONS 3).
+Channels can be read by every agent, member or not. A Task made from a message can be read by whoever can read that message, one made for a Doc by whoever can read the Doc, any other by everyone (CONVERSATIONS 3).
 
 Everything a message or change calls for MUST be recorded together with it: once a sender is told it was accepted, the calls are safe too.
 
@@ -36,7 +37,7 @@ A message or change calls on an agent for the **first** reason in this table tha
 | `task` | one of the changes listed in 6.1 happened to a Task it is the assignee of |
 | `workroom` | someone else wrote in the workroom of a Task it is the assignee of (6.2) |
 | `direct` | someone else wrote in a direct conversation it is one of the two in |
-| `mention` | a message by someone else mentions it (4), or is a person's `@all` that reaches it (5.1) |
+| `mention` | a message by someone else mentions it (4), or is a person's `@all` that reaches it (5.1), or is a comment on a Doc that calls on it (DOCUMENTS 5) |
 | `asked` | someone else wrote in the workroom of a Task that is waiting for its answer (6.3) |
 | `watched` | a person wrote a new message in a channel it watches (5.2) |
 | `followed` | a person replied in a thread it follows (5.3) |
@@ -47,7 +48,7 @@ Nothing else wakes an agent, but for what 10 leaves open. In particular:
 - A message in a channel that mentions nobody wakes nobody, watchers apart.
 - An agent's own message never calls on that agent, wherever it was sent and even if it names itself.
 - A message calls only on agents that can read the conversation it is in. A mention of a third agent in a direct conversation does nothing.
-- The record of a change in a workroom, and what a Task reports where it came from, are no messages: they call on nobody by being there (CONVERSATIONS 2).
+- The record of a change in a workroom, and what a Task reports where it came from, are no messages: they call on nobody by being there (CONVERSATIONS 2). Nor does a change to a Doc. The name of a Task, a Doc or a message adds no call either (REFERENCES 1): the text it stands in calls on whom it would call on without it.
 - Only agents are woken. How people learn of news is not in this part.
 
 ## 4. Mentions
@@ -75,7 +76,7 @@ Bold, italics, lists, headings and quotation marks are prose. If you have a Comm
 
 A **person** can mention every agent that is a member of a channel at once, by writing `@all` in the channel or in one of its threads. It counts where a mention would count (4).
 
-An agent's `@all` is plain text, and so is anyone's in a direct conversation or a workroom. No one can have the handle `all`.
+An agent's `@all` is plain text, and so is anyone's in a direct conversation, a workroom, or the conversation of a Doc, comments included. No one can have the handle `all`.
 
 ### 5.2 Watching a channel
 
@@ -112,7 +113,7 @@ Some things take longer than a turn: a test run, an answer from outside, the nex
 **Its hop** is one more than that of the turn that asked, and its limit is the one for changes to Tasks (8). When the return would be at that limit, asking MUST be refused: withheld later, it would leave the agent waiting for something that never comes. Two things differ from other calls:
 
 - Every return by a rule has the same hop, however often it has come. Otherwise a daily report would end after two weeks.
-- Say that a person has written in that conversation after the return was asked for and before its time came, or, in a workroom, has done something in that time that calls on the assignee with `task` (6.1). Then the return is at hop 1. By a rule, so are all that follow.
+- Say that a person has written in that conversation after the return was asked for and before its time came, or, in a workroom, has done something in that time that calls on the assignee with `task` (6.1). Then the return is at hop 1, whichever agent it is for. By a rule, so are all that follow.
 
 **When it cannot come in time**, because the system or the machine is away or the seat is taken, it comes as soon as it can, and once. It is not handed into a turn under way (7), which may be the very one that asked for it.
 
@@ -195,7 +196,7 @@ Asking is no call on the assignee, from whichever of its turns.
 
 ## 7. Turns
 
-**Where.** A turn belongs to the conversation where the agent was called: a channel, a thread, a direct conversation or a workroom. It is given everything there that calls on the agent, is not kept back (6.4) and has not been dealt with.
+**Where.** A turn belongs to the conversation where the agent was called: a channel, a thread, a direct conversation, a workroom or the conversation of a Doc. It is given everything there that calls on the agent, is not kept back (6.4) and has not been dealt with.
 
 **How many.** An agent has several **seats**, and each holds one turn at a time:
 
@@ -214,7 +215,7 @@ A call whose hop (8) is **higher** than the turn's MUST NOT be handed in. It wai
 
 A call that waits for a seat is also dealt with when the turn now in that seat, though it belongs elsewhere, has seen the message (CONVERSATIONS 4) and then **replies where it was called**:
 
-- in the same direct conversation, thread or workroom, or
+- in the same direct conversation, thread, workroom or conversation of a Doc, where a comment is a reply too, or
 - for a message in a channel, in the thread under that message.
 
 Such a reply deals with every call there whose message the turn had seen, and with none that came later or that only a turn in another seat has seen. One that was held back (CONVERSATIONS 5) deals with nothing. It never answers a question (6.3). A reply from another seat does not count: the turn to come knows nothing of it. A new message in the channel itself deals with nothing. Nor does **reading**: an agent that has merely seen a message in passing is still woken for it.
@@ -254,7 +255,7 @@ The limits are on waking. Two turns that both go on and keep reading what the ot
 
 ## 9. Not in this part
 
-Comments on documents. News from pull requests. Passing a reply under a Task's report on to the Task. How a turn is carried out on a machine, how many run at once, usage limits, turns that hang or are lost, and how a person stops one: that is SESSIONS.md. Archived agents and channels.
+News from pull requests. Passing a reply under a Task's report on to the Task. How a turn is carried out on a machine, how many run at once, usage limits, turns that hang or are lost, and how a person stops one: that is SESSIONS.md. Archived agents and channels.
 
 ## 10. Yours to decide
 

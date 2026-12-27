@@ -10,7 +10,7 @@ import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbTx } from "../db/client.ts";
 import { actors, conversationMembers, conversations, messages, obligations, readStates, tasks } from "../db/schema.ts";
-import { DOC_REVIEW_DIRECT_FOR_KEY } from "../docs/comments.ts";
+import { DOC_REVIEW_DIRECT_FOR_KEY } from "../docs/commentsFor.ts";
 import type { Message } from "../messages/appendMessage.ts";
 import { isRequest, isRequestMessage, REQUEST_DECISION_KEY, REQUEST_FOR_KEY } from "../messages/requestStanding.ts";
 import { openAsksOf } from "../tasks/asks.ts";

@@ -72,12 +72,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** Key order apart: `{"thread":"m1"}`. */
 const place = (value) => (value === undefined ? undefined : Object.entries(value).map(([kind, name]) => `${kind} ${name}`).join());
 
-/** Replaces `$name` by the id it was saved under, in every string that is nothing else. */
+/** Replaces `$name` by the id it was saved under, in every string that is nothing else, and `{{name}}` inside a text. */
 function resolved(value, saved) {
-  if (typeof value === "string" && /^\$[a-z]\w*$/i.test(value)) {
-    if (!(value.slice(1) in saved)) throw new Error(`the scenario uses ${value} before it is set`);
-    return saved[value.slice(1)];
-  }
+  const of = (name) => {
+    if (!(name in saved)) throw new Error(`the scenario uses ${name} before it is set`);
+    return saved[name];
+  };
+  if (typeof value === "string") return /^\$[a-z]\w*$/i.test(value) ? of(value.slice(1)) : value.replaceAll(/\{\{(\w+)\}\}/g, (_, name) => of(name));
   if (Array.isArray(value)) return value.map((each) => resolved(each, saved));
   if (typeof value === "object" && value !== null) return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, resolved(each, saved)]));
   return value;
@@ -153,7 +154,8 @@ function agrees(want, actual, key) {
 /**
  * What a scenario can say of an answer, each with how it is judged: undefined when it holds, or what was wrong.
  * `shows`: the messages and reports there, all of them and in order, but for reports that a Task was made.
- * `events`: these are among the events, in this order. `has`: at least these ids.
+ * `events`: these are among the events, in this order. `has`: at least these ids. `is`: the whole text of a Doc, but for
+ * what follows its last word. `in_line`: one line of it has all of these.
  */
 const JUDGED = {
   held: (want, answer) => (same(sorted(answer.held), sorted(want)) && answer.id === undefined ? undefined : "expected it to be held back for " + JSON.stringify(want)),
@@ -169,6 +171,9 @@ const JUDGED = {
   stands: (want, answer) => (agrees(want, answer) ? undefined : "expected " + JSON.stringify(want)),
   holds: (want, answer) => (want.every((words) => typeof answer.text === "string" && answer.text.includes(words)) ? undefined : "expected a file with " + JSON.stringify(want)),
   versions: (want, answer) => (want.every((each) => (answer.versions ?? []).some((version) => agrees(each, version))) ? undefined : "expected versions like " + JSON.stringify(want)),
+  is: (want, answer) => (typeof answer.text === "string" && answer.text.trimEnd() === want.trimEnd() ? undefined : "expected the text to be " + JSON.stringify(want)),
+  in_line: (want, answer) => (typeof answer.text === "string" && answer.text.split("\n").some((each) => want.every((words) => each.includes(words))) ? undefined : "expected one line with " + JSON.stringify(want)),
+  mentions: (want, answer) => (same(sorted((answer.mentions ?? []).map(place)), sorted(want.map(place))) ? undefined : "expected to be named in " + JSON.stringify(want)),
   not: (want, answer) => (agrees(want, answer) ? "expected anything but " + JSON.stringify(want) : undefined),
 };
 

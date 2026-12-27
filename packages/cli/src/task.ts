@@ -33,6 +33,7 @@ import { ApiError, UsageError, type Client } from "./api.ts";
 import { atMost, conversationTarget, parseArgs } from "./arguments.ts";
 import { formatAudience, formatTask, formatTasks, formatTaskWorkspace, withNotWoken } from "./format.ts";
 import { taskReviewCommand } from "./panels.ts";
+import { unreadComments } from "./doc.ts";
 import { waitingOfferOf } from "./taskQuestions.ts";
 
 export const TASK_HELP = `Usage: pier task <command> [options]
@@ -334,7 +335,15 @@ async function create({ client, env, show }: TaskContext, args: string[]): Promi
       : { brief: briefFromPassage(docPassageSource(fromDoc.doc, await docText(client, fromDoc.doc), fromDoc.quote), brief) }),
   };
   const inherited = env.PIER_PROXY_URL !== undefined && home === undefined && !values.everyone && values["from-msg"] === undefined && fromDoc === undefined;
-  show(await client.post<TaskResponse>("/api/tasks", body), (response) =>
+  let made: TaskResponse;
+  try {
+    made = await client.post<TaskResponse>("/api/tasks", body);
+  } catch (error) {
+    // The Task's number would change a line with comments on it (--quote): as `pier doc edit`, show them.
+    if (error instanceof ApiError && error.code === "UNREAD_COMMENTS") return unreadComments({ client, show }, fromDoc?.doc, error);
+    throw error;
+  }
+  show(made, (response) =>
     withNotWoken(
       [
         `Created ${formatTask(response.task)}`,

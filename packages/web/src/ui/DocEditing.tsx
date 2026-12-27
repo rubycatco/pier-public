@@ -7,6 +7,7 @@ import { toasts } from "@pier/design/kit";
 import type { DocEditDraft } from "../docs/docEditDrafts.ts";
 import { AttachButton, useAttach } from "./Attachments.tsx";
 import type { EditorHands, LiveDocProps } from "./DocEditor.tsx";
+import { DocEditorsLine } from "./DocNews.tsx";
 import { CancelButton, SaveButton, SaveProblem, useDocSave } from "./docSave.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
@@ -32,13 +33,15 @@ interface EditingProps {
   onSaved(version: number): Promise<void>;
   /** What others saved as `version` is in the text now, which lies on that. */
   onLaidOn(version: number, published: string): void;
+  /** Who else is editing the Doc now. */
+  readonly editors: readonly string[];
 }
 
 /**
  * The editor, and what came of saving. What others save meanwhile comes into the text at once where it can (T-1726);
  * else saving merges it, or says where it could not.
  */
-export function Editing({ live, dirty, onDirty, doc, base, initial, baseline, restoredDraft, drafts, onClose, onSaved, onLaidOn }: EditingProps) {
+export function Editing({ live, dirty, onDirty, doc, base, initial, baseline, restoredDraft, drafts, onClose, onSaved, onLaidOn, editors }: EditingProps) {
   const ref = doc.doc.ref;
   const inserter = useRef<((markdown: string) => void) | undefined>(undefined);
   const files = useAttach(ref);
@@ -70,6 +73,7 @@ export function Editing({ live, dirty, onDirty, doc, base, initial, baseline, re
 
   return (
     <div data-save-bar className="sticky bottom-0 z-20 mt-auto flex max-h-[50%] shrink-0 flex-col overflow-auto border-t border-hairline bg-paper dark:bg-ink-900">
+      <DocEditorsLine editors={editors} />
       {version > base && (
         <p role="status" className="bg-amber-100 px-4 py-1.5 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
           {ref} changed while you were editing (it is at version {version}). Saving merges your changes with those.

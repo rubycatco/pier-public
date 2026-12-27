@@ -21,6 +21,7 @@ import {
   pullKey,
   readRepoPullsOnce,
   repoPullRounds,
+  titleOf,
   writeChannelPulls,
   type Following,
 } from "./repoPulls.ts";
@@ -36,6 +37,8 @@ const pull = (number: number, closedAt: string, merged = true, title = `Change $
   closed_at: closedAt,
 });
 
+const line = (title: string, task?: number, merged = true): string => lineOf(REPO, pull(21, "2026-12-19T09:10:00Z", merged, title, "dependabot[bot]"), task);
+
 describe("what is written of a pull request", () => {
   it("keys a merge once and each close by its time", () => {
     expect(pullKey(REPO, pull(4, "2026-12-19T09:10:00Z"))).toBe("acme/shop#4:merged");
@@ -49,6 +52,13 @@ describe("what is written of a pull request", () => {
     expect(lineOf(REPO, pull(4790, "2026-12-19T09:10:00Z", false, "Bump rack", "dependabot[bot]"), 900)).toBe(
       "Closed [#4790](https://github.com/acme/shop/pull/4790) Bump rack without merging, by dependabot[bot] (T-900).",
     );
+  });
+
+  it("gives back the title of a merged one's line, whatever is in it", () => {
+    for (const title of ["Fix pricing table", "Move it, by hand (T-3).", "Take [this](https://example.com) out"]) {
+      expect([titleOf(line(title)), titleOf(line(title, 900))]).toEqual([title, title]);
+    }
+    expect([titleOf(line(" ")), titleOf(line("", 900)), titleOf(line("Fix it", 900, false))]).toEqual([null, null, null]);
   });
 
   it("puts a pull request in the day (UTC) it was closed on", () => {

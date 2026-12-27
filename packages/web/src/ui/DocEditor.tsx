@@ -1,6 +1,6 @@
-import { markdown } from "@codemirror/lang-markdown";
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { Compartment, EditorSelection, EditorState, Text, Transaction } from "@codemirror/state";
-import { EditorView, minimalSetup } from "codemirror";
+import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
 
@@ -8,6 +8,9 @@ import { caretAt, renderedBlock, type EditPoint, type Span } from "../docs/docBl
 import { docCompletion } from "../docs/docCompletion.ts";
 import { outlineKeys } from "../docs/docOutlineEdit.ts";
 import { currentOffset, liveKeys, liveSpan, type LiveSpan } from "../docs/liveDoc.ts";
+import { linePrefix } from "../docs/liveLine.ts";
+import { liveMarks, outsideMarks, redrawMarks, seenSelection } from "../docs/liveMarks.ts";
+import { formatWords, liveWriting, pasteWords, putInCell, type Format } from "../docs/liveWrite.ts";
 import { layIn } from "../docs/theirChanges.ts";
 import type { DocReadingScope } from "../docs/toc.ts";
 import { undoSteps } from "../docs/undoSteps.ts";
@@ -15,16 +18,22 @@ import { revealFold } from "./DocFolds.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
 import { scrollItself } from "./pageScroll.ts";
 import { scrollerOf } from "./requestLayout.ts";
+import { scrollTogether } from "./scrollTogether.ts";
 import { useSession } from "./session.ts";
 import { BeforePlaced, holdBlocks, keepBlocks } from "./stillText.ts";
+import "./docEditor.css";
 
 export interface LiveDocProps {
   readonly prose: RefObject<HTMLDivElement | null>;
   readonly scope: DocReadingScope;
   readonly point: EditPoint;
   readonly move: MutableRefObject<((point: EditPoint) => void) | undefined>;
+  /** Makes the words selected in the editor bold, a link… */
+  readonly format: MutableRefObject<((what: Format) => void) | undefined>;
   onPreview(text: string): void;
   onSelection(from: number, to: number): void;
+  /** The words selected in the text being written, while the writer is in it. */
+  onWriting(selected: Span | undefined): void;
 }
 
 /** What the page does in the text being written, beside the writer. */
@@ -54,8 +63,47 @@ export interface DocEditorProps extends LiveDocProps {
 
 type LiveSpanPreview = LiveSpan["preview"];
 
+/** The editor over one row of a table, with its cells as wide as the columns. In a table wider than the page it scrolls with it. */
+function overRow(prose: HTMLElement, row: HTMLTableRowElement, start: number, host: HTMLElement) {
+  row.dataset.docCovered = "";
+  host.dataset.docStart = String(start);
+  host.dataset.row = row.closest("thead") ? "head" : "body";
+  host.dataset.heading = "";
+  // The words keep the size they have in the cell.
+  if (row.cells[0]) host.style.font = getComputedStyle(row.cells[0]).font;
+  const table = row.closest("table")!;
+  const position = () => {
+    const [rect, page, seen] = [row, prose, table].map((el) => el.getBoundingClientRect()) as [DOMRect, DOMRect, DOMRect];
+    const left = Math.max(rect.left, seen.left);
+    host.style.top = `${rect.top - page.top}px`;
+    host.style.left = `${left - page.left}px`;
+    host.style.width = `${Math.min(rect.right, seen.right) - left}px`;
+    host.style.setProperty("--row", `${rect.width}px`);
+    [...row.cells].forEach((cell, index) => host.style.setProperty(`--cell-${index}`, `${cell.getBoundingClientRect().width}px`));
+    row.style.height = `${host.getBoundingClientRect().height}px`;
+  };
+  position();
+  let frame = 0;
+  const observer = new ResizeObserver(() => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(position);
+  });
+  observer.observe(prose);
+  observer.observe(host);
+  const apart = scrollTogether(table, host.querySelector<HTMLElement>(".cm-scroller")!);
+  return () => {
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+    host.style.font = "";
+    apart();
+    delete row.dataset.docCovered;
+    delete host.dataset.row;
+    row.style.height = "";
+  };
+}
+
 /** Put the same view into the exact space taken by the selected paragraph, list item or row. */
-function place(prose: HTMLElement, scope: DocReadingScope, span: Span, host: HTMLElement) {
+function place(prose: HTMLElement, scope: DocReadingScope, span: LiveSpanPreview, item: boolean, host: HTMLElement) {
   const covered = new Set<HTMLElement>();
   let next: HTMLElement | undefined;
   for (const leaf of prose.querySelectorAll<HTMLElement>("[data-doc-block]")) {
@@ -67,15 +115,36 @@ function place(prose: HTMLElement, scope: DocReadingScope, span: Span, host: HTM
     }
     if (target.block.to >= span.from) covered.add(target.element);
   }
+  // An empty item, heading or row has no words to be found by.
+  if (covered.size === 0) {
+    const empty = [...prose.querySelectorAll<HTMLElement>("[data-doc-from]")].findLast((el) => {
+      const from = Number(el.dataset.docFrom);
+      return from >= span.from && from <= span.to;
+    });
+    if (empty !== undefined) covered.add(empty);
+  }
+  // What is not an item stands apart from the list under it, as it will once the page is drawn again.
+  if (covered.size === 0 && !item) while (next?.tagName === "LI" && next === next.parentElement?.firstElementChild) next = next.parentElement;
   const first = [...covered][0] ?? next;
+  // A row stays in its table, unseen, or the columns would shift under the writer.
+  if (covered.size === 1 && first instanceof HTMLTableRowElement) return overRow(prose, first, span.from + span.text.slice(span.from).search(/\S/), host);
   const row = first instanceof HTMLTableRowElement;
-  const mount = document.createElement(row ? "tr" : first?.tagName === "LI" ? "li" : "div");
+  // A heading's place is a heading, so that it stands as far from what is around it.
+  const heading = [...covered][0]?.matches("h1,h2,h3,h4,h5,h6") ? first?.tagName : undefined;
+  const mount = document.createElement(row ? "tr" : first?.tagName === "LI" ? "li" : heading ?? "div");
   mount.dataset.docSource = "";
+  // A to-do stands elsewhere in its list than a plain item.
+  if (item && linePrefix(/^.*/.exec(span.text.slice(span.from))![0])?.kind === "todo") mount.className = "task-list-item";
+  // A heading is as high as what stands beside it, and the note a Doc opens with has a ground of its own.
+  host.style.minHeight = heading === undefined ? "" : `${first!.getBoundingClientRect().height}px`;
+  host.toggleAttribute("data-lead", first !== undefined && covered.has(first) && first.matches(".markdown > blockquote:first-child, .markdown > h1:first-child + blockquote"));
+  const between = mount.tagName === "LI" && !item && covered.size === 0;
+  if (between) mount.style.marginBlock = ".75rem";
   if (row) {
     const cell = document.createElement("td");
     cell.colSpan = first.cells.length;
     mount.append(cell);
-  } else if (first?.matches("h1,h2,h3,h4,h5,h6")) mount.dataset.heading = first.tagName;
+  } else if (heading !== undefined) mount.dataset.heading = heading;
   for (const element of covered) element.dataset.docCovered = "";
   for (const el of covered) revealFold(el);
   if (first) first.before(mount);
@@ -87,8 +156,8 @@ function place(prose: HTMLElement, scope: DocReadingScope, span: Span, host: HTM
     const rect = mount.getBoundingClientRect();
     const page = prose.getBoundingClientRect();
     host.style.top = (rect.top - page.top) + "px";
-    host.style.left = (Math.max(rect.left, page.left) - page.left) + "px";
-    host.style.width = Math.min(rect.width, page.width) + "px";
+    host.style.left = (between ? 0 : Math.max(rect.left, page.left) - page.left) + "px";
+    host.style.width = (between ? page.width : Math.min(rect.width, page.width)) + "px";
     host.dataset.heading = mount.dataset.heading ?? "";
     mount.style.height = host.getBoundingClientRect().height + "px";
   };
@@ -103,13 +172,15 @@ function place(prose: HTMLElement, scope: DocReadingScope, span: Span, host: HTM
   return () => {
     observer.disconnect();
     cancelAnimationFrame(frame);
+    host.style.minHeight = "";
+    host.removeAttribute("data-lead");
     for (const element of covered) delete element.dataset.docCovered;
     mount.remove();
   };
 }
 
 export function DocEditor(props: DocEditorProps) {
-  const { initial, label, inserter, hands, readOnly = false, scope, move, prose, point } = props;
+  const { initial, label, inserter, hands, readOnly = false, scope, move, format, prose, point } = props;
   const { api } = useSession();
   const queries = useQueryClient();
   const view = useRef<EditorView>(undefined);
@@ -149,14 +220,15 @@ export function DocEditor(props: DocEditorProps) {
     let composed: ReturnType<typeof setTimeout> | undefined;
     host.className = "doc-editor";
     prose.current?.append(host);
-    const editor = new EditorView({
+    const opened = EditorState.create({
       doc: Text.of(initial.split("\n")),
       selection: { anchor: Math.min(initial.length, point.pos) },
-      parent: host,
       extensions: [
         EditorState.lineSeparator.of("\n"),
         liveSpan,
         docCompletion(api, queries, () => latest.current.home),
+        liveMarks,
+        liveWriting,
         outlineKeys,
         liveKeys,
         // CodeMirror otherwise sees the entire collapsed suffix as one cursor stop
@@ -175,12 +247,14 @@ export function DocEditor(props: DocEditorProps) {
           };
           let start = down.shiftKey ? source.state.selection.main.anchor : at(down);
           return {
-            get: (event) => EditorSelection.single(start, at(event)),
+            get: (event) => EditorSelection.create([seenSelection(source.state, EditorSelection.range(start, at(event)))]),
             update: (update) => { start = update.changes.mapPos(start); },
           };
         }),
-        minimalSetup,
-        markdown(),
+        highlightSpecialChars(),
+        history(),
+        drawSelection(),
+        keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorView.lineWrapping,
         locking.current.of(EditorState.readOnly.of(readOnly)),
         EditorView.contentAttributes.of({ "aria-label": label }),
@@ -190,6 +264,10 @@ export function DocEditor(props: DocEditorProps) {
           if (update.selectionSet) {
             const { from, to } = update.state.selection.main;
             latest.current.onSelection(from, to);
+          }
+          if (update.selectionSet || update.focusChanged) {
+            const { from, to, empty } = update.state.selection.main;
+            latest.current.onWriting(empty || !update.view.hasFocus ? undefined : { from, to });
           }
           const now = update.state.field(liveSpan).preview;
           if (now !== update.startState.field(liveSpan).preview) {
@@ -206,16 +284,18 @@ export function DocEditor(props: DocEditorProps) {
             clearTimeout(composed);
             composed = setTimeout(() => {
               composed = undefined;
+              editor.dispatch({ effects: redrawMarks.of(null) });
               latest.current.onSettled();
             }, 80);
           },
           keyup: ime.onKeyUp,
           blur: ime.onBlur,
-          paste: (event) => taken(event.clipboardData?.files),
+          paste: (event, source) => taken(event.clipboardData?.files) || pasteWords(source, event.clipboardData?.getData("text/plain") ?? ""),
           drop: (event) => taken(event.dataTransfer?.files),
         }),
       ],
     });
+    const editor = new EditorView({ state: outsideMarks(opened), parent: host });
     function taken(files: FileList | undefined): boolean {
       const list = [...(files ?? [])];
       if (list.length === 0) return false;
@@ -229,6 +309,7 @@ export function DocEditor(props: DocEditorProps) {
       editor.dispatch({ selection: { anchor: extend ? editor.state.selection.main.anchor : head, head }, userEvent: "select.pointer" });
       editor.focus();
     };
+    format.current = (what) => formatWords(editor, what);
     hands.current = {
       fit(base, theirs) {
         if (editor.compositionStarted || composed !== undefined) return undefined;
@@ -252,6 +333,7 @@ export function DocEditor(props: DocEditorProps) {
     };
     inserter.current = (text) => {
       if (editor.state.readOnly) return;
+      if (putInCell(editor, text)) return editor.focus();
       const at = editor.state.selection.main.head;
       const line = editor.state.doc.lineAt(at);
       const before = at === line.from ? "" : "\n";
@@ -270,10 +352,15 @@ export function DocEditor(props: DocEditorProps) {
     const reader = host.closest<HTMLElement>(".doc-reader") ?? host;
     reader.addEventListener("keydown", shortcut, true);
     view.current = editor;
+    if (point.format !== undefined && !readOnly) {
+      editor.dispatch({ selection: { anchor: point.pos, head: point.format.to } });
+      formatWords(editor, point.format.what);
+    }
     setPreview(editor.state.field(liveSpan).preview);
     return () => {
       clearTimeout(composed);
       move.current = undefined;
+      format.current = undefined;
       hands.current = undefined;
       inserter.current = undefined;
       view.current = undefined;
@@ -287,7 +374,7 @@ export function DocEditor(props: DocEditorProps) {
     const root = prose.current;
     const editor = view.current;
     if (!root || !preview || !editor) return;
-    const restore = place(root, scope, preview, host);
+    const restore = place(root, scope, preview, view.current?.state.field(liveSpan).kind === "listItem", host);
     const scroll = root.closest("article")!;
     const scroller = getComputedStyle(scroll).overflowY === "auto" ? scroll : scroll.closest(".doc-reader")!;
     editor.requestMeasure();

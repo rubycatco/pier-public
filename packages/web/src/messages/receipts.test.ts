@@ -183,6 +183,10 @@ describe("a chat that woke nobody (T-1101)", () => {
     const previous = [receipt("max", "pending"), receipt("pick", "received"), receipt("tibo", "read"), receipt("qi", "received")];
     expect(receiptAvatars(previous, new Map([["tibo", "live"]]), true).map((avatar) => avatar.runId)).toEqual(["live"]);
     expect(receiptAvatars(previous, new Map(), true)).toEqual([]);
+    // Only of those named: they have answered, the others have not (T-2149).
+    const answered = new Set(["tibo", "pick"]);
+    expect(receiptAvatars(previous, new Map(), answered).map(({ handle }) => handle)).toEqual(previous.map(({ handle }) => handle).filter((handle) => !answered.has(handle)));
+    expect(receiptAvatars(previous, new Map([["tibo", "live"]]), answered).find(({ handle }) => handle === "tibo")?.runId).toBe("live");
     expect(buildReceiptDetails(previous)).toHaveLength(4);
   });
 });

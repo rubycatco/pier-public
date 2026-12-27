@@ -6,8 +6,9 @@ import { MAX_INBOX_TASK_REPORTS, type ObligationKind } from "@pier/shared/protoc
 import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
-import { actors, conversationMembers, conversations, docs, messages, obligations, readStates, tasks } from "../db/schema.ts";
-import { DOC_REVIEW_DIRECT_FOR_KEY, isDocVersionOrStatusEventSql } from "../docs/comments.ts";
+import { actors, conversationMembers, conversations, docComments, docs, messages, obligations, readStates, tasks } from "../db/schema.ts";
+import { isDocVersionOrStatusEventSql } from "../docs/comments.ts";
+import { commentForSql, DOC_REVIEW_DIRECT_FOR_KEY } from "../docs/commentsFor.ts";
 import { BY_SERVER, notWrittenBy } from "../messages/byServer.ts";
 import { asksSql } from "../tasks/asks.ts";
 import { REPORT_SOURCE_CHARS, type ReportRow } from "../tasks/taskReports.ts";
@@ -25,6 +26,13 @@ const closedTask = alias(tasks, "closed_task");
 const closedTaskFrom = sql`${tasks} AS ${sql.identifier("closed_task")}`;
 const needingSender = alias(actors, "needing_sender");
 const needingSenderFrom = sql`${actors} AS ${sql.identifier("needing_sender")}`;
+/**
+ * The actor's read states of conversations, read whole and once, under the name `readStates` has in a query. For a query
+ * over all the actor's conversations: with the table itself Postgres expects few of them to be visible, and looks each
+ * one's row up on its own. `OFFSET 0` keeps the two apart.
+ */
+export const ownReadStatesSql = (actorId: string): SQL =>
+  sql`(SELECT * FROM ${readStates} WHERE ${readStates.actorId} = ${actorId} AND ${readStates.targetKind} = 'conv' OFFSET 0) AS ${readStates}`;
 export const convLastReadSql = sql`coalesce(${readStates.lastReadSeq}, 0)`;
 export const docPageSeenSeqSql = sql`GREATEST(coalesce(${readStates.lastReadSeq}, 0), coalesce(${docRead.lastReadSeq}, 0))`;
 /** How far an agent has read a Doc's conversation, or been shown the Doc's versions (docs/versionsShown.ts). */
@@ -76,9 +84,13 @@ export function isNewsOfTaskSql(actor: Pick<Actor, "kind">): SQL {
  *   created after `pinned_at`; existing followers keep all unreads after their cursor.
  * - In a thread the actor does not follow, only what mentions it (`isNewsWhereFollowedSql`).
  * - In a thread, for a person, only the Task reports that still tell something (`isNewsOfTaskSql`).
+ *
+ * `pastCursorSql` is never true of a message up to the conversation's cursor. Saying so on its own changes nothing but
+ * the cost: the index on (`conversation_id`, `conv_seq`) is then read from the cursor on, not from the first message.
  */
 export function isInboxMessageUnreadSql(actor: Pick<Actor, "id" | "kind">): SQL {
   return sql`${messages.conversationId} = ${conversations.id}
+    AND ${messages.convSeq} > ${convLastReadSql}
     AND ${pastCursorSql(actor)}
     AND (${conversations.kind} <> 'doc' OR coalesce(${readStates.following}, false) OR (${readStates.pinnedAt} IS NOT NULL AND ${messages.createdAt} > ${readStates.pinnedAt}))
     AND ${isNewsWhereFollowedSql(actor.id)}
@@ -116,19 +128,17 @@ export function discussionUnreadSql(unread: SQL): SQL {
  */
 export function unreadTaskReportsSql(actor: Pick<Actor, "id" | "kind">): SQL<readonly ReportRow[] | null> {
   if (actor.kind !== "human") return sql<null>`NULL`;
-  const isUnread = isInboxMessageUnreadSql(actor);
   const isReport = sql`(${messages.kind} = 'projection' AND ${messages.metadata}->>'task_status' IN ('done', 'canceled', 'waiting')
     AND NOT ${actor.id} = ANY(${messages.mentions}))`;
-  return sql<readonly ReportRow[] | null>`(CASE WHEN ${conversations.kind} = 'thread'
-      AND NOT EXISTS (SELECT 1 FROM ${messages} WHERE ${isUnread} AND ${isReport} IS NOT TRUE)
-    THEN (SELECT json_agg(report.line ORDER BY report.seq) FROM (
-      SELECT ${messages.convSeq} AS seq, json_build_object(
+  return sql<readonly ReportRow[] | null>`(CASE WHEN ${conversations.kind} = 'thread' THEN (
+    SELECT CASE WHEN bool_and(report.is_report) THEN json_agg(report.line ORDER BY report.seq) FILTER (WHERE report.place <= ${MAX_INBOX_TASK_REPORTS}) END FROM (
+      SELECT ${messages.convSeq} AS seq, ${isReport} IS TRUE AS is_report, row_number() OVER (ORDER BY ${messages.convSeq}) AS place, json_build_object(
           'seq', ${messages.convSeq},
           'task_ref', ${messages.metadata}->>'task_ref',
           'task_status', ${messages.metadata}->>'task_status',
           'content', left(${messages.content}, ${REPORT_SOURCE_CHARS})
         ) AS line
-        FROM ${messages} WHERE ${isUnread} ORDER BY ${messages.convSeq} LIMIT ${MAX_INBOX_TASK_REPORTS}
+        FROM ${messages} WHERE ${isInboxMessageUnreadSql(actor)}
     ) AS report) END)`;
 }
 
@@ -232,6 +242,23 @@ export const taskNeedsSql = (actorId: string): SQL<number> => sql<number>`greate
   SELECT count(*)::int FROM ${obligations} WHERE ${obligations.conversationId} = ${conversations.id} AND ${owes(actorId, "answer")} AND ${obligations.taskId} IS NOT NULL
 ))`;
 
+/**
+ * True for a conversation where something may need the person: one with an open row of theirs, or the workroom of a Task
+ * that waits and names no event that asked (`taskAsksSql`). Wherever `needsMeMessageSql` finds a message or `taskAsksSql`
+ * is true, so is this, and it is read from their few open rows, so what counts those starts here instead of going
+ * through every Task and Doc. An agent's `needsMeMessageSql` does not go by rows: true everywhere.
+ */
+export function mayNeedMeSql(actor: Pick<Actor, "id" | "kind">): SQL {
+  if (actor.kind !== "human") return sql`true`;
+  return sql`${conversations.id} IN (
+    SELECT ${messages.conversationId} FROM ${obligations} JOIN ${messages} ON ${messages.id} = ${obligations.causeId} WHERE ${owes(actor.id, "turn")}
+    UNION ALL
+    SELECT ${obligations.conversationId} FROM ${obligations} WHERE ${owes(actor.id, "answer")} AND ${obligations.taskId} IS NOT NULL
+    UNION ALL
+    SELECT ${askingTask.workroomConversationId} FROM ${askingTaskFrom} WHERE ${askingTask.status} = 'waiting' AND ${askingTask.waitingEventId} IS NULL
+  )`;
+}
+
 /** True for a request in a message, in scope as `messages` (messages/ownerRequests.ts), that waits for the actor's decision. */
 export const requestAsksSql = (actorId: string): SQL<boolean> => sql<boolean>`EXISTS (
   SELECT 1 FROM ${obligations} WHERE ${obligations.causeId} = ${messages.id} AND ${owes(actorId, "answer")} AND ${obligations.taskId} IS NULL
@@ -254,9 +281,12 @@ export interface NeedingMessageRow {
 /**
  * The newest unread message that needs the actor in `conversations` (`needsMeMessageSql`) as one JSON object, or null:
  * the inbox marks the conversation `needs_me` by it and shows it, as Web Push tells of the same one
- * (`newestNeedingMessage`). Same scope as `needsMeMessageSql`.
+ * (`newestNeedingMessage`). Same scope as `needsMeMessageSql`. `which` names that message when it is known already.
  */
-export function needingMessageSql(actor: Pick<Actor, "id" | "kind" | "webSession">): SQL<NeedingMessageRow | null> {
+export function needingMessageSql(
+  actor: Pick<Actor, "id" | "kind" | "webSession">,
+  which: SQL = needsMeMessageSql(actor),
+): SQL<NeedingMessageRow | null> {
   // The web preview drops the generated footer before shortening. A partial footer might be the author's words.
   const review = actor.webSession ? sql`${messages.metadata} ->> 'doc_review'` : sql`NULL::text`;
   return sql<NeedingMessageRow | null>`(SELECT json_build_object(
@@ -269,8 +299,32 @@ export function needingMessageSql(actor: Pick<Actor, "id" | "kind" | "webSession
       'by_server', coalesce(${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb, false)
     )
     FROM ${messages} JOIN ${needingSenderFrom} ON ${needingSender.id} = ${messages.senderId}
-    WHERE ${needsMeMessageSql(actor)}
+    WHERE ${which}
     ORDER BY ${messages.convSeq} DESC LIMIT 1)`;
+}
+
+/** The row `docForMeSql` gives. */
+export interface DocForMeRow {
+  readonly number: number;
+  readonly author: string;
+  readonly body: string;
+  readonly count: number;
+}
+
+/**
+ * Among a Doc's unread comments that need the actor (`needsMeMessageSql`), the first published and how many there are, one
+ * for each review; null when there are none, or no review says which comment it is. Same scope as `needsMeMessageSql`.
+ */
+export function docForMeSql(actor: Pick<Actor, "id" | "kind">): SQL<DocForMeRow | null> {
+  const number = commentForSql(actor.id);
+  return sql<DocForMeRow | null>`(SELECT json_build_object(
+      'number', ${docComments.commentNumber}, 'author', ${needingSender.handle}, 'body', left(${docComments.body}, ${NEEDING_MESSAGE_CHARS}), 'count', for_me.count)
+    FROM (
+      SELECT (array_agg(${number} ORDER BY ${messages.convSeq}))[1] AS first, count(*)::int AS count
+        FROM ${messages} WHERE ${needsMeMessageSql(actor)} AND ${messages.metadata} ? 'doc_review' AND ${number} IS NOT NULL
+    ) AS for_me
+    JOIN ${docComments} ON ${docComments.docId} = ${docs.id} AND ${docComments.commentNumber} = for_me.first
+    JOIN ${needingSenderFrom} ON ${needingSender.id} = ${docComments.authorId})`;
 }
 
 /** The newest message of the conversation that needs the actor now, if any (Web Push, at enqueueing and sending). */

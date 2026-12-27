@@ -274,6 +274,7 @@ it("names a Task, Doc or inbox list from its parameters' names and fixed values 
   expect(listVariant("/api/inbox", "/api/inbox")).toBe("all");
   expect(listVariant("/api/inbox", "/api/inbox?kind=thread")).toBe("thread");
   expect(listVariant("/api/inbox", "/api/inbox?kind=thread&include_read=true&before=x")).toBe("thread:read:more");
+  expect(listVariant("/api/inbox", "/api/inbox?needs_me=true")).toBe("needs_me");
   expect(listVariant("/api/inbox", "/api/inbox?kind=secret")).toBe("other");
   expect(listVariant("/api/refs", "/api/refs?ref=T-1")).toBeUndefined();
 });

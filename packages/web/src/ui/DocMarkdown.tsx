@@ -126,6 +126,7 @@ function DocHeadingBlock({
   return (
     <>
       <Tag
+        data-doc-from={fromOf(node)}
         id={heading?.domId}
         data-doc-heading={heading?.slug}
         data-doc-block={block?.blockId}
@@ -208,6 +209,7 @@ function DocListItem({
     ) : null;
   return (
     <li
+      data-doc-from={fromOf(node)}
       data-doc-block={block?.blockId}
       data-doc-highlighted={highlighted ? "true" : undefined}
       className={["scroll-mt-14 md:scroll-mt-5", className].filter(Boolean).join(" ")}
@@ -224,6 +226,7 @@ function DocBlockquote({ node, children }: { readonly node?: object | undefined;
   const highlighted = useMarked(block);
   return (
     <blockquote
+      data-doc-from={fromOf(node)}
       data-doc-block={block?.blockId}
       data-doc-highlighted={highlighted ? "true" : undefined}
       className="scroll-mt-14 md:scroll-mt-5"
@@ -264,11 +267,14 @@ function DocCell({ Tag, node, children, style }: {
 function DocRow({ node, children }: { readonly node?: object | undefined; readonly children?: ReactNode }) {
   return (
     <>
-      <tr>{children}</tr>
+      <tr data-doc-from={fromOf(node)}>{children}</tr>
       <Under node={node} cells={Children.toArray(children).filter(isValidElement).length} />
     </>
   );
 }
+
+/** Where an element begins in the text, for one without words to be found by. */
+const fromOf = (node: object | undefined): number | undefined => (node as { position?: { start?: { offset?: number } } } | undefined)?.position?.start?.offset;
 
 /** Only Doc pages need section controls, comment badges and passage highlighting. */
 export const docComponents: Components = {

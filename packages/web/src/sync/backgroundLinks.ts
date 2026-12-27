@@ -65,7 +65,8 @@ export function backgroundTaskLinksUnchanged(
 export async function syncBackgroundLinksAfterTaskUpdate(
   queries: QueryClient,
   refresher: QueryRefresher,
-  refreshTasks: (waitForFollowUp: boolean) => Promise<void>,
+  /** Resolves false when the Tasks the page holds could not be brought up to date now, as in a hidden tab. */
+  refreshTasks: (waitForFollowUp: boolean) => Promise<boolean>,
   options: {
     readonly isBoardVisible?: (() => boolean) | undefined;
     readonly onBackgroundLinksDirty?: (() => void) | undefined;
@@ -77,11 +78,11 @@ export async function syncBackgroundLinksAfterTaskUpdate(
   const runsFetching = liveQuery?.state.fetchStatus === "fetching";
   const boardVisible = options.isBoardVisible === undefined || options.isBoardVisible();
   if (!boardVisible && (hasBg || runsFetching)) options.onBackgroundLinksDirty?.();
-  await refreshTasks(boardVisible && hasBg);
+  const upToDate = await refreshTasks(boardVisible && hasBg);
   if (!boardVisible) return;
   if (hasBg) {
     const latestBg = queries.getQueryData<RunsResponse>(LIVE_RUNS.queryKey)?.background ?? bg;
-    if (!backgroundTaskLinksUnchanged(queries, latestBg)) {
+    if (!upToDate || !backgroundTaskLinksUnchanged(queries, latestBg)) {
       await withFetchCause("task", () => refresher.refresh(LIVE_RUNS));
     }
     return;
@@ -95,7 +96,7 @@ export async function syncBackgroundLinksAfterTaskUpdate(
         options.onBackgroundLinksDirty?.();
         return;
       }
-      if (!backgroundTaskLinksUnchanged(queries, settledBg)) {
+      if (!upToDate || !backgroundTaskLinksUnchanged(queries, settledBg)) {
         void withFetchCause("task", () => refresher.refresh(LIVE_RUNS));
       }
     });

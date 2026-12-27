@@ -16,7 +16,7 @@ export const LiveRequestsContext = createContext<ReadonlyMap<string, MessageRequ
  * again since, the server refuses it, and nothing is decided on a request not seen.
  */
 export function RequestButtons({ messageId, request }: { readonly messageId: string; readonly request: MessageRequestDto }) {
-  const { api, refreshAfterMutation } = useSession();
+  const { api, refreshAfterMutation, fromKept = false } = useSession();
   const [sending, setSending] = useState<string | undefined>(undefined);
   const [decided, setDecided] = useState<string>();
   const decide = async (verb: "approve" | "decline", text: string): Promise<void> => {
@@ -42,7 +42,7 @@ export function RequestButtons({ messageId, request }: { readonly messageId: str
             aria-description={approves ? "Approves this request." : "Declines this request."}
             aria-busy={sending === option.text}
             className={approves ? ANSWER_BUTTON : DECLINE_BUTTON}
-            disabled={sending !== undefined || decided === messageId}
+            disabled={fromKept || sending !== undefined || decided === messageId}
             onClick={(event) => {
               event.stopPropagation();
               void decide(approves ? "approve" : "decline", option.text);

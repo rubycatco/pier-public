@@ -6,6 +6,7 @@ import { activityStepForKey, stepActivityTarget } from "../activityFeed.ts";
 import { rememberActivityVisit, returningActivity, returnTarget } from "../activityReturn.ts";
 import { openFrom } from "../backTo.ts";
 import { buildHarbourWatchLog } from "../harbourWatch.ts";
+import { answered } from "../kept/kept.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import {
   allThreadsPage,
@@ -14,20 +15,27 @@ import {
   tasksOfThread,
   threadsForVisit,
   threadsPageQueue,
+  type ThreadItem,
   type ThreadsPageItem,
 } from "../messages/threadsPage.ts";
 import { ALL_THREADS_HASH, isPlainLeftClick, THREADS_HASH, threadsViewHash } from "../routes.ts";
+import { KeptPart } from "./KeptPart.tsx";
 import { TO_CHANNELS } from "./ReturningBackLink.tsx";
 import { PageHeader } from "./PageSky.tsx";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
 import { messageOf, useActors, useChannels, useRuns, useSession, useThreadHistory, useThreadInbox } from "./session.ts";
+import { useDocsForMe } from "./useDocsForMe.ts";
 import { useReadReports } from "./TaskReports.tsx";
 import { ThreadRow } from "./ThreadRow.tsx";
+import { preloadNextFromThreads } from "./NextUnread.tsx";
 import { useThreadRoots, useThreadsPageTasks } from "./useThreadsPageData.ts";
 import { MAX_AVATARS, WorkingAgents } from "./WorkingAgents.tsx";
 
 const OPEN_BLOCKING_LAYER_SELECTOR =
   '[role="dialog"][aria-modal="true"]:not([data-closed]), [role="menu"]:not([data-closed]), [role="listbox"][data-open]';
+
+/** How many threads of the kept list are drawn: more than the tallest first screen shows (`KEPT_ROWS` in `kept/parts.ts`). */
+const KEPT_SHOWN = 20;
 
 /** Unread or All (T-1241): links, so either can be bookmarked; what is open beside the list stays open. */
 function ThreadsViews({ all }: { readonly all: boolean }) {
@@ -43,12 +51,16 @@ function ThreadsViews({ all }: { readonly all: boolean }) {
   );
 }
 
+preloadNextFromThreads();
+
 /**
- * Every thread with unread replies (T-1213), the sidebar's first entry: a list on the left and, on a wide screen, the
+ * Every thread with unread replies (T-1213) and every Doc with something unread for the reader (T-2172), the sidebar's
+ * first entry: a list on the left and, on a wide screen, the
  * thread being read beside it, opened on the first one when the page opens. A thread read here stays in the list, as
  * read, until the page is opened again, and its foot offers the next unread one. j and k (or the arrows) move through
  * the list. On a phone a thread opens as a page whose back control returns here, where the list stood. `all` lists
- * every thread the reader follows instead, read ones too, the latest first, older ones a page at a time (T-1241).
+ * every thread the reader follows instead, read ones too, the latest first, older ones a page at a time (T-1241); it has
+ * no Docs.
  */
 export function Threads({ all = false }: { readonly all?: boolean | undefined }) {
   const { api } = useSession();
@@ -58,27 +70,40 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
   const actors = useActors().data?.actors;
   const channels = useChannels().data?.channels;
   const { step, detail, open, wide } = usePane();
-  const selected = detail?.kind === "conversation" ? detail.target : undefined;
+  // A Doc's row stands for the Doc and for its Discussion.
+  const selected = detail?.kind === "conversation" ? detail.target : detail?.kind === "doc" ? detail.ref.toUpperCase() : undefined;
   const { read: readReports, onSeen: onReportSeen } = useReadReports();
   // Coming back from a thread a row opened on a phone: where the list stood, and that row (or the one in its place).
   const [returning] = useState(() => returningActivity(api));
-  const queue = useMemo(() => threadsPageQueue(inbox.data?.entries), [inbox.data]);
+  const forMe = useDocsForMe();
+  // Both together: the rows would shift under the reader if the Docs came after the threads. Until both are there, the
+  // threads the browser kept stay, if it kept any: it keeps no Docs.
+  const known = answered(inbox) !== undefined && forMe.loaded;
+  const queue = useMemo(
+    () => (known ? threadsPageQueue(inbox.data?.entries, forMe.docs) : inbox.isPlaceholderData ? threadsPageQueue(inbox.data?.entries) : undefined),
+    [known, inbox.data, inbox.isPlaceholderData, forMe.docs],
+  );
   // What was shown keeps its place during the visit: the previous list goes into the next (`threadsForVisit`).
-  const [shown, setShown] = useState<{ readonly queue: typeof queue; readonly items: readonly ThreadsPageItem[] }>({ queue: [], items: [] });
-  if (shown.queue !== queue) {
+  // What the browser kept was not read on this visit: the server's list replaces it.
+  const [shown, setShown] = useState<{ readonly queue: typeof queue; readonly items: readonly ThreadsPageItem[]; readonly fromKept: boolean }>({ queue: undefined, items: [], fromKept: false });
+  const { fromKept } = shown;
+  if (queue !== undefined && shown.queue !== queue) {
     const returnedTarget = wide ? undefined : returning?.target;
     const dropTarget =
       returnedTarget !== undefined && !shown.items.some((item) => item.target === returnedTarget && readReports.has(item.id))
         ? returnedTarget
         : undefined;
-    setShown({ queue, items: threadsForVisit(shown.items, queue, dropTarget) });
+    setShown({ queue, fromKept: !known, items: threadsForVisit(fromKept ? [] : shown.items, queue, dropTarget) });
   }
   const everyThread = useMemo(() => allThreadsPage(history.data?.pages), [history.data]);
-  const candidates = all ? everyThread : shown.items;
+  // Of the kept list, only what the first screen shows is drawn: that is quick, and the server's list is on its way.
+  const listed = useMemo(() => (fromKept ? shown.items.slice(0, KEPT_SHOWN) : shown.items), [fromKept, shown.items]);
+  const candidates = all ? everyThread : listed;
   // What is unread, in either view.
   const summary = describeThreadsPage(shown.items);
   const source = all ? history : inbox;
-  const loaded = source.data !== undefined;
+  const loaded = all ? history.data !== undefined && !history.isPlaceholderData : known;
+  const docsError = all ? null : forMe.error;
   const pageHash = all ? ALL_THREADS_HASH : THREADS_HASH;
   const privateChannels = useMemo(
     () => new Set((channels ?? []).flatMap((channel) => (channel.kind === "private" ? [channel.target] : []))),
@@ -126,7 +151,8 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
   // the server first, however long the list.
   const reading = selected ?? started?.opening;
   const [letGo, setLetGo] = useState(false);
-  const { roots, asking } = useThreadRoots(candidates, near, !letGo, reading, channelIds);
+  const threads = useMemo(() => candidates.filter((item): item is ThreadItem => item.kind === "thread"), [candidates]);
+  const { roots, asking } = useThreadRoots(threads, near, !letGo, reading, channelIds);
   // A row read on this visit survives disappearing from the unread inbox. A deleted row must not.
   const items = useMemo(() => candidates.filter((item) => !roots.get(item.target)?.thread_deleted), [candidates, roots]);
   const targets = useMemo(() => items.map((item) => item.target), [items]);
@@ -142,7 +168,7 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
     if (link !== undefined) step(link.getAttribute("href")!);
   }, [started, wide, loaded, items, open, step]);
   // Let go once the rows near the view are known too, so their Tasks are asked for once, with all of theirs.
-  if (!letGo && started !== undefined && (near.size > 0 || targets.length === 0) && (reading === undefined || !targets.includes(reading) || roots.has(reading))) {
+  if (!letGo && started !== undefined && (near.size > 0 || targets.length === 0) && (reading === undefined || !threads.some((item) => item.target === reading) || roots.has(reading))) {
     setLetGo(true);
   }
   // Their Tasks are asked for once the rows near the view have their messages, all together.
@@ -222,10 +248,16 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
             <button type="button" className={PRIMARY_BUTTON} onClick={() => void source.refetch()}>Try again</button>
           </div>
         )}
+        {docsError !== null && (
+          <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+            The Docs with something for you did not load. {messageOf(docsError)}
+            <button type="button" className={PRIMARY_BUTTON} onClick={() => void forMe.retry()}>Try again</button>
+          </div>
+        )}
         {items.length === 0 ? (
-          !source.isError && <div className={EMPTY_LIST}>{!loaded ? "Loading…" : all ? "No threads yet." : "No unread threads."}</div>
+          !source.isError && docsError === null && <div className={EMPTY_LIST}>{!loaded ? "Loading…" : all ? "No threads yet." : "No unread threads."}</div>
         ) : (
-          <ul aria-label={all ? "All threads" : "Unread threads"} className={GROUP_ROWS}>
+          <KeptPart when={!all && fromKept}><ul aria-label={all ? "All threads" : "Unread threads"} className={GROUP_ROWS}>
             {shownRows.map((row) => {
               const root = roots.get(row.target);
               return (
@@ -241,7 +273,7 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
                 />
               );
             })}
-          </ul>
+          </ul></KeptPart>
         )}
         {all && history.hasNextPage && (
           <div className="flex justify-center py-5">

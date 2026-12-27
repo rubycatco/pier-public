@@ -39,7 +39,7 @@ import { publish, readDeployments, releaseRounds } from "./tasks/releaseWatch.ts
 import { eachInTurn, repoPullRounds } from "./tasks/repoPulls.ts";
 import { startPrWatch } from "./tasks/prWatch.ts";
 import { createTaskPrs } from "./tasks/taskPrs.ts";
-import { DEFAULT_WAKE_LIMITS, type WakeLimits } from "./wakes/wakes.ts";
+import { DEFAULT_WAKE_LIMITS, WAKES_UNCHANGED, type WakeLimits } from "./wakes/wakes.ts";
 import { createWebHub } from "./web/webHub.ts";
 
 export interface ServerOptions {
@@ -195,7 +195,7 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     send: (runnerId, frame) => daemons.send(runnerId, frame),
     onChange: () => browsers.runsChanged(),
     onEndSaid: ({ conversationId, wakes }) => {
-      browsers.conversationUpdated(conversationId);
+      browsers.conversationUpdated(conversationId, WAKES_UNCHANGED);
       if (wakes) orchestrator.taskChanged();
     },
     wakeDepthLimit: options.orchestrator?.wakeDepthLimit ?? DEFAULT_ORCHESTRATOR_CONFIG.wakeDepthLimit,
@@ -260,10 +260,10 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     onRunsChanged: () => browsers.runsChanged(),
     // As it stands once the browsers to tell are known: nothing when the turn has ended by then.
     onRunActivity: ({ id, conversationId }) => browsers.runActivityChanged(id, conversationId, () => runActivity.get(id)),
-    onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId),
+    onConversationUpdated: (conversationId, said) => browsers.conversationUpdated(conversationId, said),
     bringsBack: () => background.bringsBack(),
     onReceiptsChanged: (conversationId) => browsers.receiptsUpdated(conversationId),
-    onTasksChanged: () => browsers.tasksChanged(),
+    onTasksChanged: (workroomIds) => browsers.tasksChanged({ workroomIds }),
     onTraced: tracesChanged,
     runActivity,
     waitingWakes,
@@ -280,15 +280,15 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
     onRunsChanged: () => browsers.runsChanged(),
     onRunActivity: ({ id, conversationId, activity }) => browsers.runActivityChanged(id, conversationId, () => activity),
-    onTasksChanged: () => browsers.tasksChanged(),
-    onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId),
+    onTasksChanged: (workroomIds) => browsers.tasksChanged({ workroomIds }),
+    onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId, WAKES_UNCHANGED),
     onInboxChanged: (actorId) => browsers.inboxChanged(actorId),
     onTaskWake: () => orchestrator.taskChanged(),
     onTraced: tracesChanged,
   });
   const wakeDepthLimit = options.orchestrator?.wakeDepthLimit ?? DEFAULT_ORCHESTRATOR_CONFIG.wakeDepthLimit;
   const saidOfPrs = (conversationId: string, wakes: boolean): void => {
-    browsers.conversationUpdated(conversationId);
+    browsers.conversationUpdated(conversationId, WAKES_UNCHANGED);
     if (wakes) orchestrator.taskChanged();
   };
   // What became of the Tasks' pull requests, said in their workrooms as the daemons that hold them read it, and sooner
@@ -298,7 +298,11 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     taskPrs,
     wakeDepthLimit,
     now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
-    onWritten: saidOfPrs,
+    onWritten: (conversationId, wakes) => {
+      saidOfPrs(conversationId, wakes);
+      // Its row shows the pull requests watched and merged, and pages read a Task again only when it is named (T-2122).
+      browsers.tasksChanged({ workroomIds: [conversationId] });
+    },
     live: liveReleases.current,
     onOpenPrs: (taskId, prs) => panels.reviewOpenPrs(taskId, prs),
     alsoEachRound: eachInTurn(
@@ -310,6 +314,7 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
         now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
         wakeDepthLimit,
         onWritten: saidOfPrs,
+        // What is live is shown on every Task whose pull request it has, which nothing here knows.
         onTasksChanged: () => browsers.tasksChanged(),
       }),
       // The pull requests closed in the repositories channels follow (T-1344), whatever became of the reading above.
@@ -317,7 +322,7 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
         db: options.db,
         taskPrs,
         now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
-        onWritten: (conversationId) => browsers.conversationUpdated(conversationId),
+        onWritten: (conversationId) => browsers.conversationUpdated(conversationId, WAKES_UNCHANGED),
       }),
     ),
     ...(options.prWatchIntervalMs === undefined ? {} : { intervalMs: options.prWatchIntervalMs }),
@@ -332,18 +337,18 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     // One limit on hops and one clock, for what the orchestrator wakes and for what the API lets an agent set.
     wakeLimits: { ...DEFAULT_WAKE_LIMITS, ...options.wakes, depthLimit: options.orchestrator?.wakeDepthLimit ?? DEFAULT_ORCHESTRATOR_CONFIG.wakeDepthLimit },
     now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
-    onMessageSent: (message) => {
-      browsers.conversationUpdated(message.conversation_id);
+    onMessageSent: (message, said) => {
+      browsers.conversationUpdated(message.conversation_id, said);
       orchestrator.messageSent(message);
       // The request may have recorded that the message woke nobody it would have (runs/notWoken.ts).
       tracesChanged();
     },
     onTaskChanged: (change) => {
       // What happened to a Task is recorded in its workroom, and in those of the Tasks it no longer holds up.
-      for (const workroomId of [change.task.workroom_conversation_id, ...change.unblockedWorkroomIds]) {
-        browsers.conversationUpdated(workroomId);
-      }
-      browsers.tasksChanged();
+      const workroomId = change.task.workroom_conversation_id;
+      browsers.conversationUpdated(workroomId, change.calledOffWakes === true ? undefined : WAKES_UNCHANGED);
+      for (const unblockedId of change.unblockedWorkroomIds) browsers.conversationUpdated(unblockedId, WAKES_UNCHANGED);
+      browsers.tasksChanged({ workroomIds: [workroomId], shown: change.shown });
       if (change.editingChanged === true || change.docChange?.startsEditing === true) browsers.runsChanged();
       if (change.endedRun !== undefined) orchestrator.runEnded(change.endedRun);
       if (change.stoppedPanelRuns !== undefined) panels.stopRuns(change.stoppedPanelRuns, "ended");
@@ -352,10 +357,13 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     onDocChanged: (actorId, doc) => (doc === undefined ? browsers.docsChanged(actorId) : browsers.docChanged(doc)),
     onActorsChanged: (actorId) => browsers.actorsChanged(actorId),
     onChannelsChanged: (actorId) => browsers.channelsChanged(actorId),
-    onChannelArchivedChanged: (conversationId) => browsers.channelsChangedFor(conversationId),
+    // Its Tasks show their Home archived, and its wakes were called off: nobody names all of them.
+    onChannelArchivedChanged: (conversationId) => { browsers.channelsChangedFor(conversationId); browsers.tasksChanged(); },
     onReachChanged: (conversationId) => browsers.channelsChangedFor(conversationId),
+    onMembershipChanged: (actorIds) => browsers.tasksChangedFor(actorIds),
+    onWakeCalledOff: (conversationId) => browsers.conversationUpdated(conversationId),
     onInboxChanged: (actorId) => browsers.inboxChanged(actorId),
-    onLaterChanged: (actorId) => { browsers.inboxChanged(actorId); browsers.tasksChanged(); },
+    onLaterChanged: (actorId, conversationId) => { browsers.inboxChanged(actorId); browsers.tasksChanged({ workroomIds: [conversationId] }); },
     onChannelRenamed: (conversationId) => browsers.channelRenamed(conversationId),
     onThreadDeleted: (deleted) => {
       browsers.threadDeleted(deleted);
@@ -403,7 +411,10 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
       orchestrator.start();
       stopPush = startPushDelivery(options.db, {
         ready: peopleReady,
-        onLaterReturned: (actorIds) => { for (const actorId of actorIds) browsers.inboxChanged(actorId); browsers.tasksChanged(); },
+        onLaterReturned: (returned) => {
+          for (const actorId of new Set(returned.map((row) => row.actorId))) browsers.inboxChanged(actorId);
+          browsers.tasksChanged({ workroomIds: returned.map((row) => row.conversationId) });
+        },
       });
       // Which Tasks' pull requests went live with this build, said where they are once it serves.
       announcement = startReleaseAnnouncement({

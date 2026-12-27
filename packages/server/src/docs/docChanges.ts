@@ -5,16 +5,18 @@
  * - A version keeps the Run that wrote it (`run_id`). An agent may have several Runs alive at once, so its author and
  *   time do not say which. A person's versions have none, and nor do those from before this was kept.
  * - What the Run then says in the conversation it works in takes every version it has not spoken of yet (`reply_id`,
- *   `putDocChangesUnder`): a message, a request to the owner, and in a Task's workroom the event that makes it done or
- *   asks someone. A Run woken by a new topic in a channel answers in the topic's thread, so there it is a reply in the
- *   channel, or in the thread of a topic that called on the agent, or that it opened, in this turn. A channel holds many
- *   topics, so what an earlier turn left unsaid there goes under no later reply. What a Run says anywhere else takes nothing.
+ *   `putDocChangesUnder`): a message, a request to the owner, comments on the Doc whose conversation it is once they are
+ *   published (comments.ts), and in a Task's workroom the event that makes it done or asks someone. A Run woken by a new
+ *   topic in a channel answers in the topic's thread, so there it is a reply in the channel, or in the thread of a topic
+ *   that called on the agent, or that it opened, in this turn. A channel holds many topics, so what an earlier turn left
+ *   unsaid there goes under no later reply. What a Run says anywhere else takes nothing.
  * - Versions no reply followed are under none, and no later Run takes them. The Task still lists them, by `runs.task_id`.
  *
  * Every reply that can take a Run's versions holds the lock of the Run's own conversation: it is sent there, or in a
- * thread of it, which locks both (`lockConversationsInOrder`). They are read under that lock, in a statement of its own,
- * so of two replies at once the later sees what the earlier took and what was stored meanwhile. Nothing read before
- * the lock is used.
+ * thread of it, which locks both (`lockConversationsInOrder`), or it is comments, which lock the Doc and then, as their
+ * message is stored (`appendMessage`), its conversation. They are read under that lock, in a statement of its own, so of
+ * two replies at once the later sees what the earlier took and what was stored meanwhile. Nothing read before the lock
+ * is used.
  *
  * `lines_added` and `lines_removed` can be worked out again from the two texts (docs/DESIGN.md §3.2 item 9). They are kept,
  * on the last version of each span, because a page of replies would otherwise read both texts of every line it shows:
@@ -53,20 +55,35 @@ export async function startsEditing(tx: DbTx, runId: string, docId: string, vers
 }
 
 /** The live Run that speaks (`holdRunLive`). */
-interface SpeakingRun {
+export interface SpeakingRun {
   readonly id: string;
   readonly taskId: string | null;
   readonly targetConversationId: string;
 }
 
+/** A version the Run stored earlier in the same transaction, and whether it is now `editing` the Doc for it (`startsEditing`). */
+export interface JustStored {
+  readonly docId: string;
+  readonly version: number;
+  readonly startsEditing: boolean;
+}
+
 /**
  * Puts what the Run changed in Docs, and has not spoken of, under what it just said. Call it once the message is
- * stored, holding the locks it was stored under. Returns whether Docs the Run was `editing` no longer are.
+ * stored, holding the locks it was stored under. Returns whether the Docs the Run is `editing` changed, counting what
+ * was `justStored`: under this at once, it never showed as `editing`; not under it, it does now.
  */
-export async function putDocChangesUnder(tx: DbTx, run: SpeakingRun, said: { readonly id: string; readonly conversationId: string }): Promise<boolean> {
+export async function putDocChangesUnder(
+  tx: DbTx,
+  run: SpeakingRun,
+  said: { readonly id: string; readonly conversationId: string },
+  justStored?: JustStored,
+): Promise<boolean> {
+  // What there is to tell when this takes nothing.
+  const untaken = justStored?.startsEditing ?? false;
   const elsewhere = said.conversationId !== run.targetConversationId;
   // A Task's Run works in the workroom alone.
-  if (elsewhere && run.taskId !== null) return false;
+  if (elsewhere && run.taskId !== null) return untaken;
   const pending = await tx
     .select({ docId: docVersions.docId, version: docVersions.version, inThisTurn })
     .from(docVersions)
@@ -74,8 +91,8 @@ export async function putDocChangesUnder(tx: DbTx, run: SpeakingRun, said: { rea
     .innerJoin(conversations, eq(conversations.id, runs.targetConversationId))
     .where(and(eq(docVersions.runId, run.id), isNull(docVersions.replyId), or(sql`${conversations.kind} NOT IN ('channel', 'private')`, inThisTurn)))
     .orderBy(asc(docVersions.docId), asc(docVersions.version));
-  if (pending.length === 0) return false;
-  if (elsewhere && !(await answersTopicOf(tx, run, said.conversationId))) return false;
+  if (pending.length === 0) return untaken;
+  if (elsewhere && !(await answersTopicOf(tx, run, said.conversationId))) return untaken;
 
   for (const span of spansByDoc(pending, (row) => row.docId)) {
     // oxlint-disable-next-line no-await-in-loop -- one connection, and nearly always one span.
@@ -92,7 +109,7 @@ export async function putDocChangesUnder(tx: DbTx, run: SpeakingRun, said: { rea
       .set({ replyId: said.id, linesAdded: onLast(added), linesRemoved: onLast(removed) })
       .where(and(eq(docVersions.docId, span.key), gt(docVersions.version, span.from ?? 0), sql`${docVersions.version} <= ${span.to}`));
   }
-  return pending.some((row) => row.inThisTurn);
+  return pending.some((row) => row.inThisTurn && !(row.docId === justStored?.docId && row.version === justStored.version));
 }
 
 /** Whether the conversation is the thread of a topic in the Run's channel that called on its agent, or that it opened, in this turn. */

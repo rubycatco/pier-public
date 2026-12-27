@@ -128,7 +128,8 @@ describeWeb("Editing passages and quoting Doc blocks", () => {
 
   it("shows one action strip on tap and opens the selected line only on Edit", async ({ web }) => {
     const { api, browser, signIn, server } = web;
-    const { doc } = await api<DocContentResponse>("POST", "/api/docs", { title: "Notes", content: body });
+    const wide = "| Name | Berth | Keys | Comes in |\n| --- | --- | --- | --- |\n| Swan | Three | Ada | half past eight |\n";
+    const { doc } = await api<DocContentResponse>("POST", "/api/docs", { title: "Notes", content: `${body}\n${wide}` });
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     try {
       const page = await context.newPage();
@@ -142,12 +143,21 @@ describeWeb("Editing passages and quoting Doc blocks", () => {
       await actions.waitFor();
       expect(await page.locator(".cm-content").count()).toBe(0);
       await actions.getByRole("button", { name: "Edit block" }).tap();
-      await expect.poll(() => page.locator(".cm-content").innerText()).toBe("- Second");
+      await expect.poll(() => page.locator(".cm-content").innerText()).toBe("Second");
       expect(await actions.count()).toBe(0);
       // From then on a tap moves the cursor: the strip would lie on Save and Cancel (T-1970).
       await page.locator(".doc-prose > .markdown > p").first().tap({ position: { x: 15, y: 10 } });
       await expect.poll(() => page.locator(".cm-content").innerText()).toBe("第一段的文字。");
       expect(await actions.count()).toBe(0);
+      // A table wider than the page scrolls by itself to the cell Tab goes to, with the row being written (T-2201).
+      await page.locator(".doc-prose td").getByText("Swan").tap({ position: { x: 20, y: 14 } });
+      await expect.poll(() => page.locator(".cm-content").innerText()).toContain("Swan");
+      for (const _ of ["Berth", "Keys", "Comes in"]) await page.keyboard.press("Tab");
+      const lefts = (selector: string) => page.locator(selector).evaluateAll((cells) => cells.map((cell) => Math.round(cell.getBoundingClientRect().left)));
+      await expect.poll(async () => (await lefts(".doc-prose table:last-of-type th")).at(-1)).toBeLessThan(390 - 100);
+      expect(await lefts(".live-cell")).toEqual(await lefts(".doc-prose table:last-of-type th"));
+      expect(await page.locator("[data-save-bar]").evaluate((bar) => [bar.getBoundingClientRect().left, bar.closest(".doc-reader")!.scrollLeft])).toEqual([0, 0]);
+      expect(await page.getByRole("region", { name: "Selection actions" }).count()).toBe(0);
     } finally {
       await context.close();
     }
@@ -172,12 +182,13 @@ describeWeb("Editing passages and quoting Doc blocks", () => {
       const editor = page.locator(".cm-content");
       await editor.waitFor();
       await page.keyboard.press("Tab");
-      await expect.poll(() => editor.innerText()).toContain("   1. Second");
+      // Now inside the first item, and written in together with it.
+      await expect.poll(() => editor.innerText()).toBe("First\nSecond");
       await page.keyboard.press("Shift+Tab");
-      await expect.poll(() => editor.innerText()).toBe("2. Second");
+      await expect.poll(() => editor.innerText()).toBe("Second");
       await page.keyboard.press("Alt+ArrowUp");
-      await expect.poll(() => editor.innerText()).toBe("1. Second");
       await expect.poll(() => list.first().textContent()).toContain("Second");
+      expect(await editor.innerText()).toBe("Second");
       await page.keyboard.press("ControlOrMeta+s");
       await editor.waitFor({ state: "detached" });
       expect((await api<DocContentResponse>("GET", `/api/docs/${doc.ref}`)).content).toBe(numbered.replace("1. First\n2. Second", "1. Second\n2. First"));

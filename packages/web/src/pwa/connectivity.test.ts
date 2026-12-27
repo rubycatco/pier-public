@@ -21,6 +21,16 @@ const bob = {
   role: "member",
 } as const;
 
+/** A page drawn from what the browser kept, and what it made of the server's first answer. */
+const startUnconfirmed = (fetchMe: () => Promise<typeof alice>) => {
+  const verified: string[] = [];
+  const controller = createConnectivityController({
+    expectedActorId: alice.id, unconfirmed: true, retryBaseMs: 10, fetchMe,
+    onVerified: (who) => verified.push(who.id), onActorChanged: () => verified.push("someone else"), onUnauthenticated: () => verified.push("refused"),
+  });
+  return { controller, verified };
+};
+
 describe("connectivity guard and post-outage /api/me actor verification", () => {
   it("disables sending across offline retry cycles without flickering, and re-enables only after /api/me confirms the same actor.id", async () => {
     let resolveMe: ((who: typeof alice) => void) | undefined;
@@ -330,5 +340,38 @@ describe("connectivity guard and post-outage /api/me actor verification", () => 
     expect(winListeners.get("online")?.size ?? 0).toBe(0);
     expect(docListeners.get("visibilitychange")?.size ?? 0).toBe(0);
     controller.dispose();
+  });
+
+  describe("on a page drawn before the server said who is signed in (T-2117)", () => {
+    it("sends nothing, and does not call the server gone, until it has answered", async () => {
+      const answer = Promise.withResolvers<typeof alice>();
+      const { controller, verified } = startUnconfirmed(() => answer.promise);
+      expect(controller.getSnapshot()).toEqual({ offline: false, canSend: false });
+      const asked = controller.verifyNow();
+      expect(controller.getSnapshot()).toEqual({ offline: false, canSend: false });
+      answer.resolve(alice);
+      await asked;
+      expect(controller.getSnapshot()).toEqual({ offline: false, canSend: true });
+      expect(verified).toEqual([alice.id]);
+    });
+
+    it("is offline when the first question fails, and asks again", async () => {
+      vi.useFakeTimers();
+      let tries = 0;
+      const { controller, verified } = startUnconfirmed(() => ((tries += 1) === 1 ? Promise.reject(new ApiError(0, "SERVER_UNREACHABLE", "gone")) : Promise.resolve(alice)));
+      await controller.verifyNow();
+      expect(controller.getSnapshot()).toEqual({ offline: true, canSend: false });
+      await vi.advanceTimersByTimeAsync(20);
+      expect(controller.getSnapshot()).toEqual({ offline: false, canSend: true });
+      expect(verified).toEqual([alice.id]);
+      controller.dispose();
+    });
+
+    it("ends when the sign-in is refused", async () => {
+      const { controller, verified } = startUnconfirmed(() => Promise.reject(new ApiError(401, "UNAUTHENTICATED", "no")));
+      await controller.verifyNow();
+      expect(verified).toEqual(["refused"]);
+      expect(controller.getSnapshot().canSend).toBe(false);
+    });
   });
 });

@@ -1,6 +1,7 @@
 import { SESSION_KEY_HEADER, type ApiErrorResponse, type LoginBody, type LoginResponse, type MeResponse } from "@pier/shared/protocol";
 
 import { clearDraftsOf, clearOtherDrafts } from "../draftStorage.ts";
+import { claimKept, deleteKept } from "../kept/kept.ts";
 import { updateBadge } from "../pwa/pushBinding.ts";
 import { clearPushResume, loadPushResume, withPushTransition } from "../pwa/pushSettings.ts";
 import { clearSessionKey, loadSessionKey, saveSessionActor, saveSessionKey } from "../session.ts";
@@ -39,6 +40,7 @@ export async function signIn(body: LoginBody, request: typeof fetch = (input, in
     if (loadSessionKey() !== answered.session_key) throw new Error("Could not save this sign-in on the device.");
     clearOtherDrafts(answered.actor.id);
     saveSessionActor(answered.actor);
+    await claimKept(answered.session_key, answered.actor.id);
     if (loadPushResume()?.actorId !== answered.actor.id) clearPushResume();
     return answered;
   }));
@@ -46,11 +48,17 @@ export async function signIn(body: LoginBody, request: typeof fetch = (input, in
 
 /** A delayed answer cannot adopt a different sign-in or discard that person's drafts. */
 export function rememberSignIn(key: string, me: MeResponse): Promise<boolean> {
-  return holdingSignIn(async () => {
-    if (loadSessionKey() !== key) return false;
-    clearOtherDrafts(me.actor.id);
-    saveSessionActor(me.actor, undefined, me.session_expires_at);
-    return true;
+  return new Promise((resolve, reject) => {
+    holdingSignIn(async () => {
+      const current = loadSessionKey() === key;
+      if (current) {
+        clearOtherDrafts(me.actor.id);
+        saveSessionActor(me.actor, undefined, me.session_expires_at);
+      }
+      // The page goes on. The lock is held until what it keeps is this person's, and signing out waits for it.
+      resolve(current);
+      if (current) await claimKept(key, me.actor.id);
+    }).catch(reject);
   });
 }
 
@@ -68,6 +76,7 @@ export function endSignIn(key: string, discardFor?: string): Promise<void> {
       discardFor === undefined ? undefined : withRequestDeadline(signal => fetch("/auth/logout", { method: "POST", signal, headers: { [SESSION_KEY_HEADER]: key } })),
       push.forget(),
       updateBadge(navigator, 0),
+      deleteKept(),
     ]);
   }));
 }

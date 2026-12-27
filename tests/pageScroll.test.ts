@@ -19,6 +19,8 @@ const NO_REQUESTS_THERE = [
   // A menu, a log, a text field, or a row of files or pictures, which scrolls by itself.
   "ui/BackgroundStrip.tsx", "ui/CommandPalette.tsx", "ui/DiscussRequest.tsx", "ui/DocBlockActions.tsx", "ui/DraftFiles.tsx", "ui/ImagePreview.tsx",
   "ui/Mentions.tsx", "ui/MessageBody.tsx", "ui/ReceiptRunCard.tsx", "ui/References.tsx",
+  // A table, sideways. And CodeMirror's own way to show the cursor, the same as `scrollIntoView: true`.
+  "ui/scrollTogether.ts", "docs/liveWrite.ts",
 ];
 
 it("scrolls requests only through pageScroll.ts, so that no button it moves is taken for one the reader scrolled to (T-1810)", () => {

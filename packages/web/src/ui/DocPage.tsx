@@ -8,27 +8,20 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type RefObject,
 } from "react";
 
 import {
-  type ActorDto,
   type DocCommentDto,
   type DocCommentsResponse,
-  type DocDto,
+  type MessageDto,
 } from "@pier/shared/protocol";
 import {
-  AgentTag,
   ALERT,
   BackLink,
-  CHIP,
-  CHIP_BUTTON,
-  FIELD,
   Icon,
   ICON_BUTTON,
   ICON_LABEL_BUTTON,
   INLINE_QUIET_BUTTON,
-  NOTICE,
   NOTICE_BAR,
   OUTLINE_BUTTON,
   PAGE_NOTICE,
@@ -36,14 +29,14 @@ import {
   PRESSED_BUTTON,
   PRIMARY_BUTTON,
   QUIET_BUTTON,
-  TONE,
   UnreadBadge,
 } from "@pier/design/bits";
-import { BOTTOM_SHEET, MoreMenu, reportFailure, toasts, type MenuAction } from "@pier/design/kit";
+import { MoreMenu, reportFailure, toasts, type MenuAction } from "@pier/design/kit";
 
 import { ApiError } from "../api/client.ts";
 import { discussionOf, openDiscussion } from "../docs/discussion.ts";
 import type { DocEditDraft } from "../docs/docEditDrafts.ts";
+import { docNews, editorsOf, seenAfterComparison } from "../docs/docNews.ts";
 import {
   applyDocReadToComments,
   checkQuote,
@@ -54,13 +47,10 @@ import {
   hasPendingDocComments,
   hasUnsavedDocDraft,
   headingUnlikeName,
-  holdsComment,
-  isCommentSubmitChord,
   shouldShowMastheadTitle,
   threadsOf,
   type DocCommentsBadgeTone,
   type QuoteCheck,
-  type Thread,
 } from "../docs/docPage.ts";
 import {
   activeTocSlugFromTops,
@@ -68,9 +58,7 @@ import {
   extractDocOutline,
   parseDoc,
   findHeadingForSectionParam,
-  resolveCommentAnchor,
   type DocHeading,
-  type DocOutline,
   type OpenAnchoredComment,
 } from "../docs/toc.ts";
 import { clearPassage, pendingPassage, quotedBlock, subscribePassage } from "../docs/passageLink.ts";
@@ -80,7 +68,6 @@ import { selectedQuote } from "../docs/docSelection.ts";
 import { useCommentPassageMarks } from "./useCommentPassageMarks.ts";
 import { useWhoChanged } from "./useWhoChanged.ts";
 import { StillText } from "./stillText.ts";
-import { docSelectionOffer } from "../docs/docCommentPopup.ts";
 import { backLabelFor, currentPushedFrom, goBackFromPage, stateAbove } from "../backTo.ts";
 import { originList } from "../docs/visits.ts";
 import { Markdown, preloadRichBlocks, type DocReadingOptions } from "../messages/Markdown.tsx";
@@ -88,20 +75,21 @@ import { detailHash, paneRoute } from "../paneRoute.ts";
 import { InsidePane, usePaneCovered } from "./PaneContext.ts";
 import { ACTIVITY_HASH, DOCS_HASH, INBOX_HASH, hashForDoc, hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
 import { patchQueryData, queryPrefix } from "../sync/queryRefresh.ts";
-import { formatTime } from "../time.ts";
 import { PageHeader, PageSkyAhead } from "./PageSky.tsx";
 import { docBlocks, firstVisibleBlock, type EditPoint, type Span } from "../docs/docBlocks.ts";
 import { Editing, prepareDocEditor } from "./DocEditing.tsx";
 import { docComponents, DocMarksContext, type DocMarks } from "./DocMarkdown.tsx";
 import { revealFold } from "./DocFolds.tsx";
-import { DocChanges } from "./DocChanges.tsx";
-import { DocCommentChange } from "./DocCommentChange.tsx";
-import { DocCommentComposer } from "./DocCommentComposer.tsx";
+import { DocChanges, type ShownChanges } from "./DocChanges.tsx";
+import { DOC_COMMENTS_ID, DocComments } from "./DocComments.tsx";
+import { DocForMeFoot, useCommentsForMe } from "./DocForMe.tsx";
+import { landAtComment } from "./commentLanding.ts";
 import { DocSelectionComments } from "./DocSelectionComments.tsx";
 import { useDocNewTask } from "./DocNewTask.tsx";
-import { commentFailure, useDocCommentDraft, useDocReplies, type DocCommentDraftState, type DocReplies } from "./useDocCommentDraft.ts";
+import { useDocCommentDraft } from "./useDocCommentDraft.ts";
 import { MoveDocDialog } from "./DocFolder.tsx";
 import { DocMasthead } from "./DocMasthead.tsx";
+import { DocNewsLine } from "./DocNews.tsx";
 import { DocOnlyBar, useDocOnly } from "./DocOnly.tsx";
 import { RenameDocDialog } from "./DocRename.tsx";
 import { DocUnderPlaces, useDocUnder } from "./DocUnder.tsx";
@@ -110,7 +98,6 @@ import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { OutcomeProgress } from "./OutcomeProgress.tsx";
 import { scrollItself, showItself } from "./pageScroll.ts";
 import { ReferencedIn } from "./References.tsx";
-import { useMentions } from "./Mentions.tsx";
 import {
   messageOf,
   useActors,
@@ -121,17 +108,19 @@ import {
   useDocSideCommentsLayout,
   useDesktopSidebarLayout,
   usePageVisible,
+  useRuns,
   useSession,
 } from "./session.ts";
+import { useDocMessages } from "./useDocMessages.ts";
+import { useDocWriting } from "./useDocWriting.ts";
 import { useSameValue } from "./sameValue.ts";
-import { Who } from "./Who.tsx";
 import { RefStub } from "./RefStub.tsx";
 
 // A Doc's Task views and html blocks draw with it, not a moment after.
 preloadRichBlocks();
 
-const DOC_COMMENTS_ID = "doc-comments";
 const NO_COMMENTS: readonly DocCommentDto[] = [];
+const NO_MESSAGES: readonly MessageDto[] = [];
 
 const COMMENTS_BADGE_CLASS: Readonly<Record<DocCommentsBadgeTone, string>> = {
   signal: "bg-signal-600 text-white dark:bg-signal-500 dark:text-ink-950",
@@ -199,7 +188,7 @@ export function DocPage({
   /** The earlier version the Changes view compares with; none while the text shows. */
   const [changesFrom, setChangesFrom] = useState<number>();
   /** The Doc as of the changes drawn last: what the reader has seen while they show. */
-  const [changesShown, setChangesShown] = useState<DocDto>();
+  const [changesShown, setChangesShown] = useState<ShownChanges>();
   const inside = useContext(InsidePane);
   const covered = usePaneCovered();
   const pageVisible = usePageVisible() && !covered;
@@ -275,11 +264,13 @@ export function DocPage({
   const shownDoc = useMemo(() => {
     if (!pageVisible || doc.data === undefined) return undefined;
     // While Changes show, a new version counts as seen once its changes are drawn, not while they load or fail.
-    if (reading) return changesFrom === undefined ? doc.data.doc : changesShown;
+    if (reading) return changesFrom === undefined ? doc.data.doc : changesShown?.doc;
     // Comments opened beside unsaved words are read too, with the version those words lie on (T-1970).
     return editing !== undefined && commentsShownOnScreen ? { ...doc.data.doc, version: editing.base } : undefined;
   }, [pageVisible, doc.data, reading, changesFrom, changesShown, editing, commentsShownOnScreen]);
   const comments = useDocComments(docRef);
+  /** The version whose changes the reader has seen: the one the Doc opened with, then what they compared or dismissed. */
+  const [seenVersion, setSeenVersion] = useState<number>();
   const waitingForAutoOpen = sideBySide && !savedCollapsed && !showForVisit && wideOpen === undefined && !comments.isError;
   const shownPublishedCommentSeq = useMemo(() => {
     if (!commentsShownOnScreen || comments.isError || comments.data === undefined) return null;
@@ -326,8 +317,9 @@ export function DocPage({
   const pendingFocusCommentsRef = useRef(false);
   const pendingFocusNewCommentRef = useRef(false);
   // A notification or discussion link opens the thread even if it has since been resolved.
-  const landingState: unknown = fromActivity ? history.state?.comment : requestedComment;
+  const landingState: unknown = requestedComment ?? (fromActivity ? history.state?.comment : undefined);
   const landingComment = typeof landingState === "number" && Number.isSafeInteger(landingState) ? landingState : undefined;
+  const forMe = useCommentsForMe(comments.data, landingComment);
   const pendingCommentScrollRef = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     if (landingComment === undefined) return;
@@ -391,7 +383,7 @@ export function DocPage({
     if (card === null) return;
     pendingCommentScrollRef.current = undefined;
     setActiveComment(targetNumber);
-    showItself(card);
+    landAtComment(card);
   }, [commentsCollapsed, comments.data, doc.data, landingComment]);
 
   const content = preview ?? editing?.initial ?? doc.data?.content ?? "";
@@ -427,7 +419,28 @@ export function DocPage({
   // scrolling (`pageScroll.ts`), and a request it brought under the pointer could be answered at once.
   const holdsPlace = under.open.some(({ item }) => item.kind === "task") ? "[overflow-anchor:none]" : "";
   // Live-sync keeps `useDoc` fresh with `staleTime: Infinity`, so revisiting an unchanged cached Doc will not refetch on mount.
-  useWhoChanged(proseRef, doc.isFetchedAfterMount || !doc.isStale ? doc.data : undefined, content, readingScope, me.handle);
+  const confirmed = doc.isFetchedAfterMount || !doc.isStale ? doc.data : undefined;
+  useWhoChanged(proseRef, confirmed, content, readingScope, me.handle);
+
+  const opened = confirmed?.doc.version;
+  useEffect(() => {
+    if (opened !== undefined) setSeenVersion((now) => now ?? opened);
+  }, [opened]);
+  const threads = useMemo(() => threadsOf(all), [all]);
+  const changed = confirmed !== undefined && confirmed.doc.version > (seenVersion ?? Infinity);
+  const said = useDocMessages(doc.data?.doc.ref ?? docRef, changed);
+  const news = useMemo(
+    () => (changed ? docNews(seenVersion ?? Infinity, confirmed.doc, said.isError ? undefined : (said.held?.messages ?? NO_MESSAGES), me.id) : undefined),
+    [changed, seenVersion, confirmed, said.isError, said.held?.messages, me.id],
+  );
+  const runs = useRuns().data?.runs;
+  const editors = useMemo(() => editorsOf(runs ?? [], doc.data?.doc.ref ?? docRef), [runs, doc.data?.doc.ref, docRef]);
+  const newsShown = editing === undefined && (editors.length > 0 || news !== undefined);
+  useEffect(() => {
+    if (news !== undefined && changesShown !== undefined) {
+      setSeenVersion((now = 0) => seenAfterComparison(now, news, { from: changesShown.from, to: changesShown.doc.version }));
+    }
+  }, [news, changesShown]);
 
   const inText = reading && changesFrom === undefined;
   useCommentPassageMarks(articleRef, openAnchoredComments, readingScope, content, activeComment, inText);
@@ -774,12 +787,14 @@ export function DocPage({
   const refresh = useCallback((): Promise<void> => refreshAfterMutation(queryPrefix("docs")), [refreshAfterMutation]);
   const newComment = useDocCommentDraft(docRef, doc.data?.content ?? "", refresh);
   const newTask = useDocNewTask(doc.data?.doc, doc.data?.content ?? "");
+  const { format, writing, onWriting, showToc, formatSelected } = useDocWriting(editing !== undefined, outline.showToc);
   const closeEditor = useCallback(() => {
     setSelection(undefined);
+    onWriting(undefined);
     setEditing(undefined);
     setDirty(false);
     setPreview(undefined);
-  }, []);
+  }, [onWriting]);
 
   if (doc.data === undefined) {
     return (
@@ -836,7 +851,7 @@ export function DocPage({
   };
 
   const drafts = draftsOf(all);
-  const loadedOpenCount = threadsOf(all).filter(
+  const loadedOpenCount = threads.filter(
     (thread) => thread.root.state === "published" && thread.root.resolved === null,
   ).length;
   const openCount = comments.data !== undefined ? loadedOpenCount : info.open_comments;
@@ -888,7 +903,7 @@ export function DocPage({
   const moreMenu = (
     <MoreMenu triggerRef={moreButtonRef} label={`More actions for ${info.ref}`} align="end" actions={actions} />
   );
-  const inToc = phone && outline.showToc;
+  const inToc = phone && showToc;
   const commentsButton = (
     <button
       ref={commentsButtonRef}
@@ -902,7 +917,7 @@ export function DocPage({
         : phone ? `${ICON_LABEL_BUTTON} min-w-7` : commentsVisible ? PRESSED_BUTTON : OUTLINE_BUTTON}
     >
       <Icon name="thread" className="size-3.5" />
-      <span className={phone && !inToc ? "sr-only" : undefined}>Comments</span>
+      <span className={phone && !inToc ? "sr-only" : "@max-xl/pane:sr-only"}>Comments</span>
       {commentsToggle.badge !== undefined && (
         <span className={`inline-flex min-w-4 shrink-0 items-center justify-center rounded px-1 text-[11px] leading-4 font-semibold tabular-nums ${COMMENTS_BADGE_CLASS[commentsToggle.badge.tone]}`}>
           {commentsToggle.badge.text}
@@ -953,7 +968,8 @@ export function DocPage({
               event.preventDefault();
               openDiscussion(info.ref);
             }}>
-              {phone ? "Chat" : "Discussion"}
+              {!phone && <span className="@max-xl/pane:hidden">Discussion</span>}
+              <span className={phone ? undefined : "hidden @max-xl/pane:inline"}>Chat</span>
               <UnreadBadge unread={discussion.unread} />
             </a>
           )}
@@ -1023,7 +1039,7 @@ export function DocPage({
           data-review={(sideBySide && commentsVisible) || undefined}
           className={`doc-reader relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden ${holdsPlace}`}
         >
-          {outline.showToc && (
+          {showToc && (
             <DocTopToc
               toc={outline.toc}
               activeItem={activeTocItem}
@@ -1037,7 +1053,7 @@ export function DocPage({
             />
           )}
           <div className="doc-reader-body mx-auto flex w-full min-w-0 max-w-[76.5rem] flex-col md:min-h-0 md:flex-1">
-            {outline.showToc && (
+            {showToc && (
               <DocSideToc
                 toc={outline.toc}
                 activeSlug={activeSlug}
@@ -1111,7 +1127,10 @@ export function DocPage({
             content={content}
             outline={outline}
             state={newComment}
-            selection={liveQuoteCheck}
+            // On a phone its bar would lie under the one the Doc is saved with.
+            selection={phone && editing !== undefined ? undefined : liveQuoteCheck}
+            writing={writing}
+            onFormat={(what) => formatSelected(what, selection, enterEditing)}
             phone={phone}
             paneVisible={commentsVisible}
             articleRef={articleRef}
@@ -1119,14 +1138,31 @@ export function DocPage({
             revealBlock={revealBlock}
             openPane={openNewComment}
             onTask={newTask}
+            raised={newsShown}
           />
+          {newsShown && (
+            <DocNewsLine
+              current={doc.data}
+              outline={savedDoc.outline}
+              editors={editors}
+              news={news}
+              onCompare={(from) => {
+                revealWhole();
+                showChanges(from);
+              }}
+              onDismiss={() => setSeenVersion(info.version)}
+            />
+          )}
           {editing && (
             <Editing
+              editors={editors}
               live={{
                 prose: proseRef,
                 scope: readingScope,
                 point: editing.point,
                 move,
+                format,
+                onWriting,
                 onPreview: setPreview,
                 onSelection: (from, to) => {
                   if (reading) setSelection(from === to ? undefined : checkQuote(content.slice(from, to), content, from));
@@ -1149,10 +1185,11 @@ export function DocPage({
             />
           )}
         </div>
-        <Comments
+        <DocComments
           docRef={info.ref}
           outline={outline}
           comments={all}
+          threads={threads}
           actorsByHandle={actorsByHandle}
           fallbackOpenCount={info.open_comments}
           loading={comments.isPending}
@@ -1165,417 +1202,13 @@ export function DocPage({
           editing={!reading}
           highlightedCommentNumber={highlight?.commentNumber}
           activeCommentNumber={activeComment}
+          forMe={forMe.numbers}
           landingComment={landingComment}
           onJumpToQuote={(start, end) => inTextThen(() => onJumpToQuote(start, end))}
           onJumpToSection={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true, highlight: true }))}
         />
       </div>
+      {editing === undefined && <DocForMeFoot docRef={info.ref} forMe={forMe} comments={all} />}
     </>
-  );
-}
-
-interface CommentsProps {
-  readonly docRef: string;
-  readonly outline: DocOutline;
-  readonly comments: readonly DocCommentDto[];
-  readonly actorsByHandle: ReadonlyMap<string, ActorDto>;
-  /** The comment a tapped notification is about: its thread shows even when resolved since. */
-  readonly landingComment?: number | undefined;
-  readonly fallbackOpenCount: number;
-  readonly loading: boolean;
-  readonly loadError: Error | null;
-  readonly visible: boolean;
-  onCollapse(): void;
-  readonly commentBoxRef: RefObject<HTMLTextAreaElement | null>;
-  /** Live text selected inside `.doc-prose`. */
-  readonly liveQuote: QuoteCheck | undefined;
-  /** The Doc's unsent new comment, shared with the popup beside a selection. */
-  readonly newComment: DocCommentDraftState;
-  /** While the text is being edited, drafts are published by saving it. */
-  readonly editing: boolean;
-  readonly highlightedCommentNumber?: number | undefined;
-  /** The comment opened from its mark in the text. */
-  readonly activeCommentNumber?: number | undefined;
-  onJumpToQuote(start: number, end: number): void;
-  onJumpToSection(slug: string): void;
-}
-
-function Comments({
-  docRef,
-  outline,
-  comments,
-  actorsByHandle,
-  fallbackOpenCount,
-  loading,
-  loadError,
-  visible,
-  onCollapse,
-  commentBoxRef,
-  liveQuote,
-  newComment,
-  editing,
-  highlightedCommentNumber,
-  activeCommentNumber,
-  landingComment,
-  onJumpToQuote,
-  onJumpToSection,
-}: CommentsProps) {
-  const { api, refreshAfterMutation } = useSession();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | undefined>();
-  const [resolvedChoice, setShowResolved] = useState<boolean>();
-  const refresh = (): Promise<void> => refreshAfterMutation(queryPrefix("docs"));
-
-  const threads = threadsOf(comments);
-  const open = threads.filter((thread) => thread.root.state === "published" && thread.root.resolved === null);
-  const replies = useDocReplies(docRef);
-  // Keep the same keyed card in place while someone types, even after the last open thread is resolved.
-  const visibleThreads = threads.filter(({ root }) => root.state === "published" && (root.resolved === null || replies.writing(root.number)));
-  const resolved = threads.filter(({ root }) => root.resolved !== null && !replies.writing(root.number));
-  // Shown in the same render as the comments, so the page can scroll to it (pendingCommentScrollRef).
-  const showResolved = resolvedChoice ?? (landingComment !== undefined && resolved.some((thread) => holdsComment(thread, landingComment)));
-  const draftThreads = threads.filter((thread) => thread.root.state === "draft");
-  const drafts = draftsOf(comments).length;
-
-  const act = (work: Promise<unknown>, onReplied?: () => void): void => {
-    setBusy(true);
-    setError(undefined);
-    work
-      .then(() => {
-        onReplied?.();
-        return refresh();
-      })
-      .catch((failure: unknown) => setError(onReplied === undefined ? messageOf(failure) : commentFailure(failure, refresh)))
-      .finally(() => setBusy(false));
-  };
-
-  const offer = liveQuote === undefined ? undefined : docSelectionOffer(liveQuote, newComment.draft);
-  const kept = newComment.draft;
-
-  const renderThread = (thread: Thread) => (
-    <ThreadView
-      key={thread.root.number}
-      docRef={docRef}
-      thread={thread}
-      reply={replies.forThread(thread.root.number)}
-      actorsByHandle={actorsByHandle}
-      outline={outline}
-      busy={busy}
-      editing={editing}
-      highlighted={highlightedCommentNumber === thread.root.number}
-      active={activeCommentNumber !== undefined && holdsComment(thread, activeCommentNumber)}
-      onJumpToQuote={onJumpToQuote}
-      onJumpToSection={onJumpToSection}
-      act={act}
-    />
-  );
-
-  const displayedOpenCount = loading ? fallbackOpenCount : open.length;
-
-  return (
-    <aside
-      id={DOC_COMMENTS_ID}
-      aria-label="Comments"
-      hidden={!visible}
-      className={`${visible ? "flex" : "hidden"} ${BOTTOM_SHEET} min-h-0 shrink-0 flex-col max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:h-[67%] md:border-t md:border-hairline md:max-[72rem]:h-[42%] md:overflow-y-auto md:bg-ink-100/60 min-[72rem]:w-80 min-[72rem]:border-t-0 min-[72rem]:border-l dark:md:bg-ink-950/40`}
-    >
-      <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-2">
-        <h2 className="text-sm font-semibold">
-          Comments <span className="ml-1 text-xs font-normal text-ink-500 tabular-nums dark:text-ink-400">{displayedOpenCount} open</span>
-        </h2>
-        <button
-          type="button"
-          aria-label="Hide comments"
-          title="Hide comments"
-          onClick={onCollapse}
-          className={`${ICON_BUTTON} -mr-1`}
-        >
-          <Icon name="next" className="size-4 max-[72rem]:rotate-90" />
-        </button>
-      </div>
-      <div className="min-h-8 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-3 pb-3 max-md:min-h-24">
-        {drafts > 0 && (
-          <div className={`${NOTICE} flex items-center gap-2 px-2.5 py-1.5 text-xs`}>
-            <span className="flex-1">
-              {drafts} draft {drafts === 1 ? "comment" : "comments"}, seen only by you.{editing ? " Saving the text publishes them." : ""}
-            </span>
-            {!editing && (
-              <button type="button" className={`${OUTLINE_BUTTON} px-2.5 py-1 text-xs`} disabled={busy} onClick={() => act(api.publishReview(docRef))}>
-                Publish
-              </button>
-            )}
-          </div>
-        )}
-        {[...draftThreads, ...visibleThreads].map(renderThread)}
-        {loading ? (
-          <p className="text-sm text-ink-500 dark:text-ink-400">Loading comments…</p>
-        ) : loadError !== null ? (
-          <p role="alert" className={`${ALERT} text-xs`}>
-            {messageOf(loadError)}
-          </p>
-        ) : (
-          visibleThreads.length === 0 && drafts === 0 && <p className="text-sm text-ink-500">No open comments.</p>
-        )}
-        {resolved.length > 0 && (
-          <button type="button" className={QUIET_BUTTON} onClick={() => setShowResolved(!showResolved)}>
-            {showResolved ? "Hide" : "Show"} {resolved.length} resolved
-          </button>
-        )}
-        {showResolved && resolved.map(renderThread)}
-      </div>
-      {error !== undefined && (
-        <p role="alert" className={`${ALERT} mx-3 mb-2 text-xs`}>
-          {error}
-        </p>
-      )}
-      <DocCommentComposer
-        docRef={docRef}
-        outline={outline}
-        state={newComment}
-        variant="pane"
-        fieldRef={commentBoxRef}
-        header={
-          offer?.kind === "invalid" ? (
-            <span className="min-w-0 flex-1 truncate text-amber-800 dark:text-amber-300" title={offer.reason}>
-              {offer.reason}
-            </span>
-          ) : offer !== undefined && offer.quote !== kept?.quote ? (
-            <button
-              type="button"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                newComment.update({ quote: offer.quote });
-                window.getSelection()?.removeAllRanges();
-                commentBoxRef.current?.focus({ preventScroll: true });
-              }}
-              className={CHIP_BUTTON}
-            >
-              {offer.kind === "move" ? "Move comment here" : "Quote selection"}
-            </button>
-          ) : kept?.quote !== undefined ? (
-            <span className="font-medium text-ink-700 dark:text-ink-200">Quoting selection</span>
-          ) : (
-            <span className="text-ink-400 dark:text-ink-500">Whole Doc · select text to quote</span>
-          )
-        }
-      />
-    </aside>
-  );
-}
-
-interface ThreadViewProps {
-  readonly reply: ReturnType<DocReplies["forThread"]>;
-  readonly docRef: string;
-  readonly thread: Thread;
-  readonly actorsByHandle: ReadonlyMap<string, ActorDto>;
-  readonly outline: DocOutline;
-  readonly busy: boolean;
-  readonly editing: boolean;
-  readonly highlighted: boolean;
-  readonly active: boolean;
-  onJumpToQuote(start: number, end: number): void;
-  onJumpToSection(slug: string): void;
-  act(work: Promise<unknown>, onReplied?: () => void): void;
-}
-
-function ThreadView({
-  reply,
-  docRef,
-  thread,
-  actorsByHandle,
-  outline,
-  busy,
-  editing,
-  highlighted,
-  active,
-  onJumpToQuote,
-  onJumpToSection,
-  act,
-}: ThreadViewProps) {
-  const { api } = useSession();
-  const { root, replies } = thread;
-  const anchor = root.anchor;
-  const isResolved = root.resolved !== null;
-  const isDraftThread = root.state === "draft";
-  const resolvedAnchor = useMemo(
-    () => (anchor === null ? null : resolveCommentAnchor(anchor, outline)),
-    [anchor, outline],
-  );
-
-  const cardSurface = isDraftThread
-    ? "border-dashed border-amber-800 bg-amber-50/40 dark:border-amber-300 dark:bg-amber-950/20"
-    : isResolved
-      ? "border-hairline bg-ink-50/65 opacity-80 dark:bg-ink-900/55"
-      : active
-        ? "border-line bg-ink-100 dark:bg-ink-800"
-        : "border-line bg-paper";
-
-  return (
-    <article
-      id={`doc-comment-${root.number}`}
-      aria-label={`Comment ${root.number}`}
-      data-doc-highlighted={highlighted ? "true" : undefined}
-      className={`scroll-mt-4 border p-3 ${cardSurface}`}
-    >
-      {anchor !== null && resolvedAnchor !== null && (
-        <div className="mb-2 border-l-2 border-ink-300 px-2 py-0.5 text-xs break-words text-ink-600 dark:border-ink-600 dark:text-ink-300">
-          {!editing && resolvedAnchor.kind === "quote" ? (
-            <button
-              type="button"
-              onClick={() => onJumpToQuote(resolvedAnchor.start, resolvedAnchor.end)}
-              title="Jump to quoted passage in Doc"
-              className="group block w-full text-left"
-            >
-              {resolvedAnchor.sectionLabel !== null && (
-                <span className="mb-0.5 block truncate font-medium text-ink-700 group-hover:text-ink-950 dark:text-ink-200 dark:group-hover:text-white">
-                  § {resolvedAnchor.sectionLabel}
-                </span>
-              )}
-              <span className="block max-h-40 overflow-y-auto whitespace-pre-wrap group-hover:text-ink-900 dark:group-hover:text-ink-100">
-                {outline.text.excerpt(resolvedAnchor.start, anchor.quote)}
-              </span>
-            </button>
-          ) : (
-            <>
-              {resolvedAnchor.sectionLabel !== null &&
-                (!editing && resolvedAnchor.kind === "section" ? (
-                  <button
-                    type="button"
-                    onClick={() => onJumpToSection(resolvedAnchor.headingSlug)}
-                    title="Jump to section in Doc"
-                    className="mb-0.5 block max-w-full truncate text-left font-medium text-ink-700 underline decoration-signal-400 underline-offset-2 hover:text-ink-950 dark:text-ink-200 dark:hover:text-white"
-                  >
-                    § {resolvedAnchor.sectionLabel}
-                  </button>
-                ) : (
-                  <span className="mb-0.5 block truncate font-medium text-ink-500 dark:text-ink-400">
-                    § {resolvedAnchor.sectionLabel}
-                  </span>
-                ))}
-              <span className="block max-h-40 overflow-y-auto whitespace-pre-wrap">
-                {anchor.start === null ? anchor.quote : outline.text.excerpt(anchor.start, anchor.quote)}
-              </span>
-              {anchor.changed_in_version !== null && (
-                <DocCommentChange docRef={docRef} number={root.number} version={anchor.changed_in_version} />
-              )}
-            </>
-          )}
-        </div>
-      )}
-      {[root, ...replies].map((comment) => {
-        const actor = actorsByHandle.get(comment.author);
-        return (
-          <div
-            key={comment.number}
-            // The thread's card carries its first comment's number; a reply carries its own, so a link to it lands there.
-            id={comment.reply_to === null ? undefined : `doc-comment-${comment.number}`}
-            className={comment.reply_to === null ? "" : "mt-2.5 border-t border-hairline pt-2"}
-          >
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-500 dark:text-ink-400">
-              <Who handle={comment.author} className="min-w-0 font-medium break-words text-ink-900 dark:text-ink-100" />
-              {actor?.kind === "agent" && <AgentTag />}
-              <time dateTime={comment.created_at}>{formatTime(comment.created_at)}</time>
-              {comment.state === "draft" && <span className={`${CHIP} ${TONE.amber}`}>draft</span>}
-              <span className="ml-auto font-mono text-[11px] text-ink-400 tabular-nums">[{comment.number}]</span>
-            </div>
-            <div className="mt-1 text-sm">
-              <Markdown text={comment.body} />
-            </div>
-          </div>
-        );
-      })}
-      {root.state === "published" && (
-        <div className="mt-2 flex flex-wrap items-center gap-1">
-          {!reply.writing ? (
-            <>
-              <button type="button" className={`${QUIET_BUTTON} px-2 py-1 text-xs`} onClick={reply.start}>
-                Reply
-              </button>
-              <button
-                type="button"
-                className={`${QUIET_BUTTON} px-2 py-1 text-xs`}
-                disabled={busy}
-                onClick={() => act(api.resolveComment(docRef, root.number, !isResolved))}
-              >
-                {isResolved ? `Reopen (resolved by @${root.resolved?.by ?? ""})` : "Resolve"}
-              </button>
-            </>
-          ) : (
-            <ReplyForm
-              docRef={docRef}
-              reply={reply.text}
-              autoFocus={reply.autoFocus}
-              setReply={reply.edit}
-              busy={busy}
-              label={`Reply to comment ${root.number}`}
-              onCancel={reply.finish}
-              onSubmit={() => act(api.comment(docRef, { body: reply.text.trim(), reply_to: root.number }), reply.finish)}
-            />
-          )}
-        </div>
-      )}
-    </article>
-  );
-}
-
-interface ReplyFormProps {
-  readonly autoFocus: boolean;
-  readonly docRef: string;
-  readonly reply: string;
-  setReply(reply: string): void;
-  readonly busy: boolean;
-  readonly label: string;
-  onCancel(): void;
-  onSubmit(): void;
-}
-
-function ReplyForm({ docRef, autoFocus, reply, setReply, busy, label, onCancel, onSubmit }: ReplyFormProps) {
-  const box = useRef<HTMLInputElement>(null);
-  const mentions = useMentions(docRef, box, reply, setReply, busy);
-  useEscapeLayer(!busy && reply === "", onCancel, "overlay");
-
-  return (
-    <form
-      className="relative flex w-full items-center gap-1"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (reply.trim() !== "") onSubmit();
-      }}
-    >
-      {mentions.list}
-      <input
-        {...mentions.fieldProps}
-        ref={box}
-        aria-label={label}
-        autoFocus={autoFocus}
-        readOnly={busy}
-        className={`${FIELD} flex-1`}
-        value={reply}
-        onChange={(event) => {
-          setReply(event.target.value);
-          mentions.onChange(event);
-        }}
-        onKeyDown={(event) => {
-          if (mentions.onKeyDown(event)) return;
-          if (isCommentSubmitChord(event, mentions.isComposingKey(event))) {
-            event.preventDefault();
-            if (!event.repeat && !busy && reply.trim() !== "") onSubmit();
-          }
-        }}
-      />
-      <button type="submit" className={OUTLINE_BUTTON} disabled={busy || reply.trim() === ""}>
-        Send
-      </button>
-      <button
-        type="button"
-        aria-label="Cancel reply"
-        title="Cancel reply"
-        disabled={busy}
-        onClick={onCancel}
-        className={ICON_BUTTON}
-      >
-        <Icon name="close" className="size-3.5" />
-      </button>
-    </form>
   );
 }

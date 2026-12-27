@@ -37,6 +37,16 @@ describe("a reader at the end of a list that grows on its own", () => {
     expect(list.resized(1500)).toBe(true);
   });
 
+  it("is taken back when the browser alone pulled the list from its end, and its height is what it was", () => {
+    const list = keepEnd(1000, true);
+    expect(list.pulled(1000, false)).toBe(true);
+    expect(list.pulled(1000, true)).toBe(false);
+    // Another height is told of by itself (`resized`).
+    expect(list.pulled(1040, false)).toBe(false);
+    list.scrolled(1000, false);
+    expect(list.pulled(1000, false)).toBe(false);
+  });
+
   it("is not put at the end when they were not there to begin with", () => {
     const list = keepEnd(1000, false);
     expect(list.resized(1300)).toBe(false);

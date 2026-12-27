@@ -5,6 +5,7 @@ import {
   atEnd,
   captureScrollAnchor,
   endInView,
+  heldAtSteadyRow,
   initialTargetLineTop,
   isShown,
   trackPlace,
@@ -41,6 +42,16 @@ describe("the end of a list of messages", () => {
     expect(place.sized(box(2000, 0, 600), 424)).toBe(400);
     place.scrolled(box(2000, 400, 600));
     expect(place.atEnd).toBe(false);
+  });
+
+  it("opens again at what is new, or at the end, once the server's page takes the place of a kept one", () => {
+    const place = trackPlace();
+    expect(place.sized(box(1200, 0, 600), undefined)).toBe(1200);
+    place.scrolled(box(1200, 600, 600));
+    place.openAgain();
+    expect(place.sized(box(2000, 600, 600), 1024)).toBe(1000);
+    place.openAgain();
+    expect(place.sized(box(2000, 600, 600), undefined)).toBe(2000);
   });
 
   it("keeps the reader's place across hiding on a narrow window and resizing beside a thread", () => {
@@ -242,5 +253,16 @@ describe("scroll position anchoring across SidePane width reflows", () => {
         preferredSeq: 50,
       }),
     ).toBe(2600);
+  });
+
+  it("holds a row in view that is as high as before when earlier messages come above the first, which then shows no author", () => {
+    // [11] was the first of the list, with its author's name, and is 38px lower below [10].
+    const snapshot = captureScrollAnchor(box(1500, 0, 660), [row(11, 28, 96), row(12, 124, 58), row(13, 182, 58)]);
+    const nextRows = [row(10, 560, 58), row(11, 618, 58), row(12, 676, 58), row(13, 734, 58)];
+    const nextBox = box(2100, 0, 660);
+    expect(anchoredScrollTop({ snapshot: heldAtSteadyRow(snapshot, nextRows), nextBox, nextRows, atEnd: false })).toBe(676 - 124);
+    // None is as high as before: the first in view, as ever.
+    expect(heldAtSteadyRow(snapshot, [row(11, 618, 58)])).toBe(snapshot);
+    expect(heldAtSteadyRow(undefined, nextRows)).toBeUndefined();
   });
 });
