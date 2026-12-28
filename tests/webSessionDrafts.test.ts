@@ -5,11 +5,12 @@ import { createActor } from "../packages/server/src/db/testing.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const refused = { status: 401, json: { error: { code: "UNAUTHENTICATED", message: "Session expired." } } };
-const keys = (id: string) => ["drafts", "taskFormDrafts", "docEditDrafts", "docCommentDrafts"].map(name => `pier.${name}.${id}`);
+/** The last two are the Doc drafts of now, each on its own; the two before them, those of a page from before. */
+const keys = (id: string) => [...["drafts", "taskFormDrafts", "docEditDrafts", "docCommentDrafts"].map(name => `pier.${name}.${id}`), ...["EDIT", "COMMENT"].map(kind => `pier.newDocDrafts.${id}:${kind}:D-2`)];
 const stored = (page: Page, id: string) => page.evaluate(
   `JSON.stringify(${JSON.stringify(keys(id))}.map(key => localStorage.getItem(key)))`,
 );
-const empty = JSON.stringify([null, null, null, null]);
+const empty = JSON.stringify(keys("").map(() => null));
 const signInAgain = async (page: Page, token: string) => {
   await page.getByRole("button", { name: /API token/i }).click();
   await page.fill("input#token", token);
@@ -28,10 +29,12 @@ describeWeb("Local drafts when a sign-in ends", () => {
       const box = page.locator(`textarea[aria-label="Message #${channelName}"]`);
       await box.fill("Still writing");
       await page.evaluate(`(() => {
-        const [, task, edit, comment] = ${JSON.stringify(keys(owner.id))};
+        const [, task, edit, comment, oneEdit, oneComment] = ${JSON.stringify(keys(owner.id))};
         localStorage.setItem(task, JSON.stringify({"T-1": {note:"answer"}}));
         localStorage.setItem(edit, JSON.stringify({"D-1": {base_version:1, content:"edit"}}));
         localStorage.setItem(comment, JSON.stringify({"D-1": {body:"comment"}}));
+        localStorage.setItem(oneEdit, JSON.stringify({"D-2": {base_version:1, content:"edit"}}));
+        localStorage.setItem(oneComment, JSON.stringify({"D-2": {body:"comment"}}));
       })()`);
       const before = await stored(page, owner.id);
       await page.route("**/api/me", route => route.fulfill(refused));

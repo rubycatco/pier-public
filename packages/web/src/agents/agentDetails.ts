@@ -146,7 +146,7 @@ export function describeAgentHealth({
   };
 }
 
-const RUNTIME_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", pi: "Pi", kimi: "Kimi Code", dsh: "DeepSeek Harness", "minimax-code": "MiniMax Code" };
+const RUNTIME_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", pi: "Pi", kimi: "Kimi Code", dsh: "DeepSeek Harness", "minimax-code": "MiniMax Code", grok: "Grok Build" };
 
 /** The harness by the name people know it under; one Pier does not know keeps the name it was given. */
 export const runtimeName = (runtime: string): string => RUNTIME_NAMES[runtime] ?? runtime;
@@ -161,6 +161,10 @@ const RUNTIME_CAVEATS: Readonly<Record<string, string>> = {
     "The computer owner's own instructions and MCP servers may reach its sessions, and Pier has no verified way to stop it " +
     "sending session logs to MiniMax. Like every runtime, it runs as the computer's owner and can write outside its " +
     "working directory.",
+  grok:
+    "Grok Build cannot turn off its own timers, which Pier forbids: that limit rests on Pier's instructions alone. " +
+    "Pier sets Grok's switches against sending sessions to xAI, but nobody has verified that they work. Like every " +
+    "runtime, it runs as the computer's owner and can write outside its working directory.",
 };
 
 /** The runtime's caveat, or undefined for one that does all Pier asks. */

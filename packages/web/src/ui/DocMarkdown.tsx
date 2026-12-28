@@ -1,4 +1,4 @@
-import { Children, createContext, isValidElement, useContext, type CSSProperties, type ReactNode } from "react";
+import { Children, createContext, isValidElement, useContext, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import type { Components } from "react-markdown";
 
 import { CHIP_BUTTON, Icon, ICON_BUTTON_SM } from "@pier/design/bits";
@@ -22,6 +22,8 @@ export interface DocMarks {
 
 /** Given around `Markdown`, which is not drawn again when they change: only the blocks that read them are. */
 export const DocMarksContext = createContext<DocMarks>({});
+/** Whether a to-do can be ticked where it is read (docPresses.ts). */
+export const DocTicksContext = createContext(false);
 
 const useMarked = (block: { readonly blockId: string } | undefined): boolean =>
   useContext(DocMarksContext).blockId === block?.blockId && block !== undefined;
@@ -118,6 +120,7 @@ function DocHeadingBlock({
     (block !== undefined && marks.blockId === block.blockId) ||
     (heading !== undefined && marks.headingSlug === heading.slug);
   const copied = heading !== undefined && marks.copiedSlug === heading.slug;
+  const copyLink = docReading.onCopySectionLink;
   const badges =
     block !== undefined && block.commentNumbers.length > 0 ? (
       <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
@@ -136,15 +139,15 @@ function DocHeadingBlock({
         {children}
         {heading && <DocFold label={heading.text} scope={docReading.scope} />}
         {badges}
-        {heading !== undefined && heading.depth <= 3 && heading.slug !== docReading.omittedLeadingH1Slug && (
-          // Kept on one line: under a long heading on a phone it takes a line of its own.
+        {copyLink !== undefined && heading !== undefined && heading.depth <= 3 && heading.slug !== docReading.omittedLeadingH1Slug && (
+          // Kept on one line: under a long heading on a phone it takes a line of its own. It makes no line higher.
           <span className={`ml-1.5 whitespace-nowrap ${copied ? "" : "opacity-0 group-hover/heading:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100"}`}>
             <button
               type="button"
               aria-label={copied ? `Copied link to ${heading.text}` : `Copy link to ${heading.text}`}
               title={copied ? "Copied link" : "Copy link to section"}
-              onClick={() => docReading.onCopySectionLink(heading)}
-              className={ICON_BUTTON_SM}
+              onClick={() => copyLink(heading)}
+              className={`${ICON_BUTTON_SM} -my-1`}
             >
               {copied ? "✓" : "#"}
             </button>
@@ -154,7 +157,7 @@ function DocHeadingBlock({
                   type="button"
                   aria-label={`${SHOW_ONLY}: ${heading.text}`}
                   onClick={() => docReading.onShowOnly(heading)}
-                  className={`${ICON_BUTTON_SM} pointer-coarse:-my-2 pointer-coarse:h-9 pointer-coarse:w-auto print:hidden`}
+                  className={`${ICON_BUTTON_SM} -my-1 pointer-coarse:-my-2 pointer-coarse:h-9 pointer-coarse:w-auto print:hidden`}
                 >
                   <Icon name="frame" className="size-3.5 pointer-coarse:hidden" />
                   {/* A finger has no hover to say what the icon does. */}
@@ -277,6 +280,10 @@ function DocRow({ node, children }: { readonly node?: object | undefined; readon
 const fromOf = (node: object | undefined): number | undefined => (node as { position?: { start?: { offset?: number } } } | undefined)?.position?.start?.offset;
 
 /** Only Doc pages need section controls, comment badges and passage highlighting. */
+function DocBox({ node: _node, ...box }: ComponentProps<"input"> & { readonly node?: object | undefined }) {
+  return <input {...box} disabled={!useContext(DocTicksContext)} readOnly />;
+}
+
 export const docComponents: Components = {
   pre: DocPreBlock,
   code: ({ node: _node, ...props }) => <code {...props} data-doc-hash={isLongHash(props.children) || undefined} />,
@@ -288,6 +295,7 @@ export const docComponents: Components = {
   h6: ({ node, children }) => <DocHeadingBlock Tag="h6" node={node}>{children}</DocHeadingBlock>,
   p: DocParagraph,
   li: DocListItem,
+  input: DocBox,
   blockquote: DocBlockquote,
   tr: DocRow,
   td: (props) => <DocCell Tag="td" {...props} />,

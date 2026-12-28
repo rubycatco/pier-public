@@ -1,12 +1,14 @@
 import { expect } from "vitest";
 
 import type { DocContentResponse } from "../packages/shared/src/protocol/index.ts";
+import { asGuide } from "./web/docWriting.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
-describeWeb("Saving a Doc from the live editor", () => {
+describeWeb("Saving a guide from the live editor", () => {
   it("waits for the saved version and retries only the read when the refresh fails", async ({ web }) => {
     const { api, browser, signIn, server } = web;
     const { doc } = await api<DocContentResponse>("POST", "/api/docs", { title: "Retry", content: "First" });
+    await asGuide(api, doc.ref);
     const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, serviceWorkers: "block" });
     try {
       const page = await context.newPage();
@@ -45,6 +47,7 @@ describeWeb("Saving a Doc from the live editor", () => {
   it("reports a conflict after navigation and keeps the refused draft", async ({ web }) => {
     const { api, browser, signIn, server } = web;
     const { doc } = await api<DocContentResponse>("POST", "/api/docs", { title: "Conflict", content: "First" });
+    await asGuide(api, doc.ref);
     const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, serviceWorkers: "block" });
     const hold = Promise.withResolvers<void>();
     try {
@@ -79,6 +82,7 @@ describeWeb("Saving a Doc from the live editor", () => {
   it("does not submit during upload or reopen a settled Doc without an explicit choice", async ({ web }) => {
     const { api, browser, signIn, server } = web;
     const { doc } = await api<DocContentResponse>("POST", "/api/docs", { title: "Upload", content: "Original" });
+    await asGuide(api, doc.ref);
     await api("PATCH", `/api/docs/${doc.ref}`, { status: "settled" });
     const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, serviceWorkers: "block" });
     const hold = Promise.withResolvers<void>();

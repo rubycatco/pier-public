@@ -94,6 +94,13 @@ export type LimitResetOutcome = (typeof LIMIT_RESET_OUTCOMES)[number];
 /** The runtimes whose limit resets Pier spends. Claude's can be spent only in Claude Code's own `/limit-reset`. */
 export const REDEEMABLE_RUNTIMES: readonly string[] = ["codex"];
 
+/**
+ * A daemon that says this in `runner:ready` may be asked to spend a limit reset: it switches none of those runtimes to
+ * another account by magpie. One from before T-2300 may just have, for the server before this one, and its word of that
+ * can still be on its way when a reset confirmed on the account before would reach it.
+ */
+export const LIMIT_RESET_FEATURE = "limit_reset";
+
 // --- Server to daemon ---
 
 /** Read the account usage of `runtime` on this machine. Answered by `runtime:usage` with the same `request_id`. */
@@ -153,6 +160,8 @@ export interface RuntimeUsageResponse {
   readonly limit?: CredentialLimitDto | undefined;
   /** The caller may spend one of the account's limit resets here now. */
   readonly can_redeem: boolean;
+  /** With `can_redeem`: names the account this usage is of, to send with the reset. Another once the runtime's sign-in changed or may have. */
+  readonly account_ref?: string | undefined;
   /** Why not, when the account holds a reset the caller cannot spend from here. */
   readonly redeem_note?: string | undefined;
 }
@@ -160,6 +169,8 @@ export interface RuntimeUsageResponse {
 /** `POST /api/runners/:id/runtime-usage/:runtime/limit-reset`. A new `idempotency_key` for each attempt; the same one to retry it. */
 export interface LimitResetBody {
   readonly idempotency_key: string;
+  /** The `account_ref` of the usage the owner confirmed on. */
+  readonly account_ref?: string | undefined;
   readonly reset_id?: string | undefined;
 }
 

@@ -245,6 +245,17 @@ export class DocSettledError extends ApiError {
   }
 }
 
+/** A page was to save by itself what agents read as soon as it is stored. */
+export class DocIsGuideError extends ApiError {
+  override readonly name = "DocIsGuideError";
+  readonly code = "DOC_IS_GUIDE";
+  readonly status = 409;
+
+  constructor(reference: string, channel: string) {
+    super(`Nothing was written to ${reference}: it is the guide of #${channel}, which agents read as soon as it is saved. Its writer has to save it.`);
+  }
+}
+
 /** The comment does not exist on this Doc, or is someone else's draft. */
 export class DocCommentNotFoundError extends ApiError {
   override readonly name = "DocCommentNotFoundError";

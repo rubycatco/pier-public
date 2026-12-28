@@ -15,8 +15,11 @@
 }
 
 /* Headings */
-.doc-editor :is(.live-h1, .live-h2, .live-h3, .live-h4, .live-h5, .live-h6) {
+.doc-editor :is(.live-h1, .live-h2, .live-h3) {
   @apply title-type text-[17px] leading-snug text-ink-950 dark:text-ink-50;
+}
+.doc-editor :is(.live-h4, .live-h5, .live-h6) {
+  @apply font-semibold;
 }
 .doc-editor .live-h1 {
   @apply text-2xl leading-snug;
@@ -142,6 +145,10 @@ tr[data-doc-covered] {
   white-space: break-spaces;
   overflow-wrap: anywhere;
   box-shadow: inset 0 0 0 1px var(--color-hairline);
+}
+/* Two cells share the line between them. */
+.doc-editor[data-row] .live-cell ~ .live-cell {
+  box-shadow: inset -1px 0 0 0 var(--color-hairline), inset 0 1px 0 0 var(--color-hairline), inset 0 -1px 0 0 var(--color-hairline);
 }
 .doc-editor[data-row="head"] .live-cell {
   @apply font-semibold text-ink-600 dark:text-ink-300;

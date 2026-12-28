@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { RUNTIME_ACCOUNT_TIMING, RUNTIME_USAGE_TIMING } from "@pier/shared/protocol";
+import { RUNTIME_ACCOUNT_TIMING, RUNTIME_LOGIN_TIMING, RUNTIME_USAGE_TIMING } from "@pier/shared/protocol";
 
+import { createOpening } from "../kept/opening.ts";
 import { serverClock } from "../serverClock.ts";
 import { ApiError, createApi } from "./client.ts";
 import { signIn } from "./signIn.ts";
@@ -36,6 +37,22 @@ describe("request deadlines", () => {
       expect(deadline).toHaveBeenCalledWith(30_000);
       expect(request.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
       expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+      deadline.mockRestore();
+    }
+  });
+
+  it("lets the server wait for a sign-in's code and for its end (T-2266)", async () => {
+    const request = answering(200, {});
+    const api = createApi("t", { fetch: request });
+    const deadline = vi.spyOn(AbortSignal, "timeout");
+    try {
+      await api.startRuntimeLogin("runner", "codex");
+      await api.runtimeLogin("runner", "codex");
+      await api.cancelRuntimeLogin("runner", "codex", "one");
+      expect(deadline.mock.calls.map(([ms]) => ms)).toEqual([RUNTIME_LOGIN_TIMING.codeWaitMs + 10_000, 30_000, RUNTIME_LOGIN_TIMING.cancelWaitMs + 10_000]);
+      const path = "/api/runners/runner/runtime-logins/codex";
+      expect(request.mock.calls.map(([url, init]) => `${init?.method} ${url}`)).toEqual([`POST ${path}`, `GET ${path}`, `DELETE ${path}/one`]);
     } finally {
       deadline.mockRestore();
     }
@@ -124,6 +141,25 @@ describe("a request", () => {
       "task",
       undefined,
       undefined,
+      undefined,
+    ]);
+  });
+
+  it("says why a GET is made on a page that waits for its sign-in to be checked, and once it was (T-2122)", async () => {
+    const fetchMock = answering(200, { tasks: [], truncated: false });
+    const opening = createOpening();
+    const api = createApi("t", { fetch: fetchMock, opening });
+
+    const waited = withFetchCause("verified", () => api.tasks("closed", 30));
+    opening.confirmed();
+    opening.connected();
+    await waited;
+    await withFetchCause("task", () => api.tasks("closed", 30));
+    await api.tasks("closed", 30);
+
+    expect(fetchMock.mock.calls.map(([, init]) => (init?.headers as Record<string, string> | undefined)?.["x-pier-cause"])).toEqual([
+      "verified",
+      "task",
       undefined,
     ]);
   });

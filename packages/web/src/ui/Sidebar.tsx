@@ -462,7 +462,7 @@ export function Sidebar({
   const openPinnedDoc = openDocRef !== undefined && pinnedDocRefSet.has(openDocRef);
   const threadsOpen = place?.kind === "activity" && place.threads === true;
   const boardOpen = place?.kind === "board" && channelView === undefined;
-  const docsOpen = (place?.kind === "docs" && channelView === undefined) || (place?.kind === "doc" && !openPinnedDoc);
+  const docsOpen = (place?.kind === "docs" && channelView === undefined) || place?.kind === "new-doc" || (place?.kind === "doc" && !openPinnedDoc);
   const runs = useRuns().data?.runs;
   const atWork = useMemo(() => runs?.filter((run) => run.status !== "idle") ?? [], [runs]);
   const footerPlaces = useMemo(

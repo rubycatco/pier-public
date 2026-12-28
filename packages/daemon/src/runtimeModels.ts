@@ -34,6 +34,8 @@ const RUNTIME_DEFAULT_EFFORT = "default";
 export interface RuntimeModelsReporter {
   /** The server welcomed a new connection: it is sent its own list, asked for it. */
   welcomed(): void;
+  /** Something changed what the runtimes offer, such as a sign-in: asks now rather than at the next turn of the clock. */
+  again(): void;
   close(): void;
 }
 
@@ -86,6 +88,7 @@ export function reportRuntimeModels(options: {
       sent = undefined;
       report();
     },
+    again: report,
     close() {
       clearInterval(timer);
     },
@@ -140,7 +143,9 @@ export function runtimeModelsLister(
  */
 export function fitted(catalog: RuntimeCatalogDto): RuntimeCatalogDto {
   const limits = RUNTIME_CATALOG_LIMITS;
-  if (catalog.status === "unavailable") return { status: "unavailable", reason: catalog.reason.slice(0, limits.reason) };
+  if (catalog.status === "unavailable") {
+    return { status: "unavailable", reason: catalog.reason.slice(0, limits.reason), ...(catalog.signed_out === true ? { signed_out: true } : {}) };
+  }
   const fits = (text: string): boolean =>
     text.length > 0 && text.length <= limits.effort && !UNRUN_EFFORTS.has(text) && text !== RUNTIME_DEFAULT_EFFORT;
   return {

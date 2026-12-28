@@ -486,12 +486,14 @@ export interface ResumeDecision {
   /** The runtime session to continue; absent for a new one. */
   readonly resume?: string;
   readonly sessionStart: SessionStart;
-  /** For `fresh_cold`: which session was not resumed and why, in a line for the log. */
+  /** Which session was not resumed and why, in a line for the log; absent when there was none. */
   readonly why?: string;
 }
 
 /** What is known of a session when its last Run's last root turn ended. */
 export interface SessionFacts {
+  /** When the Run that had it last ended. */
+  readonly endedAt: Date;
   readonly runtimeSessionId: string;
   readonly lastContextTokens: number | null;
   readonly lastTurnEndedAt: Date | null;
@@ -506,14 +508,17 @@ export interface SessionFacts {
  * (`Delivery.onlyEveryWakes`). Then the gap does not matter. Such a wake comes back every half hour or hour, often
  * enough to keep a session warm for days, and each return would read all the session has piled up since; what to do
  * is in the wake's reason and the workroom, as the cold-start contract has it (docs/DESIGN.md §4.2, item 4).
+ *
+ * `leave`: why turns that failed speak against the session, whatever its size and age (failures.ts `pastFailures`).
  */
 export function resumeDecision(
   last: SessionFacts | undefined,
   now: Date,
   policy: FreshSessionPolicy,
-  { onlyEveryWakes = false }: { readonly onlyEveryWakes?: boolean } = {},
+  { onlyEveryWakes = false, leave }: { readonly onlyEveryWakes?: boolean; readonly leave?: string | undefined } = {},
 ): ResumeDecision {
   if (last === undefined) return { sessionStart: "fresh" };
+  if (leave !== undefined) return { sessionStart: "fresh", why: `fresh session instead of resuming ${last.runtimeSessionId}: ${leave}` };
   const { runtimeSessionId, lastContextTokens: tokens, lastTurnEndedAt: endedAt } = last;
   if (tokens === null || endedAt === null) return { resume: runtimeSessionId, sessionStart: "resumed" };
   const gapMs = now.getTime() - endedAt.getTime();
@@ -543,7 +548,8 @@ const formatGap = (ms: number): string => {
  * agent and conversation, and per Task, so what was said in one never leaks
  * into another: the session of a Task continues only for that Task, and never
  * for someone merely spoken to in its workroom. Only that one session is
- * weighed: one judged cold is not replaced by an older one. A session of another runtime, from before the agent
+ * weighed: one judged cold is not replaced by an older one, nor is one that its Run ended without naming, for a Run
+ * that goes on with a session has it from the start: this one had begun anew, and left the older one behind. A session of another runtime, from before the agent
  * was switched, means nothing to this one; nor does one of a Run from before Runs kept their runtime. Nor is one
  * resumed that a Run of another runtime followed there, on any machine: switched away and back, the agent would miss
  * what that runtime handled, for only a new session is given the thread so far.
@@ -573,7 +579,6 @@ export async function lastSessionOf(
         here,
         eq(runs.runnerId, runnerId),
         eq(runs.runtime, runtime),
-        isNotNull(runs.runtimeSessionId),
         isNotNull(runs.endedAt),
       ),
     )
@@ -586,8 +591,8 @@ export async function lastSessionOf(
     .where(and(here, ne(runs.runtime, runtime), gt(runs.endedAt, last.endedAt)))
     .limit(1);
   if (followed !== undefined) return undefined;
-  const { runtimeSessionId, lastContextTokens, lastTurnEndedAt } = last;
-  return { runtimeSessionId, lastContextTokens, lastTurnEndedAt };
+  const { endedAt, runtimeSessionId, lastContextTokens, lastTurnEndedAt } = last;
+  return { endedAt, runtimeSessionId, lastContextTokens, lastTurnEndedAt };
 }
 
 const MAX_REASON_LENGTH = 200;

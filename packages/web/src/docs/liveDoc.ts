@@ -1,4 +1,4 @@
-import { EditorSelection, StateField, Transaction, type EditorState, type SelectionRange, type Line, type Text } from "@codemirror/state";
+import { EditorSelection, Facet, StateEffect, StateField, Transaction, type EditorState, type SelectionRange, type Line, type Text } from "@codemirror/state";
 import { Decoration, EditorView, keymap } from "@codemirror/view";
 
 import { blockAt, docBlocks, type DocBlock, type Span } from "./docBlocks.ts";
@@ -20,6 +20,31 @@ export function writtenBlocks(text: string): DocBlock[] {
   });
 }
 
+/** An input method is done: what it wrote is drawn now. */
+export const redrawMarks = StateEffect.define<null>();
+export const composing = (tr: Transaction): boolean => tr.isUserEvent("input.type.compose");
+/**
+ * Whether CodeMirror itself puts the letters of an input method into the page, as in Chrome on Android. The browser then
+ * writes nothing there that drawing could break, and does not tell the page when a word is done.
+ */
+export const putsInLetters = Facet.define<boolean, boolean>({ combine: (values) => values.includes(true) });
+/**
+ * The letters an input method writes, from the first one until `redrawMarks`, or until the cursor leaves them. After each
+ * Safari says that all of them are selected, and then where the cursor is. That is no move of the writer's, and nothing is
+ * drawn anew for it: CodeMirror would lose the bar after them, and read the next cell of a table as a part of them (T-2215).
+ */
+export const beingComposed = StateField.define<Span | undefined>({
+  create: () => undefined,
+  update(before, tr) {
+    if (tr.startState.facet(putsInLetters)) return undefined;
+    const was = before && { from: tr.changes.mapPos(before.from, -1), to: tr.changes.mapPos(before.to, 1) };
+    let { from, to } = tr.newSelection.main;
+    if (!composing(tr)) return was && !tr.docChanged && from >= was.from && to <= was.to && !tr.effects.some((effect) => effect.is(redrawMarks)) ? was : undefined;
+    tr.changes.iterChangedRanges((_from, _to, start, end) => { [from, to] = [Math.min(from, start), Math.max(to, end)]; });
+    return was && was.from <= to && was.to >= from ? { from: Math.min(from, was.from), to: Math.max(to, was.to) } : { from, to };
+  },
+});
+
 function reveal(text: string, selection: SelectionRange): LiveSpan {
   const blocks = writtenBlocks(text);
   const start = blockAt(blocks, selection.from);
@@ -34,7 +59,7 @@ function reveal(text: string, selection: SelectionRange): LiveSpan {
 
 /** The line at `pos` now begins as another kind of block, or a line came or went: the page draws the blocks anew. */
 function reshaped(tr: Transaction, kind: string | undefined): boolean {
-  if (!tr.docChanged || kind === "code" || tr.isUserEvent("input.type.compose")) return false;
+  if (!tr.docChanged || kind === "code" || composing(tr)) return false;
   const [before, after] = [tr.startState.doc, tr.newDoc];
   if (before.lines !== after.lines) return true;
   return lineShape(before.lineAt(tr.startState.selection.main.head).text) !== lineShape(after.lineAt(tr.newSelection.main.head).text);
@@ -57,7 +82,7 @@ export const liveSpan = StateField.define<LiveSpan>({
     });
     const from = tr.changes.mapPos(previous.from, -1);
     const to = tr.changes.mapPos(previous.to, 1);
-    const collapsed = selection.empty && !tr.startState.selection.main.empty && !tr.docChanged;
+    const collapsed = selection.empty && !tr.startState.selection.main.empty && !tr.docChanged && tr.state.field(beingComposed, false) === undefined;
     const restructure = tr.isUserEvent("input.split") || tr.isUserEvent("move.outline") || tr.isUserEvent("undo") || tr.isUserEvent("redo") || reshaped(tr, previous.kind);
     if (outside || collapsed || restructure || selection.from < from || selection.to > to) return reveal(tr.newDoc.toString(), selection);
     return tr.docChanged ? { from, to, kind: previous.kind, preview: previous.preview } : previous;

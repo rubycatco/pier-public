@@ -270,6 +270,14 @@ In the turn that is given its calls again, before why it was woken:
 
 > The last turn you were given `<conversation>` in ended before it finished (`<why>`). Pier is giving it to you again: what that turn was given, up to [`<number>`], is shown again below.
 
+After that, when its session is a new one:
+
+> This session is new and knows nothing of what was done before it. Part of the work may be done already: commits, messages, changes to the Task.
+
+A new session begun after Pier gave up on a turn there is told of that turn, until a later one there has ended well or was stopped by a person, and then the same:
+
+> A turn you were given `<conversation>` in before failed (`<why>`), and Pier stopped trying it. To read what it was given, up to [`<number>`]: `<command>`
+
 In the conversation, for people to see, at the first failure of several in a row:
 
 > Run failed (`<why>`). Pier will try again in `<n>` s.

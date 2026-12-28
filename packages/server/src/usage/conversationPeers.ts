@@ -50,23 +50,26 @@ export function freshByAgent(
     readonly sessionStart: string | null;
     readonly startedAt: Date;
     readonly lastTurnEndedAt: Date | null;
+    readonly failed: boolean;
   }[],
   since: Date,
 ): ConversationFreshByAgent[] {
-  type Tally = { fresh: number; first: number; withinHour: number; later: number; unknown: number; seen: boolean; lastTurn: Date | null };
+  type Tally = { fresh: number; first: number; withinHour: number; later: number; unknown: number; seen: boolean; failed: boolean; lastTurn: Date | null };
   const byAgent = new Map<string, Tally>();
   for (const row of rows.toSorted((a, b) => a.startedAt.getTime() - b.startedAt.getTime())) {
-    const agent = byAgent.get(row.agentHandle) ?? { fresh: 0, first: 0, withinHour: 0, later: 0, unknown: 0, seen: false, lastTurn: null };
+    const agent = byAgent.get(row.agentHandle) ?? { fresh: 0, first: 0, withinHour: 0, later: 0, unknown: 0, seen: false, failed: false, lastTurn: null };
     if ((row.sessionStart === "fresh" || row.sessionStart === "fresh_cold") && row.startedAt >= since) {
       agent.fresh += 1;
       if (!agent.seen) agent.first += 1;
       // Pier began anew because the old session had gone cold: what came before cannot have been resumed cheaply.
       else if (row.sessionStart === "fresh_cold") agent.later += 1;
-      else if (agent.lastTurn === null) agent.unknown += 1;
+      // Nor after a turn that failed, which may be why it is new (runs/failures.ts): messages sent together save nothing there.
+      else if (agent.failed || agent.lastTurn === null) agent.unknown += 1;
       else if (row.startedAt.getTime() - agent.lastTurn.getTime() < HOUR_MS) agent.withinHour += 1;
       else agent.later += 1;
     }
     agent.seen = true;
+    agent.failed = row.failed;
     agent.lastTurn = row.lastTurnEndedAt;
     byAgent.set(row.agentHandle, agent);
   }
@@ -143,7 +146,7 @@ export async function getConversationPeers(db: DbPool, actor: Actor, target: str
 
   // All the conversation's own Runs, from before the window too, so what came before each new session is known.
   const own = await db
-    .select({ agentHandle: actors.handle, sessionStart: runs.sessionStart, startedAt: runs.startedAt, lastTurnEndedAt: runs.lastTurnEndedAt })
+    .select({ agentHandle: actors.handle, sessionStart: runs.sessionStart, startedAt: runs.startedAt, lastTurnEndedAt: runs.lastTurnEndedAt, failed: sql<boolean>`${runs.status} = 'failed'` })
     .from(runs)
     .innerJoin(actors, eq(actors.id, runs.agentId))
     .where(eq(runs.targetConversationId, conversation.id))

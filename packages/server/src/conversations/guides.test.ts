@@ -13,15 +13,18 @@ let database: Database;
 let api: ApiClient;
 let workspace: Workspace;
 let channel: string;
+/** The channels whose viewers were told to read the list again. */
+let told: string[];
 
 beforeAll(async () => {
   database = await createPgliteDatabase();
-  api = apiClient(createApp({ db: database.db, isDraining: () => false }));
+  api = apiClient(createApp({ db: database.db, isDraining: () => false, onChannelArchivedChanged: (id) => told.push(id) }));
 });
 afterAll(async () => {
   await database.close();
 });
 beforeEach(async () => {
+  told = [];
   workspace = await database.db.transaction(seedWorkspace);
   channel = `#${workspace.channelName}`;
 });
@@ -35,6 +38,13 @@ const written = async (body: Record<string, unknown> = {}, as: { token: string }
 const snapshotFor = (conversationId: string, agentId = workspace.agentId) => guideSnapshotFor(database.db, agentId, conversationId);
 
 describe("binding a guide to a channel", () => {
+  it("tells the pages that are open, since a guide is no longer saved by itself (T-2148)", async () => {
+    const doc = await written();
+    for (const guide of [doc.ref, doc.ref, null, null]) expect((await api.setGuide(workspace.owner, channel, guide)).status).toBe(200);
+    // Once for each change.
+    expect(told).toEqual([workspace.channelId, workspace.channelId]);
+  });
+
   it("is for owners, and shows the guide to whoever sees the channel", async () => {
     const doc = await written({ home: channel });
 

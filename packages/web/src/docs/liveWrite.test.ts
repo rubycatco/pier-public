@@ -6,9 +6,9 @@ import { describe, expect, it } from "vitest";
 import { outlineKeys } from "./docOutlineEdit.ts";
 import { liveKeys, liveSpan } from "./liveDoc.ts";
 import { rowCells } from "./liveLine.ts";
-import { wordsTaken } from "./liveHalves.ts";
+import { joinsRoom, wordsTaken } from "./liveHalves.ts";
 import { liveMarks, outsideMarks } from "./liveMarks.ts";
-import { formatWords, liveWriting, pasteWords, putInCell, type Format } from "./liveWrite.ts";
+import { formatWords, liveWriting, offerBlocks, pasteWords, putInCell, writeUnder, type Format } from "./liveWrite.ts";
 import { parseDoc, type MdastNode } from "./toc.ts";
 
 /** An editor without a page, with all its keys. `¦` stands for the cursor, and a second one for the other end of the selection. */
@@ -25,7 +25,7 @@ class Writer {
       selection,
       extensions: [
         EditorState.lineSeparator.of("\n"), EditorState.readOnly.of(readOnly),
-        liveSpan, liveMarks, liveWriting, outlineKeys, liveKeys, history(), keymap.of([...defaultKeymap]),
+        liveSpan, liveMarks, liveWriting, outlineKeys, liveKeys, history({ joinToEvent: joinsRoom }), keymap.of([...defaultKeymap]),
       ],
     });
     this.state = outsideMarks(state);
@@ -236,6 +236,66 @@ describe("What holds a table together", () => {
     expect(after(table("| a | b |", "| c¦c | d¦d |"), (writer) => void writer.type("x"))).toBe(table("| a | b |", "| cx¦ | d |"));
     expect(after(table("| a¦ | b |"), (writer) => pasteWords(writer.view, "x | y\nz\n"))).toBe(table("| ax \\| y z¦ | b |"));
   });
+  it.each([
+    ["| ab¦ | c¦d |", "| abX¦ | d |", "| ab¦ | d |"],
+    ["| a¦b | c¦d |", "| aX¦ | d |", "| a¦ | d |"],
+    ["| ab¦ | cd¦ |", "| abX¦ |  |", "| ab¦ |  |"],
+    ["|ab¦|c¦d|", "|abX¦|d|", "|ab¦|d|"],
+    ["|¦|c¦d|", "|X¦|d|", "|¦|d|"],
+    ["ab¦ | c¦d", "| abX¦ | d |", "| ab¦ | d |"],
+    // The marks around words in either cell stay whole.
+    ["| **ab**¦ | **c¦d** |", "| **ab**X¦ | **d** |", "| **ab**¦ | **d** |"],
+    ["| **ab¦** | [c¦d](https://a.b) |", "| **ab**X¦ | [d](https://a.b) |", "| **ab**¦ | [d](https://a.b) |"],
+    ["| ab¦ | **c d¦** |", "| abX¦ |  |", "| ab¦ |  |"],
+    ["| ab¦ | **c¦ d** |", "| abX¦ |  **d** |", "| ab¦ |  **d** |"],
+  ])("takes what is written over words of two cells into the first of them, at its very end too: %s", (row, written, deleted) => {
+    // In the head, and in a row under it.
+    for (const whole of [(line: string) => table(line), (line: string) => table("| m | n |", line)]) {
+      for (const make of [() => new Writer(whole(row)), () => turned(whole(row))]) {
+        const act = (then: (writer: Writer) => void): string => {
+          const writer = make();
+          then(writer);
+          return writer.text;
+        };
+        expect(act((writer) => writer.type("X"))).toBe(whole(written));
+        for (const event of ["input.paste", "input.type.compose.start", "input.complete"]) {
+          // An input method is not done yet: the bars that a row lacks at its ends come later.
+          if (event.includes("compose") && !row.startsWith("|")) continue;
+          expect(act((writer) => writer.put("X", event))).toBe(whole(written));
+        }
+        expect(act((writer) => writer.type("XYZ"))).toBe(whole(written.replace("X", "XYZ")));
+        expect(act((writer) => writer.put("x | y\nz\n", "input.paste"))).toBe(whole(written.replace("X", "x \\| y z")));
+        expect(act((writer) => writer.press("Backspace"))).toBe(whole(deleted));
+        // An input method has room made for it first. One undo takes back both.
+        for (const events of [["input.type"], ["input.paste"], ["input.room", "input.type.compose.start", "input.type.compose"]]) {
+          const writer = make();
+          const { state } = writer;
+          for (const event of events) writer.put(event === "input.room" ? "" : "X", event);
+          undo(writer.view);
+          expect([events, writer.state.sliceDoc(), writer.state.selection.main.toJSON()]).toEqual([events, state.sliceDoc(), state.selection.main.toJSON()]);
+        }
+      }
+    }
+  });
+  it("is as it was before the last key after one undo, when only the next cell lost words to the key before", () => {
+    const row = "| ab¦ | c¦d |";
+    // Ctrl-O on a Mac puts in a line break, which a cell does not take. It is no input method.
+    for (const next of [(writer: Writer) => writer.press("Backspace"), (writer: Writer) => writer.type("X"), (writer: Writer) => writer.put("X", "input.type.compose.start")]) {
+      const writer = new Writer(table(row));
+      expect(writer.press("Ctrl-o")).toBe(true);
+      expect(writer.text).toBe(table("| ab¦ | d |"));
+      next(writer);
+      undo(writer.view);
+      expect(writer.text).toBe(table("| ab¦ | d |"));
+      undo(writer.view);
+      expect(writer.text).toBe(table(row));
+    }
+    // Nor does what an input method made room for take in a key that writes nothing with it.
+    const writer = new Writer(table(row)).put("", "input.room");
+    writer.press("Backspace");
+    undo(writer.view);
+    expect(writer.text).toBe(table("| ab¦ | d |"));
+  });
   it("is there after any key of the editor", () => {
     const doc = table("| a a | b b |", "| c c | d d |\n| e | f |");
     const keys = [...new Set(new Writer(doc).state.facet(keymap).flat().flatMap((binding) => [binding.key, binding.mac]))];
@@ -284,6 +344,8 @@ describe("What holds a table together", () => {
           way(writer);
           tried += 1;
           const now = writer.state.sliceDoc();
+          // The first ten put words there: all of them, or nothing is done and nothing deleted either.
+          if (index < 10 && now !== text && !now.includes(["|", "\\", "x\\|y\\|z", "x y \\| z", "https://example.org/a\\|b"][index >> 1]!)) broken.push(`${index} is gone from ${from} → ${writer.text}`);
           if (right.has(now)) continue;
           if (shape(now) === wanted) right.add(now);
           else broken.push(`${index} on ${from} → ${writer.text}`);
@@ -484,6 +546,34 @@ describe("Selected words", () => {
   });
 });
 
+const offer = (marked: string) => after(marked, (writer) => offerBlocks(writer.view));
+const under = (marked: string) => after(marked, (writer) => writeUnder(writer.view));
+
+describe("The buttons of a phone", () => {
+  it("make the line an item or a to-do, whatever it was", () => {
+    expect(format("Buy rope¦", "bullet")).toBe("- Buy rope¦");
+    expect(format("## Buy¦ rope", "todo")).toBe("- [ ] Buy¦ rope");
+    expect(format("- Buy rope¦", "todo")).toBe("- [ ] Buy rope¦");
+    expect(format("| A¦ |\n| --- |", "todo")).toBe("| A¦ |\n| --- |");
+  });
+
+  it("open the list of blocks on an empty line, a new one when there are words in this", () => {
+    expect(offer("One.\n\n¦\n\nTwo.")).toBe("One.\n\n/¦\n\nTwo.");
+    expect(offer("One¦.\n\nTwo.")).toBe("One.\n\n/¦\n\nTwo.");
+    expect(offer("- One¦\n- Two\n\nLast.")).toBe("- One\n\n/¦\n\n- Two\n\nLast.");
+    expect(offer("One¦.")).toBe("One.\n\n/¦");
+  });
+});
+
+describe("A press under the last words", () => {
+  it("goes on in a new paragraph, and adds no empty lines to those that are there", () => {
+    expect(under("¦One.\n\nLast.")).toBe("One.\n\nLast.\n\n¦");
+    expect(under("¦One.\n\nLast.\n\n\n")).toBe("One.\n\nLast.\n\n¦");
+    expect(under("¦")).toBe("¦");
+    expect(under("¦One.\r\n\r\nLast.")).toBe("One.\r\n\r\nLast.\r\n\r\n¦");
+  });
+});
+
 /** What is read, with the marks and the address each word has. */
 const readWithMarks = (text: string): string => {
   const walk = (node: MdastNode & { url?: string }): string => {
@@ -636,6 +726,9 @@ describe("Words of a link or in bold, written over in part along with what is be
     // Across cells, whose bars stay.
     [`| First [ch¦art]${U} x | [bo¦at]${V} last, ^end. |\n| --- | --- |\n| A | B |`, `| First [ch]${U} | [at]${V} last, [art]${U} x \\| [bo]${V}¦end. |\n| --- | --- |\n| A | B |`],
     [`| ^First [ch¦art]${U} x | [bo¦at]${V} last |\n| --- | --- |`, `| [art]${U} x \\| [bo]${V}¦First [ch]${U} | [at]${V} last |\n| --- | --- |`],
+    ["| ab¦^ | c¦d |\n| --- | --- |", undefined],
+    ["| ab¦ | c¦^d |\n| --- | --- |", undefined],
+    ["| ab¦ | c¦d^ |\n| --- | --- |", "| ab | d \\| c¦ |\n| --- | --- |"],
     ["*c^* k ¦文 中 ¦end", "*c¦文 中¦*  k end"],
   ])("are all there when they are dragged: %j", (marked, moved) => {
     const at = marked.replaceAll("¦", "").indexOf("^");

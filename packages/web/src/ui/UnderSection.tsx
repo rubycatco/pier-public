@@ -19,6 +19,7 @@ import { findDocSection, sectionLead, sectionMarkdown } from "../docs/docSection
 import type { DocEditDraft } from "../docs/docEditDrafts.ts";
 import { checkQuote } from "../docs/docPage.ts";
 import { selectedSpan } from "../docs/docSelection.ts";
+import { hasUnsavedDocDraft } from "../docs/lateSaves.ts";
 import { sectionLandingNote } from "../docs/sectionLanding.ts";
 import { createDocReadingScope, extractDocOutline } from "../docs/toc.ts";
 import type { UnderGuard, UnderSectionItem } from "../docs/docUnder.ts";
@@ -54,7 +55,8 @@ interface Edit {
 /** The section's words in the reader's unsaved draft of the whole Doc, when that draft changes nothing else. */
 function wordsIn(draft: DocEditDraft, version: number, before: string, after: string): string | undefined {
   const { baseVersion, content } = draft;
-  if (baseVersion !== version || content.length < before.length + after.length || !content.startsWith(before) || !content.endsWith(after)) return undefined;
+  // Words whose last save got no answer are gone on with on the Doc's own page, which looks first (`docSaver.ts`).
+  if (draft.sent !== undefined || baseVersion !== version || content.length < before.length + after.length || !content.startsWith(before) || !content.endsWith(after)) return undefined;
   return content.slice(before.length, content.length - after.length);
 }
 
@@ -115,7 +117,7 @@ export function UnderSection({ docRef, section, heading, guard, onClose }: Under
   const after = content.slice(body.to);
   const lead = sectionLead(content, found, LEAD_LENGTH);
   const certain = found.landing.kind === "found";
-  const unsaved = draft !== undefined && draft.content !== content ? draft : undefined;
+  const unsaved = hasUnsavedDocDraft(draft, info.version, content) && draft.content !== content ? draft : undefined;
   const resumed = unsaved === undefined ? undefined : wordsIn(unsaved, info.version, before, after);
   const start = () => setEdit({ version: info.version, before, words: resumed ?? words, after, published: content, draft });
 
@@ -278,7 +280,7 @@ function SectionEditor({ docRef, edit, current, guard, onClose, onSaved }: {
   const next = useRef<() => void>(undefined);
   const foot = useRef<HTMLDivElement>(null);
   const save = useDocSave({
-    docRef, base: version, initial: before + edit.words + after, baseline: published, restored: draft, publish: false, onSaved,
+    docRef, base: version, initial: before + edit.words + after, baseline: published, restored: draft, publish: [], onSaved,
     seen: (text) => text.slice(before.length, text.length - after.length),
     onClose: () => (next.current ?? onClose)(),
   });

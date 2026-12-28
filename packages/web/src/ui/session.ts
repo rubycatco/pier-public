@@ -18,6 +18,7 @@ import { ACTIVITY_PAGE_SIZE } from "../activityFeed.ts";
 import type { Api, DocsQuery } from "../api/client.ts";
 import { withFetchCause } from "../api/fetchCause.ts";
 import type { DocCommentDraftStore } from "../docs/docCommentDrafts.ts";
+import type { NewDocDraftStore } from "../docs/newDocDrafts.ts";
 import type { DocEditDraftStore } from "../docs/docEditDrafts.ts";
 import { originMessageBatches, timelineTaskRefBatches } from "../messages/activity.ts";
 import type { DraftStore } from "../messages/drafts.ts";
@@ -77,6 +78,7 @@ export interface Session {
   readonly taskDrafts: TaskFormDraftStore;
   readonly docDrafts: DocEditDraftStore;
   readonly docCommentDrafts: DocCommentDraftStore;
+  readonly newDocDrafts: NewDocDraftStore;
   readonly boardView: BoardViewStore;
   /** What was answered, decided or put off through `api`, on any part of the page. */
   readonly ownReplies: OwnReplies;
@@ -113,8 +115,7 @@ export function useSession(): Session {
   return session;
 }
 
-// Lists that change rarely or are announced by the event socket. `useLiveSync`
-// marks them stale by these keys.
+// Lists that change rarely or are announced by the event socket. `useLiveSync` marks them stale by these keys.
 export function useServerVersion() {
   const { api } = useSession();
   return useQuery({ queryKey: ["version"], queryFn: () => api.version(), staleTime: LIVE_QUERY_STALE_TIME });

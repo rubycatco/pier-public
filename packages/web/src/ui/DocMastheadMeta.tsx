@@ -26,22 +26,24 @@ export interface DocMastheadMetaProps {
   /** Which view the page shows; none offers no choice, as for a Doc with one version or while it is edited. */
   readonly view: DocView | undefined;
   onView(view: DocView): void;
+  /** The Doc is not made yet, and there is nothing to say of it. The line keeps its place, so that nothing moves when there is. */
+  readonly unmade?: boolean | undefined;
 }
 
 /** The line above a Doc's text: its folder, state, Home and version, who wrote it, and where it is mentioned. */
-export function DocMastheadMeta({ info, blocks, actorsByHandle, view, onView }: DocMastheadMetaProps) {
+export function DocMastheadMeta({ info, blocks, actorsByHandle, view, onView, unmade = false }: DocMastheadMetaProps) {
   const contributors = useMemo(() => docContributors(info.created_by, blocks), [blocks, info.created_by]);
   const contributorsLabel = useMemo(() => formatDocContributorsLabel(contributors), [contributors]);
   const shownAvatars = contributors.slice(0, 4);
 
   return (
-    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-500 dark:text-ink-400">
+    <div className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-500 dark:text-ink-400 ${unmade ? "invisible" : ""}`}>
       <DocFolderBreadcrumb
         folder={info.folder ?? null}
         status={info.status === "archived" ? "archived" : undefined}
         rootLabel="Docs"
       />
-      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 max-md:order-last max-md:basis-full md:gap-x-2 md:border-l md:border-hairline md:pl-3">
+      <div className="flex min-w-0 flex-wrap items-center min-h-7 gap-x-1.5 gap-y-1 max-md:order-last max-md:basis-full md:gap-x-2 md:border-l md:border-hairline md:pl-3">
         <span className={`${CHIP} ${STATUS_TONE[info.status]}`}>{info.status}</span>
         {info.status === "working" && info.settled_version !== null && (
           <span className="font-mono text-[11px] text-ink-400 tabular-nums dark:text-ink-500">
@@ -73,15 +75,16 @@ export function DocMastheadMeta({ info, blocks, actorsByHandle, view, onView }: 
           <span>v{info.version}</span>
         </span>
         {view !== undefined && (
-          <span className="contents print:hidden">
+          <span className="max-md:order-last max-md:ml-auto print:hidden">
             <Segmented label={`Show ${info.ref}'s text or what changed in it`} options={VIEWS} labels={VIEW_LABELS} value={view} onChange={onView} />
           </span>
         )}
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className="text-ink-300 max-md:hidden dark:text-ink-600">
+          <span aria-hidden="true" className={`text-ink-300 dark:text-ink-600 ${view === undefined ? "max-md:hidden" : ""}`}>
             ·
           </span>
-          <span>Updated <time dateTime={info.updated_at}>{formatTime(info.updated_at)}</time></span>
+          {/* On a phone the switch is in this line too, and the time says enough beside the version. */}
+          <span><span className={view === undefined ? undefined : "max-md:sr-only"}>Updated </span><time dateTime={info.updated_at}>{formatTime(info.updated_at)}</time></span>
         </span>
       </div>
       <div className="ml-auto flex min-w-0 items-center gap-2">
@@ -108,7 +111,7 @@ export function DocMastheadMeta({ info, blocks, actorsByHandle, view, onView }: 
             <span className={view === undefined ? "min-w-0 max-w-36 truncate max-md:sr-only" : "sr-only"}>{contributorsLabel.text}</span>
           </div>
         )}
-        <ReferencesChip refText={info.ref} variant="compact" />
+        <ReferencesChip refText={info.ref} variant="compact" enabled={!unmade} />
       </div>
     </div>
   );

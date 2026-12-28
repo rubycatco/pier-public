@@ -1,5 +1,5 @@
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { Compartment, EditorSelection, EditorState, Text, Transaction } from "@codemirror/state";
+import { defaultKeymap, history, historyKeymap, undo } from "@codemirror/commands";
+import { Compartment, EditorSelection, EditorState, StateEffect, Text, Transaction } from "@codemirror/state";
 import { drawSelection, EditorView, highlightSpecialChars, keymap } from "@codemirror/view";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
@@ -7,11 +7,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, ty
 import { caretAt, renderedBlock, type EditPoint, type Span } from "../docs/docBlocks.ts";
 import { docCompletion } from "../docs/docCompletion.ts";
 import { outlineKeys } from "../docs/docOutlineEdit.ts";
-import { currentOffset, liveKeys, liveSpan, type LiveSpan } from "../docs/liveDoc.ts";
-import { linePrefix } from "../docs/liveLine.ts";
-import { liveMarks, outsideMarks, redrawMarks, seenSelection } from "../docs/liveMarks.ts";
-import { formatWords, liveWriting, pasteWords, putInCell, type Format } from "../docs/liveWrite.ts";
-import { layIn } from "../docs/theirChanges.ts";
+import { beingComposed, currentOffset, liveKeys, liveSpan, putsInLetters, redrawMarks, type LiveSpan } from "../docs/liveDoc.ts";
+import { joinsRoom } from "../docs/liveHalves.ts";
+import { boxAt, linePrefix } from "../docs/liveLine.ts";
+import { liveMarks, outsideMarks, seenSelection } from "../docs/liveMarks.ts";
+import { formatWords, liveWriting, offerBlocks, pasteWords, putInCell, writeUnder, type Format } from "../docs/liveWrite.ts";
+import { changesBetween, cutDoc, layIn, type TextChange } from "../docs/theirChanges.ts";
 import type { DocReadingScope } from "../docs/toc.ts";
 import { undoSteps } from "../docs/undoSteps.ts";
 import { revealFold } from "./DocFolds.tsx";
@@ -43,13 +44,22 @@ export interface EditorHands {
    * method is composing. `lay` puts it in: no step of the writer's to undo, no focus taken, and nothing on screen moves.
    */
   fit(base: string, theirs: string): { readonly from: string; readonly next: string; lay(): void } | undefined;
+  /** Puts this in place of the text as `lay` does, whatever undo then makes of it. */
+  put(text: string): void;
+  /** An input method is composing, or its words are not in the text yet. */
+  composing(): boolean;
+  /** Ticks the to-do that begins at `pos` in the text as the page draws it, or takes the tick away. */
+  tick(pos: number): void;
+  undo(): void;
+  /** Opens the list `/` opens. */
+  offerBlocks(): void;
 }
 
 export interface DocEditorProps extends LiveDocProps {
   readonly initial: string;
   /** The writer changed the text. */
   onChange(text: string): void;
-  /** The cursor went to another block, or an input method is done: what had to wait for that may come in now. */
+  /** The editor is there, the cursor went to another block, or an input method is done: what had to wait for that may come in now. */
   onSettled(): void;
   readonly hands: MutableRefObject<EditorHands | undefined>;
   onSave(): void;
@@ -57,6 +67,8 @@ export interface DocEditorProps extends LiveDocProps {
   /** Where the Doc is kept, such as `#dev`. */
   readonly home: string | undefined;
   onFiles(files: File[]): void;
+  /** Asks for files to put in, which `/` then offers. */
+  readonly onPickFiles?: (() => void) | undefined;
   readonly inserter: MutableRefObject<((text: string) => void) | undefined>;
   readonly readOnly?: boolean;
 }
@@ -147,7 +159,10 @@ function place(prose: HTMLElement, scope: DocReadingScope, span: LiveSpanPreview
   } else if (heading !== undefined) mount.dataset.heading = heading;
   for (const element of covered) element.dataset.docCovered = "";
   for (const el of covered) revealFold(el);
+  // The last block stands with the others too, as far from the one before it as it will once it is drawn.
+  const others = prose.querySelector(".markdown");
   if (first) first.before(mount);
+  else if (others?.hasChildNodes()) others.append(mount);
   else host.before(mount);
   host.dataset.docStart = String(span.from);
   // Reparenting a focused contenteditable makes WebKit collapse its selection
@@ -226,7 +241,7 @@ export function DocEditor(props: DocEditorProps) {
       extensions: [
         EditorState.lineSeparator.of("\n"),
         liveSpan,
-        docCompletion(api, queries, () => latest.current.home),
+        docCompletion(api, queries, () => latest.current.home, () => latest.current.onPickFiles),
         liveMarks,
         liveWriting,
         outlineKeys,
@@ -252,7 +267,7 @@ export function DocEditor(props: DocEditorProps) {
           };
         }),
         highlightSpecialChars(),
-        history(),
+        history({ joinToEvent: joinsRoom }),
         drawSelection(),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorView.lineWrapping,
@@ -265,9 +280,11 @@ export function DocEditor(props: DocEditorProps) {
             const { from, to } = update.state.selection.main;
             latest.current.onSelection(from, to);
           }
-          if (update.selectionSet || update.focusChanged) {
+          const held = update.state.field(beingComposed) !== undefined;
+          // What was selected right after a word was chosen is told once that word is drawn.
+          if (update.selectionSet || update.focusChanged || held !== (update.startState.field(beingComposed) !== undefined)) {
             const { from, to, empty } = update.state.selection.main;
-            latest.current.onWriting(empty || !update.view.hasFocus ? undefined : { from, to });
+            latest.current.onWriting(empty || !update.view.hasFocus || held ? undefined : { from, to });
           }
           const now = update.state.field(liveSpan).preview;
           if (now !== update.startState.field(liveSpan).preview) {
@@ -277,7 +294,12 @@ export function DocEditor(props: DocEditorProps) {
           }
         }),
         EditorView.domEventHandlers({
-          compositionstart: ime.onCompositionStart,
+          compositionstart: () => {
+            ime.onCompositionStart();
+            // The next word began: drawn now, its letters would be written twice. They are drawn when it is done.
+            clearTimeout(composed);
+            composed = undefined;
+          },
           compositionend: () => {
             ime.onCompositionEnd();
             // CodeMirror takes the composed words in up to 50 ms later.
@@ -296,14 +318,21 @@ export function DocEditor(props: DocEditorProps) {
       ],
     });
     const editor = new EditorView({ state: outsideMarks(opened), parent: host });
+    if ("editContext" in editor.contentDOM && editor.contentDOM.editContext) editor.dispatch({ effects: StateEffect.appendConfig.of(putsInLetters.of(true)) });
     function taken(files: FileList | undefined): boolean {
       const list = [...(files ?? [])];
       if (list.length === 0) return false;
       latest.current.onFiles(list);
       return true;
     }
-    move.current = ({ pos, top, extend }) => {
+    const composing = () => editor.compositionStarted || composed !== undefined;
+    const layRemote = (changes: readonly TextChange[], anchor: number, head: number) => {
+      settle.current = hold(editor);
+      editor.dispatch({ changes: [...changes], selection: { anchor, head }, annotations: [Transaction.addToHistory.of(false), Transaction.remote.of(true)] });
+    };
+    move.current = ({ pos, top, extend, under }) => {
       if (editor.composing || editor.state.readOnly) return;
+      if (under === true) return writeUnder(editor);
       const head = currentOffset(editor.state, pos);
       desiredTop.current = top;
       editor.dispatch({ selection: { anchor: extend ? editor.state.selection.main.anchor : head, head }, userEvent: "select.pointer" });
@@ -312,7 +341,7 @@ export function DocEditor(props: DocEditorProps) {
     format.current = (what) => formatWords(editor, what);
     hands.current = {
       fit(base, theirs) {
-        if (editor.compositionStarted || composed !== undefined) return undefined;
+        if (composing()) return undefined;
         const { state } = editor;
         const { anchor, head, from, to } = state.selection.main;
         const text = state.doc.toString();
@@ -320,16 +349,25 @@ export function DocEditor(props: DocEditorProps) {
         return laid && {
           from: text,
           next: laid.text,
-          lay() {
-            settle.current = hold(editor);
-            editor.dispatch({
-              changes: [...laid.changes],
-              selection: { anchor: anchor + laid.shift, head: head + laid.shift },
-              annotations: [Transaction.addToHistory.of(false), Transaction.remote.of(true)],
-            });
-          },
+          lay: () => layRemote(laid.changes, anchor + laid.shift, head + laid.shift),
         };
       },
+      put(text) {
+        const changes = changesBetween(cutDoc(editor.state.doc.toString()), cutDoc(text)).map(({ from, to, insert }) => ({ from, to, insert }));
+        const set = editor.state.changes(changes);
+        const { anchor, head } = editor.state.selection.main;
+        layRemote(changes, set.mapPos(anchor), set.mapPos(head));
+      },
+      composing,
+      tick(pos) {
+        const box = editor.state.readOnly || composing() ? undefined : boxAt(editor.state.doc.toString(), currentOffset(editor.state, pos));
+        if (box !== undefined) editor.dispatch({ changes: { from: box, to: box + 1, insert: editor.state.sliceDoc(box, box + 1) === " " ? "x" : " " }, userEvent: "input.toggle" });
+      },
+      undo() {
+        undo(editor);
+        editor.focus();
+      },
+      offerBlocks: () => offerBlocks(editor),
     };
     inserter.current = (text) => {
       if (editor.state.readOnly) return;
@@ -355,7 +393,8 @@ export function DocEditor(props: DocEditorProps) {
     if (point.format !== undefined && !readOnly) {
       editor.dispatch({ selection: { anchor: point.pos, head: point.format.to } });
       formatWords(editor, point.format.what);
-    }
+    } else if (point.under === true && !readOnly) writeUnder(editor);
+    latest.current.onSettled();
     setPreview(editor.state.field(liveSpan).preview);
     return () => {
       clearTimeout(composed);

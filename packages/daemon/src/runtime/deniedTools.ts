@@ -11,7 +11,7 @@
  *
  * Names are the runtime's own. Claude Code and DeepSeek Harness have lists: Codex
  * can turn off MCP tools alone and refuses every other name, and Antigravity, Pi,
- * Kimi and MiniMax Code cannot turn off any (OAR 0.151.0). This selects tools and is no sandbox: a shell command can
+ * Kimi, MiniMax Code and Grok Build cannot turn off any (OAR 0.154.0; Grok's question and feedback tools are off by grokHome.ts). This selects tools and is no sandbox: a shell command can
  * still publish or schedule (`gh`, `curl`, `crontab`), and messages other local Claude Code sessions send into a
  * Pier session still arrive. A tool turned off is missing from the session's tool list; a skill turned off stays
  * in the skill list and is refused when called. Agent, Workflow and the rest stay available.

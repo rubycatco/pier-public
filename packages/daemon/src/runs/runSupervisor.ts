@@ -281,7 +281,7 @@ export function agentMemories(
 
 export async function startRunSupervisor(options: RunSupervisorOptions): Promise<RunSupervisor> {
   const { pierHome, onEvent, debug } = options;
-  const loadDriver = options.loadDriver ?? loadRuntimeDriver;
+  const loadDriver = options.loadDriver ?? ((kind: RuntimeKind) => loadRuntimeDriver(kind, pierHome));
   const runs = new Map<string, SupervisedRun>();
   const memoryOf = agentMemories(options);
   /** One for every session on this machine: a session's id is its own, whichever agent it is of. */

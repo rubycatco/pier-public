@@ -160,15 +160,15 @@ describeWeb("Reading a long Doc", () => {
       await page.getByRole("button", { name: "Edit", exact: true }).tap();
       await page.locator(".cm-content").waitFor();
       await page.keyboard.insertText("New: ");
-      await save.getByText("Unsaved changes").waitFor();
+      await page.locator("[data-save-state=saving]").waitFor();
       expect(await unread()).toBe(1);
       await toggle.tap();
       const comments = page.locator("#doc-comments");
       await comments.getByText("Who decides the window?").waitFor();
       await expect.poll(unread).toBeUndefined();
       await comments.getByRole("button", { name: "Hide comments" }).tap();
-      await save.getByRole("button", { name: "Save", exact: true }).tap();
-      await save.waitFor({ state: "detached" });
+      await save.getByRole("button", { name: "Done" }).tap();
+      await page.locator("[data-save-state=saved]").waitFor();
       await page.goto(`${server.url}/#/docs`);
       await row.waitFor();
       expect(await row.getByLabel(/unread/).count()).toBe(0);

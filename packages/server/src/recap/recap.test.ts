@@ -123,6 +123,17 @@ describe("GET /api/recap", () => {
       expect([before.calls === null, after.calls, after.waits]).toEqual([false, null, null]);
     });
 
+    it("does not say that nobody was at work on a day whose turns all came to no time, as by a clock ahead", async () => {
+      const id = await run();
+      await turn(id, 1, time("25T10:00"), time("25T10:10"));
+      await turn(id, 2, time("26T09:01"), time("26T09:00"), spent(100, 10));
+      const { jobs, tokens, channels } = await recap("2026-12-26");
+      expect([jobs, tokens?.total, channels]).toEqual([null, 110, []]);
+      // Beside one whose time is known, it counts.
+      await turn(id, 3, time("26T09:10"), time("26T09:30"));
+      expect((await recap("2026-12-26")).jobs).toMatchObject({ turns: 2, running_ms: 20 * MINUTE, peak: { jobs: 1 }, peak_agents: 1 });
+    });
+
     it("counts a turn still going on up to now, once", async () => {
       const { id } = await database.db.transaction((tx) => startRun(tx, workspace));
       await turn(id, 1, time("27T09:00"), time("27T09:30"));

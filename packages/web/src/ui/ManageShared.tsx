@@ -1,6 +1,6 @@
 import { type ReactNode } from "react";
 
-import { CHIP, FIELD, Icon, ICON_BUTTON_SM, TONE, LIST_PANEL, FIELD_LABEL, PANEL, SECTION_TITLE } from "@pier/design/bits";
+import { CHIP, FIELD, FIELD_ROW, Icon, ICON_BUTTON_SM, TONE, LIST_PANEL, FIELD_LABEL, PANEL, SECTION_TITLE } from "@pier/design/bits";
 
 import { isImeComposing } from "../keyboard.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
@@ -44,7 +44,7 @@ export function SectionHead({
         {summary}
       </div>
       {action !== undefined && action !== false && (
-        <div className="ml-auto flex max-w-full flex-wrap items-center gap-1.5">{action}</div>
+        <div className={`${FIELD_ROW} ml-auto max-w-full flex-wrap gap-1.5`}>{action}</div>
       )}
     </div>
   );

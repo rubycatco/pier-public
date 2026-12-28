@@ -7,6 +7,7 @@ import type { Page } from "playwright";
 import { expect } from "vitest";
 
 import { show, SOURCE, tag, under, unsaved, world } from "./web/docUnder.ts";
+import { asGuide } from "./web/docWriting.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const taken = (page: Page) => page.locator("[data-doc-draft-taken]");
@@ -54,6 +55,7 @@ describeWeb("A section edited under a line (T-1724)", () => {
 
   it("never writes over a text the reader has unsaved in another window or place", async ({ web: { api, browser, server, signIn } }) => {
     const { rules, plan, text } = await world(api);
+    await asGuide(api, rules);
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
     const beside = await context.newPage();
     const whole = await context.newPage();

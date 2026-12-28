@@ -368,6 +368,15 @@ export async function refuseTurnEnds(db: DbPool): Promise<() => Promise<void>> {
   };
 }
 
+/** Has the database refuse to drop any usage read of a computer's runtime, until what it returns is called. */
+export async function refuseUsageDrops(db: DbPool): Promise<() => Promise<void>> {
+  await db.execute(sql`CREATE FUNCTION refuse_for_a_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused for a test'; END $$`);
+  await db.execute(sql`CREATE TRIGGER refused_for_a_test BEFORE DELETE ON runtime_usage_snapshots FOR EACH ROW EXECUTE FUNCTION refuse_for_a_test()`);
+  return async () => {
+    await db.execute(sql`DROP FUNCTION IF EXISTS refuse_for_a_test CASCADE`);
+  };
+}
+
 /** Puts a Doc in the given status, such as `archived` for tests of archived-Doc handling. */
 export async function setDocStatus(db: DbPool, docId: string, status: DocStatus): Promise<void> {
   await db.update(schema.docs).set({ status }).where(eq(schema.docs.id, docId));

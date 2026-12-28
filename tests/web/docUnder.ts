@@ -28,11 +28,8 @@ export const under = (page: Page) => page.locator("[data-under-section]");
 export const tag = (page: Page, ref: string) => page.locator(`.doc-prose > .markdown [data-pier-ref="${ref}"]`).first();
 /** What this reader has not saved, by Doc. */
 export const unsaved = (page: Page) => page.evaluate(`(() => {
-  for (let at = 0; at < localStorage.length; at += 1) {
-    const value = localStorage.getItem(localStorage.key(at));
-    if (value.includes('"base_version"')) return JSON.parse(value);
-  }
-  return {};
+  const kept = Object.entries(localStorage).filter(([name]) => name.startsWith("pier.newDocDrafts.") && name.includes(":EDIT:"));
+  return Object.assign({}, ...kept.map(([, value]) => JSON.parse(value)));
 })()`) as Promise<Record<string, { base_version: number; content: string }>>;
 
 export async function show(page: Page, link: Locator): Promise<void> {

@@ -119,9 +119,14 @@ export interface DocMergeInput {
   readonly resolutions?:
     | readonly { readonly theirs: string; readonly yours: string; readonly base_block: number; readonly take: "theirs" | "yours" }[]
     | undefined;
+  /**
+   * Merge no place by itself that `yours` changed otherwise than `theirs`: each is a conflict, also where both would fit.
+   * What both changed next to each other is one place then, as one side's words may be among the other's there.
+   */
+  readonly ask?: boolean | undefined;
 }
 
-export function mergeDocs({ base, theirs, yours, theirAuthorIds, guard, resolutions = [] }: DocMergeInput): DocMergeResult {
+export function mergeDocs({ base, theirs, yours, theirAuthorIds, guard, resolutions = [], ask = false }: DocMergeInput): DocMergeResult {
   const [b, t, y] = [base.blocks, theirs.blocks, yours.blocks];
   const toTheirs = matchTexts(b.map(textOf), t.map(textOf));
   const toYours = matchTexts(b.map(textOf), y.map(textOf));
@@ -151,7 +156,7 @@ export function mergeDocs({ base, theirs, yours, theirAuthorIds, guard, resoluti
       });
     }
   };
-  for (const group of groupHunks(hunksOf(toTheirs, t.length), hunksOf(toYours, y.length))) {
+  for (const group of groupHunks(hunksOf(toTheirs, t.length), hunksOf(toYours, y.length), ask)) {
     keepUnchanged(group.baseFrom);
     atBase = group.baseTo;
 
@@ -172,7 +177,7 @@ export function mergeDocs({ base, theirs, yours, theirAuthorIds, guard, resoluti
     };
     if (group.yours.length === 0) {
       pieces.push(...(theirPieces.length === baseBlocks.length ? theirPieces.map((piece, k) => pairedWith(piece, k, yourPieces, "yours")) : theirPieces));
-    } else if (group.theirs.length === 0) {
+    } else if (group.theirs.length === 0 && !ask) {
       // Only the submission changed these blocks. Its blocks stand in for theirs one for one, in order; what
       // is left over on its side was added, on theirs removed. Each pair, addition and removal is judged on its own.
       const paired = Math.min(theirPieces.length, yourPieces.length);
@@ -202,7 +207,7 @@ export function mergeDocs({ base, theirs, yours, theirAuthorIds, guard, resoluti
         const baseAfter = baseBlocks.length === theirPieces.length ? baseBlocks[k]?.after : yourPiece.yours.after;
         pieces.push({ ...piece, yours: yourPiece.yours, ...(baseAfter === undefined ? {} : { baseAfter }) });
       });
-    } else if (group.baseFrom === group.baseTo) {
+    } else if (group.baseFrom === group.baseTo && !ask) {
       // Both added text at the same place: neither changed a block, so both stay.
       pieces.push(...theirPieces, ...yourPieces);
     } else {
@@ -281,9 +286,9 @@ function hunksOf(match: readonly number[], sideLength: number): Hunk[] {
 /**
  * Hunks of both sides put together where they touch the same base blocks, or
  * add text at the same place. Changes to neighbouring blocks stay apart: that
- * is what merging block by block is for.
+ * is what merging block by block is for. With `near` they go together as well.
  */
-function groupHunks(theirs: readonly Hunk[], yours: readonly Hunk[]): Group[] {
+function groupHunks(theirs: readonly Hunk[], yours: readonly Hunk[], near: boolean): Group[] {
   const all = [...theirs.map((hunk) => ({ hunk, side: "theirs" as const })), ...yours.map((hunk) => ({ hunk, side: "yours" as const }))]
     .toSorted((a, z) => a.hunk.baseFrom - z.hunk.baseFrom || a.hunk.baseTo - z.hunk.baseTo);
   const groups: { baseFrom: number; baseTo: number; theirs: Hunk[]; yours: Hunk[] }[] = [];
@@ -291,7 +296,8 @@ function groupHunks(theirs: readonly Hunk[], yours: readonly Hunk[]): Group[] {
     const last = groups.at(-1);
     const touches =
       last !== undefined &&
-      ((hunk.baseFrom < last.baseTo && last.baseFrom < hunk.baseTo) ||
+      ((near && hunk.baseFrom <= last.baseTo) ||
+        (hunk.baseFrom < last.baseTo && last.baseFrom < hunk.baseTo) ||
         (hunk.baseFrom === hunk.baseTo && last.baseFrom === last.baseTo && hunk.baseFrom === last.baseFrom) ||
         (hunk.baseFrom === hunk.baseTo && last.baseFrom < hunk.baseFrom && hunk.baseFrom < last.baseTo) ||
         (last.baseFrom === last.baseTo && hunk.baseFrom < last.baseFrom && last.baseFrom < hunk.baseTo));

@@ -22,13 +22,14 @@ import { expect } from "vitest";
 import * as schema from "../packages/server/src/db/schema.ts";
 import { createActor, type TestActor } from "../packages/server/src/db/testing.ts";
 
+import { asGuide } from "./web/docWriting.ts";
 import { describeWeb, type WebApi, webTest as it } from "./web/harness.ts";
 
 const activeElementText = (page: Page): Promise<string | undefined> =>
   page.evaluate("document.activeElement?.textContent?.trim()") as Promise<string | undefined>;
 
 const getStoredDocDrafts = (page: Page, actorId: string): Promise<string | null> =>
-  page.evaluate(`localStorage.getItem(${JSON.stringify(`pier.docEditDrafts.${actorId}`)})`) as Promise<string | null>;
+  page.evaluate((mine) => Object.entries(localStorage).find(([name]) => name.startsWith(mine))?.[1] ?? null, `pier.newDocDrafts.${actorId}:EDIT:`);
 
 async function replaceEditorText(page: Page, docRef: string, nextText: string): Promise<void> {
   const selector = `.cm-content[aria-label="Text of ${docRef}"]`;
@@ -64,6 +65,8 @@ describeWeb("Doc body editing drafts, merge base preservation, and Cancel confir
       content,
       home: channel,
     });
+    // A guide: a Doc that saves itself has drafts too, but hardly for longer than a moment (webDocSaves.test.ts).
+    await asGuide(api, created.doc.ref);
     return created.doc.ref;
   };
 

@@ -116,7 +116,7 @@ export function Board({
   const [revealFilters, setRevealFilters] = useState(false);
   const openTaskRef = taskRef?.toUpperCase();
   const { open: hasRightPane, wide: roomForPane, show } = usePane();
-  const { sources, open, inbox, inboxError, inboxFromKept, actors: actorsQuery, waiting, runs: live } = useLiveWork();
+  const { sources, open, inbox, inboxError, inboxFromKept, actors: actorsQuery, waiting, runs: live, wakes } = useLiveWork();
   const { runs } = sources;
   const closed = useTasks("closed");
   const channels = useChannels().data?.channels ?? [];
@@ -441,7 +441,12 @@ export function Board({
 
   // Ready once the open Task's card is drawn: a column shown for it comes a render after the columns.
   const paneCardShown = openTaskRef === undefined || (displayedColumns !== undefined && hasBoardCard(displayedColumns, openTaskRef));
-  useBoardPaneScroll({ scroller: boardScroller, cards: cardElements, openTaskRef, ready: displayedColumns !== undefined && paneCardShown });
+  // Every list that has a say in where a line stands. One that failed is not waited for.
+  const listsToCome = inboxFromKept || (inbox === undefined && !inboxError) ||
+    [open, waiting, closed, actorsQuery, live, wakes].some((list) => list.isPending || list.isPlaceholderData);
+  const keepOpenTaskInSight = useBoardPaneScroll({
+    scroller: boardScroller, cards: cardElements, openTaskRef, ready: displayedColumns !== undefined && paneCardShown, listsToCome,
+  });
 
   const openCardFromClick = useCallback((ref: string, opener?: HTMLElement | null) => {
     show(hashForTarget(ref), opener ?? cardElements.current.get(ref));
@@ -707,6 +712,7 @@ export function Board({
                 emptyNote={folded > 0 || hasDropdownFilters || outcome !== undefined || onlyNotInBuild ? emptyBoard : undefined}
                 scrollerRef={boardScroller}
                 chosen={[openTaskRef, assignee, homeFilter, byWork, phone, ...out].join(" ")}
+                onDrawn={keepOpenTaskInSight}
                 me={me}
                 agents={sources.agents}
                 runs={runs}

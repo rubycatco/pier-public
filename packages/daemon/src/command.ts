@@ -94,7 +94,7 @@ const NOT_IN_A_RUN: ReadonlySet<PierVerb<"daemon">> = new Set(["run", "login", "
 
 const DEFAULT_URL = "http://127.0.0.1:3000";
 /** Runtimes the daemon can drive; at least one must be on the service's PATH. */
-const RUNTIME_COMMANDS = ["claude", "codex", "agy", "pi", "kimi", "dsh", "mcode"] as const;
+const RUNTIME_COMMANDS = ["claude", "codex", "agy", "pi", "kimi", "dsh", "mcode", "grok"] as const;
 /** Variables install takes along by itself, or must not take from a name. */
 const SET_BY_INSTALL = new Set(["PATH", "PIER_URL", "PIER_RUNNER_TOKEN", "PIER_HOME"]);
 

@@ -5,14 +5,14 @@
  * is put among such words, theirs end before it: Markdown has no link in a link.
  */
 
-import { ChangeSet, EditorState, Text, Transaction, type TransactionSpec } from "@codemirror/state";
+import { ChangeSet, EditorState, StateField, Text, Transaction, type TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
 import type { Span } from "./docBlocks.ts";
 import { addressLast, lettersRead } from "./docFormat.ts";
 import { liveSpan } from "./liveDoc.ts";
 import { linePrefix } from "./liveLine.ts";
-import { marksOf, pastMarks, seenSelection, touchesMarks, unseen, wrapsIn, type Wrap } from "./liveMarks.ts";
+import { fillsCell, inBareCell, marksOf, pastMarks, seenSelection, touchesMarks, unseen, wrapsIn, type Wrap } from "./liveMarks.ts";
 
 /** Words of which only a part is taken, with their marks as they are written. */
 interface Half {
@@ -57,6 +57,9 @@ function putBefore(text: string, marks: readonly string[]): { readonly gap: numb
   const gap = count === marks.length ? "" : /^[ \t]*(?:\r?\n[ \t>]*)?/.exec(text)![0];
   return { gap: gap.length, insert: marks.slice(0, count).join("") + gap + marks.slice(count).join("") };
 }
+
+/** What `clearFirst` does. A name and no annotation: the filters of a table row keep only the name. */
+const ROOM = "input.room";
 
 /** Whether someone writes over what is selected or deletes it. A mark put on or taken off is not that. */
 function writesOver(tr: Transaction): boolean {
@@ -181,18 +184,20 @@ function mendOf(tr: Transaction): Mend | undefined {
   if (!tr.docChanged || !(put || writesOver(tr))) return undefined;
   const { startState: state } = tr;
   const { main } = state.selection;
-  // CodeMirror, and `clearFirst`, make room with an `input` of nothing for what an input method is about to write.
-  const room = tr.annotation(Transaction.userEvent) === "input";
+  // CodeMirror, with an `input` of nothing, and `clearFirst` make room for what an input method is about to write.
+  const room = tr.annotation(Transaction.userEvent) === "input" || tr.isUserEvent(ROOM);
   const pieces: Piece[] = [];
   // In a table each cell has its own, since the bars between them stay.
   tr.changes.iterChanges((from, to, start, end, inserted) => {
     const words = inserted.toString();
     const brought = put ? wrapsIn(words) : [];
     const ends = put && (/\n[ \t\r>]*\n/.test(words) || words.split("\n").slice(1).some((line) => linePrefix(line) !== undefined));
-    if (brought.length === 0 && !ends && !(put && (ADDRESS.test(words) || /^\s|\s$/.test(words))) && (from === to || from >= main.to || to <= main.from)) return;
+    // From the very end of a cell on, no words of it go for those that are written there.
+    const over = from < main.to && (to > main.from || (from === to && to === main.from));
+    if (!over && brought.length === 0 && !ends && !(put && (ADDRESS.test(words) || /^\s|\s$/.test(words)))) return;
     const apart = inserted.lines > 1;
     // Spaces alone go beside the marks: `**a **` would not be read as bold.
-    pieces.push({ from, to, start, end, apart, words, brought, ends, writing: !apart && (/\S/.test(words) || (room && pieces.length === 0)) });
+    pieces.push({ from, to, start, end, apart, words, brought, ends, writing: !apart && (/\S/.test(words) || (room && from === main.from)) });
   }, true);
 
   /** With the marks of `without` taken off their words. */
@@ -226,7 +231,8 @@ function mendOf(tr: Transaction): Mend | undefined {
         const [was, now] = [state.sliceDoc(taken.from, seen), lead + rest];
         let kept = 0;
         while (kept < was.length && was[kept] === now[kept]) kept += 1;
-        cursor ??= first + (writing ? lead.length : left.gap > 0 ? left.inner.length : kept);
+        // Where the selection began at the very end of a cell, only the next one has a place here.
+        cursor ??= from > main.from ? main.from : first + (writing ? lead.length : left.gap > 0 ? left.inner.length : kept);
       }
       // Where one writes they stay as they are: the next letter may put it right.
       if (!writing || put) tightOnes.push(...[...before, ...after, ...opened, ...(put ? around : [])].filter(({ open }) => tight(open)).map((half) => half.words.from));
@@ -323,15 +329,33 @@ const keepHalves = EditorState.transactionFilter.of((tr) => {
 });
 
 /**
- * An input method writes into the page by itself, and stops when the marks around its letters change. What it is to write
- * over goes before its first letter, as CodeMirror does with a selection of several lines.
+ * An input method writes into the page by itself, and stops when the marks around its letters change, or the cell they are
+ * in. What it is to write over goes before its first letter, as CodeMirror does with a selection of several lines. A cell
+ * with nothing at all in it gets a space, or there would be none to write in. Safari takes the letters out before it puts
+ * the chosen word in, and a cell with nothing else goes with them: one that is selected whole is emptied first there too.
  */
 function clearFirst(_event: Event, view: EditorView): void {
   const { state } = view;
-  const { main } = state.selection;
-  if (view.compositionStarted || state.readOnly || main.empty || !touchesMarks(state, main)) return;
-  view.dispatch({ changes: { from: main.from, to: main.to }, selection: { anchor: main.from }, userEvent: "input" });
+  const { main: { from, to, empty } } = state.selection;
+  const emptied = () => navigator.vendor.startsWith("Apple") && fillsCell(state, { from, to });
+  if (view.compositionStarted || state.readOnly || !(empty ? inBareCell(state) : touchesMarks(state, { from, to }) || emptied())) return;
+  const room = (insert: string) => state.update({ changes: { from, to, insert }, selection: { anchor: from }, userEvent: ROOM });
+  const cleared = room("");
+  if (!inBareCell(cleared.state)) return view.dispatch(cleared);
+  view.dispatch(room(" "));
+  // CodeMirror leaves the page's cursor before the new cell, which is the same place to it, but not to Safari.
+  const { node, offset } = view.domAtPos(view.state.selection.main.head);
+  view.contentDOM.ownerDocument.getSelection()?.collapse(node, offset);
 }
+
+/** Whether the last change was `clearFirst`. A key such as Ctrl-O sends a plain `input` as well, and is a step of its own to undo. */
+const roomMade = StateField.define<boolean>({
+  create: () => false,
+  update: (made, tr) => (tr.docChanged ? tr.isUserEvent(ROOM) : made),
+});
+/** One undo takes back what an input method wrote and the room made for it, also where that was in the next cell alone. */
+export const joinsRoom = (tr: Transaction, adjacent: boolean): boolean =>
+  adjacent || (tr.isUserEvent("input.type.compose") && tr.startState.field(roomMade));
 
 /** What is seen of the selected words, each with both of its marks. Where all that a pair is around is moved away, the pair goes with it; a copy of just those words is plain. */
 export function wordsTaken(state: EditorState, moved: boolean): string {
@@ -364,6 +388,7 @@ const copyWhole = EditorView.clipboardOutputFilter.of((text, state) => {
 
 export const liveHalves = [
   keepHalves,
+  roomMade,
   copyWhole,
   EditorView.domEventObservers({
     compositionstart: clearFirst,

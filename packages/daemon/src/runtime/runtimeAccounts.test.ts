@@ -2,10 +2,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { describe, expect, it } from "vitest";
 
-import type { RuntimeAccountRequestFrame, RuntimeAccountResultFrame, RuntimeUsageDto } from "@pier/shared/protocol";
+import type { RuntimeAccountRequestFrame, RuntimeAccountResultFrame } from "@pier/shared/protocol";
 
-import { LoginGate } from "./loginGate.ts";
-import { accountsOf, createRuntimeAccounts, signedInAs, signInChecks, type Exec, type Finished } from "./runtimeAccounts.ts";
+import { LoginGate, loginGates } from "./loginGate.ts";
+import { accountsOf, createRuntimeAccounts, signedInAs, type Exec, type Finished } from "./runtimeAccounts.ts";
 
 /** magpie's own words, as `magpie accounts claude --json` printed them on a Mac (0.1.6462), with neutral names. */
 const LISTED = JSON.stringify([
@@ -16,33 +16,16 @@ const LISTED = JSON.stringify([
 const STATUS = (email: string, orgName?: string) => JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email, ...(orgName === undefined ? {} : { orgName }) });
 const ok = (stdout = ""): Finished => ({ code: 0, stdout, stderr: "", timedOut: false, missing: false });
 
-/** `magpie accounts codex --json` on a Mac (0.1.6462): the same rows, of the other agent. */
-const CODEX_LISTED = JSON.stringify([
-  { agent: "codex", user: "ada@example.com", plan: "pro", active: true, on: true, windows: [{ name: "7 days", used: 100, remaining: 0 }], balance: "12.50 credits" },
-  { agent: "codex", user: "bob@example.com", plan: "plus", active: false, on: true, windows: [] },
-]);
-const usageOf = (account?: string): RuntimeUsageDto => ({ status: "available", ...(account === undefined ? {} : { account }), rate_limited: false, windows: [] });
-
-function machine(
-  answers: { switch?: Finished; status?: Finished; list?: Finished; usage?: RuntimeUsageDto; settled?: (runtime: string) => Promise<void> } = {},
-  runtime = "claude",
-) {
+function machine(answers: { switch?: Finished; status?: Finished; list?: Finished } = {}, runtime = "claude") {
   const ran: string[] = [];
   const exec: Exec = async (file, args) => {
     ran.push([file, ...args].join(" "));
     if (args[0] === "accounts" && args[1] === "switch") return answers.switch ?? ok(`✓ ${runtime} is now signed in`);
     if (args[0] === "auth") return answers.status ?? ok(STATUS("ada@example.com", "Keel"));
-    return answers.list ?? ok(args[1] === "codex" ? CODEX_LISTED : LISTED);
+    return answers.list ?? ok(LISTED);
   };
-  const gates = new Map([
-    ["claude", new LoginGate()],
-    ["codex", new LoginGate()],
-  ]);
-  const checks = signInChecks(async (kind) => {
-    ran.push(`${kind} usage read`);
-    return answers.usage ?? usageOf("bob@example.com");
-  });
-  const accounts = createRuntimeAccounts({ gates, checks, exec, ...(answers.settled === undefined ? {} : { settled: answers.settled }) });
+  const gates = loginGates();
+  const accounts = createRuntimeAccounts({ gates, exec });
   const ask = async (switchTo?: string): Promise<RuntimeAccountResultFrame> => {
     const sent: RuntimeAccountResultFrame[] = [];
     const frame: RuntimeAccountRequestFrame = { type: "runtime:account_request", request_id: "r-1", runtime, ...(switchTo === undefined ? {} : { switch_to: switchTo }) };
@@ -50,7 +33,7 @@ function machine(
     expect(sent).toHaveLength(1);
     return sent[0] as RuntimeAccountResultFrame;
   };
-  return { ran, gate: gates.get(runtime) as LoginGate, gates, accounts, ask };
+  return { ran, gate: gates.get(runtime) as LoginGate, gates, ask };
 }
 
 describe("magpie's accounts (T-649)", () => {
@@ -62,10 +45,6 @@ describe("magpie's accounts (T-649)", () => {
     ]);
     expect(accountsOf("not json")).toBeUndefined();
     expect(accountsOf(JSON.stringify([{ agent: "codex", user: "x@example.com" }]))).toEqual([]);
-    expect(accountsOf(CODEX_LISTED, "codex")).toEqual([
-      { id: "ada@example.com", email: "ada@example.com", plan: "pro", active: true, windows: [{ name: "7 days", used: 100, remaining: 0 }], balance: "12.50 credits" },
-      { id: "bob@example.com", email: "bob@example.com", plan: "plus", active: false },
-    ]);
     expect(accountsOf(LISTED, "codex")).toEqual([]);
     expect(signedInAs(STATUS("ada@example.com", "Keel"))).toEqual({ email: "ada@example.com", organization: "Keel" });
     expect(signedInAs(JSON.stringify({ loggedIn: false }))).toEqual({});
@@ -157,93 +136,23 @@ describe("magpie's accounts (T-649)", () => {
   });
 
   it("refuses runtimes Pier does not switch, and runs nothing for them", async () => {
-    for (const runtime of ["pi", "antigravity", "constructor"]) {
-      const { ask, ran, accounts } = machine({}, runtime);
-      expect(await ask("bob@example.com")).toMatchObject({ outcome: "unsupported", reason: expect.stringContaining("claude, codex") });
+    // Codex is one that a server from before T-2300 may still ask for.
+    for (const runtime of ["pi", "codex", "grok", "constructor"]) {
+      const { ask, ran, gates } = machine({}, runtime);
+      for (const wanted of [undefined, "bob@example.com"]) {
+        expect(await ask(wanted)).toMatchObject({ outcome: "unsupported", reason: expect.stringContaining("claude only") });
+      }
       expect(ran).toEqual([]);
-      expect(accounts.gateOf(runtime)).toBeUndefined();
+      expect([...gates.values()].every((gate) => gate.generation() === 0)).toBe(true);
     }
-  });
-});
-
-describe("Codex's accounts, by the same steps (T-749)", () => {
-  it("lists magpie's Codex accounts", async () => {
-    const { ask, ran } = machine({}, "codex");
-    expect(await ask()).toMatchObject({ outcome: "listed", accounts: [{ id: "ada@example.com", active: true }, { id: "bob@example.com", active: false }] });
-    expect(ran).toEqual(["magpie accounts codex --json"]);
-  });
-
-  it("switches, then checks with a usage read begun after the switch, and moves only Codex's generation on", async () => {
-    const { ask, ran, gates } = machine({}, "codex");
-    expect(await ask("bob@example.com")).toMatchObject({
-      outcome: "switched",
-      from: "ada@example.com",
-      accounts: [{ id: "ada@example.com", active: false }, { id: "bob@example.com", active: true }],
-    });
-    expect(ran).toEqual(["magpie accounts codex --json", "magpie accounts switch codex bob@example.com", "codex usage read"]);
-    expect(gates.get("codex")?.generation()).toBe(1);
-    expect(gates.get("claude")?.generation()).toBe(0);
-  });
-
-  it("does nothing for the account in use or one magpie does not keep", async () => {
-    for (const [wanted, outcome] of [["ada@example.com", "same"], ["dee@example.com", "unknown_account"]] as const) {
-      const { ask, ran, gate } = machine({}, "codex");
-      expect((await ask(wanted)).outcome).toBe(outcome);
-      expect(ran).toEqual(["magpie accounts codex --json"]);
-      expect(gate.generation()).toBe(0);
-    }
-  });
-
-  it("changes nothing when magpie refuses", async () => {
-    const { ask, ran, gate } = machine({ switch: { ...ok(), code: 1, stderr: "magpie: no such account\n" } }, "codex");
-    expect(await ask("bob@example.com")).toMatchObject({ outcome: "failed", reason: expect.stringContaining("no such account") });
-    expect(ran).not.toContain("codex usage read");
-    expect(gate.generation()).toBe(0);
-  });
-
-  it("answers unknown when Codex does not name the account asked for, having moved the generation on", async () => {
-    const cases: readonly (readonly [RuntimeUsageDto, string])[] = [
-      [{ status: "unavailable", reason: "It did not report its usage in time." }, "did not say which account"],
-      [usageOf(), "did not say which account"],
-      [usageOf("ada@example.com"), "says it is signed in to ada@example.com"],
-      [{ status: "reauth_required", reason: "Sign in again." }, "signed in to no account"],
-    ];
-    for (const [usage, reason] of cases) {
-      const { ask, gate } = machine({ usage }, "codex");
-      expect(await ask("bob@example.com")).toMatchObject({ outcome: "unknown", reason: expect.stringContaining(reason) });
-      expect(gate.generation()).toBe(1);
-    }
-  });
-
-  it("answers unknown when two accounts share the email Codex names: it cannot say which it is on", async () => {
-    const list = ok(
-      JSON.stringify([
-        { agent: "codex", user: "ada@example.com", active: true },
-        { agent: "codex", user: "bob@example.com · Keel", active: false },
-        { agent: "codex", user: "bob@example.com · Other", active: false },
-      ]),
-    );
-    const { ask } = machine({ list }, "codex");
-    expect(await ask("bob@example.com · Keel")).toMatchObject({ outcome: "unknown", reason: expect.stringContaining("more than one account") });
-  });
-
-  it("waits for a limit reset being spent, and says it is switching from when it was asked until it has answered", async () => {
-    let spent: (() => void) | undefined;
-    const settled = (): Promise<void> => new Promise<void>((resolve) => (spent = resolve));
-    const { ask, ran, accounts } = machine({ settled }, "codex");
-    expect(accounts.switching("codex")).toBe(false);
-    const asking = ask("bob@example.com");
-    await sleep(5);
-    expect(accounts.switching("codex")).toBe(true);
-    expect(accounts.switching("claude")).toBe(false);
-    expect(ran).toEqual([]);
-    spent?.();
-    expect((await asking).outcome).toBe("switched");
-    expect(accounts.switching("codex")).toBe(false);
   });
 });
 
 describe("the login gate", () => {
+  it("is there for each runtime whose account Pier changes, with magpie or by a code", () => {
+    expect([...loginGates().keys()].toSorted()).toEqual(["claude", "codex", "grok"]);
+  });
+
   it("lets a switch begin only once the sessions being opened have opened, and opens none until it is over", async () => {
     const gate = new LoginGate();
     let opened!: () => void;

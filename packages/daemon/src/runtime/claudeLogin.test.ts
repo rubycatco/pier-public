@@ -70,6 +70,7 @@ describe("whether Claude Code is logged in (T-1454)", () => {
     expect(await oarDriver(saysWhetherClaudeIsLoggedIn(runtime, execSaying(LOGGED_OUT))).listModels?.(process.cwd())).toEqual({
       status: "unavailable",
       reason: "It is not logged in on this machine.",
+      signed_out: true,
     });
     expect(listings()).toBe(0);
   });

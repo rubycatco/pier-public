@@ -24,6 +24,7 @@ import type {
 } from "@botiverse/oar/browser";
 
 import {
+  loginRuntime,
   REDEEMABLE_RUNTIMES,
   RUN_LOG_LIMITS,
   RUNTIME_USAGE_LIMITS,
@@ -38,10 +39,12 @@ import { summarizeToolCall, type ActivityContext } from "../runs/activitySummary
 import { inputParts } from "../runs/contextParts.ts";
 import { saysWhetherClaudeIsLoggedIn } from "./claudeLogin.ts";
 import { deniedTools } from "./deniedTools.ts";
+import { inPiersGrokHome } from "./grokHome.ts";
 import { isAdapterQueued, isRootEvent, observeCarriedDispatches, runtimeEvent, saysWhenRead } from "./oarEvents.ts";
 import { borrowPiPackages, PI_PACKAGES_MISSING } from "./piPackages.ts";
 import { ISOLATED_RUNTIME_IDS, isolatedPanelCapability } from "./oarIsolatedPanel.ts";
 import { isolatedDriver } from "./oarIsolatedSession.ts";
+import { signInBy } from "./oarSignIn.ts";
 import { sandboxedCommand, whyNotSandboxed } from "./signalSandbox.ts";
 import {
   ResumeTargetMissingError,
@@ -59,13 +62,14 @@ import {
   type RuntimeKind,
   type SideAnswer,
   type SideQuestionOptions,
+  type SignInOptions,
 } from "./runtimeSession.ts";
 
 /**
  * Loads the adapter for one runtime, and nothing for the others: each pulls in
- * its vendor's protocol code, and most daemons run only one.
+ * its vendor's protocol code, and most daemons run only one. `pierHome` is the daemon's own directory.
  */
-export async function loadRuntimeDriver(kind: RuntimeKind): Promise<RuntimeDriver> {
+export async function loadRuntimeDriver(kind: RuntimeKind, pierHome: string): Promise<RuntimeDriver> {
   switch (kind) {
     case "claude":
       return oarDriver(saysWhetherClaudeIsLoggedIn((await import("@botiverse/oar/runtimes/claude")).claudeRuntime));
@@ -82,6 +86,8 @@ export async function loadRuntimeDriver(kind: RuntimeKind): Promise<RuntimeDrive
       return oarDriver((await import("@botiverse/oar/runtimes/dsh")).dshRuntime);
     case "minimax-code": // A community runtime: OAR leaves it out of its registry, and a host adds it itself.
       return oarDriver((await import("@botiverse/oar/community/minimax-code")).createMiniMaxCodeRuntime());
+    case "grok":
+      return oarDriver(inPiersGrokHome((await import("@botiverse/oar/runtimes/grok")).grokRuntime, pierHome));
   }
 }
 
@@ -419,10 +425,10 @@ async function listModelsOf(runtime: Runtime, cwd: string): Promise<RuntimeCatal
   if (installation.kind !== "available") return { status: "unavailable", reason: installation.reason };
   if (runtime.listModels === undefined) return { status: "unavailable", reason: "It cannot list its models." };
   const listed = await runtime.listModels(installation, { cwd, env, timeoutMs: LIST_MODELS_TIMEOUT_MS });
-  if (listed.kind === "unauthenticated") return { status: "unavailable", reason: "It is not logged in on this machine." };
+  if (listed.kind === "unauthenticated") return { status: "unavailable", reason: "It is not logged in on this machine.", signed_out: true };
   if (listed.kind === "unsupported") return { status: "unavailable", reason: listed.reason };
   // pi tells only the models it has credentials for, so none is how it says it is signed in nowhere.
-  if (runtime.id === "pi" && listed.models.length === 0) return { status: "unavailable", reason: PI_SIGNED_OUT };
+  if (runtime.id === "pi" && listed.models.length === 0) return { status: "unavailable", reason: PI_SIGNED_OUT, signed_out: true };
   const panelCapability = await isolatedPanelCapability(runtime, installation);
   return {
     status: "ok",
@@ -462,7 +468,7 @@ async function sandboxed(runtime: Runtime, installation: AvailableInstallation, 
 }
 
 /** What a runtime's processes are given: Claude Code is told that Pier runs it. */
-function runtimeEnv(runtime: Runtime, env: Readonly<Record<string, string | null>>): Readonly<Record<string, string | null>> {
+export function runtimeEnv(runtime: Runtime, env: Readonly<Record<string, string | null>>): Readonly<Record<string, string | null>> {
   // Requests labeled sdk-* use up a subscription's 5-hour limit faster (docs/DESIGN.md §8).
   return runtime.id === "claude" ? { ...env, CLAUDE_CODE_ENTRYPOINT: "pier" } : env;
 }
@@ -606,7 +612,7 @@ export function usageDto(runtimeId: string, snapshot: AccountUsageSnapshot): Run
 }
 
 /** Why a runtime that cannot be used here has no answer, or undefined when it can be. */
-function notInstalled(installation: Installation | undefined): string | undefined {
+export function notInstalled(installation: Installation | undefined): string | undefined {
   if (installation === undefined) return "It cannot report whether it is installed.";
   if (installation.kind === "not_found") return "It is not installed on this machine.";
   if (installation.kind !== "available") return clip(installation.reason).slice(0, RUNTIME_USAGE_LIMITS.reason);
@@ -677,6 +683,7 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
     ...(runtime.redeemLimitReset === undefined || !REDEEMABLE_RUNTIMES.includes(runtime.id)
       ? {}
       : { redeemLimitReset: (options: LimitResetOptions) => spendLimitReset(runtime, options) }),
+    ...(runtime.login === undefined || loginRuntime(runtime.id) === undefined ? {} : { signIn: (options: SignInOptions) => signInBy(runtime, options) }),
     async open(options, onEvent) {
       const installation = await runtime.installation?.({
         env: options.env,

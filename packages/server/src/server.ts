@@ -9,7 +9,7 @@ import type { AddressInfo } from "node:net";
 
 import { getRequestListener } from "@hono/node-server";
 
-import { DAEMON_CONNECT_PATH, WEB_SOCKET_PATH } from "@pier/shared/protocol";
+import { DAEMON_CONNECT_PATH, WEB_SOCKET_PATH, type ServerFrame } from "@pier/shared/protocol";
 
 import { setDeployedCommit, startRequestCounts, timeRequests } from "./slowOperations.ts";
 import { twoFactorKeyFile } from "./auth/twoFactorKey.ts";
@@ -33,6 +33,7 @@ import { createRunLogs } from "./runs/runLogs.ts";
 import { createSideQuestions } from "./runs/sideQuestions.ts";
 import { createPanels } from "./panels/service.ts";
 import { createRuntimeAccounts, type RuntimeAccounts } from "./runs/runtimeAccounts.ts";
+import { createRuntimeLogins, type RuntimeLogins } from "./runs/runtimeLogins.ts";
 import { createRuntimeUsage } from "./runs/runtimeUsage.ts";
 import { startReleaseAnnouncement } from "./tasks/announceRelease.ts";
 import { publish, readDeployments, releaseRounds } from "./tasks/releaseWatch.ts";
@@ -147,6 +148,7 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
       if (frame.type === "runtime:usage") return runtimeUsage.answered(runnerId, frame);
       if (frame.type === "runtime:limit_reset_result") return runtimeUsage.resetAnswered(runnerId, frame);
       if (frame.type === "runtime:account_result") return runtimeAccounts.answered(runnerId, frame);
+      if (frame.type === "runtime:login") return runtimeLogins.reported(runnerId, frame);
       if (frame.type === "runner:models") {
         recordRuntimeModels(options.db, runnerId, frame.runtimes).catch((error: unknown) => {
           console.error(`Recording the models of runner ${runnerId} failed:`, error);
@@ -163,7 +165,9 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
         sideQuestions.ready(runnerId);
         background.reported(runnerId, frame.background ?? [], frame.background_ended);
         taskPrs.ready(runnerId, frame.features);
+        runtimeUsage.ready(runnerId, frame.features);
         runtimeAccounts.ready(runnerId, frame.features);
+        runtimeLogins.ready(runnerId, frame.features);
         runLogs.ready(runnerId, frame.features);
         panels.ready(runnerId, frame.features, frame.active_panel_run_ids).catch((error: unknown) => {
           console.error(`Reconciling panels of runner ${runnerId} failed:`, error);
@@ -180,6 +184,7 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
       panels.disconnected(runnerId);
       runtimeUsage.disconnected(runnerId);
       runtimeAccounts.disconnected(runnerId);
+      runtimeLogins.disconnected(runnerId);
       // A daemon cut off by a restart sends its answers again once the server is back (T-849).
       sideQuestions.disconnected(runnerId, { restarting }).catch((error: unknown) => {
         console.error(`Ending the side questions of runner ${runnerId} failed:`, error);
@@ -223,26 +228,25 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
       orchestrator.taskChanged();
       browsers.runsChanged();
     },
-    isSwitching: (runnerId, runtime) => runtimeAccounts.switching(runnerId, runtime),
+    isSigningIn: (runnerId, runtime) => runtimeLogins.underWay(runnerId, runtime),
   });
-  // The owner switched a machine's account of a runtime: the old account's waits end in order with the daemon's
-  // frames, and what was read of it is not shown again. A switch and a limit reset of one runtime keep apart.
-  const runtimeAccounts: RuntimeAccounts = createRuntimeAccounts({
+  // The owner switched a machine's account of a runtime, or signed it in to one by a code: the old account's waits end
+  // in order with the daemon's frames, and what was read of it is not shown again. A sign-in and a limit reset of one
+  // runtime keep apart; none that is switched has either.
+  const accountChanges = {
     runtimeEnabled,
     db: options.db,
-    send: (runnerId, frame) => daemons.send(runnerId, frame),
+    send: (runnerId: string, frame: ServerFrame) => daemons.send(runnerId, frame),
     // Also when the switch could not be checked: the usage shown, and the resets it offers, may be another account's.
-    onMoved: (runnerId, runtime) => {
-      runtimeUsage.moved(runnerId, runtime);
-      return runtimeUsage.forget(runnerId, runtime);
-    },
-    resetBeingSpent: (runnerId, runtime) => runtimeUsage.resetBeingSpent(runnerId, runtime),
-    onSwitched: async (runnerId, runtime) => {
+    onMoved: (runnerId: string, runtime: string) => runtimeUsage.forget(runnerId, runtime),
+    onSwitched: async (runnerId: string, runtime: string) => {
       await orchestrator.accountSwitched(runnerId, runtime);
       await runtimeUsage.forget(runnerId, runtime);
       browsers.runsChanged();
     },
-  });
+  };
+  const runtimeAccounts: RuntimeAccounts = createRuntimeAccounts(accountChanges);
+  const runtimeLogins: RuntimeLogins = createRuntimeLogins({ ...accountChanges, resetBeingSpent: (runnerId, runtime) => runtimeUsage.resetBeingSpent(runnerId, runtime) });
   const runActivity = createRunActivityRegistry();
   const waitingWakes = createWaitingWakesRegistry();
   // Owners hear of new records of what messages led to at most once in this long: a burst of them is one change.
@@ -257,6 +261,8 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
   const orchestrator: Orchestrator = createOrchestrator({
     db: options.db,
     send: (runnerId, frame) => daemons.send(runnerId, frame),
+    // Welcomed, the daemon no longer says that an account changed: the old one's usage must be gone from the database by then.
+    beforeWelcome: (runnerId) => runtimeUsage.forgotten(runnerId),
     onRunsChanged: () => browsers.runsChanged(),
     // As it stands once the browsers to tell are known: nothing when the turn has ended by then.
     onRunActivity: ({ id, conversationId }) => browsers.runActivityChanged(id, conversationId, () => runActivity.get(id)),
@@ -380,6 +386,7 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     panels,
     runtimeUsage,
     runtimeAccounts,
+    runtimeLogins,
     runActivity,
     waitingWakes,
     isRunnerOnline: (runnerId) => daemons.isConnected(runnerId),
@@ -439,6 +446,7 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
       sideQuestions.close();
       panels.close();
       runtimeAccounts.close();
+      runtimeLogins.close();
       await Promise.all([daemons.close(), browsers.close()]);
       await orchestrator.stop();
     },

@@ -9,6 +9,8 @@ interface ListProps {
   /** Nothing else of the page is in view that the reader could wait for. */
   readonly alone: boolean;
   readonly own: string;
+  /** Called whenever `children` were drawn anew, with the lines in view already back in place. */
+  onDrawn(): void;
   readonly className: string;
   readonly children: ReactNode;
 }
@@ -20,11 +22,13 @@ class LinesInPlace extends Component<ListProps & { readonly box: RefObject<HTMLD
     return on && before.on && before.own === own && before.children !== children ? placeIn(box.current!.parentElement!) : null;
   }
 
-  override componentDidUpdate(_props: ListProps, _state: unknown, place: Place | null): void {
-    if (place === null) return;
-    const view = this.props.box.current!.parentElement!;
-    const moved = movedSince(view, place);
-    if (moved !== 0) scrollItself(view, view.scrollTop + moved);
+  override componentDidUpdate(before: ListProps, _state: unknown, place: Place | null): void {
+    if (place !== null) {
+      const view = this.props.box.current!.parentElement!;
+      const moved = movedSince(view, place);
+      if (moved !== 0) scrollItself(view, view.scrollTop + moved);
+    }
+    if (before.children !== this.props.children) this.props.onDrawn();
   }
 
   override render(): ReactNode {
@@ -42,7 +46,7 @@ class LinesInPlace extends Component<ListProps & { readonly box: RefObject<HTMLD
  * `own` is what the reader chose to see. A change to it shows at once, as does what a part changes in its own state, and
  * neither scrolls anything.
  */
-export function StillWhileScrolled({ on, alone, own, className, children }: ListProps) {
+export function StillWhileScrolled({ on, alone, own, onDrawn, className, children }: ListProps) {
   const box = useRef<HTMLDivElement>(null);
   const last = useRef<{ readonly own: string; readonly children: ReactNode }>(undefined);
   const [scrolling, setScrolling] = useState(false);
@@ -61,5 +65,5 @@ export function StillWhileScrolled({ on, alone, own, className, children }: List
     last.current = { own, children: shown };
   });
 
-  return <LinesInPlace on={on} alone={alone} own={own} className={className} box={box}>{shown}</LinesInPlace>;
+  return <LinesInPlace on={on} alone={alone} own={own} onDrawn={onDrawn} className={className} box={box}>{shown}</LinesInPlace>;
 }

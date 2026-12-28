@@ -7,7 +7,7 @@
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
-import type { DocConflictDetails } from "@pier/shared/protocol";
+import type { DocConflict, DocConflictDetails } from "@pier/shared/protocol";
 import { ALERT, DANGER_BUTTON, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
 import { reportFailure, toasts } from "@pier/design/kit";
 
@@ -40,8 +40,8 @@ export interface DocSaveOptions {
   readonly restored: DocEditDraft | undefined;
   /** What the writer sees of the text, when that is only a part of it. */
   seen?(text: string): string;
-  /** Send the reader's draft comments with the text, unless a save says otherwise. */
-  readonly publish: boolean;
+  /** The draft comments that go with the text, by number: those the writer sees as they press `Save`. One made since stays a draft. */
+  readonly publish: readonly number[];
   onSaved(version: number): Promise<void>;
   onClose(): void;
 }
@@ -64,6 +64,9 @@ export function useDocSave({ docRef, base, initial, baseline, restored, seen, pu
   const onlyHere = (): boolean =>
     !over.current && text.current !== on.current.baseline && !docDrafts.holds(docRef, { baseVersion: on.current.base, content: text.current });
 
+  /** The browser had no room for it: it is still in the draft, but only until another window writes one or this closes. */
+  const onlyInMemory = (): boolean => !over.current && text.current !== on.current.baseline && !docDrafts.persisted(docRef);
+
   const copy = (): void => {
     if (!navigator.clipboard?.writeText) return reportFailure("Could not copy", "Clipboard access is unavailable.");
     void navigator.clipboard.writeText(seen?.(text.current) ?? text.current).then(
@@ -76,7 +79,7 @@ export function useDocSave({ docRef, base, initial, baseline, restored, seen, pu
   const offerCopy = (): void => {
     toasts.add({
       title: `Your edits to ${docRef} weren't saved`,
-      description: "Your draft changed elsewhere. Copy them before you dismiss this.",
+      description: `${onlyHere() ? "Your draft changed elsewhere" : "This browser cannot keep them"}. Copy them before you dismiss this.`,
       type: "error",
       priority: "high",
       timeout: 0,
@@ -85,7 +88,7 @@ export function useDocSave({ docRef, base, initial, baseline, restored, seen, pu
   };
   const leave = useRef<() => void>(undefined);
   leave.current = () => {
-    if (!sending.current && onlyHere()) offerCopy();
+    if (!sending.current && (onlyHere() || onlyInMemory())) offerCopy();
   };
 
   useLayoutEffect(() => {
@@ -137,17 +140,20 @@ export function useDocSave({ docRef, base, initial, baseline, restored, seen, pu
   // What the writer has already confirmed goes with every later try: a Doc both settled and in conflict
   // is refused for one, then the other, and each answer must survive the other's retry.
   const confirmed = useRef<Confirmed>({});
-  const save = (extra: Confirmed = {}, withDrafts = publish): void => {
+  /** So do the comments that press named: an answer to the refusal says nothing of others that came since. */
+  const named = useRef(publish);
+  const save = (extra: Confirmed = {}): void => {
     if (saving || refusal?.kind === "taken") return;
     if (!docDrafts.holds(docRef, held.current)) return setRefusal({ kind: "taken" });
+    if (refusal === undefined || refusal.kind === "other") named.current = publish;
     // Choices add up: a conflict settled by an earlier try is not shown again, but still needs its choice.
     const resolutions = withChoices(confirmed.current.resolutions ?? [], extra.resolutions ?? []);
     confirmed.current = { ...confirmed.current, ...extra, ...(resolutions.length === 0 ? {} : { resolutions }) };
-    const submitted: DocEditDraft = { baseVersion: on.current.base, content: text.current };
+    const submitted: DocEditDraft = held.current ?? { baseVersion: on.current.base, content: text.current };
     setSaving(true);
     sending.current = true;
     api
-      .submitDoc(docRef, { base_version: submitted.baseVersion, content: submitted.content, publish_drafts: withDrafts, ...confirmed.current })
+      .submitDoc(docRef, { base_version: submitted.baseVersion, content: submitted.content, publish_drafts: named.current.length > 0, drafts: named.current, ...confirmed.current })
       .then(
         ({ doc: written }) => {
           // Only what was sent: a draft written meanwhile, here or elsewhere, stays.
@@ -160,7 +166,7 @@ export function useDocSave({ docRef, base, initial, baseline, restored, seen, pu
         (failure: unknown) => {
           if (!mounted.current) {
             reportFailure(`${docRef} was not saved`, messageOf(failure));
-            if (onlyHere()) offerCopy();
+            if (onlyHere() || onlyInMemory()) offerCopy();
             return;
           }
           if (failure instanceof ApiError && failure.code === "DOC_CONFLICT") {
@@ -193,7 +199,9 @@ export type DocSave = ReturnType<typeof useDocSave>;
 export function SaveProblem({ save }: { readonly save: DocSave }) {
   const { refusal, docRef } = save;
   if (refusal === undefined) return null;
-  if (refusal.kind === "conflict") return <Conflicts save={save} details={refusal.details} />;
+  if (refusal.kind === "conflict") {
+    return <Conflicts said={(places) => `Nothing was saved. Since you started, others changed ${places} you changed too.`} docRef={docRef} conflicts={refusal.details.conflicts} choices={save.choices} choose={save.choose} />;
+  }
   if (refusal.kind === "taken") {
     return (
       <div role="alert" data-doc-draft-taken="" className={`${ALERT} flex flex-wrap items-center gap-2 px-4 pt-2`}>
@@ -291,22 +299,27 @@ export function CancelButton({ save, dirty, confirming, onConfirming, onClose }:
 }
 
 /** Each place both sides changed, theirs beside the user's, to keep one of. */
-function Conflicts({ save, details }: { readonly save: DocSave; readonly details: DocConflictDetails }) {
-  const { choices, choose, docRef } = save;
+export function Conflicts({ said, docRef, conflicts, choices, choose }: {
+  /** What there is to choose, given how many places as words. */
+  said(places: string): string;
+  readonly docRef: string;
+  readonly conflicts: readonly DocConflict[];
+  readonly choices: readonly (ConflictChoice | undefined)[];
+  choose(index: number, choice: ConflictChoice): void;
+}) {
   return (
     <section aria-label="Conflicts" className="max-h-[50%] overflow-y-auto border-b border-hairline px-4 py-3">
       <p role="alert" className="text-sm font-medium">
-        Nothing was saved. Since you started, others changed {details.conflicts.length === 1 ? "a place" : `${details.conflicts.length} places`} you changed too.
-        Choose which to keep in each; the rest of both is kept.
+        {said(conflicts.length === 1 ? "one place" : `${conflicts.length} places`)} Choose which to keep in each; the rest of both is kept.
       </p>
       <ol className="mt-3 space-y-4">
-        {details.conflicts.map((conflict, index) => (
+        {conflicts.map((conflict, index) => (
           <li key={`${index}:${conflict.theirs}`}>
             <p className="text-xs break-words text-ink-500">It was: {conflict.base === "" ? "(nothing)" : conflict.base}</p>
             <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
               {(
                 [
-                  ["theirs", `Keep theirs (${conflict.their_authors.map((handle) => `@${handle}`).join(", ")})`, conflict.theirs],
+                  ["theirs", `Keep theirs${conflict.their_authors.length === 0 ? "" : ` (${conflict.their_authors.map((handle) => `@${handle}`).join(", ")})`}`, conflict.theirs],
                   ["yours", "Keep yours", conflict.yours],
                 ] as const
               ).map(([side, label, text]) => (

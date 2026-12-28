@@ -155,7 +155,10 @@ export function serveChannels(
   app.post("/api/channels/:name/guide", beforeParsing(requireOwnerOrAdminAgent), async (c) => {
     const { doc } = valid(parseWith(setChannelGuideBodySchema, await jsonBody(c.req)));
     const { event, ...guide } = await db.transaction((tx) => setChannelGuide(tx, c.var.actor, { channel: c.req.param("name"), doc }));
-    if (event !== undefined) onMessageSent?.(event);
+    if (event !== undefined) {
+      onMessageSent?.(event);
+      onChannelArchivedChanged?.(event.conversation_id);
+    }
     return c.json(guide satisfies ChannelGuideResponse);
   });
 }

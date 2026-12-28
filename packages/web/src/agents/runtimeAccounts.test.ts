@@ -23,13 +23,6 @@ describe("accountCommands", () => {
       add: "magpie accounts add claude",
       check: "claude auth status",
     });
-    expect(accountCommands("codex")).toEqual({
-      list: "magpie accounts codex --json",
-      switchTo: "magpie accounts switch codex <account>",
-      add: "magpie accounts add codex",
-      check: "codex app-server",
-    });
-    expect(accountsSay(answer({ runtime: "codex" }))?.text).toContain("`magpie accounts add codex`");
     expect(accountsSay(answer({}))?.text).toContain("`magpie accounts add claude`");
   });
 });
@@ -41,6 +34,7 @@ describe("accountsSay", () => {
 
   it("says when there is nothing to switch to", () => {
     expect(accountsSay(answer({}))?.tone).toBe("warn");
+    expect(accountsSay(answer({ outcome: "unavailable", message: "magpie is not installed." }))).toEqual({ text: "magpie is not installed.", tone: "warn" });
     expect(accountsSay(answer({ accounts: [account({ active: true }), account({ id: "b", lapsed: true })] }))).toEqual({
       text: "There is no other account to switch to.",
       tone: "fine",

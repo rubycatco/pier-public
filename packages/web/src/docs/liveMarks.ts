@@ -5,11 +5,11 @@
  */
 
 import { markdownLanguage } from "@codemirror/lang-markdown";
-import { ChangeSet, EditorSelection, EditorState, StateEffect, StateField, Transaction, type ChangeDesc, type Range, type SelectionRange } from "@codemirror/state";
+import { ChangeSet, EditorSelection, EditorState, Prec, StateEffect, StateField, Transaction, type ChangeDesc, type Range, type SelectionRange, type Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 
 import type { Span } from "./docBlocks.ts";
-import { lineEnd, liveSpan } from "./liveDoc.ts";
+import { beingComposed, composing, lineEnd, liveSpan, redrawMarks } from "./liveDoc.ts";
 import { inCell, linePrefix, rowCells, isTableRule } from "./liveLine.ts";
 
 /** A stretch that is not shown. The cursor stands before or after it as `side` says, or on both sides of it. */
@@ -32,6 +32,8 @@ interface LiveMarks {
   /** The text changed and the cursor did not go elsewhere since. */
   readonly typed: boolean;
   readonly drawn: DecorationSet;
+  /** The cells of a table row. They go around all of `drawn`: a cell is one box, whatever is bold in it. */
+  readonly cells: DecorationSet;
   readonly atomic: DecorationSet;
   readonly hidden: readonly Hidden[];
   /** In the order they begin. Theirs are not in `hidden`: they show while the cursor touches them, and can be deleted. */
@@ -39,8 +41,6 @@ interface LiveMarks {
 }
 
 const setFocused = StateEffect.define<boolean>();
-/** An input method is done: what it wrote is drawn now. */
-export const redrawMarks = StateEffect.define<null>();
 
 const hide = Decoration.replace({});
 const styled = (name: string) => Decoration.mark({ class: name, inclusive: true });
@@ -152,6 +152,7 @@ function draw(state: EditorState, focused: boolean, typed: boolean): LiveMarks {
   const { from, to, kind } = state.field(liveSpan);
   const selection = state.selection.main;
   const drawn: Range<Decoration>[] = [];
+  const boxes: Range<Decoration>[] = [];
   const hidden: Hidden[] = [];
   const wraps: Wrap[] = [];
   const conceal = (a: number, b: number, side: Hidden["side"], decoration = hide): void => {
@@ -176,7 +177,7 @@ function draw(state: EditorState, focused: boolean, typed: boolean): LiveMarks {
     cells.forEach((cell, index) => {
       const [start, end] = [first.from + cell.from, first.from + cell.to];
       conceal(at, start, index === 0 ? "after" : "both");
-      if (start < end) drawn.push(Decoration.mark({ class: "live-cell", inclusive: true, attributes: { style: `width:var(--cell-${index})` } }).range(start, end));
+      if (start < end) boxes.push(Decoration.mark({ class: "live-cell", inclusive: true, attributes: { style: `width:var(--cell-${index})` } }).range(start, end));
       else drawn.push(Decoration.widget({ widget: new EmptyCell(index), side: 1 }).range(start));
       at = end;
     });
@@ -263,6 +264,7 @@ function draw(state: EditorState, focused: boolean, typed: boolean): LiveMarks {
     focused,
     typed,
     drawn: Decoration.set(drawn, true),
+    cells: Decoration.set(boxes),
     // A key that goes on selecting stops in no mark that is not shown.
     atomic: Decoration.set([...hidden, ...(selection.empty ? [] : wraps.filter((wrap) => !beginsIn(wrap, selection)).flatMap(marksOf))].map((each) => hide.range(each.from, each.to)), true),
     hidden,
@@ -270,19 +272,19 @@ function draw(state: EditorState, focused: boolean, typed: boolean): LiveMarks {
   };
 }
 
-const composing = (tr: Transaction): boolean => tr.isUserEvent("input.type.compose");
-
 const marksField = StateField.define<LiveMarks>({
   create: (state) => draw(state, false, false),
   update(previous, tr) {
     let { focused } = previous;
     for (const effect of tr.effects) if (effect.is(setFocused)) focused = effect.value;
-    const typed = tr.docChanged || (tr.selection === undefined && previous.typed);
-    if (composing(tr)) {
+    const held = tr.state.field(beingComposed) !== undefined;
+    const typed = tr.docChanged || (previous.typed && (held || tr.selection === undefined));
+    if (held) {
       return {
         focused,
         typed,
         drawn: previous.drawn.map(tr.changes),
+        cells: previous.cells.map(tr.changes),
         atomic: previous.atomic.map(tr.changes),
         hidden: previous.hidden.map((each) => ({ ...each, from: tr.changes.mapPos(each.from, 1), to: tr.changes.mapPos(each.to, -1) })),
         wraps: previous.wraps.map(({ from, open, close, to }) => ({
@@ -297,6 +299,7 @@ const marksField = StateField.define<LiveMarks>({
   },
   provide: (field) => [
     EditorView.decorations.from(field, (marks) => marks.drawn),
+    EditorView.outerDecorations.from(field, (marks) => marks.cells),
     EditorView.atomicRanges.of((view) => view.state.field(field).atomic),
   ],
 });
@@ -314,9 +317,11 @@ export function pastMarks(marks: readonly Span[], at: number, forward: boolean):
 /** Something is selected, or the cursor stands, from within a mark: its letters are seen then. */
 const beginsIn = (wrap: Wrap, { anchor }: SelectionRange): boolean => marksOf(wrap).some(({ from, to }) => anchor > from && anchor < to);
 
-/** Whether a selection takes in any of a mark around words, shown or not. */
-export const touchesMarks = (state: EditorState, { from: a, to: b }: Span): boolean =>
-  state.field(marksField).wraps.flatMap(marksOf).some(({ from, to }) => from < b && to > a);
+/** Whether a selection takes in any of a mark around words, shown or not, or of what is never shown, as the bar between two cells. */
+export function touchesMarks(state: EditorState, { from: a, to: b }: Span): boolean {
+  const { hidden, wraps } = state.field(marksField);
+  return [...hidden, ...wraps.flatMap(marksOf)].some(({ from, to }) => from < b && to > a);
+}
 
 /** The marks a selection does not show. */
 export const unseen = (state: EditorState, range: SelectionRange): readonly Wrap[] => state.field(marksField).wraps.filter((wrap) => !beginsIn(wrap, range));
@@ -360,20 +365,45 @@ export function shownEdges(state: EditorState): { readonly from: number; readonl
   return { from: placeOutside(hidden, from), to: placeOutside(hidden, to) };
 }
 
+/** Whether a place has nothing beside it but what is not shown: a cell without even a space between its bars. */
+const bare = (hidden: readonly Hidden[], at: number): boolean => hidden.some(({ from }) => from === at) && hidden.some(({ to }) => to === at);
+/** Whether the cursor stands in a cell without even a space. The page has none there that an input method could write in. */
+export const inBareCell = (state: EditorState): boolean => state.selection.main.empty && bare(state.field(marksField).hidden, state.selection.main.head);
+
+/** Whether a selection is all there is in a cell. */
+export function fillsCell(state: EditorState, { from, to }: Span): boolean {
+  let fills = false;
+  state.field(marksField).cells.between(from, to, (start, end) => { fills ||= start === from && end === to; });
+  return fills;
+}
+
+/**
+ * At the end of a cell the cursor belongs to the words before it. CodeMirror would else put it behind the edge of the cell,
+ * where an input method writes until its word is chosen, and pushes the next cells away (T-2215).
+ */
+const inItsCell = (hidden: readonly Hidden[], range: SelectionRange): SelectionRange =>
+  range.empty && hidden.some(({ from, side }) => from === range.head && side !== "after") && !bare(hidden, range.head)
+    ? EditorSelection.cursor(range.head, -1, range.bidiLevel ?? undefined, range.goalColumn)
+    : range;
+
 /** Keeps the cursor out of what is not shown, wherever a key, a click or an undo would put it. */
 const stayOutside = EditorState.transactionFilter.of((tr) => {
-  if (composing(tr) || (tr.selection === undefined && !tr.docChanged) || tr.annotation(Transaction.remote) === true) return tr;
+  if (tr.selection === undefined && !tr.docChanged) return tr;
   const { hidden } = tr.state.field(marksField);
   // What is selected beyond a line takes in its marks, and so does all of the Doc: they are copied and replaced with the words.
   const place = (at: number, other: number) => {
     const line = tr.newDoc.lineAt(at);
     return (at === line.from && other > line.to) || (at === line.to && other < line.from) ? at : placeOutside(hidden, at);
   };
-  const fix = (range: SelectionRange) =>
-    range.from === 0 && range.to === tr.newDoc.length && !range.empty ? range : EditorSelection.range(place(range.anchor, range.head), place(range.head, range.anchor));
+  const fix = (range: SelectionRange) => {
+    if (range.from === 0 && range.to === tr.newDoc.length && !range.empty) return range;
+    const [anchor, head] = [place(range.anchor, range.head), place(range.head, range.anchor)];
+    return anchor === range.anchor && head === range.head ? range : EditorSelection.range(anchor, head);
+  };
   const { main } = tr.state.selection;
-  const fixed = fix(main);
-  return fixed.anchor === main.anchor && fixed.head === main.head ? tr : [tr, { selection: fixed, sequential: true }];
+  // What an input method is composing stays where it is, and so does the cursor when another one's words are laid in.
+  const fixed = inItsCell(hidden, composing(tr) || tr.annotation(Transaction.remote) === true ? main : fix(main));
+  return fixed.eq(main, true) ? tr : [tr, { selection: EditorSelection.create([fixed]), sequential: true }];
 });
 
 export function allSelected({ doc, selection: { main: { from, to, empty } } }: EditorState): boolean {
@@ -389,15 +419,47 @@ function writesInRow(tr: Transaction): boolean {
 
 /**
  * The bars of a row, and the line under the head, are not seen: what is typed, pasted or deleted over them leaves them, or
- * the table would be text.
+ * the table would be text. What is written over words of several cells goes where those begin. It comes before the other
+ * filters, but is no `changeFilter`: that drops the text of a change that begins right where what it keeps does (T-2213).
  */
-const holdBars = EditorState.changeFilter.of((tr) => {
+const holdBars = Prec.lowest(EditorState.transactionFilter.of((tr) => {
+  const { startState: state } = tr;
   // `endAtCell` has a word more precise for a key that deletes.
-  if (!writesInRow(tr) || (tr.startState.selection.main.empty && tr.isUserEvent("delete"))) return true;
+  if (!writesInRow(tr) || (state.selection.main.empty && tr.isUserEvent("delete"))) return tr;
   // CodeMirror's keys that put a line elsewhere, or a second one there, know nothing of a head and what stands under it.
-  if (tr.isUserEvent("move.line") || tr.isUserEvent("input.copyline")) return false;
-  return tr.startState.field(marksField).hidden.flatMap((each) => [each.from, each.to]);
-});
+  if (tr.isUserEvent("move.line") || tr.isUserEvent("input.copyline")) return [];
+  const { hidden } = state.field(marksField);
+  const edits: { from: number; to: number; insert?: Text }[] = [];
+  const bars: Span[] = [];
+  tr.changes.iterChanges((from, to, _start, _end, insert) => {
+    const words: { from: number; to: number; insert?: Text }[] = [];
+    let at = from;
+    for (const bar of hidden) {
+      if (bar.to <= at || bar.from >= to) continue;
+      if (at < bar.from) words.push({ from: at, to: bar.from });
+      at = Math.min(to, bar.to);
+      bars.push({ from: Math.max(from, bar.from), to: at });
+    }
+    if (at < to) words.push({ from: at, to });
+    if (insert.length > 0) {
+      const place = from < to ? placeOutside(hidden, from) : from;
+      if (words[0]?.from === place) words[0].insert = insert;
+      else words.unshift({ from: place, to: place, insert });
+    }
+    edits.push(...words);
+  }, true);
+  if (bars.length === 0) return tr;
+  const changes = state.changes(edits);
+  // Where the cursor would be without the bars, and where that is with them.
+  const back = state.changes(bars).map(changes).invertedDesc;
+  return {
+    changes,
+    ...(tr.selection === undefined ? {} : { selection: tr.selection.map(back) }),
+    effects: StateEffect.mapEffects(tr.effects, back),
+    userEvent: tr.annotation(Transaction.userEvent)!,
+    scrollIntoView: tr.scrollIntoView,
+  };
+}));
 
 /** A key that deletes a word or a line ends where the cell does. */
 const endAtCell = EditorState.transactionFilter.of((tr) => {
@@ -468,4 +530,4 @@ const keepCells = EditorState.transactionFilter.of((tr) => {
 /** A state to begin with: the cursor of a new one goes through no change that would keep it out of the marks. */
 export const outsideMarks = (state: EditorState): EditorState => state.update({ selection: state.selection }).state;
 
-export const liveMarks = [marksField, stayOutside, holdBars, keepCells, endAtCell, EditorView.focusChangeEffect.of((_state, focusing) => setFocused.of(focusing))];
+export const liveMarks = [beingComposed, marksField, stayOutside, holdBars, keepCells, endAtCell, EditorView.focusChangeEffect.of((_state, focusing) => setFocused.of(focusing))];

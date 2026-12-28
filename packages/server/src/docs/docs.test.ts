@@ -769,6 +769,58 @@ describe("saving the whole Doc with draft comments", () => {
     // Without drafts, or without asking, nothing is published.
     expect((await api.submitDoc(owner, doc.ref, { base_version: 2, content: "# Plan\n", publish_drafts: true })).body.published).toEqual([]);
   });
+
+  it("publishes only the drafts the writer named, and leaves one made since", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(agent, { content: "# Plan\n\nShip on Monday.\n" });
+    const seen = (await api.comment(owner, doc.ref, { quote: "Monday", body: "Why Monday?", draft: true })).body.comment.number;
+    await api.comment(owner, doc.ref, { quote: "Plan", body: "Not ready.", draft: true });
+    announced.length = 0;
+    const submit = async () => (await api.submitDoc(owner, doc.ref, { base_version: 1, content: "# Plan\n\nShip on Monday.\n\nMore.\n", publish_drafts: true, drafts: [seen] })).body.published.map(({ body }) => body);
+
+    expect(await submit()).toEqual(["Why Monday?"]);
+    expect(announced.map(({ kind }) => kind)).toEqual(["event", "chat"]);
+    expect(await submit()).toEqual([]);
+    expect((await api.publishReview(owner, doc.ref)).body.comments.map(({ body }) => body)).toEqual(["Not ready."]);
+  });
+
+  it("reviews with only the drafts named, none for an empty list, and all of them when no list is sent", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(agent, { content: "# Plan\n\nShip on Monday.\n" });
+    const draft = async (body: string) => (await api.comment(owner, doc.ref, { body, draft: true })).body.comment.number;
+    const [seen] = [await draft("One"), await draft("Two"), await draft("Three")];
+    const review = async (body?: unknown) => (await api.publishReview(owner, doc.ref, body)).body.comments.map((comment) => comment.body);
+
+    expect((await api.publishReview(owner, doc.ref, { drafts: [] })).error?.code).toBe("INVALID_REQUEST");
+    expect(await review({ drafts: [seen] })).toEqual(["One"]);
+    expect((await api.publishReview(owner, doc.ref, { drafts: [seen] })).error?.message).toContain("None of those comments");
+    expect(await review()).toEqual(["Two", "Three"]);
+  });
+});
+
+describe("a page that saves by itself", () => {
+  it("does not write a guide the writer sees without their word, nor tells of one they do not see", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(agent, { content: "# Plan\n" });
+    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    const hidden = await inTx((tx) => createConversation(tx, { kind: "private" }, [agent.id]));
+    const guide = (channel: { id: string }, of: string | null) =>
+      inTx((tx) => tx.execute(sql`UPDATE conversations SET guide_doc_id = (SELECT id FROM docs WHERE 'D-' || doc_number = ${of}) WHERE id = ${channel.id}`));
+    const submit = async (version: number, more: object) => {
+      const { status, error, body } = await api.submitDoc(owner, doc.ref, { base_version: version, content: `# Plan ${version}\n`, ...more });
+      return error === undefined ? [status, body.doc.version] : [status, error.code];
+    };
+
+    expect(await submit(1, { by_itself: true })).toEqual([200, 2]);
+    await guide(hidden, doc.ref);
+    expect(await submit(2, { by_itself: true })).toEqual([200, 3]);
+    await guide(room, doc.ref);
+    expect(await submit(3, { by_itself: true })).toEqual([409, "DOC_IS_GUIDE"]);
+    expect((await api.doc(owner, doc.ref)).body.doc.version).toBe(3);
+    expect(await submit(3, {})).toEqual([200, 4]);
+    await guide(room, null);
+    expect(await submit(4, { by_itself: true })).toEqual([200, 5]);
+  });
 });
 
 describe("listing Docs of one Home", () => {

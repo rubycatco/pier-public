@@ -56,8 +56,10 @@ interface DocCommentsProps {
   readonly liveQuote: QuoteCheck | undefined;
   /** The Doc's unsent new comment, shared with the popup beside a selection. */
   readonly newComment: DocCommentDraftState;
-  /** While the text is being edited, drafts are published by saving it. */
+  /** While the text is saved by hand, drafts are published by saving it. */
   readonly editing: boolean;
+  /** Publishes the drafts, with the words that are not saved yet. */
+  onPublish(comments: readonly number[]): Promise<unknown>;
   readonly highlightedCommentNumber?: number | undefined;
   /** The comment opened from its mark in the text. */
   readonly activeCommentNumber?: number | undefined;
@@ -83,6 +85,7 @@ export function DocComments({
   liveQuote,
   newComment,
   editing,
+  onPublish,
   highlightedCommentNumber,
   activeCommentNumber,
   forMe,
@@ -90,7 +93,7 @@ export function DocComments({
   onJumpToQuote,
   onJumpToSection,
 }: DocCommentsProps) {
-  const { api, me, refreshAfterMutation } = useSession();
+  const { me, refreshAfterMutation } = useSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [resolvedChoice, setResolvedChoice] = useState<{ readonly shown: boolean; readonly at: number | undefined }>();
@@ -192,7 +195,7 @@ export function DocComments({
               {drafts} draft {drafts === 1 ? "comment" : "comments"}, seen only by you.{editing ? " Saving the text publishes them." : ""}
             </span>
             {!editing && (
-              <button type="button" className={`${OUTLINE_BUTTON} px-2.5 py-1 text-xs`} disabled={busy} onClick={() => act(api.publishReview(docRef))}>
+              <button type="button" className={`${OUTLINE_BUTTON} px-2.5 py-1 text-xs`} disabled={busy} onClick={() => act(onPublish(draftsOf(comments).map(({ number }) => number)))}>
                 Publish
               </button>
             )}

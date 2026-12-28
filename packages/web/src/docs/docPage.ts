@@ -3,6 +3,7 @@
 import {
   MAX_DOC_COMMENT_LENGTH,
   type DocBlockDto,
+  type DocCommentAnchorDto,
   type DocCommentDto,
   type DocCommentsResponse,
   type DocConflict,
@@ -11,7 +12,6 @@ import {
 } from "@pier/shared/protocol";
 
 import { isImeComposing, type KeyEventLike } from "../keyboard.ts";
-import type { DocEditDraft } from "./docEditDrafts.ts";
 import { plainHeadingText, type DocOutline } from "./toc.ts";
 
 export interface Thread {
@@ -113,8 +113,13 @@ export function resolutionsFor(conflicts: readonly DocConflict[], choices: reado
   });
 }
 
-const sameConflict = (a: DocConflictResolution, z: DocConflictResolution): boolean =>
+const sameConflict = (a: Omit<DocConflictResolution, "take">, z: Omit<DocConflictResolution, "take">): boolean =>
   a.theirs === z.theirs && a.yours === z.yours && a.base_block === z.base_block;
+
+/** The choice made for each of these conflicts. One that reads otherwise by now has none. */
+export function choicesFor(conflicts: readonly DocConflict[], made: readonly DocConflictResolution[]): (ConflictChoice | undefined)[] {
+  return conflicts.map((conflict) => made.find((choice) => sameConflict(choice, conflict))?.take);
+}
 
 /** Choices made earlier, with those just made added; a later choice for the same conflict wins. */
 export function withChoices(earlier: readonly DocConflictResolution[], added: readonly DocConflictResolution[]): DocConflictResolution[] {
@@ -390,13 +395,12 @@ export function headingUnlikeName(name: string, content: string, outline: DocOut
   return first.text === name.replace(/\s+/g, " ").trim() || first.text === plainHeadingText(name) ? undefined : first.text;
 }
 
-/** True when a persisted `DocEditDraft` holds unsaved edits relative to the currently loaded Doc version. */
-export function hasUnsavedDocDraft(
-  draft: DocEditDraft | undefined,
-  currentVersion: number,
-  currentContent: string,
-): draft is DocEditDraft {
-  return draft !== undefined && !(draft.baseVersion === currentVersion && draft.content === currentContent);
+/** Where a comment's passage stands in a text that may have changed since: where it was, or the one place that says the same. */
+export function anchorIn(content: string, { quote, start, end }: DocCommentAnchorDto): { readonly start: number; readonly end: number } | undefined {
+  if (start === null) return undefined;
+  if (content.slice(start, end) === quote) return { start, end };
+  const at = content.indexOf(quote);
+  return at === -1 || content.includes(quote, at + 1) ? undefined : { start: at, end: at + quote.length };
 }
 
 /**

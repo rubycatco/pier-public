@@ -36,6 +36,7 @@ import { callsOn, firstOwedIn, hopFor, isNoSpentRecall, isOwedTo, owesInSql, que
 import { isPrResultEvent } from "../tasks/prWatch.ts";
 import { ownWakesStillToCome } from "../wakes/wakes.ts";
 import { composeDocBlock } from "./docBlock.ts";
+import { onFailedTurns, type TurnGivenUpOn } from "./failures.ts";
 import { namedElsewhere } from "./namedElsewhere.ts";
 import { answeredInPassing, askedLines, composeTaskBlock } from "./taskBlock.ts";
 import {
@@ -85,6 +86,7 @@ export interface DeliveryOptions {
    * the agent read meanwhile, with a word on why. Ignored once the Run's turn in flight has been given that far.
    */
   readonly retry?: Retry | undefined;
+  readonly givenUp?: TurnGivenUpOn | undefined; // The turn here Pier gave up on: a new session is told of it.
   /** In the workroom of a Task the agent has: the messages elsewhere naming it that the turn in flight was listed already. */
   readonly namedPending?: readonly string[] | undefined;
 }
@@ -349,10 +351,8 @@ export async function composeDelivery(
     guideThrough: guide?.eventSeq ?? null,
     onlyEveryWakes: retry === undefined && causes.length > 0 && causes.every((row) => row.everyWake),
   };
-  const retried =
-    retry === undefined
-      ? ""
-      : `The last turn you were given ${conversation.target} in ended before it finished (${escapePierTags(retry.reason)}). Pier is giving it to you again: what that turn was given, up to [${messageLabel(retry.through, threadOf(conversation))}], is shown again below.`;
+  const newSession = options.sessionStart === "fresh" || options.sessionStart === "fresh_cold";
+  const retried = onFailedTurns({ target: conversation.target, thread: threadOf(conversation), newSession }, { retry, givenUp: options.givenUp });
   const seenHere = (shownRows: readonly Row[]): DeliveredMessages => ({
     conversation_id: conversation.id,
     target: conversation.target,
@@ -429,7 +429,7 @@ export async function composeDelivery(
   // counts as given or read.
   if (
     conversation.kind === "thread" &&
-    (joined !== undefined || options.sessionStart === "fresh" || options.sessionStart === "fresh_cold") &&
+    (joined !== undefined || newSession) &&
     leftOutBefore === undefined &&
     last !== undefined
   ) {

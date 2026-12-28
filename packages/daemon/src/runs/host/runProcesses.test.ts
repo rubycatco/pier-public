@@ -15,7 +15,8 @@ import type { RunEvent } from "../runSupervisor.ts";
 import { runnerDigest } from "../../link/runnerDigest.ts";
 import { HOST_PROTOCOLS, line, readMessages, type FromProcess, type ToProcess } from "./hostProtocol.ts";
 import { findRunProcesses, killRunProcesses, type SweepOptions, type SweepResult } from "../processSweep.ts";
-import { processRecordPath, unsentPath } from "./runProcess.ts";
+import { processRecordPath } from "./runProcess.ts";
+import { unsentPath } from "./unsent.ts";
 import { endRunProcesses, startRunProcesses, type RunProcesses, type RunProcessesOptions } from "./runProcesses.ts";
 
 /** The real sweep, unless a test says that something outlives it. */
@@ -119,6 +120,16 @@ async function takeOver(events: RunEvent[], options: Partial<RunProcessesOptions
   return processes;
 }
 
+/** A turn that failed, on whichever account its session was opened. */
+const turnEnded = (reason: string): RunEvent => ({
+  kind: "turn_ended",
+  outcome: { kind: "failed", failure: "quota", reason },
+  sessionId: "conversation",
+  usage: USAGE,
+  deliveredThrough: 1,
+  contextTokens: null,
+  endedAt: 0,
+});
 const given = (deliverySeq: number): RunEvent => ({ kind: "given", messageIds: [`m${deliverySeq}`], deliverySeq });
 type Hello = Extract<FromProcess, { type: "hello" }>;
 const hello = (
@@ -232,6 +243,38 @@ describe("a daemon taking over a Run's process (T-1138)", () => {
     sockets[0]?.destroy();
     await vi.waitFor(() => expect(acks()).toBe(2));
     expect(events).toEqual([given(1)]);
+  });
+
+  it("says of a turn's end reported before the Runs know of a sign-in an earlier daemon left that the account changed, also from a process that went (T-2265)", async () => {
+    let unsettled = true;
+    const asked: unknown[] = [];
+    const loginUnsettled = (runtime: unknown): boolean => {
+      asked.push(runtime);
+      return unsettled;
+    };
+    let live!: Socket;
+    await leftBehind((socket) => {
+      live = socket;
+      socket.write(line(hello([{ seq: 1, event: turnEnded("limit") }])));
+    });
+    // Its process went before this daemon came, and left what it had not been able to say.
+    await mkdir(join(home, "runs", NEXT_RUN_ID), { recursive: true });
+    await writeFile(unsentPath(home, NEXT_RUN_ID), JSON.stringify({ runner: runnerDigest(RUNNER_TOKEN), runtime: "codex", events: [given(1), turnEnded("limit")] }));
+    await writeFile(join(home, "active-runs.json"), JSON.stringify({ run_ids: [RUN_ID, NEXT_RUN_ID] }));
+
+    const heard: [string, RunEvent][] = [];
+    await takeOver([], { loginUnsettled, onEvent: (runId: string, event: RunEvent) => void heard.push([runId, event]) });
+    const endsOf = (runId: string) => heard.filter(([of, { kind }]) => of === runId && kind === "turn_ended").map(([, event]) => event);
+    await vi.waitFor(() => expect([endsOf(RUN_ID).length, endsOf(NEXT_RUN_ID).length]).toEqual([1, 1]));
+    expect(endsOf(RUN_ID)).toMatchObject([{ accountSwitched: true }]);
+    expect(endsOf(NEXT_RUN_ID)).toMatchObject([{ accountSwitched: true }]);
+    expect(asked.toSorted()).toEqual(["claude", "codex"]);
+    expect(heard).toContainEqual([NEXT_RUN_ID, given(1)]);
+
+    unsettled = false;
+    live.write(line({ type: "event", seq: 2, event: turnEnded("later") }));
+    await vi.waitFor(() => expect(endsOf(RUN_ID)).toHaveLength(2));
+    expect(endsOf(RUN_ID)[1]).not.toHaveProperty("accountSwitched");
   });
 
   it("lets go of a sign-in open whose connection went while a switch held it back, so that the next switch begins (T-1598)", async () => {

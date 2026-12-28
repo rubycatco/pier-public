@@ -19,6 +19,10 @@ export interface BlockControls {
   readonly prose: RefObject<HTMLDivElement | null>;
   readonly scope: DocReadingScope;
   readonly canEditBlock: boolean;
+  /** The Doc as it was last read: only what stands in it can be quoted. */
+  readonly saved: { readonly content: string; readonly blocks: readonly DocBlock[] };
+  /** Nothing is written here that is not in it. */
+  readonly allSaved: boolean;
   onEdit(point: EditPoint): void;
   onPrepare(): void;
 }
@@ -45,14 +49,14 @@ function adjacentComposer(): HTMLTextAreaElement | undefined {
 }
 
 /** Words selected to read them. Those selected in the editor keep no press elsewhere from moving the cursor. */
-function selectedToRead(): boolean {
+export function selectedToRead(): boolean {
   const live = window.getSelection();
   const at = live?.anchorNode;
   return live?.isCollapsed === false && (at instanceof Element ? at : at?.parentElement)?.closest(".cm-content") == null;
 }
 
 export function DocBlockActions(props: Props) {
-  const { scope, enabled, prose, paused, docRef, content, canEditBlock } = props;
+  const { scope, enabled, prose, paused, docRef, canEditBlock, saved, allSaved } = props;
   const { drafts } = useSession();
   const inside = useContext(InsidePane);
   const coarse = useCoarsePointer();
@@ -87,7 +91,7 @@ export function DocBlockActions(props: Props) {
       if (touch || paused || event.buttons || !enabled) return;
       const editor = event.target instanceof Element && event.target.closest<HTMLElement>(".doc-editor");
       if (editor) {
-        const block = blockAt(scope.blocks, Number(editor.dataset.docStart));
+        const block = latest.current.allSaved ? blockAt(scope.blocks, Number(editor.dataset.docStart)) : undefined;
         if (block && root.querySelectorAll("[data-doc-covered]").length === 1) {
           setTarget((prev) => prev?.element === editor && prev.block === block ? prev : { block, element: editor });
         }
@@ -157,9 +161,19 @@ export function DocBlockActions(props: Props) {
     return () => { delete el.dataset.docActionTarget; };
   }, [target, paused, enabled]);
 
+  // It would come back at every save, beside the words being written.
+  useEffect(() => {
+    if (!allSaved) setTarget((now) => (now?.element.matches(".doc-editor") ? undefined : now));
+  }, [allSaved]);
+
   const root = prose.current;
   if (!enabled || !target || paused || !root || !target.element.isConnected) return null;
-  const { element, block } = target;
+  const { element } = target;
+  // The page draws the block with the cursor as it was when the cursor came to it.
+  const written = element.matches(".doc-editor");
+  const content = written ? saved.content : props.content;
+  const block = written ? blockAt(saved.blocks, Number(element.dataset.docStart)) : target.block;
+  if (block === undefined || (written && !allSaved)) return null;
   const rect = element.getBoundingClientRect();
   const bounds = root.getBoundingClientRect();
   const frame = root.closest("article")!.getBoundingClientRect();
@@ -180,8 +194,8 @@ export function DocBlockActions(props: Props) {
         reportFailure("Could not add the quote", "Wait for the conversation to be ready.");
         return;
       }
-      const saved = drafts.get(key).text;
-      drafts.write(key, (saved ? saved + "\n\n" : "") + source, dest.dataset.quoteLabel);
+      const begun = drafts.get(key).text;
+      drafts.write(key, (begun ? begun + "\n\n" : "") + source, dest.dataset.quoteLabel);
       dest.focus({ preventScroll: true });
       requestAnimationFrame(() => {
         dest.setSelectionRange(dest.value.length, dest.value.length);
@@ -195,7 +209,7 @@ export function DocBlockActions(props: Props) {
       (error: unknown) => reportFailure("Could not copy quote", messageOf(error)),
     );
   };
-  const actions = [
+  const actions = !saved.content.includes(passage.quote) ? [] : [
     { label: offer.kind === "move" ? "Move comment here" : "Comment", onSelect() {
       if (offer.kind === "invalid") return reportFailure("Could not quote this block", offer.reason);
       const range = document.createRange();
@@ -205,7 +219,8 @@ export function DocBlockActions(props: Props) {
     { label: dest ? "Quote in chat" : "Copy quote", onSelect: quote },
     { label: "Task", onSelect: () => props.onTask(passage) },
   ];
-  if (canEditBlock && !element.matches(".doc-editor")) actions.push({ label: "Edit", onSelect: () => props.onEdit(target.point ?? { pos: block.from, top: rect.top }) });
+  if (canEditBlock && !written) actions.push({ label: "Edit", onSelect: () => props.onEdit(target.point ?? { pos: block.from, top: rect.top }) });
+  if (actions.length === 0) return null;
   const entries = actions.map((action) => ({ ...action, onSelect() {
     dismiss();
     if (element.isConnected) action.onSelect();

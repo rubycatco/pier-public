@@ -15,19 +15,24 @@
  *
  * Only a failure of the turn's own counts. A limit of the account's, a Run its daemon lost and one stopped for an
  * upgrade leave `retry_at` empty: they are done again as soon as a Run may start, and never given up on.
+ *
+ * What fails may be the session: its content refused by the model's provider, say, which every turn in it sends again.
+ * So from the third try in a row on, and after Pier gave up, the turn begins a new one (`pastFailures`, T-2240).
  */
 
-import { and, count, eq, gt, isNotNull, max, ne, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, isNotNull, max, sql } from "drizzle-orm";
+
+import { escapePierTags, messageLabel, type ThreadOf } from "@pier/shared/protocol";
 
 import { isFollowedByChoice, follow } from "../conversations/readState.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
-import { conversations, readStates, runs } from "../db/schema.ts";
+import { conversations, messages, readStates, runs } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { enqueueMessagePush } from "../push/queue.ts";
 import { handleOf, ownerWhoSees } from "../tasks/taskActors.ts";
-import { acknowledgeDeliveries, shortReason, type EndedRun } from "./runLifecycle.ts";
-import { onlyRecallsSettled } from "./wake.ts";
+import { acknowledgeDeliveries, shortReason, type EndedRun, type SessionFacts } from "./runLifecycle.ts";
+import { onlyRecallsSettled, type Retry } from "./wake.ts";
 
 export interface FailurePolicy {
   /** Wait after the first failure; doubled for each one after it. */
@@ -48,6 +53,16 @@ const readStateOfRun = and(
 );
 /** True for a Run whose turn failed, counts, and is not settled. With `readStateOfRun` left-joined. */
 const isUnsettledFailure = and(isNotNull(runs.retryAt), gt(runs.retryThrough, given), sql`coalesce(${runs.turnFrom}, 0) >= ${given}`);
+
+/** The failures in a row there, those that count and that nothing has settled since: how many, and when the last was. */
+async function failuresInARow(executor: DbPool | DbTx, agentId: string, conversationId: string): Promise<{ readonly failures: number; readonly lastAt: Date | null }> {
+  const [found] = await executor
+    .select({ failures: count(), lastAt: max(runs.endedAt) })
+    .from(runs)
+    .leftJoin(readStates, readStateOfRun)
+    .where(and(eq(runs.agentId, agentId), eq(runs.targetConversationId, conversationId), isUnsettledFailure));
+  return found ?? { failures: 0, lastAt: null };
+}
 
 const placeOf = (agentId: string, conversationId: string): string => `${agentId} ${conversationId}`;
 
@@ -110,14 +125,8 @@ export async function recordFailure(tx: DbTx, run: EndedRun, reason: string, pol
   // Asked again, by this turn or one before it, only what is settled since, it is done with: also when settled first.
   const spent = await dropSpentRetries(tx, policy.wakeDepthLimit, { agentId: run.agentId, conversationId: run.targetConversationId });
   if (spent.includes(run.id)) return false;
-  const [earlier] = await tx
-    .select({ failures: count() })
-    .from(runs)
-    .leftJoin(readStates, readStateOfRun)
-    .where(
-      and(eq(runs.agentId, run.agentId), eq(runs.targetConversationId, run.targetConversationId), ne(runs.id, run.id), isUnsettledFailure),
-    );
-  const failures = (earlier?.failures ?? 0) + 1;
+  // This one is not among them yet: `retry_at` is what makes it count, and is set below.
+  const failures = (await failuresInARow(tx, run.agentId, run.targetConversationId)).failures + 1;
   const why = shortReason(reason);
   if (failures >= policy.giveUpAfterFailures) {
     await giveUp(tx, run, { failures, why, through: here.delivered });
@@ -166,9 +175,92 @@ async function giveUp(
     senderId: run.agentId,
     kind: "event",
     content: `Run failed ${failures} times in a row, so Pier stopped. Mention @${agentHandle} here to try again. ${told} the cause first, if it still stands (${why}). The messages up to [${through}] here are not retried.`,
+    metadata: { [GAVE_UP_KEY]: { run_id: run.id, through } satisfies GaveUpMark },
     mentions: owner === undefined ? [] : [owner],
     countsUnread: true,
     breaksFreshness: false,
   });
   if (owner !== undefined) await enqueueMessagePush(tx, stored);
+}
+
+/** In the metadata of the notice that Pier gave up: the Run that failed last, and how far its turn had been given. */
+const GAVE_UP_KEY = "gave_up";
+interface GaveUpMark {
+  readonly run_id: string;
+  readonly through: number;
+}
+
+/** After this many failures in a row the turn is done again in a new session: a passing fault costs no session. */
+const FAILURES_BEFORE_A_NEW_SESSION = 2;
+
+/** A turn Pier gave up on, for a session that knows nothing of it. */
+export interface TurnGivenUpOn {
+  /** What it was given came after this. */
+  readonly from: number;
+  readonly through: number;
+  readonly reason: string;
+}
+
+export interface PastFailures {
+  /** Why the agent's last session there is not gone on with; absent when no failure speaks against it. */
+  readonly leave?: string;
+  /** The turn Pier gave up on there, until the agent has been given more there: by a turn that ended well, or that a person stopped. */
+  readonly givenUp?: TurnGivenUpOn;
+}
+
+/**
+ * What the turns that failed in a conversation mean for the session of the agent's next Run there, of which `last` is
+ * the one it could go on with. Failures count there on every machine and runtime, though a session belongs to one: a
+ * session last used no later than they were is left, on whichever machine the agent is by now. One begun since is not,
+ * as when it reached a usage limit or its daemon lost the Run: nothing is known against it.
+ */
+export async function pastFailures(db: DbPool, agentId: string, conversationId: string, last: SessionFacts | undefined): Promise<PastFailures> {
+  const gaveUp = sql`${messages.metadata} -> ${sql.raw(`'${GAVE_UP_KEY}'`)}`;
+  // As far as the turn given up on, and no further, the agent has been given: one that ended well or was stopped since was given more.
+  const [found] = await db
+    .select({ from: runs.turnFrom, reason: runs.failureReason, endedAt: runs.endedAt, through: sql<number>`(${gaveUp} ->> 'through')::int`.mapWith(Number) })
+    .from(messages)
+    .innerJoin(runs, sql`${runs.id} = (${gaveUp} ->> 'run_id')::uuid`)
+    .innerJoin(readStates, and(eq(readStates.actorId, agentId), eq(readStates.targetKind, "conv"), eq(readStates.targetId, messages.conversationId)))
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.senderId, agentId),
+        eq(messages.kind, "event"),
+        gt(messages.convSeq, readStates.lastDeliveredSeq),
+        sql`(${gaveUp} ->> 'through')::int = ${readStates.lastDeliveredSeq}`,
+      ),
+    )
+    .orderBy(desc(messages.convSeq))
+    .limit(1);
+  const givenUp = found === undefined ? {} : { givenUp: { from: found.from ?? 0, through: found.through, reason: found.reason ?? "no reason given" } };
+  if (last === undefined) return givenUp;
+  const notUsedSince = (at: Date | null | undefined): boolean => at != null && last.endedAt <= at;
+  if (notUsedSince(found?.endedAt)) return { ...givenUp, leave: "Pier gave up on the last turn here" };
+  const { failures, lastAt } = await failuresInARow(db, agentId, conversationId);
+  return failures >= FAILURES_BEFORE_A_NEW_SESSION && notUsedSince(lastAt) ? { ...givenUp, leave: `${failures} failures in a row here` } : givenUp;
+}
+
+/**
+ * What a delivery says of the turns that failed there: the one it gives again and, to a new session, the one Pier gave
+ * up on and that it knows of neither. Facts only: what to check first is in `pier manual sessions`.
+ */
+export function onFailedTurns(
+  { target, thread, newSession }: { readonly target: string; readonly thread: ThreadOf; readonly newSession: boolean },
+  { retry, givenUp }: { readonly retry: Retry | undefined; readonly givenUp: TurnGivenUpOn | undefined },
+): string {
+  const told = newSession ? givenUp : undefined;
+  return [
+    told === undefined
+      ? ""
+      : `A turn you were given ${target} in before failed (${escapePierTags(told.reason)}), and Pier stopped trying it. To read what it was given, up to [${messageLabel(told.through, thread)}]: pier read '${target}' --after ${told.from}`,
+    retry === undefined
+      ? ""
+      : `The last turn you were given ${target} in ended before it finished (${escapePierTags(retry.reason)}). Pier is giving it to you again: what that turn was given, up to [${messageLabel(retry.through, thread)}], is shown again below.`,
+    newSession && (retry !== undefined || told !== undefined)
+      ? "This session is new and knows nothing of what was done before it. Part of the work may be done already: commits, messages, changes to the Task."
+      : "",
+  ]
+    .filter((line) => line !== "")
+    .join("\n");
 }

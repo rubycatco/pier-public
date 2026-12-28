@@ -29,7 +29,7 @@ Pier serves one person, the owner. Some things only they do: what spends their l
 | Pair a machine, rename it or change its Task slots | Computers, `pier runners rename` | way 3 |
 | Change the idle limit of a machine | Settings → Idle Runs | way 3 |
 | Pause or resume a machine | Computers | admin agents way 1, others way 3 |
-| Spend a limit reset; list or switch a machine's runtime accounts | Computers | way 3, naming the machine and runtime |
+| Spend a limit reset; list or switch a machine's runtime accounts; sign its Codex or Grok Build in to another account by a code | Computers | way 3, naming the machine and runtime |
 | Archive or unarchive a channel | Manage | way 3 |
 | Delete a thread for good: its replies, their files no other message links to, and wakes and questions in it go; its first message becomes a `deleted a thread` event without its text; Tasks made from it stay, unlinked; what agents already read stays in their sessions, Run transcripts and notes | the thread's menu on the web page | way 3, naming the thread (`#channel:12`) |
 | Stop a Run | Runs, `pier runs stop` | way 3 |

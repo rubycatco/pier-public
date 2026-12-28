@@ -8,8 +8,7 @@
  */
 
 import { DOC_COMMENT_DRAFT_STORAGE_PREFIX } from "../draftStorage.ts";
-import type { DraftStoreOptions } from "../messages/drafts.ts";
-import { createDocDraftStore, type DocDraftStore } from "./docDraftStore.ts";
+import { createDocDraftStore, type DocDraftStore, type DocDraftStoreOptions } from "./docDraftStore.ts";
 
 export interface DocCommentDraft {
   /** The quoted source text, or `undefined` for a comment on the whole Doc. */
@@ -24,8 +23,6 @@ interface PersistedDocCommentDraft {
   readonly body: string;
   readonly as_draft?: true;
 }
-
-export const docCommentDraftStorageKey = (actorId: string): string => `${DOC_COMMENT_DRAFT_STORAGE_PREFIX}${actorId}`;
 
 export const EMPTY_DOC_COMMENT_DRAFT: DocCommentDraft = { quote: undefined, body: "", asDraft: false };
 
@@ -42,9 +39,9 @@ export const hasDocCommentText = (draft: DocCommentDraft | undefined): draft is 
 
 export type DocCommentDraftStore = DocDraftStore<DocCommentDraft>;
 
-export function createDocCommentDraftStore(options: DraftStoreOptions = {}): DocCommentDraftStore {
+export function createDocCommentDraftStore(options: DocDraftStoreOptions = {}): DocCommentDraftStore {
   return createDocDraftStore<DocCommentDraft>(
-    DOC_COMMENT_DRAFT_STORAGE_PREFIX,
+    { kind: "COMMENT:", before: DOC_COMMENT_DRAFT_STORAGE_PREFIX },
     {
       parse(value) {
         const entry = value as Partial<PersistedDocCommentDraft>;

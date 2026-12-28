@@ -38,6 +38,7 @@ import { discussionOf, openDiscussion } from "../docs/discussion.ts";
 import type { DocEditDraft } from "../docs/docEditDrafts.ts";
 import { docNews, editorsOf, seenAfterComparison } from "../docs/docNews.ts";
 import {
+  anchorIn,
   applyDocReadToComments,
   checkQuote,
   describeDocCommentsToggle,
@@ -45,15 +46,14 @@ import {
   draftsOf,
   formatDocPrintColophon,
   hasPendingDocComments,
-  hasUnsavedDocDraft,
   headingUnlikeName,
   shouldShowMastheadTitle,
   threadsOf,
   type DocCommentsBadgeTone,
   type QuoteCheck,
 } from "../docs/docPage.ts";
+import { hasUnsavedDocDraft } from "../docs/lateSaves.ts";
 import {
-  activeTocSlugFromTops,
   createDocReadingScope,
   extractDocOutline,
   parseDoc,
@@ -65,6 +65,7 @@ import { clearPassage, pendingPassage, quotedBlock, subscribePassage } from "../
 import { headingPath } from "../docs/docSection.ts";
 import { landDocSection, sectionLandingNote } from "../docs/sectionLanding.ts";
 import { selectedQuote } from "../docs/docSelection.ts";
+import { useActiveHeading } from "./useActiveHeading.ts";
 import { useCommentPassageMarks } from "./useCommentPassageMarks.ts";
 import { useWhoChanged } from "./useWhoChanged.ts";
 import { StillText } from "./stillText.ts";
@@ -78,7 +79,12 @@ import { patchQueryData, queryPrefix } from "../sync/queryRefresh.ts";
 import { PageHeader, PageSkyAhead } from "./PageSky.tsx";
 import { docBlocks, firstVisibleBlock, type EditPoint, type Span } from "../docs/docBlocks.ts";
 import { Editing, prepareDocEditor } from "./DocEditing.tsx";
-import { docComponents, DocMarksContext, type DocMarks } from "./DocMarkdown.tsx";
+import type { EditorHands } from "./DocEditor.tsx";
+import { EmptyDoc, LiveBar } from "./DocLiveEditing.tsx";
+import { DocSaveState } from "./DocSaverBar.tsx";
+import { docPresses, useDocPress } from "./docPresses.ts";
+import { useDocSaver, useGuideOf } from "./useDocSaver.ts";
+import { docComponents, DocMarksContext, DocTicksContext, type DocMarks } from "./DocMarkdown.tsx";
 import { revealFold } from "./DocFolds.tsx";
 import { DocChanges, type ShownChanges } from "./DocChanges.tsx";
 import { DOC_COMMENTS_ID, DocComments } from "./DocComments.tsx";
@@ -101,7 +107,6 @@ import { ReferencedIn } from "./References.tsx";
 import {
   messageOf,
   useActors,
-  useDoc,
   useDocComments,
   useDocInbox,
   useDocPins,
@@ -113,6 +118,7 @@ import {
 } from "./session.ts";
 import { useDocMessages } from "./useDocMessages.ts";
 import { useDocWriting } from "./useDocWriting.ts";
+import { useDocHere, useNewDoc } from "./useNewDoc.ts";
 import { useSameValue } from "./sameValue.ts";
 import { RefStub } from "./RefStub.tsx";
 
@@ -139,6 +145,8 @@ interface ActiveHighlight {
 }
 
 interface ActiveEditingSession {
+  /** It saves itself (`useDocSaver.ts`), which then knows the version and the draft; else by the buttons under it. */
+  readonly itself: boolean;
   readonly point: EditPoint;
   /** The version the text lies on: a newer one once others' changes were laid in. */
   readonly base: number;
@@ -154,15 +162,16 @@ function readDoc(content: string) {
   return { outline: extractDocOutline(content, root), sourceBlocks: docBlocks(content, root) };
 }
 
-/** A Doc: its text or the editor, its Table of Contents, and its comments beside it. Mount it with the reference as its key. */
+/** A Doc: its text or the editor, its Table of Contents, and its comments beside it. Mount it with `docMount` as its key. */
 export function DocPage({
-  docRef,
+  docRef: named,
   comment: requestedComment,
   section,
   heading: sectionHeading,
   only = false,
 }: {
-  readonly docRef: string;
+  /** None for a Doc that is not made yet: the page is the same, and stays once it is. */
+  readonly docRef?: string;
   readonly comment?: number | undefined;
   readonly section?: string | undefined;
   /** The heading the link named with `section` (`D-46 §7「4. 提议」`): it wins over the number (T-556). */
@@ -171,6 +180,9 @@ export function DocPage({
   readonly only?: boolean | undefined;
 }) {
   const { api, docDrafts, docCommentDrafts, me, refreshAfterMutation } = useSession();
+  const fresh = useNewDoc(named === undefined);
+  const docRef = named ?? fresh?.ref() ?? "";
+  const unmade = docRef === "";
   const { isDocPinned, togglePin } = useDocPins();
   const actors = useActors().data?.actors;
   const actorsByHandle = useMemo(
@@ -184,6 +196,8 @@ export function DocPage({
   const draftRevision = useSyncExternalStore(docDrafts.subscribe, editing ? () => 0 : docDrafts.getRevision);
   const [preview, setPreview] = useState<string>();
   const [dirty, setDirty] = useState(false);
+  const hands = useRef<EditorHands | undefined>(undefined);
+  const pressed = useDocPress();
   const move = useRef<((point: EditPoint) => void) | undefined>(undefined);
   /** The earlier version the Changes view compares with; none while the text shows. */
   const [changesFrom, setChangesFrom] = useState<number>();
@@ -201,7 +215,7 @@ export function DocPage({
   }, [inside, docRef]);
   const fromActivity = history.state?.activityComments === docRef;
   const listedFrom = inside ? undefined : currentPushedFrom();
-  const backTo = fromActivity ? (history.state.fromActivity === INBOX_HASH ? INBOX_HASH : ACTIVITY_HASH) : listedFrom ?? originList(api, docRef);
+  const backTo = fromActivity ? (history.state.fromActivity === INBOX_HASH ? INBOX_HASH : ACTIVITY_HASH) : listedFrom ?? originList(api, fresh ? "" : docRef);
   const savedCollapsed = useSyncExternalStore(subscribeDocCommentsCollapsed, getDocCommentsCollapsed);
   const phone = !useDesktopSidebarLayout();
   const [moving, setMoving] = useState(false);
@@ -252,22 +266,32 @@ export function DocPage({
     }
   }, [commentsCollapsed]);
 
-  const doc = useDoc(docRef);
+  const doc = useDocHere(docRef, fresh);
   const docInbox = useDocInbox();
   // The PUT returns a version, but only the next GET contains the merged text.
   // Keep this lower bound in the session cache even if the writer leaves during the PUT.
   const savedKey = ["savedDocVersion", docRef];
   const savedVersion = useQuery<number>({ queryKey: savedKey, queryFn: skipToken, initialData: 0 });
-  const awaitingText = (savedVersion.data ?? 0) > (doc.data?.doc.version ?? 0);
-  const reading = !awaitingText && (editing === undefined || (!dirty && editing.base === doc.data?.doc.version));
+  const saving = useDocSaver(docRef, doc.data, fresh);
+  const guides = useGuideOf(docRef);
+  // Until that is known, it is saved by hand too.
+  const byHand = guides?.length !== 0;
+  const live = editing?.itself === false ? undefined : saving.view;
+  const version = doc.data?.doc.version ?? 0;
+  /** The words shown are the ones being saved, or were and the page has not read them yet. */
+  const ahead = live !== undefined && (live.unsaved || live.base > version);
+  const awaitingText = !ahead && editing?.itself !== true && (savedVersion.data ?? 0) > version;
+  const unsaved = live?.unsaved ?? dirty;
+  const onVersion = live?.base ?? editing?.base ?? version;
+  const reading = !awaitingText && !unsaved && onVersion === version;
   const commentsShownOnScreen = pageVisible && !awaitingText && doc.data !== undefined && commentsVisible;
   const shownDoc = useMemo(() => {
-    if (!pageVisible || doc.data === undefined) return undefined;
+    if (!pageVisible || unmade || doc.data === undefined) return undefined;
     // While Changes show, a new version counts as seen once its changes are drawn, not while they load or fail.
     if (reading) return changesFrom === undefined ? doc.data.doc : changesShown?.doc;
     // Comments opened beside unsaved words are read too, with the version those words lie on (T-1970).
-    return editing !== undefined && commentsShownOnScreen ? { ...doc.data.doc, version: editing.base } : undefined;
-  }, [pageVisible, doc.data, reading, changesFrom, changesShown, editing, commentsShownOnScreen]);
+    return editing !== undefined && commentsShownOnScreen ? { ...doc.data.doc, version: onVersion } : undefined;
+  }, [pageVisible, unmade, doc.data, reading, changesFrom, changesShown, editing, onVersion, commentsShownOnScreen]);
   const comments = useDocComments(docRef);
   /** The version whose changes the reader has seen: the one the Doc opened with, then what they compared or dismissed. */
   const [seenVersion, setSeenVersion] = useState<number>();
@@ -386,7 +410,7 @@ export function DocPage({
     landAtComment(card);
   }, [commentsCollapsed, comments.data, doc.data, landingComment]);
 
-  const content = preview ?? editing?.initial ?? doc.data?.content ?? "";
+  const content = preview ?? editing?.initial ?? (ahead ? live.text : undefined) ?? doc.data?.content ?? "";
   const all = comments.data?.comments ?? NO_COMMENTS;
   const savedText = doc.data?.content ?? "";
   const savedDoc = useMemo(() => readDoc(savedText), [savedText]);
@@ -398,15 +422,10 @@ export function DocPage({
   // The comments are read anew when their pane opens or closes, and most often mark the same passages as before.
   const openAnchoredComments = useSameValue(useMemo<readonly OpenAnchoredComment[]>(
     () =>
-      all.flatMap((comment) =>
-        comment.reply_to === null &&
-        comment.resolved === null &&
-        comment.anchor !== null &&
-        comment.anchor.start !== null &&
-        content.slice(comment.anchor.start, comment.anchor.end) === comment.anchor.quote
-          ? [{ number: comment.number, start: comment.anchor.start, end: comment.anchor.end }]
-          : [],
-      ),
+      all.flatMap((comment) => {
+        const place = comment.reply_to === null && comment.resolved === null && comment.anchor !== null ? anchorIn(content, comment.anchor) : undefined;
+        return place === undefined ? [] : [{ number: comment.number, ...place }];
+      }),
     [all, content],
   ));
   const readingScope = useMemo(
@@ -442,7 +461,8 @@ export function DocPage({
     }
   }, [news, changesShown]);
 
-  const inText = reading && changesFrom === undefined;
+  // While the text saves itself, what is in it may be asked about at any time: what is not stored yet is not offered.
+  const inText = (reading || live !== undefined) && changesFrom === undefined;
   useCommentPassageMarks(articleRef, openAnchoredComments, readingScope, content, activeComment, inText);
 
   const syncProseSelection = useCallback(() => {
@@ -629,58 +649,7 @@ export function DocPage({
     setWideOpen(open);
   }, [wideOpen, docCommentDrafts, docRef, comments.isFetchedAfterMount, comments.isFetching, comments.data, sideBySide, savedCollapsed, showForVisit, rememberPassage]);
 
-  // Passive scroll-spy: updates ToC highlight without touching browser history or location.hash.
-  useEffect(() => {
-    const wrap = scrollWrapRef.current;
-    if (wrap === null || !outline.showToc) return;
-
-    let rafId = 0;
-    const measure = (): void => {
-      rafId = 0;
-      if (Date.now() < programmaticScrollUntilRef.current) return;
-      const article = articleRef.current;
-      if (article === null) return;
-      const articleOverflow = getComputedStyle(article).overflowY;
-      const articleScrolls = articleOverflow === "auto" || articleOverflow === "scroll";
-      const scroller = articleScrolls ? article : wrap;
-      const scrollerRect = scroller.getBoundingClientRect();
-      const topTocEl = wrap.querySelector<HTMLElement>(".doc-toc-top");
-      const topTocHeight =
-        !articleScrolls && topTocEl !== null && getComputedStyle(topTocEl).display !== "none"
-          ? topTocEl.getBoundingClientRect().height
-          : 0;
-      const visibleTop = scrollerRect.top + topTocHeight;
-      const viewportHeight = Math.max(1, scrollerRect.height - topTocHeight);
-      const atBottom = scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 8;
-
-      const tops = outline.toc.flatMap((item) => {
-        const element = articleRef.current?.querySelector<HTMLElement>(`#${CSS.escape(item.domId)}`) ?? null;
-        return element === null || element.hasAttribute("data-doc-folded") ? [] : [{ slug: item.slug, top: element.getBoundingClientRect().top - visibleTop }];
-      });
-
-      if (atBottom && pinnedSlugRef.current !== undefined) {
-        const pinnedTop = tops.find((entry) => entry.slug === pinnedSlugRef.current)?.top;
-        if (pinnedTop !== undefined && pinnedTop >= -16 && pinnedTop <= viewportHeight) {
-          setActiveSlug(pinnedSlugRef.current);
-          return;
-        }
-      }
-      pinnedSlugRef.current = undefined;
-      setActiveSlug(activeTocSlugFromTops(tops, { thresholdPx: 56, atBottom, viewportHeight }));
-    };
-
-    const onScroll = (): void => {
-      if (rafId === 0) rafId = requestAnimationFrame(measure);
-    };
-    wrap.addEventListener("scroll", onScroll, { passive: true, capture: true });
-    window.addEventListener("resize", onScroll, { passive: true });
-    measure();
-    return () => {
-      wrap.removeEventListener("scroll", onScroll, { capture: true });
-      window.removeEventListener("resize", onScroll);
-      if (rafId !== 0) cancelAnimationFrame(rafId);
-    };
-  }, [commentsCollapsed, doc.data?.doc.id, editing, outline]);
+  useActiveHeading({ wrap: scrollWrapRef, article: articleRef, outline, pinned: pinnedSlugRef, quietUntil: programmaticScrollUntilRef, onActive: setActiveSlug }, [commentsCollapsed, doc.data?.doc.id, editing]);
 
   const onCopySectionLink = useCallback(
     (heading: DocHeading) => {
@@ -772,12 +741,12 @@ export function DocPage({
       scope: readingScope,
       components: docComponents,
       omittedLeadingH1Slug: outline.omittedLeadingH1Slug,
-      onCopySectionLink,
+      onCopySectionLink: unmade ? undefined : onCopySectionLink,
       onlySlug: onlyHeading?.slug,
       onShowOnly: showOnly,
       onSelectComment: onSelectCommentBadge,
     }),
-    [onCopySectionLink, onlyHeading?.slug, showOnly, onSelectCommentBadge, outline.omittedLeadingH1Slug, readingScope],
+    [unmade, onCopySectionLink, onlyHeading?.slug, showOnly, onSelectCommentBadge, outline.omittedLeadingH1Slug, readingScope],
   );
   const docMarks = useMemo<DocMarks>(
     () => ({ copiedSlug, blockId: highlight?.blockId, row: highlight?.row, headingSlug: highlight?.headingSlug }),
@@ -787,14 +756,27 @@ export function DocPage({
   const refresh = useCallback((): Promise<void> => refreshAfterMutation(queryPrefix("docs")), [refreshAfterMutation]);
   const newComment = useDocCommentDraft(docRef, doc.data?.content ?? "", refresh);
   const newTask = useDocNewTask(doc.data?.doc, doc.data?.content ?? "");
-  const { format, writing, onWriting, showToc, formatSelected } = useDocWriting(editing !== undefined, outline.showToc);
+  const { format, writing, onWriting, showToc, showTitle, showViews, otherHeading, formatSelected } = useDocWriting(editing !== undefined, {
+    // One begun here is named while it is written.
+    name: fresh ? "" : doc.data?.doc.title,
+    showToc: outline.showToc && !unmade,
+    showTitle: fresh !== undefined || shouldShowMastheadTitle(content, outline),
+    showViews: version > 1,
+    otherHeading: doc.data && headingUnlikeName(doc.data.doc.title, savedText, savedDoc.outline),
+  });
+  const { saver } = saving;
   const closeEditor = useCallback(() => {
+    saver?.detach();
     setSelection(undefined);
     onWriting(undefined);
     setEditing(undefined);
     setDirty(false);
     setPreview(undefined);
-  }, [onWriting]);
+  }, [onWriting, saver]);
+  // The writer let go of words another window had taken over.
+  useLayoutEffect(() => {
+    if (editing?.itself === true && saver === undefined) closeEditor();
+  }, [editing, saver, closeEditor]);
 
   if (doc.data === undefined) {
     return (
@@ -814,13 +796,11 @@ export function DocPage({
   }
 
   const { doc: info, blocks } = doc.data;
-  // Of the saved text, so that no line comes or goes above a heading while someone types in it.
-  const otherHeading = headingUnlikeName(info.title, savedText, savedDoc.outline);
   void draftRevision;
-  const storedDraft = editing ? undefined : docDrafts.get(info.ref);
+  const storedDraft = editing || (live !== undefined && saver?.holds()) ? undefined : docDrafts.get(info.ref);
   const unsavedDraft = hasUnsavedDocDraft(storedDraft, info.version, content) ? storedDraft : undefined;
 
-  const enterEditing = (point = firstVisibleBlock(proseRef.current, readingScope)): void => {
+  const enterEditing = (point = firstVisibleBlock(proseRef.current, readingScope), saidToReopen = false): void => {
     if (awaitingText) return;
     if (editing) {
       move.current?.(point);
@@ -830,17 +810,23 @@ export function DocPage({
     showChanges(undefined);
     setTopTocOpen(false);
     if (phone) setCommentsCollapsed(true);
+    // Also in a guide, what the saver has is its to go on with, as are words whose last save got no answer: it looks first.
+    if (!byHand || saver?.holds() || docDrafts.get(info.ref)?.sent !== undefined) {
+      const going = saving.begin(saidToReopen);
+      return setEditing({ itself: true, point: unsavedDraft === undefined ? point : { pos: 0 }, base: info.version, initial: going.text(), baseline: undefined, restoredDraft: undefined });
+    }
     const saved = docDrafts.get(info.ref);
     if (saved !== undefined && saved.baseVersion === info.version && saved.content === content) {
       docDrafts.clear(info.ref, saved);
-      setEditing({ point, base: info.version, initial: content, baseline: content, restoredDraft: undefined });
+      setEditing({ itself: false, point, base: info.version, initial: content, baseline: content, restoredDraft: undefined });
       return;
     }
     setDirty(saved !== undefined);
     setEditing(
       saved === undefined
-        ? { point, base: info.version, initial: content, baseline: content, restoredDraft: undefined }
+        ? { itself: false, point, base: info.version, initial: content, baseline: content, restoredDraft: undefined }
         : {
+            itself: false,
             point: { pos: 0 },
             base: saved.baseVersion,
             initial: saved.content,
@@ -863,14 +849,19 @@ export function DocPage({
     hasUnseenActivity: hasUnseenCommentActivity,
   });
 
+  /** What is settled or put away is the Doc with the last words in it. */
+  const withLastWords = async <T,>(then: () => Promise<T>): Promise<T> => {
+    if (editing?.itself === true) closeEditor();
+    if (live !== undefined) await saver?.clean();
+    return then();
+  };
   const setStatus = (status: "settled" | "working"): void => {
-    api.setDocStatus(info.ref, status).then(refresh, (failure: unknown) => reportFailure(`${info.ref} was not ${status === "settled" ? "settled" : "reopened"}`, messageOf(failure)));
+    withLastWords(() => api.setDocStatus(info.ref, status)).then(refresh, (failure: unknown) => reportFailure(`${info.ref} was not ${status === "settled" ? "settled" : "reopened"}`, messageOf(failure)));
   };
 
   // Archiving keeps the Doc for the record and out of the default list; unarchiving makes it working, whatever it was.
   const setArchived = (archived: boolean): void => {
-    api
-      .updateDoc(info.ref, { archived })
+    withLastWords(() => api.updateDoc(info.ref, { archived }))
       .then(refresh, (failure: unknown) => reportFailure(`${info.ref} was not ${archived ? "archived" : "unarchived"}`, messageOf(failure)));
   };
 
@@ -883,8 +874,9 @@ export function DocPage({
   const discussion = discussionOf(info.conversation_id, doc.data.has_discussion, docInbox.data);
   const actions: MenuAction[] = [
     ...(phone && canPin ? [{ label: pinned ? "Unpin" : "Pin", onSelect: handleTogglePin }] : []),
+    ...(!phone && guides?.length === 0 && editing === undefined && info.status === "working" && unsavedDraft === undefined ? [{ label: "Edit", handsOffFocus: true, onSelect: () => enterEditing() }] : []),
     ...(discussion.visible ? [] : [{ label: "Start discussion", onSelect: () => openDiscussion(info.ref) }]),
-    ...(reading
+    ...(reading || live !== undefined
       ? [
           { label: "Rename", handsOffFocus: true, onSelect: () => setRenaming(moreButtonRef.current) },
           { label: "Move", handsOffFocus: true, onSelect: () => setMoving(true) },
@@ -927,8 +919,37 @@ export function DocPage({
     </button>
   );
 
+  const canWrite = !awaitingText && live?.problem?.kind !== "taken" && (editing !== undefined || live?.unsaved === true || (unsavedDraft === undefined && info.status === "working"));
+  const reopens = info.status === "settled" && !byHand;
+  const canTick = canWrite && !byHand && changesFrom === undefined;
+  const presses = docPresses({
+    pressed,
+    on: canTick,
+    phone,
+    content,
+    end: () => proseRef.current?.getBoundingClientRect().bottom ?? 0,
+    tick: editing && ((pos) => hands.current?.tick(pos)),
+    change: (text) => saving.begin().change(text),
+    write: enterEditing,
+  });
+  const editorProps = editing && {
+    prose: proseRef,
+    scope: readingScope,
+    point: editing.point,
+    move,
+    format,
+    onWriting,
+    onPreview: setPreview,
+    onSelection: (from: number, to: number) => {
+      const text = editing.itself ? saver?.text() ?? content : content;
+      if (editing.itself || reading) setSelection(from === to ? undefined : checkQuote(text.slice(from, to), text, from));
+    },
+  };
+
   const activeTocItem = outline.toc.find((item) => item.slug === activeSlug);
-  const liveQuoteCheck = reading ? selection : undefined;
+  /** The text as it is written now, as far as it is known. What the page draws of the block with the cursor is older. */
+  const written = editing === undefined ? content : editing.itself ? saver?.text() : dirty ? undefined : editing.baseline;
+  const liveQuoteCheck = reading || (selection?.ok === true && checkQuote(selection.quote, savedText).ok) ? selection : undefined;
 
   return (
     <>
@@ -944,11 +965,11 @@ export function DocPage({
               goBackFromPage();
             }}
           />}
-          {!inside && <RefStub text={info.ref} />}
+          {!inside && !unmade && <RefStub text={info.ref} />}
           <h1 className="min-w-0 truncate text-[15px] leading-snug font-semibold" title={info.title}>
             {info.title}
           </h1>
-          {!phone && canPin && (
+          {!phone && canPin && !unmade && (
             <button
               type="button"
               aria-label={pinned ? `Unpin ${info.ref}` : `Pin ${info.ref}`}
@@ -962,6 +983,7 @@ export function DocPage({
           )}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1 md:gap-2">
+          <DocSaveState view={live} info={info} fresh={fresh} />
           {discussion.visible && (
             <a href={hashForTarget(info.ref)} className={QUIET_BUTTON} title="Open the chat about this Doc" onClick={(event) => {
               if (!isPlainLeftClick(event)) return;
@@ -973,17 +995,18 @@ export function DocPage({
               <UnreadBadge unread={discussion.unread} />
             </a>
           )}
-          {!inToc && commentsButton}
-          {phone && moreMenu}
-          {editing === undefined && !awaitingText && (
-            <button type="button" className={PRIMARY_BUTTON} onClick={() => enterEditing()}>
+          {!inToc && !unmade && commentsButton}
+          {phone && !unmade && moreMenu}
+          {/* An empty Doc is begun where its text will be. */}
+          {editing === undefined && !awaitingText && !(content === "" && canWrite) && (phone || info.status !== "working" || (guides?.length ?? 0) > 0) && (
+            <button type="button" className={PRIMARY_BUTTON} onClick={() => enterEditing(undefined, reopens)}>
               {unsavedDraft !== undefined && (
                 <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-amber-400" />
               )}
-              <span>Edit</span>
+              <span>{reopens ? "Reopen and edit" : "Edit"}</span>
             </button>
           )}
-          {!phone && moreMenu}
+          {!phone && !unmade && moreMenu}
         </div>
       </PageHeader>
       {moving && (
@@ -1000,11 +1023,11 @@ export function DocPage({
           heading={otherHeading}
           finalFocus={() => (renaming.isConnected ? renaming : moreButtonRef.current)}
           onClose={() => setRenaming(null)}
-          onRename={(title) => api.updateDoc(info.ref, { title }).then(() => {
+          onRenamed={() => {
             // Named as its heading, the Doc loses the line whose button may have opened this.
             setRenaming(moreButtonRef.current);
             return refresh();
-          })}
+          }}
         />
       )}
       {awaitingText && !editing && (
@@ -1063,31 +1086,35 @@ export function DocPage({
             <article
               ref={articleRef}
               data-doc-article
-              aria-label={`Text of ${info.ref}`}
-              className={`min-w-0 px-4 py-3 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-6 md:py-[18px] min-[72rem]:px-8 ${holdsPlace}`}
+              aria-label={unmade ? "The new Doc" : `Text of ${info.ref}`}
+              className={`min-w-0 px-4 py-3 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-6 md:py-[18px] md:after:block md:after:h-36 min-[72rem]:px-8 ${holdsPlace}`}
               onMouseUp={syncProseSelection}
               onKeyUp={syncProseSelection}
+              {...presses}
             >
               {onlyHeading === undefined && <DocMasthead
                 info={info}
                 blocks={blocks}
                 actorsByHandle={actorsByHandle}
                 // Earlier versions are for the owner's comparison on the page, as a quoted passage's change is.
-                view={reading && info.version > 1 && me.kind === "human" && me.role === "owner" ? (changesFrom === undefined ? "text" : "changes") : undefined}
+                view={(reading || live !== undefined) && showViews && me.kind === "human" && me.role === "owner" ? (changesFrom === undefined ? "text" : "changes") : undefined}
                 onView={(view) => {
                   if (editing) closeEditor();
                   showChanges(view === "changes" ? info.version - 1 : undefined);
                 }}
-                showTitle={shouldShowMastheadTitle(content, outline)}
+                fresh={fresh}
+                canName={fresh !== undefined || (info.status === "working" && (phone ? editing !== undefined : reading || live !== undefined))}
+                onDown={() => canWrite && enterEditing({ pos: 0 })}
+                showTitle={showTitle}
                 showName={otherHeading !== undefined}
-                onRename={reading ? setRenaming : undefined}
+                onRename={reading || live !== undefined ? setRenaming : undefined}
                 unsavedDraft={awaitingText ? undefined : unsavedDraft}
                 onResumeDraft={() => enterEditing()}
                 onDiscardDraft={() => {
                   if (unsavedDraft !== undefined) docDrafts.clear(info.ref, unsavedDraft);
                 }}
               />}
-              {!inside && onlyHeading === undefined && <OutcomeProgress docRef={info.ref} />}
+              {!inside && !unmade && onlyHeading === undefined && <OutcomeProgress docRef={info.ref} />}
               {changesFrom !== undefined ? (
                 <DocChanges
                   current={doc.data}
@@ -1098,13 +1125,13 @@ export function DocPage({
                   onShowInText={(start, end) => inTextThen(() => onJumpToQuote(start, end))}
                 />
               ) : content === "" && !editing ? (
-                <p className="text-sm text-ink-500">The Doc is empty. Edit it to write the first version.</p>
+                <EmptyDoc canWrite={canWrite} onWrite={() => enterEditing({ pos: 0 })} />
               ) : (
                 <div ref={proseRef} className="doc-prose print:[&_[data-doc-outside]]:hidden" {...under.taps}>
                   <StillText prose={proseRef} scope={readingScope} content={content} on={editing === undefined} />
                   <DocUnderPlaces under={under}>
                     <DocMarksContext value={docMarks}>
-                      <Markdown text={content} breaks={false} docReading={docReading} />
+                      <DocTicksContext value={canTick}><Markdown text={content} breaks={false} docReading={docReading} /></DocTicksContext>
                     </DocMarksContext>
                   </DocUnderPlaces>
                   {under.open.map(under.panel)}
@@ -1113,14 +1140,16 @@ export function DocPage({
               <footer data-doc-colophon className="doc-print-colophon">
                 {formatDocPrintColophon(info)}
               </footer>
-              {onlyHeading === undefined && <ReferencedIn refText={info.ref} className="mx-auto mt-12 max-w-[43rem] border-t border-hairline pt-3 print:hidden" />}
+              {onlyHeading === undefined && !unmade && <ReferencedIn refText={info.ref} className="mx-auto mt-12 max-w-[43rem] border-t border-hairline pt-3 print:hidden" />}
             </article>
           </div>
           <DocSelectionComments
-            enabled={inText}
+            enabled={inText && !unmade}
             prose={proseRef}
             scope={readingScope}
-            canEditBlock={!awaitingText && (editing !== undefined || (unsavedDraft === undefined && info.status === "working"))}
+            canEditBlock={canWrite}
+            saved={{ content: savedText, blocks: savedDoc.sourceBlocks }}
+            allSaved={written === savedText}
             onEdit={enterEditing}
             onPrepare={prepareDocEditor}
             docRef={info.ref}
@@ -1128,7 +1157,7 @@ export function DocPage({
             outline={outline}
             state={newComment}
             // On a phone its bar would lie under the one the Doc is saved with.
-            selection={phone && editing !== undefined ? undefined : liveQuoteCheck}
+            selection={unmade || (phone && editing !== undefined) ? undefined : liveQuoteCheck}
             writing={writing}
             onFormat={(what) => formatSelected(what, selection, enterEditing)}
             phone={phone}
@@ -1153,21 +1182,13 @@ export function DocPage({
               onDismiss={() => setSeenVersion(info.version)}
             />
           )}
-          {editing && (
+          {live !== undefined && saver !== undefined && (
+            <LiveBar doc={doc.data} saver={saver} view={live} hands={hands} fresh={fresh} editor={editorProps} editors={editors} phone={phone} onClose={closeEditor} />
+          )}
+          {editing?.itself === false && (
             <Editing
               editors={editors}
-              live={{
-                prose: proseRef,
-                scope: readingScope,
-                point: editing.point,
-                move,
-                format,
-                onWriting,
-                onPreview: setPreview,
-                onSelection: (from, to) => {
-                  if (reading) setSelection(from === to ? undefined : checkQuote(content.slice(from, to), content, from));
-                },
-              }}
+              live={editorProps!}
               onDirty={setDirty}
               dirty={dirty}
               doc={doc.data}
@@ -1175,11 +1196,12 @@ export function DocPage({
               initial={editing.initial}
               baseline={editing.baseline}
               restoredDraft={editing.restoredDraft}
-              drafts={drafts.length}
+              drafts={drafts.map(({ number }) => number)}
+              guideOf={guides ?? []}
               onClose={closeEditor}
               onLaidOn={(base, baseline) => setEditing((now) => now && { ...now, base, baseline })}
-              onSaved={(version) => {
-                queries.setQueryData<number>(savedKey, (previous) => Math.max(previous ?? 0, version));
+              onSaved={(stored) => {
+                queries.setQueryData<number>(savedKey, (previous) => Math.max(previous ?? 0, stored));
                 return refresh();
               }}
             />
@@ -1199,7 +1221,8 @@ export function DocPage({
           commentBoxRef={commentBoxRef}
           liveQuote={liveQuoteCheck}
           newComment={newComment}
-          editing={!reading}
+          editing={!reading && live === undefined}
+          onPublish={(numbers) => (live?.unsaved === true && saver !== undefined ? saver.publish(numbers) : api.publishReview(docRef, numbers))}
           highlightedCommentNumber={highlight?.commentNumber}
           activeCommentNumber={activeComment}
           forMe={forMe.numbers}
@@ -1208,7 +1231,7 @@ export function DocPage({
           onJumpToSection={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true, highlight: true }))}
         />
       </div>
-      {editing === undefined && <DocForMeFoot docRef={info.ref} forMe={forMe} comments={all} />}
+      {editing === undefined && !unmade && <DocForMeFoot docRef={info.ref} forMe={forMe} comments={all} />}
     </>
   );
 }

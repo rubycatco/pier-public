@@ -130,6 +130,8 @@ export const runtimeUsageQuerySchema = z.strictObject({ refresh: z.enum(["true",
 
 export const limitResetBodySchema: z.ZodType<LimitResetBody> = z.strictObject({
   idempotency_key: z.uuid("Name the attempt with a UUID: a new one for each attempt, the same one to retry it."),
+  // Not required here: a page from before it is told to reload, and a retry of an attempt the server knows needs none.
+  account_ref: z.string().min(1).max(100).optional(),
   reset_id: z.string().min(1).max(RUNTIME_USAGE_LIMITS.id).optional(),
 });
 

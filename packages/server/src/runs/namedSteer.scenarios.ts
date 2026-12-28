@@ -291,6 +291,7 @@ export function describeNamedSteer(where: string, open: () => Promise<{ readonly
       await prResult();
 
       expect(inline().at(-1)?.text).toContain(`"${task.ref} 先别合"`);
+      expect(inline().at(-1)?.text).not.toContain("Pier stopped trying it");
     });
 
     it("counts once however often its end is reported, and a repeated end lets go of no steer sent after it", async () => {

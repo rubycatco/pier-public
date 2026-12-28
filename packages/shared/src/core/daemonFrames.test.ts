@@ -1,7 +1,7 @@
 import { expect, expectTypeOf, it } from "vitest";
 import type { z } from "zod";
 
-import type { DaemonFrame, ServerFrame } from "../protocol/index.ts";
+import { isLoginUrl, type DaemonFrame, type ServerFrame } from "../protocol/index.ts";
 import { daemonFrameSchema, serverFrameSchema } from "./index.ts";
 
 // JSON has no readonly modifier. Compare every key and variant, including optional fields in nested objects.
@@ -39,4 +39,26 @@ it("accepts device categories and keeps other readings from a newer daemon", () 
     expect(daemonFrameSchema.parse({ ...frame, device })).toEqual({ ...frame, device });
   }
   expect(daemonFrameSchema.parse({ ...frame, device: "future", extra: "ignored" })).toEqual(frame);
+});
+
+it("takes a sign-in's report with a link and a code of a bounded length, and how it ended without them (T-2265)", () => {
+  const frame = { type: "runtime:login", login_id: "L1", runtime: "codex" };
+  const waiting = { ...frame, status: "waiting", verification_url: "https://auth.openai.com/codex/device", user_code: "WXYZ-12345", expires_in_ms: 900_000 };
+  expect(daemonFrameSchema.parse(waiting)).toEqual(waiting);
+  expect(daemonFrameSchema.parse({ ...frame, status: "unknown" })).toEqual({ ...frame, status: "unknown" });
+  for (const wrong of [{ status: "done" }, { user_code: "" }, { user_code: "W".repeat(51) }, { verification_url: `https://auth.openai.com/${"x".repeat(500)}` }, { expires_in_ms: -1 }]) {
+    expect(daemonFrameSchema.safeParse({ ...waiting, ...wrong }).success).toBe(false);
+  }
+});
+
+it("knows a vendor's sign-in page by its origin, whatever the link looks like (T-2265)", () => {
+  const page = "https://auth.openai.com/codex/device?user_code=WXYZ-12345";
+  expect(isLoginUrl("codex", page)).toBe(true);
+  for (const url of ["http://auth.openai.com/codex/device", "https://auth.openai.com:8443/codex/device", "https://auth.openai.com.example.net/", page.replace("//", "//ada@"), "https://openai.com/", "javascript:alert(1)", "auth.openai.com", ""]) {
+    expect(isLoginUrl("codex", url), url).toBe(false);
+  }
+  expect(isLoginUrl("grok", "https://accounts.x.ai/oauth2/device?user_code=WXYZ-1234")).toBe(true);
+  expect(isLoginUrl("grok", page)).toBe(false);
+  expect(isLoginUrl("claude", "https://auth.openai.com/")).toBe(false);
+  expect(isLoginUrl("constructor", "https://auth.openai.com/")).toBe(false);
 });

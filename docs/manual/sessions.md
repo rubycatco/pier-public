@@ -13,7 +13,7 @@ A **Run** is one stretch of an agent at work on a machine; its **session** is th
 - While a Run is at work, a person's new message in its conversation reaches the turn in flight; everything else waits for the next turn.
 - An idle Run stops after 60 minutes by default. The next wake resumes its session, or starts a new one when the context had grown large.
 - Each machine runs one non-Task Run plus a number of Task Runs per runtime (4 by default), shared by all its agents. Further wakes wait their turn; nothing is lost.
-- A turn that fails is given again after 15 seconds, then after longer waits; after 5 failures in a row Pier stops and tells the owner. Before going on, check what the failed turn had already done: pushes, messages, changes to the Task.
+- A turn that fails is given again after 15 seconds, then after longer waits, and from the third try in a row on in a new session each time, which says so; after 5 failures in a row Pier stops and tells the owner, and the next message there begins a new session. Before going on, check what the failed turn had already done: pushes, messages, changes to the Task.
 - `pier runners`, for the owner and admin agents, lists the machines and their runtimes, and with `--usage` how much of each account's limits is used. `pier usage` shows how many tokens Runs used, by day, runtime, agent, machine and model. `pier runs logs <run id>`, a Run's transcript, is for the owner and admin agents: it may hold another conversation's words or a secret, so do not pass it on.
 
 ## What is kept

@@ -1,9 +1,12 @@
 /**
  * The sign-in a runtime's new processes on this machine start with, counted in generations (T-649). A switch to another
- * account waits for the sessions being opened to finish opening, holds back any new one until it is over, and moves
- * the generation on when the sign-in may have changed. A session knows the generation it was opened in: one opened in
- * an earlier generation is still on the account it was opened with, whatever the machine is signed in to now.
+ * account, or the end of a sign-in by code (runtimeLogins.ts), waits for the sessions being opened to finish opening,
+ * holds back any new one until it is over, and moves the generation on when the sign-in may have changed. A session
+ * knows the generation it was opened in: one opened in an earlier generation is still on the account it was opened
+ * with, whatever the machine is signed in to now.
  */
+
+import { LOGIN_RUNTIMES, SWITCHABLE_RUNTIMES } from "@pier/shared/protocol";
 
 export class LoginGate {
   #generation = 0;
@@ -67,6 +70,9 @@ export class LoginGate {
     }
   }
 }
+
+/** A gate for each runtime whose sign-in Pier may change, with magpie or by a code. */
+export const loginGates = (): ReadonlyMap<string, LoginGate> => new Map([...SWITCHABLE_RUNTIMES, ...Object.keys(LOGIN_RUNTIMES)].map((runtime) => [runtime, new LoginGate()]));
 
 /** What a Run's session needs of a gate: the daemon's own, or one reached from a Run's process (T-1138). */
 export type SignInGate = Pick<LoginGate, "generation" | "open">;

@@ -1,6 +1,6 @@
 /**
  * Lists the accounts magpie keeps for a runtime on this machine, and switches the runtime's sign-in to one of them, as
- * the server asks for its owner (protocol/runtimeAccounts.ts, T-649, T-749). Pier holds no credential and reads no
+ * the server asks for its owner (protocol/runtimeAccounts.ts, T-649). Pier holds no credential and reads no
  * credential file: magpie moves the runtime's own sign-in, and a new process of the runtime's says where it went.
  *
  * The steps are the same for every runtime: list (`magpie accounts <agent> --json`), switch (`magpie accounts switch
@@ -10,8 +10,8 @@
  *
  * A switch runs in the runtime's login gate (loginGate.ts): none of its sessions is opened while it is under way, and
  * the generation moves on whenever the sign-in may have changed, before the answer is sent, so that a turn's end the
- * server hears after the answer is marked when its session is on the account it was opened with. A limit reset of the
- * runtime's being spent is waited for first, and none is spent while the switch is under way (`switching`).
+ * server hears after the answer is marked when its session is on the account it was opened with. No runtime that is
+ * switched is also signed in by a code (runtimeLogins.ts) or has limit resets Pier spends, so a switch waits for neither.
  *
  * The list carries what magpie last read of each account's usage (T-828): its allowances, a balance, and when it read
  * them. Only the owner is shown it, by the same request; nothing of it is kept.
@@ -31,10 +31,9 @@ import {
   type RuntimeAccountRequestFrame,
   type RuntimeAccountWindowDto,
   type RuntimeAccountResultFrame,
-  type RuntimeUsageDto,
 } from "@pier/shared/protocol";
 
-import { LoginGate } from "./loginGate.ts";
+import { loginGates, type LoginGate } from "./loginGate.ts";
 
 export interface Finished {
   /** Null when the program could not be started, or was stopped for taking too long. */
@@ -145,14 +144,10 @@ export interface SignedIn {
   readonly organization?: string;
 }
 
-/**
- * Asks a new process of the runtime's which account it is signed in to now, or answers undefined when it did not say.
- * `tellsOrganization`: its answer names the organization, so two accounts of one email can be told apart.
- */
+/** Asks a new process of the runtime's which account it is signed in to now, or answers undefined when it did not say. */
 export interface SignInCheck {
   /** The program as the owner knows it, for what Pier says of it. */
   readonly product: string;
-  readonly tellsOrganization: boolean;
   signedIn(exec: Exec, timeoutMs: number): Promise<SignedIn | undefined>;
 }
 
@@ -176,64 +171,36 @@ export function signedInAs(stdout: string): SignedIn | undefined {
 /** Claude Code says it itself: `claude auth status --json`, which exits 1 when it is signed in to nothing. */
 export const claudeCheck = (claude = "claude"): SignInCheck => ({
   product: "Claude Code",
-  tellsOrganization: true,
   async signedIn(exec, timeoutMs) {
     const status = await exec(claude, ["auth", "status", "--json"], timeoutMs);
     return status.code === 0 || status.code === 1 ? signedInAs(status.stdout) : undefined;
   },
 });
 
-/**
- * Codex's `codex login status` names no account (codex-cli 0.177.3 prints only "Logged in using ChatGPT"). Its usage
- * read does: OAR starts a new `codex app-server` and asks it `account/read`, which answers with the account's email.
- * `read` must start a read of its own, not join one begun before the switch.
- */
-export const usageCheck = (product: string, read: (timeoutMs: number) => Promise<RuntimeUsageDto>): SignInCheck => ({
-  product,
-  tellsOrganization: false,
-  async signedIn(_exec, timeoutMs) {
-    const usage = await read(timeoutMs);
-    if (usage.status === "reauth_required") return {};
-    return usage.status === "available" && usage.account !== undefined ? { email: usage.account.trim() } : undefined;
-  },
-});
-
-/** How each switchable runtime's sign-in is checked. `readUsage` starts a read of the runtime's usage of its own. */
-export const signInChecks = (readUsage: (runtime: "codex", timeoutMs: number) => Promise<RuntimeUsageDto>): Readonly<Record<string, SignInCheck>> => ({
-  claude: claudeCheck(),
-  codex: usageCheck("Codex", (timeoutMs) => readUsage("codex", timeoutMs)),
-});
+/** How each switchable runtime's sign-in is checked after a switch. */
+const checks: Readonly<Record<string, SignInCheck>> = { claude: claudeCheck() };
 
 const sameText = (a: string | undefined, b: string | undefined): boolean => a !== undefined && b !== undefined && a.toLowerCase() === b.toLowerCase();
 
 export interface RuntimeAccounts {
   /** Answers a `runtime:account_request`: one switch of a runtime at a time, each in its login gate. */
   answer(frame: RuntimeAccountRequestFrame, send: (frame: RuntimeAccountResultFrame) => void): Promise<void>;
-  /** A switch of the runtime's sign-in is under way: which account a limit reset would be spent on is not known. */
-  switching(runtime: string): boolean;
-  /** The gate of the runtime's sign-in, for the sessions it opens; none for a runtime Pier does not switch. */
+  /** The gate of the runtime's sign-in, for the sessions it opens; none for a runtime whose sign-in Pier never changes. */
   gateOf(runtime: string): LoginGate | undefined;
 }
 
 export function createRuntimeAccounts({
-  gates = new Map(SWITCHABLE_RUNTIMES.map((runtime) => [runtime, new LoginGate()])),
-  checks,
-  settled = async () => undefined,
+  gates = loginGates(),
   exec = execProgram,
   magpie = "magpie",
   stepTimeoutMs = RUNTIME_ACCOUNT_TIMING.stepTimeoutMs,
 }: {
-  /** Each switchable runtime's login gate, shared with the sessions it opens. */
+  /** The login gates, shared with the sessions they open and with the sign-ins by code. */
   readonly gates?: ReadonlyMap<string, LoginGate>;
-  /** How each runtime's sign-in is checked after a switch. */
-  readonly checks: Readonly<Record<string, SignInCheck>>;
-  /** Settles once what was being spent on the runtime's account when the switch was asked for, a limit reset, is over. */
-  readonly settled?: (runtime: string) => Promise<void>;
   readonly exec?: Exec;
   readonly magpie?: string;
   readonly stepTimeoutMs?: number;
-}): RuntimeAccounts {
-  const underWay = new Map<string, number>();
+} = {}): RuntimeAccounts {
   const gateOf = (runtime: string): LoginGate | undefined => gates.get(runtime);
 
   const list = async (agent: string): Promise<Answer> => {
@@ -277,19 +244,14 @@ export function createRuntimeAccounts({
     if (now === undefined) {
       return { outcome: "unknown", accounts: after, reason: `magpie switched, but ${product} did not say which account it is signed in to now.` };
     }
-    if (!sameText(now.email, target.email) || (target.organization !== undefined && check.tellsOrganization && !sameText(now.organization, target.organization))) {
+    if (!sameText(now.email, target.email) || (target.organization !== undefined && !sameText(now.organization, target.organization))) {
       const who = now.email === undefined ? "no account" : [now.email, now.organization].filter((part) => part !== undefined).join(" · ");
       return { outcome: "unknown", accounts, reason: clip(`magpie switched, but ${product} says it is signed in to ${who}.`, RUNTIME_ACCOUNT_LIMITS.reason) };
-    }
-    // An email alone does not say which of two accounts that share it the runtime is on.
-    if (!check.tellsOrganization && accounts.filter((account) => sameText(account.email, target.email)).length > 1) {
-      return { outcome: "unknown", accounts: after, reason: `magpie switched, but ${product} names only the email it is signed in to, which more than one account here has.` };
     }
     return { outcome: "switched", accounts: after, ...(from === undefined ? {} : { from }) };
   };
 
   return {
-    switching: (runtime) => (underWay.get(runtime) ?? 0) > 0,
     gateOf,
 
     async answer(frame, send) {
@@ -303,25 +265,19 @@ export function createRuntimeAccounts({
       }
       if (frame.switch_to === undefined) return reply(await list(agent));
       const wanted = frame.switch_to;
-      underWay.set(runtime, (underWay.get(runtime) ?? 0) + 1);
-      try {
-        await settled(runtime).catch(() => undefined);
-        // Told inside the gate: no session opens between the generation moving on and the server hearing why.
-        await gate.switch(async (moved) => {
-          let answer: Answer;
-          try {
-            answer = await switchTo(agent, check, wanted, moved);
-          } catch (error) {
-            moved();
-            answer = { outcome: "unknown", reason: clip(error instanceof Error ? error.message : String(error), RUNTIME_ACCOUNT_LIMITS.reason) };
-          }
-          // The Runs' processes know before the server hears, so that a turn that ends after says so (T-1138).
-          await gate.told();
-          reply(answer);
-        });
-      } finally {
-        underWay.set(runtime, (underWay.get(runtime) ?? 1) - 1);
-      }
+      // Told inside the gate: no session opens between the generation moving on and the server hearing why.
+      await gate.switch(async (moved) => {
+        let answer: Answer;
+        try {
+          answer = await switchTo(agent, check, wanted, moved);
+        } catch (error) {
+          moved();
+          answer = { outcome: "unknown", reason: clip(error instanceof Error ? error.message : String(error), RUNTIME_ACCOUNT_LIMITS.reason) };
+        }
+        // The Runs' processes know before the server hears, so that a turn that ends after says so (T-1138).
+        await gate.told();
+        reply(answer);
+      });
     },
   };
 }

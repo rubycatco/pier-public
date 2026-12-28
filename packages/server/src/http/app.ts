@@ -25,6 +25,7 @@ import type { TaskPrs } from "../tasks/taskPrs.ts";
 import type { SideQuestions } from "../runs/sideQuestions.ts";
 import type { Panels } from "../panels/service.ts";
 import type { RuntimeAccounts } from "../runs/runtimeAccounts.ts";
+import type { RuntimeLogins } from "../runs/runtimeLogins.ts";
 import type { RuntimeUsage } from "../runs/runtimeUsage.ts";
 import { claimPairing, PAIRING_MINUTES, startPairing } from "../auth/runnerPairing.ts";
 import { authenticate, type Actor } from "../auth/tokens.ts";
@@ -51,6 +52,7 @@ import { apiV1 } from "./apiV1.ts";
 import { serveChannels } from "./channelRoutes.ts";
 import { serveThreadDeletion } from "./threadRoutes.ts";
 import { serveRuntimeAccounts } from "./runtimeAccountRoutes.ts";
+import { serveRuntimeLogins } from "./runtimeLoginRoutes.ts";
 import { serveAgentMcp } from "./agentMcpRoutes.ts";
 import { serveConversationUsage } from "./conversationUsageRoutes.ts";
 import { serveDocs } from "./docsRoutes.ts";
@@ -96,7 +98,7 @@ export interface AppDependencies {
   readonly onActorsChanged?: (actorId?: string) => void;
   /** Called after channels or an actor's personal channel pins changed. */
   readonly onChannelsChanged?: (actorId?: string) => void;
-  /** Called after a channel was archived or unarchived: tells only those who may see it. */
+  /** Called after a channel was archived or unarchived, or its guide changed: tells only those who may see it. */
   readonly onChannelArchivedChanged?: (conversationId: string) => void;
   /**
    * Called after whom a message in a conversation reaches changed in a way its pages are not told in full: someone
@@ -131,6 +133,7 @@ export interface AppDependencies {
   /** The runtimes' account usage, asked of the computers' daemons. Without it there is none to read. */
   readonly runtimeUsage?: RuntimeUsage;
   readonly runtimeAccounts?: RuntimeAccounts;
+  readonly runtimeLogins?: RuntimeLogins;
   /** Ephemeral one-line summaries of what live Runs are doing right now. */
   readonly runActivity?: RunActivityReader;
   /** What needs an agent but got no Run in the orchestrator's last pass. Without it nothing is listed as waiting. */
@@ -198,6 +201,7 @@ export function createApp({
   panels,
   runtimeUsage,
   runtimeAccounts,
+  runtimeLogins,
   runActivity,
   waitingWakes,
   isRunnerOnline,
@@ -338,6 +342,7 @@ export function createApp({
   serveTasks(app, { db, now, liveReleases, runActivity, waitingWakes, taskPrs, runnerPauses, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy });
   serveRequests(app, { db, now, onMessageSent, onActorsChanged, onRunEnded, onRunsChanged });
   serveRuntimeAccounts(app, runtimeAccounts);
+  serveRuntimeLogins(app, runtimeLogins);
   serveSaved(app, { db });
   serveLater(app, { db, onLaterChanged });
   serveConversationUsage(app, { db, runLogs });

@@ -205,3 +205,27 @@ describe("an agent's submission", () => {
     expect(merged(result)).toBe(theirs.replace("- one", "- uno"));
   });
 });
+
+const conflicts = (theirs: string, yours: string) => {
+  const result = merge(theirs, yours, { ask: true });
+  return result.outcome === "conflict" ? result.conflicts.map((conflict) => [conflict.theirs, conflict.yours, conflict.baseBlock]) : result.outcome;
+};
+
+describe("a merge that is to ask", () => {
+  it("leaves each place the submission changed to the writer, and takes what only others changed", () => {
+    const theirs = BASE.replace("Ship on Monday.", "Ship on Friday.");
+    expect(conflicts(theirs, BASE)).toBe("merged");
+    expect(conflicts(theirs, theirs)).toBe("merged");
+    expect(conflicts(theirs, BASE.replace("- three", "- drei"))).toEqual([["- three", "- drei", 5]]);
+    // Both put something in: it would keep both by itself.
+    expect(conflicts(BASE.replace("Tests first.", "One.\n\nTests first."), BASE.replace("Tests first.", "Two.\n\nTests first."))).toEqual([["One.", "Two.", 2]]);
+  });
+
+  it("takes changes next to each other as one place, where the same words may stand on both sides", () => {
+    const theirs = BASE.replace("Ship on Monday.", "Ship on Friday.\n\nMine.");
+    const yours = BASE.replace("Ship on Monday.", "Ship on Monday.\n\nMine.");
+    expect(conflicts(theirs, yours)).toEqual([["Ship on Friday.\n\nMine.", "Ship on Monday.\n\nMine.", 1]]);
+    const choice = { theirs: "Ship on Friday.\n\nMine.", yours: "Ship on Monday.\n\nMine.", base_block: 1, take: "yours" as const };
+    expect(merged(merge(theirs, yours, { ask: true, resolutions: [choice] }))).toBe(yours);
+  });
+});

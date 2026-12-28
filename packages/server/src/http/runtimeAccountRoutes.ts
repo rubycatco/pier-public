@@ -1,5 +1,5 @@
 /**
- * Listing a machine's accounts of a runtime and switching it to another (T-649, T-749), `/api/runners/:id/runtime-accounts/:runtime`
+ * Listing a machine's accounts of a runtime and switching it to another (T-649), `/api/runners/:id/runtime-accounts/:runtime`
  * and below. Only the owner may; runs/runtimeAccounts.ts checks, and asks the machine's daemon.
  */
 

@@ -132,7 +132,7 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
   "ui/DecisionContext.tsx": ["OUTLINE_BUTTON + gap-1", "OUTLINE_BUTTON + px-2"],
   "ui/decisionContextOpen.tsx": ["QUIET_BUTTON + gap-1"],
   "ui/DocFolder.tsx": ["QUIET_BUTTON + px-1.5", "QUIET_BUTTON + py-0.5"],
-  "ui/Docs.tsx": ["FIELD + pl-8", "FIELD + pr-8", "PRESSED_BUTTON/OUTLINE_BUTTON + px-1.5", "PRESSED_BUTTON/OUTLINE_BUTTON + py-0"],
+  "ui/Docs.tsx": ["FIELD + pl-8", "FIELD + pr-8"],
   "ui/EmailSettings.tsx": ["FIELD + font-mono", "FIELD + py-1.5", "QUIET_BUTTON + px-0"],
   "ui/Later.tsx": [
     "QUIET_BUTTON + dark:data-popup-open:bg-ink-800", "QUIET_BUTTON + data-popup-open:bg-ink-100", "QUIET_BUTTON + gap-1",

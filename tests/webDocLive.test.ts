@@ -1,6 +1,8 @@
 import { expect } from "vitest";
 
 import type { DocCommentResponse, DocContentResponse } from "../packages/shared/src/protocol/index.ts";
+import { PHONE, source as written, writing } from "./web/docSaving.ts";
+import { asGuide, leaveSaved } from "./web/docWriting.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const body = "# Notes\n\n## Intro\n\n第一段的文字。\n\n第二段的文字。\n\n- First\n- Second\n\n| Item | Who |\n| --- | --- |\n| A | @ada |\n| B | @ada |\n";
@@ -22,7 +24,7 @@ describeWeb("Editing passages and quoting Doc blocks", () => {
       expect(await source.innerText()).toBe("第一段的文字。");
       expect(await page.locator(".doc-prose table").isVisible()).toBe(true);
       await page.keyboard.insertText("甲");
-      await page.getByText("Unsaved changes", { exact: true }).waitFor();
+      await page.locator("[data-save-state=saving]").waitFor();
       await paragraphs.nth(1).click(click);
       await expect.poll(() => source.innerText()).toBe("第二段的文字。");
       await page.keyboard.insertText("乙");
@@ -47,8 +49,7 @@ describeWeb("Editing passages and quoting Doc blocks", () => {
       await page.keyboard.press("ControlOrMeta+z");
       await expect.poll(() => source.innerText()).toBe("第一段的文字。");
       await page.keyboard.insertText("甲");
-      await page.locator("[data-save-bar]").getByRole("button", { name: "Save", exact: true }).click();
-      await source.waitFor({ state: "detached" });
+      await leaveSaved(page);
       const after = await api<DocContentResponse>("GET", `/api/docs/${doc.ref}`);
       expect(after.content.replace("甲", "")).toBe(body);
       expect(after.blocks.filter((b) => b.version === 2)).toEqual([
@@ -118,8 +119,7 @@ describeWeb("Editing passages and quoting Doc blocks", () => {
       await page.locator(".cm-content").waitFor();
       await page.keyboard.insertText("改");
       expect(await reply.inputValue()).toBe("Keep this reply");
-      await page.locator("[data-save-bar]").getByRole("button", { name: "Save", exact: true }).click();
-      await page.locator(".cm-content").waitFor({ state: "detached" });
+      await leaveSaved(page);
       expect(await reply.inputValue()).toBe("Keep this reply");
     } finally {
       await context.close();
@@ -162,6 +162,36 @@ describeWeb("Editing passages and quoting Doc blocks", () => {
       await context.close();
     }
   }, 60_000);
+
+  it("writes in the cell that is pressed, also where it is empty or its row is higher than its words", async ({ web }) => {
+    const table = `| Item | Who | Notes |\n| --- | --- | --- |\n| Sync | | ${"Waits for a berth. ".repeat(12).trim()} |\n| Crew | Ada | x |\n`;
+    for (const look of [undefined, PHONE]) {
+      await writing(web, async ({ page, stored }) => {
+        const cell = (row: number, column: number) => page.locator(".doc-prose tbody tr").nth(row).locator("td").nth(column);
+        const press = async (row: number, column: number): Promise<void> => {
+          const { width, height } = (await cell(row, column).boundingBox())!;
+          const position = { x: width - 12, y: height - 6 };
+          await (look === undefined ? cell(row, column).click({ position }) : cell(row, column).tap({ position }));
+          await page.clock.runFor(400);
+        };
+        if (look !== undefined) {
+          await page.getByRole("button", { name: "Edit", exact: true }).click();
+          await written(page).waitFor();
+        }
+        expect((await cell(0, 0).boundingBox())!.height).toBeGreaterThan(60);
+        await press(0, 1);
+        await expect.poll(() => written(page).innerText()).toContain("Sync");
+        await page.keyboard.insertText("Bo");
+        await press(1, 0);
+        await expect.poll(() => written(page).innerText()).toContain("Crew");
+        await press(0, 0);
+        await expect.poll(() => written(page).innerText()).toContain("Sync");
+        await page.keyboard.insertText("ed");
+        await stored(`Before.\n\n${table.replace("Sync | |", "Synced |Bo |")}`);
+      }, { content: `Before.\n\n${table}`, ...(look && { look }) });
+    }
+  }, 60_000);
+
   it("folds a section and a list, changes list depth and moves the item before saving by keyboard", async ({ web }) => {
     const { api, browser, signIn, server } = web;
     const numbered = body.replace("- First\n- Second", "1. First\n2. Second");
@@ -189,8 +219,10 @@ describeWeb("Editing passages and quoting Doc blocks", () => {
       await page.keyboard.press("Alt+ArrowUp");
       await expect.poll(() => list.first().textContent()).toContain("Second");
       expect(await editor.innerText()).toBe("Second");
+      // Sent without waiting for a rest, and the writer stays where they are.
       await page.keyboard.press("ControlOrMeta+s");
-      await editor.waitFor({ state: "detached" });
+      await page.locator("[data-save-state=saved]").waitFor({ timeout: 1_500 });
+      expect(await editor.innerText()).toBe("Second");
       expect((await api<DocContentResponse>("GET", `/api/docs/${doc.ref}`)).content).toBe(numbered.replace("1. First\n2. Second", "1. Second\n2. First"));
     } finally {
       await context.close();
@@ -202,6 +234,7 @@ describeWeb("Editing passages and quoting Doc blocks", () => {
     const { doc } = await api<DocContentResponse>("POST", "/api/docs", { title: "Notebook", content: "Notes" });
     const { task } = await api<{ task: { ref: string } }>("POST", "/api/tasks", { title: "校对", home: `#${workspace.channelName}` });
     await api("POST", `/api/docs/${doc.ref}/comments`, { body: "Not sent yet", draft: true });
+    await asGuide(api, doc.ref);
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     try {
       const page = await context.newPage();

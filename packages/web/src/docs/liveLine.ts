@@ -31,6 +31,15 @@ export function linePrefix(text: string): LinePrefix | undefined {
   return { kind: /^\d/.test(mark) ? "number" : "bullet", length: all.length, indent: indent.length, mark };
 }
 
+/** Where in `text` the letter in the box of the to-do that begins at `at` is; undefined when that is no to-do. */
+export function boxAt(text: string, at: number): number | undefined {
+  const mark = /^(?:[-*+]|\d{1,9}[.)])[ \t]+\[(?=[ xX]\])/.exec(text.slice(at, at + 40));
+  return mark === null ? undefined : at + mark[0].length;
+}
+
+/** The text with that box ticked, or not any more. */
+export const ticked = (text: string, box: number): string => `${text.slice(0, box)}${text[box] === " " ? "x" : " "}${text.slice(box + 1)}`;
+
 /** Two lines with the same shape are laid out alike, whatever they say. */
 export function lineShape(text: string): string {
   const prefix = linePrefix(text);

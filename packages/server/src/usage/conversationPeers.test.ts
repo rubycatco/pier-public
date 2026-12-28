@@ -23,17 +23,22 @@ describe("the arithmetic", () => {
     const since = at(0);
     const rows = [
       // Before the window: it only says when keel's last turn before ended.
-      { agentHandle: "keel", sessionStart: "fresh", startedAt: new Date(since.getTime() - 60_000), lastTurnEndedAt: at(5) },
-      { agentHandle: "keel", sessionStart: "fresh", startedAt: at(20), lastTurnEndedAt: at(30) },
-      { agentHandle: "keel", sessionStart: "resumed", startedAt: at(40), lastTurnEndedAt: at(50) },
+      { agentHandle: "keel", sessionStart: "fresh", startedAt: new Date(since.getTime() - 60_000), lastTurnEndedAt: at(5), failed: false },
+      { agentHandle: "keel", sessionStart: "fresh", startedAt: at(20), lastTurnEndedAt: at(30), failed: false },
+      { agentHandle: "keel", sessionStart: "resumed", startedAt: at(40), lastTurnEndedAt: at(50), failed: false },
       // 150 minutes after the last turn, though the Run itself may have stopped only an hour after it.
-      { agentHandle: "keel", sessionStart: "fresh", startedAt: at(200), lastTurnEndedAt: null },
-      { agentHandle: "keel", sessionStart: "fresh", startedAt: at(210), lastTurnEndedAt: at(215) },
-      { agentHandle: "keel", sessionStart: "fresh_cold", startedAt: at(220), lastTurnEndedAt: at(225) },
-      { agentHandle: "marlow", sessionStart: "fresh", startedAt: at(21), lastTurnEndedAt: null },
+      { agentHandle: "keel", sessionStart: "fresh", startedAt: at(200), lastTurnEndedAt: null, failed: false },
+      { agentHandle: "keel", sessionStart: "fresh", startedAt: at(210), lastTurnEndedAt: at(215), failed: false },
+      { agentHandle: "keel", sessionStart: "fresh_cold", startedAt: at(220), lastTurnEndedAt: at(225), failed: false },
+      { agentHandle: "marlow", sessionStart: "fresh", startedAt: at(21), lastTurnEndedAt: null, failed: false },
+      // Begun anew because the turns before it failed, which no one could have saved by sending messages together.
+      { agentHandle: "wren", sessionStart: "resumed", startedAt: at(10), lastTurnEndedAt: at(11), failed: true },
+      { agentHandle: "wren", sessionStart: "fresh", startedAt: at(12), lastTurnEndedAt: at(13), failed: true },
+      { agentHandle: "wren", sessionStart: "fresh", startedAt: at(14), lastTurnEndedAt: at(15), failed: false },
     ];
     expect(freshByAgent(rows, since)).toEqual([
       { agent_handle: "keel", fresh_starts: 4, first: 0, within_hour: 1, later: 2, unknown: 1 },
+      { agent_handle: "wren", fresh_starts: 2, first: 0, within_hour: 0, later: 0, unknown: 2 },
       { agent_handle: "marlow", fresh_starts: 1, first: 1, within_hour: 0, later: 0, unknown: 0 },
     ]);
   });

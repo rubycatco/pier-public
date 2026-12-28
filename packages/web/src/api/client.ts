@@ -2,11 +2,9 @@
 
 import {
   ATTACHMENTS_PATH,
-  LIMIT_RESET_SERVER_WAIT_MS,
   MATERIAL_REQUEST_TIMEOUT_MS,
   PR_ANSWER_TIMEOUT_MS,
   PR_WATCH_ANSWER_TIMEOUT_MS,
-  RUNTIME_ACCOUNT_TIMING,
   RUNNER_PACKAGE_PATH,
   type RunnerPackageMetadata,
   SESSION_KEY_HEADER,
@@ -52,10 +50,6 @@ import {
   type RunnerResumeResponse,
   type RunnersResponse,
   type SideQuestionDto,
-  type LimitResetBody,
-  type RuntimeAccountsResponse,
-  type LimitResetResponse,
-  type RuntimeUsageResponse,
   type SavedIdsResponse,
   type SavedListResponse,
   type SavedRef,
@@ -144,6 +138,7 @@ import { keyForPage, loadSessionKey } from "../session.ts";
 import { UNDEPLOYED_TASKS_FETCHED } from "../tasks/board.ts";
 import { causeHeader } from "./fetchCause.ts";
 import { ApiError, withRequestDeadline } from "./request.ts";
+import { runtimesApi, type RuntimesApi } from "./runtimes.ts";
 import { signedInAgainSince } from "./signInLock.ts";
 import { uploadFile, type UploadOptions } from "./upload.ts";
 
@@ -176,7 +171,7 @@ export interface ActivityQuery {
   readonly limit?: number | undefined;
 }
 
-export interface Api {
+export interface Api extends RuntimesApi {
   /** The key this page may use right now, including a renewal by the same person. */
   sessionKey(): string | undefined;
   myEmail(): Promise<EmailResponse>;
@@ -236,11 +231,6 @@ export interface Api {
   pauseRunner(runnerId: string, body?: RunnerPauseBody): Promise<RunnerPauseResponse>;
   /** Lifts whatever pause holds the computer, such as one a daemon's upgrade left behind. */
   resumeRunner(runnerId: string): Promise<RunnerResumeResponse>;
-  /** A runtime's account usage on a computer; `refresh` reads it again unless the last read is very recent. */
-  runtimeUsage(runnerId: string, runtime: string, refresh: boolean): Promise<RuntimeUsageResponse>;
-  spendLimitReset(runnerId: string, runtime: string, body: LimitResetBody): Promise<LimitResetResponse>;
-  runtimeAccounts(runnerId: string, runtime: string): Promise<RuntimeAccountsResponse>;
-  switchRuntimeAccount(runnerId: string, runtime: string, account: string): Promise<RuntimeAccountsResponse>;
   pairing(code: string): Promise<PairingResponse>;
   approvePairing(code: string, name: string): Promise<ApprovePairingResponse>;
   managedAgents(): Promise<ManagedAgentsResponse>;
@@ -387,7 +377,8 @@ export interface Api {
   docCommentChange(ref: string, number: number): Promise<DocCommentChangeResponse>;
   markDocRead(ref: string, body: MarkDocReadBody): Promise<MarkDocReadResponse>;
   comment(ref: string, body: CreateDocCommentBody): Promise<DocCommentResponse>;
-  publishReview(ref: string): Promise<PublishDocReviewResponse>;
+  /** Publishes the drafts with these numbers, those the writer saw: one made since stays a draft. */
+  publishReview(ref: string, drafts: readonly number[]): Promise<PublishDocReviewResponse>;
   resolveComment(ref: string, number: number, resolved: boolean): Promise<DocCommentResponse>;
   /** What a message led to: waits and why, Runs started and given it, and the turns that followed. Owners only. */
   messageTrace(messageId: string): Promise<MessageTraceResponse>;
@@ -466,13 +457,15 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     signal?: AbortSignal,
     retried = false,
   ): Promise<{ response: Response; sentKey: string | undefined }> => {
+    // Taken before anything is waited for: a cause is set only while the call that starts the read runs.
+    const cause = causeHeader(method);
     if (options.opening !== undefined) await mayGo(options.opening, method, path);
     const sentKey = sessionKey();
     if (original !== undefined && sentKey === undefined) changed();
     let response: Response;
     const sentAt = Date.now();
     try {
-      const headers = { ...credential(sentKey), ...causeHeader(method), ...(body === undefined ? {} : { "content-type": body.type }), ...extraHeaders };
+      const headers = { ...credential(sentKey), ...cause, ...(body === undefined ? {} : { "content-type": body.type }), ...extraHeaders };
       response = body?.upload !== undefined && body.content instanceof File
         ? await uploadFile(path, headers, body.content, body.upload)
         : await request(path, {
@@ -511,10 +504,11 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     body?: unknown,
     requestOptions?: { headers?: Record<string, string> | undefined; serverWaitMs?: number },
   ): Promise<T> => {
-    // The deadline is the server's: it starts once the request may go.
+    const headers = { ...causeHeader(method), ...requestOptions?.headers };
+    // The deadline is the server's: it starts once the request may go, and `headers` are taken before (see `ask`).
     if (options.opening !== undefined) await mayGo(options.opening, method, path);
     return withRequestDeadline(async signal => {
-      const { response } = await ask(method, path, jsonBody(body), requestOptions?.headers, signal);
+      const { response } = await ask(method, path, jsonBody(body), headers, signal);
       return checked((await response.json()) as T);
     }, requestOptions?.serverWaitMs);
   };
@@ -617,16 +611,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     },
     pauseRunner: (runnerId, body = {}) => call("POST", `/api/runners/${encodeURIComponent(runnerId)}/pause`, body),
     resumeRunner: (runnerId) => call("DELETE", `/api/runners/${encodeURIComponent(runnerId)}/pause`),
-    runtimeUsage: (runnerId, runtime, refresh) =>
-      call("GET", `/api/runners/${encodeURIComponent(runnerId)}/runtime-usage/${encodeURIComponent(runtime)}${refresh ? "?refresh=true" : ""}`),
-    spendLimitReset: (runnerId, runtime, body) =>
-      call("POST", `/api/runners/${encodeURIComponent(runnerId)}/runtime-usage/${encodeURIComponent(runtime)}/limit-reset`, body, {
-        serverWaitMs: LIMIT_RESET_SERVER_WAIT_MS,
-      }),
-    runtimeAccounts: (runnerId, runtime) =>
-      call("GET", `/api/runners/${encodeURIComponent(runnerId)}/runtime-accounts/${encodeURIComponent(runtime)}`, undefined, RUNTIME_ACCOUNT_TIMING),
-    switchRuntimeAccount: (runnerId, runtime, account) =>
-      call("POST", `/api/runners/${encodeURIComponent(runnerId)}/runtime-accounts/${encodeURIComponent(runtime)}/switch`, { account }, RUNTIME_ACCOUNT_TIMING),
+    ...runtimesApi(call),
     pairing: (code) => call("GET", `/api/pairings/${encodeURIComponent(code)}`),
     approvePairing: (code, name) => call("POST", `/api/pairings/${encodeURIComponent(code)}/approve`, { name }),
     managedAgents: () => call("GET", "/api/agents"),
@@ -776,7 +761,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     docCommentChange: (ref, number) => call("GET", `${docPath(ref)}/comments/${number}/change`),
     markDocRead: (ref, body) => call("POST", `${docPath(ref)}/read`, body),
     comment: (ref, body) => call("POST", `${docPath(ref)}/comments`, body),
-    publishReview: (ref) => call("POST", `${docPath(ref)}/review`, {}),
+    publishReview: (ref, drafts) => call("POST", `${docPath(ref)}/review`, { drafts }),
     resolveComment: (ref, number, resolved) => call("PATCH", `${docPath(ref)}/comments/${number}`, { resolved }),
     messageTrace: (messageId) => call("GET", `/api/debug/messages/${encodeURIComponent(messageId)}/trace`),
     debugTraces({ conversationId, before, limit }) {

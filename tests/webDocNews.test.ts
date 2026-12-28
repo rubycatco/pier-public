@@ -11,6 +11,7 @@ import { createActor } from "../packages/server/src/db/testing.ts";
 import { appendMessage } from "../packages/server/src/messages/appendMessage.ts";
 import type { DocCommentResponse, DocResponse, ReadMessagesResponse } from "../packages/shared/src/protocol/index.ts";
 import { messagesOf, workIn } from "./web/agentAtWork.ts";
+import { startWriting } from "./web/docWriting.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 import type { WebStack } from "./web/stack.ts";
 
@@ -109,7 +110,7 @@ describeWeb("A Doc's page while an agent works on it", () => {
       expect(await news.textContent()).toContain(`@${handle} is editing`);
 
       // Who writes in it is told who else does, and nothing to leave the text for.
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await startWriting(page);
       await page.locator("[data-save-bar]").waitFor();
       await agent.change(doc.ref, "Rollback is on Monday.", "Rollback is on Friday.");
       await page.locator("[data-doc-article]").getByText("Rollback is on Friday.").waitFor();

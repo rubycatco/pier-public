@@ -17,6 +17,7 @@ import { rememberSignIn } from "../api/signIn.ts";
 import { signedInAgainSince } from "../api/signInLock.ts";
 import { withFetchCause } from "../api/fetchCause.ts";
 import { createDocCommentDraftStore, type DocCommentDraftStore } from "../docs/docCommentDrafts.ts";
+import { createNewDocDraftStore, type NewDocDraftStore } from "../docs/newDocDrafts.ts";
 import {
   createDocEditDraftStore,
   type DocEditDraftStore,
@@ -50,6 +51,7 @@ import { answered, keepLists, type Kept } from "../kept/kept.ts";
 import { loadSessionKey, SESSION_KEY } from "../session.ts";
 import { crewOn } from "../skyCrew.ts";
 import { calendarDateParts } from "../time.ts";
+import { topBar } from "../topBar.ts";
 import { setCrew } from "../windowSky.ts";
 import {
   createChannelPinController,
@@ -131,6 +133,7 @@ export function Workspace({ initialMe, sessionKey, onLeave, kept, onShowDrafts }
   const [taskDrafts] = useState(() => createTaskFormDraftStore({ actorId: initialActor.id, sessionKey }));
   const [docDrafts] = useState(() => createDocEditDraftStore({ actorId: initialActor.id, sessionKey }));
   const [docCommentDrafts] = useState(() => createDocCommentDraftStore({ actorId: initialActor.id, sessionKey }));
+  const [newDocDrafts] = useState(() => createNewDocDraftStore({ actorId: initialActor.id, sessionKey }));
   const [boardView] = useState(createBoardViewStore);
   const [sidebarCollapsed] = useState(() => createSidebarCollapsedStore({ actorId: initialActor.id }));
   const apiRef = useRef<Api | undefined>(undefined);
@@ -212,12 +215,12 @@ export function Workspace({ initialMe, sessionKey, onLeave, kept, onShowDrafts }
     if (leftRef.current) return false;
     leftRef.current = true;
     connectivityRef.current?.dispose();
-    for (const store of [drafts, taskDrafts, docDrafts, docCommentDrafts]) store.dispose({ clearPersisted: false });
+    for (const store of [drafts, taskDrafts, docDrafts, docCommentDrafts, newDocDrafts]) store.dispose({ clearPersisted: false });
     boardView.dispose();
     channelPins.dispose();
     restoreStaticFavicon(document);
     return true;
-  }, [boardView, channelPins, docCommentDrafts, docDrafts, drafts, taskDrafts]);
+  }, [boardView, channelPins, docCommentDrafts, docDrafts, drafts, newDocDrafts, taskDrafts]);
   const leave = useCallback(
     (reason: SignOutReason, key = signedInKey.current) => {
       if (end()) onLeave(reason, key, initialActor.id);
@@ -352,6 +355,7 @@ export function Workspace({ initialMe, sessionKey, onLeave, kept, onShowDrafts }
         taskDrafts={taskDrafts}
         docDrafts={docDrafts}
         docCommentDrafts={docCommentDrafts}
+        newDocDrafts={newDocDrafts}
         boardView={boardView}
         sidebarCollapsed={sidebarCollapsed}
         channelPins={channelPins}
@@ -375,6 +379,7 @@ interface SignedInProps {
   readonly taskDrafts: TaskFormDraftStore;
   readonly docDrafts: DocEditDraftStore;
   readonly docCommentDrafts: DocCommentDraftStore;
+  readonly newDocDrafts: NewDocDraftStore;
   readonly boardView: BoardViewStore;
   readonly sidebarCollapsed: SidebarCollapsedStore;
   readonly channelPins: ChannelPinController;
@@ -395,6 +400,7 @@ function SignedIn({
   taskDrafts,
   docDrafts,
   docCommentDrafts,
+  newDocDrafts,
   boardView,
   sidebarCollapsed,
   channelPins,
@@ -444,6 +450,7 @@ function SignedIn({
             taskDrafts,
             docDrafts,
             docCommentDrafts,
+            newDocDrafts,
             boardView,
             ownReplies,
             sidebarCollapsed,
@@ -456,7 +463,7 @@ function SignedIn({
             signOut: onSignOut,
             signedInAgain: onSignedInAgain,
           },
-    [actor, noted, boardView, ownReplies, canSend, channelPins, docCommentDrafts, docDrafts, drafts, initialActor.id, invalidateAfterMutation, offline, onSignOut, onSignedInAgain, reportNetworkFailure, setBoardVisible, sidebarCollapsed, taskDrafts],
+    [actor, noted, boardView, ownReplies, canSend, channelPins, docCommentDrafts, docDrafts, drafts, initialActor.id, invalidateAfterMutation, newDocDrafts, offline, onSignOut, onSignedInAgain, reportNetworkFailure, setBoardVisible, sidebarCollapsed, taskDrafts],
   );
 
   if (session === undefined || !(kept === undefined ? initialSyncReady : socketOpened)) {
@@ -661,7 +668,7 @@ function Shell({ liveness, kept, onShowDrafts }: {
       >
       <div className="flex h-full flex-col">
         {/* Over the whole window, so that the horizon stays level in the sidebar and the page (T-1781). */}
-        {desktopSidebar && <div className="shrink-0 pt-[var(--safe-top)] empty:hidden [&:not(:empty)+div]:[--safe-top:0px]">{notices}</div>}
+        {desktopSidebar && <div ref={topBar} data-notices="" className="shrink-0 pt-[var(--safe-top)] empty:hidden [&:not(:empty)+div]:[--safe-top:0px]">{notices}</div>}
         <div className="flex min-h-0 min-w-0 flex-1">
           <Sidebar
             boardLink={boardLink}
@@ -690,7 +697,7 @@ function Shell({ liveness, kept, onShowDrafts }: {
               place === undefined && !resolvingMobileLanding ? "hidden md:flex" : "flex"
             }`}
           >
-            {!desktopSidebar && notices}
+            {!desktopSidebar && <div ref={topBar} data-notices="" className="shrink-0">{notices}</div>}
             <DecisionContextHost />
             <WorkspacePanes hash={placeHash}>
               {place === undefined ? (

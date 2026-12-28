@@ -59,7 +59,7 @@ export function startsLine(starts: ConversationSessionStarts): string {
 export function startLabel(run: Pick<ConversationRunDto, "session_start">): { readonly text: string; readonly title: string } {
   switch (run.session_start) {
     case "fresh":
-      return { text: "New session", title: "There was no earlier session here to resume: the whole context was loaded." };
+      return { text: "New session", title: "Pier began a new session here and loaded the whole context." };
     case "fresh_cold":
       return { text: "New session (old too large)", title: "The earlier session was too large to read again, after its cache went cold or for a pier wake --every return alone, so a new one began." };
     case "resumed":

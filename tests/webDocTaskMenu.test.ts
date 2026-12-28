@@ -3,6 +3,7 @@
 import { expect } from "vitest";
 
 import type { DocContentResponse, DocResponse } from "../packages/shared/src/protocol/index.ts";
+import { startWriting } from "./web/docWriting.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 describeWeb("`/` on an empty line of a Doc (T-1725)", () => {
@@ -15,7 +16,7 @@ describeWeb("`/` on an empty line of a Doc (T-1725)", () => {
     try {
       await signIn(page);
       await page.goto(`${server.url}/#/d/${ref}`);
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
+      await startWriting(page);
       const editor = page.locator(".cm-content");
       const offered = page.locator(".doc-completion li");
       await editor.waitFor();

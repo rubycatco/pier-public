@@ -33,6 +33,7 @@ import {
 } from "./background.ts";
 import { contextInputPartsSchema, runContextFrameSchema, runContextRequestSchema, runMcpFrameSchema, runMcpRequestSchema } from "./runContext.ts";
 import { runtimeAccountRequestSchema, runtimeAccountResultSchema } from "./runtimeAccounts.ts";
+import { runtimeLoginRequestSchema, runtimeLoginSchema } from "./runtimeLogins.ts";
 import { idleStopMinutes, absolutePath } from "./fields.ts";
 import {
   panelAnswerFrameSchema,
@@ -339,6 +340,7 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("runtime:usage"), request_id: requestId, runtime: runtimeName, usage: runtimeUsageSchema }),
   runtimeAccountResultSchema,
+  runtimeLoginSchema,
   z.object({
     type: z.literal("runtime:limit_reset_result"),
     request_id: requestId,
@@ -386,7 +388,7 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
           isolated_panel: z.boolean().optional(),
           isolated_panel_reason: z.string().max(RUNTIME_CATALOG_LIMITS.reason).optional(),
         }),
-        z.object({ status: z.literal("unavailable"), reason: z.string().max(RUNTIME_CATALOG_LIMITS.reason) }),
+        z.object({ status: z.literal("unavailable"), reason: z.string().max(RUNTIME_CATALOG_LIMITS.reason), signed_out: z.literal(true).optional() }),
       ]),
     ),
   }),
@@ -410,6 +412,7 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("runner:resumed") }),
   z.object({ type: z.literal("runtime:usage_request"), request_id: requestId, runtime: runtimeName }),
   runtimeAccountRequestSchema,
+  runtimeLoginRequestSchema,
   z.object({
     type: z.literal("runtime:limit_reset"),
     request_id: requestId,

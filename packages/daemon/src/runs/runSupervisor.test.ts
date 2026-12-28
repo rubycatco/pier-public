@@ -19,7 +19,7 @@ import { changes } from "../testing.ts";
 import { ensureTaskWorktree } from "../workspaces/taskWorktree.ts";
 import { commitFile, git, makeRepository } from "../workspaces/testing.ts";
 import { endRunsInThisProcess, runInThisProcess } from "./host/launchRunProcess.ts";
-import { unsentPath } from "./host/runProcess.ts";
+import { unsentPath } from "./host/unsent.ts";
 import { startRunProcesses, type RunProcessesOptions } from "./host/runProcesses.ts";
 import { findRunProcesses } from "./processSweep.ts";
 import { IDLE_LIMIT_MS, SIDE_QUESTIONS_AT_ONCE, startRunSupervisor, type RunEvent, type RunSpec } from "./runSupervisor.ts";

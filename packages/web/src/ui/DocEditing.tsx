@@ -12,7 +12,7 @@ import { CancelButton, SaveButton, SaveProblem, useDocSave } from "./docSave.tsx
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 
-const DocEditor = createLazyComponent(async () => (await import("./DocEditor.tsx")).DocEditor);
+export const DocEditor = createLazyComponent(async () => (await import("./DocEditor.tsx")).DocEditor);
 
 export const prepareDocEditor = DocEditor.preload;
 
@@ -27,8 +27,10 @@ interface EditingProps {
   /** The published text of `base` when known; `undefined` when resuming an older version's draft. */
   readonly baseline: string | undefined;
   readonly restoredDraft: DocEditDraft | undefined;
-  /** How many draft comments of the user's are saved with the text. */
-  readonly drafts: number;
+  /** The numbers of the user's draft comments, as the page shows them. They are saved with the text. */
+  readonly drafts: readonly number[];
+  /** The channels whose agents read this text as their guide, which is why it is saved by hand. */
+  readonly guideOf: readonly string[];
   onClose(): void;
   onSaved(version: number): Promise<void>;
   /** What others saved as `version` is in the text now, which lies on that. */
@@ -41,12 +43,12 @@ interface EditingProps {
  * The editor, and what came of saving. What others save meanwhile comes into the text at once where it can (T-1726);
  * else saving merges it, or says where it could not.
  */
-export function Editing({ live, dirty, onDirty, doc, base, initial, baseline, restoredDraft, drafts, onClose, onSaved, onLaidOn, editors }: EditingProps) {
+export function Editing({ live, dirty, onDirty, doc, base, initial, baseline, restoredDraft, drafts, guideOf, onClose, onSaved, onLaidOn, editors }: EditingProps) {
   const ref = doc.doc.ref;
   const inserter = useRef<((markdown: string) => void) | undefined>(undefined);
   const files = useAttach(ref);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
-  const save = useDocSave({ docRef: ref, base, initial, baseline, restored: restoredDraft, publish: true, onSaved, onClose });
+  const save = useDocSave({ docRef: ref, base, initial, baseline, restored: restoredDraft, publish: drafts, onSaved, onClose });
   const { saving, refusal } = save;
   const hands = useRef<EditorHands | undefined>(undefined);
   const [settled, setSettled] = useState(0);
@@ -87,12 +89,11 @@ export function Editing({ live, dirty, onDirty, doc, base, initial, baseline, re
           home={doc.doc.home?.target}
           onSave={() => {
             if (saving || files.busy || confirmingCancel || (refusal !== undefined && refusal.kind !== "other")) return;
-            if (drafts > 0) {
+            if (drafts.length > 0) {
               toasts.add({ title: "Use the Save and publish button to include your draft comments." });
               return;
             }
-            // Even if a draft arrived in another tab since our last read, a shortcut never sends it.
-            if (dirty) save.save({}, false);
+            if (dirty) save.save();
           }}
           onChange={(next) => {
             onDirty(save.change(next));
@@ -110,10 +111,11 @@ export function Editing({ live, dirty, onDirty, doc, base, initial, baseline, re
       <SaveProblem save={save} />
       <div className="flex flex-wrap items-center gap-2 px-4 py-2">
         <span aria-live="polite" className="mr-auto text-xs font-medium text-ink-600 dark:text-ink-300">{dirty ? "Unsaved changes" : "Editing"}</span>
+        {guideOf.length > 0 && <span className="basis-full text-xs text-ink-500 sm:order-first dark:text-ink-400">The guide of {guideOf.join(", ")}: agents see your changes once you save.</span>}
         <SaveButton
           save={save}
-          label={drafts === 0 ? "Save" : `Save and publish ${drafts} ${drafts === 1 ? "comment" : "comments"}`}
-          shortcut={drafts === 0}
+          label={drafts.length === 0 ? "Save" : `Save and publish ${drafts.length} ${drafts.length === 1 ? "comment" : "comments"}`}
+          shortcut={drafts.length === 0}
           disabled={files.busy}
         />
         <CancelButton save={save} dirty={dirty} confirming={confirmingCancel} onConfirming={setConfirmingCancel} onClose={onClose} />

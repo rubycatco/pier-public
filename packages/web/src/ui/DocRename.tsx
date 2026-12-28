@@ -2,12 +2,14 @@
  * A Doc's name on its page (T-1759). The name is what lists, links and the top bar show. The text may open with a
  * heading of its own, and neither changes the other: where the two differ, a line above the text says the name.
  */
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
 import { MAX_DOC_TITLE_LENGTH, type DocDto } from "@pier/shared/protocol";
 import { ALERT, FIELD, FIELD_HELP, FIELD_LABEL, INLINE_QUIET_BUTTON, LINK_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "@pier/design/bits";
 import { ModalDialog } from "@pier/design/kit";
 
+import { nameOf } from "../docs/docName.ts";
+import { useDocNamer } from "./DocTitle.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
 import { messageOf } from "./session.ts";
 
@@ -30,21 +32,29 @@ export function RenameDocDialog({
   heading,
   finalFocus,
   onClose,
-  onRename,
+  onRenamed,
 }: {
   readonly info: DocDto;
   /** The heading the text opens with, when it is not the name. */
   readonly heading: string | undefined;
   finalFocus(): HTMLElement | null;
   onClose(): void;
-  onRename(title: string): Promise<void>;
+  onRenamed(): Promise<void>;
 }) {
   const [draft, setDraft] = useState(info.title);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
   const inputRef = useRef<HTMLInputElement>(null);
   const ime = useCompositionTracker();
-  const wanted = draft.trim();
+  const wanted = nameOf(draft);
+  const namer = useDocNamer(info);
+  // As the writer has named it last, also where that is still on its way.
+  useLayoutEffect(() => setDraft((before) => namer.view().text.trim() || before), [namer]);
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => { here.current = false; };
+  }, []);
 
   const stop = (): void => {
     if (!busy) onClose();
@@ -52,10 +62,12 @@ export function RenameDocDialog({
   const save = (event: FormEvent): void => {
     event.preventDefault();
     if (busy || wanted === "") return;
-    if (wanted === info.title) return stop();
+    const renamed = namer.rename(draft);
+    if (renamed === undefined) return stop();
     setBusy(true);
     setProblem(undefined);
-    onRename(wanted).then(onClose, (failure: unknown) => {
+    renamed.then(onRenamed).then(onClose, (failure: unknown) => {
+      if (!here.current) return namer.lost(wanted, messageOf(failure));
       setBusy(false);
       setProblem(messageOf(failure));
     });

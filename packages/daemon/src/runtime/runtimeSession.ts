@@ -8,7 +8,7 @@
 
 import type { LimitResetOutcome, RunLogEntry, RuntimeCatalogDto, RuntimeUsageDto } from "@pier/shared/protocol";
 
-export const RUNTIME_KINDS = ["claude", "codex", "antigravity", "pi", "kimi", "dsh", "minimax-code"] as const;
+export const RUNTIME_KINDS = ["claude", "codex", "antigravity", "pi", "kimi", "dsh", "minimax-code", "grok"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 export const isRuntimeKind = (runtime: string): runtime is RuntimeKind => (RUNTIME_KINDS as readonly string[]).includes(runtime);
 
@@ -271,6 +271,27 @@ export interface LimitResetAnswer {
   readonly reason?: string;
 }
 
+/** The link its owner opens and the code to confirm there. Both are secret while the code can be used: never logged or stored. */
+export interface SignInCode {
+  readonly verificationUrl: string;
+  readonly userCode: string;
+  /** How long the code can be used, where the runtime said. */
+  readonly expiresInMs?: number;
+}
+
+export interface SignInOptions {
+  /** Ends the sign-in and the runtime's process for it; the answer is then `cancelled`, or how it had ended by then. */
+  readonly signal: AbortSignal;
+  readonly onCode: (code: SignInCode) => void;
+  /** What the runtime says the owner needs for it. */
+  readonly onNote: (note: string) => void;
+}
+
+/** How a sign-in ended, by the runtime's word. After a code, only `signed_in` is certain (runtimeLogins.ts). */
+export type SignInAnswer =
+  | { readonly outcome: "signed_in"; readonly email?: string; readonly plan?: string }
+  | { readonly outcome: "failed" | "cancelled"; readonly reason?: string };
+
 export interface RuntimeDriver {
   /**
    * Opens a session. Events reach `onEvent` in the order the runtime reported them.
@@ -306,6 +327,11 @@ export interface RuntimeDriver {
    * theirs. Never throws. Absent: Pier does not spend this runtime's resets.
    */
   redeemLimitReset?(options: LimitResetOptions): Promise<LimitResetAnswer>;
+  /**
+   * Signs the runtime on this machine in by a code its owner confirms in a browser anywhere, in place of the account
+   * it is signed in to. Only on the owner's explicit request. Never throws. Absent: Pier does not sign this one in.
+   */
+  signIn?(options: SignInOptions): Promise<SignInAnswer>;
 }
 
 export class RuntimeUnavailableError extends Error {

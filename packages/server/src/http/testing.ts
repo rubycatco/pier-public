@@ -256,8 +256,8 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
       }),
     comment: (caller: Caller, reference: string, body: unknown, seen?: Seen) =>
       call<DocCommentResponse>(caller.token, "POST", `/api/docs/${reference}/comments`, { body, headers: { ...credentials(caller), ...seenHeaders(seen) } }),
-    publishReview: (caller: Caller, reference: string) =>
-      call<PublishDocReviewResponse>(caller.token, "POST", `/api/docs/${reference}/review`, { body: {}, headers: credentials(caller) }),
+    publishReview: (caller: Caller, reference: string, body: unknown = {}) =>
+      call<PublishDocReviewResponse>(caller.token, "POST", `/api/docs/${reference}/review`, { body, headers: credentials(caller) }),
     resolveComment: (caller: Caller, reference: string, number: number, resolved = true) =>
       call<DocCommentResponse>(caller.token, "PATCH", `/api/docs/${reference}/comments/${number}`, {
         body: { resolved },

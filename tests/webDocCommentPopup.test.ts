@@ -99,10 +99,12 @@ describeWeb("Commenting beside the passage", () => {
       expect(await popup.locator("[data-doc-attached-quote] p").textContent()).toBe("Ship the beta on Monday after the review.");
       expect(await field.inputValue()).toBe("Is Monday firm?");
 
-      // A click outside closes it, keeping the text.
+      // A click outside closes it, keeping the text, and does not begin to write under the last words.
       await page.mouse.click(1250, 780);
       await popup.waitFor({ state: "detached" });
       await unsent.waitFor();
+      await page.waitForTimeout(500);
+      expect(await page.locator(".cm-content").count()).toBe(0);
 
       // Moved when asked: the text and the Draft switch go with it.
       await selectParagraph(page, "Tell the support team");

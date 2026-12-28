@@ -309,7 +309,9 @@ export function ModalDialog({
 
 /**
  * Toasts, from anywhere, at the top right, clear of the composer: what an action did elsewhere on the page, or why it did
- * not. One that leaves takes half a second, so that a tap meant for it does not reach a button under it (`tasks/approval.ts`).
+ * not. They come under the page's header, as one that stays would cover its buttons: `--page-top` says where that ends,
+ * from the top of the app. One that leaves takes half a second, so that a tap meant for it does not reach a button under
+ * it (`tasks/approval.ts`).
  */
 export const toasts = Toast.createToastManager();
 
@@ -322,7 +324,7 @@ function Toasts() {
   const { toasts: shown } = Toast.useToastManager();
   return (
     <Toast.Portal>
-      <Toast.Viewport className="fixed top-[calc(var(--app-offset-top,0px)+max(1rem,calc(var(--safe-top)+0.5rem)))] right-[max(1rem,calc(var(--safe-right)+0.5rem))] z-50 flex w-[calc(100vw-2rem-var(--safe-left)-var(--safe-right))] flex-col gap-2 sm:w-[22rem]">
+      <Toast.Viewport className="fixed top-[calc(var(--app-offset-top,0px)+var(--page-top,calc(var(--safe-top)+3.25rem))+0.5rem)] right-[max(1rem,calc(var(--safe-right)+0.5rem))] z-50 flex w-[calc(100vw-2rem-var(--safe-left)-var(--safe-right))] flex-col gap-2 sm:w-[22rem]">
         {shown.map((toast) => (
           <Toast.Root
             key={toast.id}

@@ -45,6 +45,7 @@ import {
   type RunProcessState,
   type ToProcess,
 } from "./hostProtocol.ts";
+import { unsentPath, type Unsent } from "./unsent.ts";
 
 /** How long the process goes on without a daemon: the longest lease a Run has, past which the server has ended the Run anyway. */
 export const ORPHAN_LIMIT_MS = RUN_LEASE_LONGEST_MS;
@@ -58,7 +59,6 @@ const HELLO_WITHIN_MS = 5_000;
 const noDaemon = (): Error => new Error("No daemon is connected to the Run's process as it ends.");
 
 export const processRecordPath = (pierHome: string, runId: string): string => join(pierHome, "runs", runId, "process.json");
-export const unsentPath = (pierHome: string, runId: string): string => join(pierHome, "runs", runId, "unsent.json");
 
 export interface RunProcessOptions {
   readonly config: RunProcessConfig;
@@ -237,7 +237,7 @@ export async function startRunProcess(options: RunProcessOptions): Promise<RunPr
   const loadDriver =
     options.loadDriver ??
     (config.driverModule === undefined
-      ? loadRuntimeDriver
+      ? (kind: RuntimeKind) => loadRuntimeDriver(kind, pierHome)
       : ((await import(config.driverModule)) as { default: (kind: RuntimeKind) => Promise<RuntimeDriver> }).default);
 
   let supervisor: RunSupervisor | undefined;
@@ -314,8 +314,8 @@ export async function startRunProcess(options: RunProcessOptions): Promise<RunPr
   const leaveUnsent = async (): Promise<void> => {
     if (unacked.length === 0) return;
     const path = unsentPath(pierHome, runId);
-    // Bound to the runner: a daemon paired anew sends none of it (runProcesses.ts `readUnsent`).
-    const left = { runner: runnerDigest(config.runnerToken), events: unacked.map((each) => each.event) };
+    // Bound to the runner: a daemon paired anew sends none of it (unsent.ts).
+    const left = { runner: runnerDigest(config.runnerToken), runtime: config.spec.runtime, events: unacked.map((each) => each.event) } satisfies Unsent;
     try {
       await writeFile(`${path}.tmp`, `${JSON.stringify(left)}\n`, { mode: 0o600 });
       await rename(`${path}.tmp`, path);

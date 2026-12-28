@@ -1,4 +1,4 @@
-import { acceptCompletion, autocompletion, type Completion, type CompletionSource } from "@codemirror/autocomplete";
+import { acceptCompletion, autocompletion, closeCompletion, currentCompletions, type Completion, type CompletionSource } from "@codemirror/autocomplete";
 import { Prec, type EditorState } from "@codemirror/state";
 import { keymap, tooltips, type EditorView } from "@codemirror/view";
 import type { QueryClient } from "@tanstack/react-query";
@@ -58,7 +58,7 @@ export function blockChoicesFor(typed: string) {
   return BLOCKS.filter(({ label, words }) => ` ${label} ${words}`.toLowerCase().includes(` ${wanted}`)).toSorted((a, b) => named(a) - named(b));
 }
 
-function blockChoices(state: EditorState, pos: number, home: string | undefined): { from: number; options: Completion[]; filter: false } | null {
+export function blockChoices(state: EditorState, pos: number, home: string | undefined, pickFiles: (() => void) | undefined): { from: number; options: Completion[]; filter: false } | null {
   const line = state.doc.lineAt(pos);
   const typed = SLASH.exec(line.text.slice(0, pos - line.from))?.[1];
   if (typed === undefined || line.text.slice(pos - line.from).trim() !== "") return null;
@@ -74,7 +74,16 @@ function blockChoices(state: EditorState, pos: number, home: string | undefined)
     detail: "Tasks",
     apply: (view: EditorView) => view.dispatch(insertTaskView(view.state, view.state.selection.main.head, filter)),
   }));
-  const options = [...blocks, ...views];
+  const file: Completion = {
+    label: "File or picture",
+    detail: "",
+    apply: (view) => {
+      view.dispatch({ changes: { from: line.from, to: view.state.selection.main.head } });
+      pickFiles?.();
+    },
+  };
+  const files = pickFiles !== undefined && " file or picture attach upload image photo".includes(` ${typed.toLowerCase()}`) ? [file] : [];
+  const options = [...blocks, ...files, ...views];
   return options.length === 0 ? null : { from: line.from, options, filter: false };
 }
 
@@ -88,10 +97,10 @@ const clearOfSaveBar = tooltips({
 });
 
 /** Match only the line up to the caret. A picked suggestion is ordinary Markdown. */
-export function docCompletion(api: Api, queries: QueryClient, home: () => string | undefined) {
+export function docCompletion(api: Api, queries: QueryClient, home: () => string | undefined, pickFiles: () => (() => void) | undefined) {
   const complete: CompletionSource = async ({ state, pos }) => {
     if (state.readOnly || !state.selection.main.empty) return null;
-    const views = blockChoices(state, pos, home());
+    const views = blockChoices(state, pos, home(), pickFiles());
     if (views !== null) return views;
     const line = state.doc.lineAt(pos);
     const prefix = line.text.slice(0, pos - line.from);
@@ -126,6 +135,8 @@ export function docCompletion(api: Api, queries: QueryClient, home: () => string
     return options.length ? { from, options, filter: false } : null;
   };
   return [
+    // For a moment after each letter it looks for something to offer, and would take an Escape meant for the page.
+    Prec.highest(keymap.of([{ key: "Escape", run: (view) => currentCompletions(view.state).length === 0 && closeCompletion(view) && false }])),
     autocompletion({ override: [complete], icons: false, interactionDelay: 0, tooltipClass: () => "doc-completion" }),
     clearOfSaveBar,
     Prec.high(keymap.of([{ key: "Tab", run: acceptCompletion }])),

@@ -74,7 +74,8 @@ export interface DocReadingOptions {
   readonly scope: DocReadingScope;
   readonly components: Components;
   readonly omittedLeadingH1Slug?: string | null | undefined;
-  onCopySectionLink(heading: DocHeading): void;
+  /** Undefined for a Doc that is not there yet: no address leads to it, nor to a part of it. */
+  readonly onCopySectionLink: ((heading: DocHeading) => void) | undefined;
   /** The section shown alone, and how to show another one so (T-1724). */
   readonly onlySlug?: string | undefined;
   onShowOnly(heading: DocHeading): void;

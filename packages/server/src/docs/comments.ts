@@ -556,20 +556,25 @@ export async function createComment(tx: DbTx, writer: Actor, reference: string, 
   return publish(tx, writer, doc, [comment.id], publishing);
 }
 
-/** Publishes all the writer's drafts on the Doc as one review. */
-export async function publishReview(tx: DbTx, writer: Actor, reference: string, publishing: Publishing = {}): Promise<PublishedComments> {
+/** Publishes the writer's drafts on the Doc, or those with these numbers, as one review. */
+export async function publishReview(tx: DbTx, writer: Actor, reference: string, publishing: Publishing = {}, numbers?: readonly number[]): Promise<PublishedComments> {
   const doc = await lockDoc(tx, writer, reference);
-  const published = await publishDrafts(tx, writer, doc, publishing);
-  if (published === undefined) throw new InvalidRequestError(`You have no draft comments on ${doc.ref}.`);
+  const published = await publishDrafts(tx, writer, doc, publishing, numbers);
+  if (published === undefined) throw new InvalidRequestError(numbers === undefined ? `You have no draft comments on ${doc.ref}.` : `None of those comments on ${doc.ref} is a draft of yours now.`);
   return published;
 }
 
-/** Publishes the writer's drafts on the Doc, held under its lock, as one review; undefined when there are none. */
-export async function publishDrafts(tx: DbTx, writer: Actor, doc: LockedDoc, publishing: Publishing): Promise<PublishedComments | undefined> {
+/** Publishes the writer's drafts on the Doc, held under its lock, or those with these numbers, as one review; undefined when there are none. */
+export async function publishDrafts(tx: DbTx, writer: Actor, doc: LockedDoc, publishing: Publishing, numbers?: readonly number[]): Promise<PublishedComments | undefined> {
   const drafts = await tx
     .select({ id: docComments.id })
     .from(docComments)
-    .where(and(eq(docComments.docId, doc.id), eq(docComments.authorId, writer.id), eq(docComments.state, "draft")));
+    .where(and(
+      eq(docComments.docId, doc.id),
+      eq(docComments.authorId, writer.id),
+      eq(docComments.state, "draft"),
+      numbers === undefined ? undefined : inArray(docComments.commentNumber, [...numbers]),
+    ));
   return drafts.length === 0 ? undefined : publish(tx, writer, doc, drafts.map((draft) => draft.id), publishing);
 }
 

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { DocCommentDto } from "@pier/shared/protocol";
+import type { DocCommentAnchorDto, DocCommentDto } from "@pier/shared/protocol";
 
 import { placeFromHash } from "../routes.ts";
 import {
+  anchorIn,
   applyDocReadToComments,
   checkQuote,
   createDocCommentsPaneStore,
@@ -14,11 +15,11 @@ import {
   formatDocPrintColophon,
   formatDocPrintDate,
   hasPendingDocComments,
-  hasUnsavedDocDraft,
   headingUnlikeName,
   holdsComment,
   isCommentSubmitChord,
   loadDocCommentsCollapsed,
+  choicesFor,
   resolutionsFor,
   saveDocCommentsCollapsed,
   shouldShowMastheadTitle,
@@ -26,6 +27,7 @@ import {
   withChoices,
   type DocCommentsPaneStorage,
 } from "./docPage.ts";
+import { hasUnsavedDocDraft } from "./lateSaves.ts";
 import { extractDocOutline } from "./toc.ts";
 
 const comment = (number: number, replyTo: number | null): DocCommentDto => ({
@@ -123,6 +125,15 @@ describe("the Doc pages", () => {
     const second = { theirs: "new", yours: "mine", base_block: 1, take: "yours" } as const;
     expect(withChoices([first, second], [{ ...second, take: "theirs" }])).toEqual([first, { ...second, take: "theirs" }]);
     expect(withChoices([first], [second])).toEqual([first, second]);
+  });
+
+  it("shows a choice only with the very conflict it was made for", () => {
+    const one = { base: "a", theirs: "b", their_authors: [], yours: "c", base_block: 0 };
+    const two = { base: "d", theirs: "e", their_authors: [], yours: "f", base_block: 1 };
+    const made = resolutionsFor([one, two], ["theirs", "yours"]);
+    expect(choicesFor([one, two], made)).toEqual(["theirs", "yours"]);
+    expect(choicesFor([two], made)).toEqual(["yours"]);
+    expect(choicesFor([{ ...one, yours: "c, and more" }, { ...two, theirs: "g" }], made)).toEqual([undefined, undefined]);
   });
 
   it("persists and synchronizes whether the right-hand Comments pane is collapsed, defaulting to open", () => {
@@ -270,6 +281,19 @@ describe("the Doc pages", () => {
     expect(hasUnsavedDocDraft({ baseVersion: 2, content: "body" }, 2, "body")).toBe(false);
     expect(hasUnsavedDocDraft({ baseVersion: 2, content: "edited" }, 2, "body")).toBe(true);
     expect(hasUnsavedDocDraft({ baseVersion: 1, content: "body" }, 2, "body")).toBe(true);
+    // Words of a save that is not known to be over: there once the Doc has them, whatever version they lie on.
+    const sent = { baseVersion: 1, content: "edited", at: 1 };
+    expect(hasUnsavedDocDraft({ baseVersion: 1, content: "edited", sent }, 1, "body")).toBe(true);
+    expect(hasUnsavedDocDraft({ baseVersion: 1, content: "edited", sent }, 2, "edited")).toBe(false);
+    expect(hasUnsavedDocDraft({ baseVersion: 1, content: "edited", sent: { ...sent, version: 3 } }, 2, "body")).toBe(true);
+    expect(hasUnsavedDocDraft({ baseVersion: 1, content: "edited", sent: { ...sent, version: 3 } }, 3, "edited, with another's")).toBe(false);
+    expect(hasUnsavedDocDraft({ baseVersion: 1, content: "edited more", sent: { ...sent, version: 3 } }, 3, "edited")).toBe(true);
+    // Seen in the Doc, all but what the writer took back of it.
+    const undone = { baseVersion: 1, content: "body", sent: { ...sent, content: "body\n\nmore", base: "body", there: true, undone: true } };
+    expect(hasUnsavedDocDraft(undone, 1, "body")).toBe(false);
+    expect(hasUnsavedDocDraft(undone, 2, "first\n\nbody")).toBe(false);
+    expect(hasUnsavedDocDraft(undone, 2, "body\n\nmore")).toBe(true);
+    expect(hasUnsavedDocDraft({ ...undone, sent: { ...undone.sent, undone: undefined } }, 2, "body\n\nmore")).toBe(false);
 
     expect(isCommentSubmitChord({ key: "Enter", metaKey: true })).toBe(true);
     expect(isCommentSubmitChord({ key: "Enter", ctrlKey: true })).toBe(true);
@@ -287,6 +311,21 @@ describe("the Doc pages", () => {
         updated_at: "2026-12-09T16:55:00.000Z",
       }),
     ).toBe("D-12 · v4 · settled · 2026-12-09");
+  });
+});
+
+const anchor = (quote: string, start: number | null) => ({ quote, start, end: start === null ? null : start + quote.length }) as DocCommentAnchorDto;
+
+describe("anchorIn", () => {
+  it("finds a comment's passage in a text that is still being written", () => {
+    expect(anchorIn("One. Two.", anchor("Two.", 5))).toEqual({ start: 5, end: 9 });
+    expect(anchorIn("Before. One. Two.", anchor("Two.", 5))).toEqual({ start: 13, end: 17 });
+  });
+
+  it("marks nothing where the passage is gone, or stands twice so that nobody can say which it was", () => {
+    expect(anchorIn("One. Three.", anchor("Two.", 5))).toBeUndefined();
+    expect(anchorIn("Now: Two. One. Two.", anchor("Two.", 0))).toBeUndefined();
+    expect(anchorIn("One. Two.", anchor("Two.", null))).toBeUndefined();
   });
 });
 

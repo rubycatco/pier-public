@@ -41,7 +41,7 @@
  * left as written: a heading at its top is text, and editing that heading does not rename the Doc.
  */
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import {
   docRef,
@@ -61,7 +61,7 @@ import {
 } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
-import { findHome, homeOfRun } from "../conversations/access.ts";
+import { findHome, homeOfRun, root, visibleTo } from "../conversations/access.ts";
 import { follow } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
 import { actors, conversations, docs, docVersions } from "../db/schema.ts";
@@ -69,6 +69,7 @@ import {
   ConversationArchivedError,
   DocConflictError,
   DocEditRefusedError,
+  DocIsGuideError,
   DocSettledError,
   InvalidRequestError,
   OverwritesOthersError,
@@ -162,6 +163,16 @@ function refuseIfSettled(doc: LockedDoc, reopen: boolean | undefined): void {
   if (doc.status === "settled" && reopen !== true) {
     throw new DocSettledError(doc.ref, { version: doc.version, settled_version: doc.settledVersion ?? doc.version });
   }
+}
+
+/** Agents read a guide as soon as it is stored. One of a channel the writer does not see is not told of. */
+async function refuseIfGuide(tx: DbTx, writer: Actor, doc: LockedDoc): Promise<void> {
+  const [channel] = await tx
+    .select({ name: root.name })
+    .from(root)
+    .where(and(eq(root.guideDocId, doc.id), isNull(root.archivedAt), visibleTo(writer.id)))
+    .limit(1);
+  if (channel !== undefined) throw new DocIsGuideError(doc.ref, channel.name ?? "");
 }
 
 /** Writes the next version, records it in the Doc's conversation, and returns the Doc as it is afterwards. */
@@ -328,7 +339,7 @@ export async function submitDoc(tx: DbTx, writer: Actor, reference: string, body
   const withDrafts = async (written: DocChange, changed: boolean, merged: boolean): Promise<DocSubmission> => {
     const editsNow = written.startsEditing === true;
     const justStored = changed ? { docId: doc.id, version: written.doc.version, startsEditing: editsNow } : undefined;
-    const review = body.publish_drafts === true ? await publishDrafts(tx, writer, await lockDoc(tx, writer, doc.id), { ...publishing, justStored }) : undefined;
+    const review = body.publish_drafts === true ? await publishDrafts(tx, writer, await lockDoc(tx, writer, doc.id), { ...publishing, justStored }, body.drafts) : undefined;
     return {
       doc: review === undefined ? written.doc : await getDoc(tx, writer.id, doc.id),
       event: written.event,
@@ -345,6 +356,7 @@ export async function submitDoc(tx: DbTx, writer: Actor, reference: string, body
   }
   await refuseIfUnreadComments(tx, writer, doc, result.content);
   refuseIfSettled(doc, body.reopen);
+  if (body.by_itself === true) await refuseIfGuide(tx, writer, doc);
 
   const merged = body.base_version !== doc.version;
   const written = await writeVersion(tx, writer, doc, {

@@ -1,5 +1,6 @@
 import { decodeString } from "micromark-util-decode-string";
 
+import { rowCells } from "./liveLine.ts";
 import type { IndexedDocBlock, MdastNode } from "./toc.ts";
 
 interface Run {
@@ -15,6 +16,8 @@ export interface DocText {
   offset(block: Pick<IndexedDocBlock, "start" | "end">, prefix: string, edge: "start" | "end"): number | undefined;
   /** Show the quoted part of the original tree. Its Markdown can start or end inside a link or emphasis. */
   excerpt(start: number, quote: string): string;
+  /** Where one goes on writing in the table cell that begins at `start`: after its words, or between its bars when it has none. */
+  cellEnd(start: number): number;
 }
 
 // Each run is either one-to-one with the source or a single decoded escape or character reference.
@@ -139,6 +142,15 @@ export function indexDocText(content: string, root: MdastNode): DocText {
         text += run.preformatted ? selected : selected.replace(/[ \t\r\n]+/g, " ");
       }
       return text || quote;
+    },
+    cellEnd(start) {
+      const from = content.lastIndexOf("\n", start - 1) + 1;
+      const end = content.indexOf("\n", from);
+      const line = content.slice(from, end === -1 ? content.length : end);
+      // A cell begins with the bar before it, where the words of the one before may end.
+      const cell = rowCells(line).find((each) => from + each.to > start);
+      if (cell === undefined) return start;
+      return from + (line.slice(cell.from, cell.to).trim() === "" ? cell.from : cell.to);
     },
   };
 }

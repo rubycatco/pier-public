@@ -567,7 +567,7 @@ export const runs = pgTable(
     lastTurnEndedAt: timestamp("last_turn_ended_at", { withTimezone: true }),
     /**
      * How the Run's session began: `resumed` the one its last Run in the conversation had, `fresh` with none to
-     * resume, `fresh_cold` instead of one too large to read again, gone cold or woken by `pier wake --every` alone.
+     * resume or after turns failed in it (runs/failures.ts `pastFailures`), `fresh_cold` instead of one too large to read again, gone cold or woken by `pier wake --every` alone.
      */
     sessionStart: text("session_start", { enum: SESSION_STARTS }),
     lastEventAt: timestamp("last_event_at", { withTimezone: true }).notNull().defaultNow(),

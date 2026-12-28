@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { taskViewBlocks } from "@pier/shared/protocol";
 
-import { insertTaskView, taskViewChoices } from "./docCompletion.ts";
+import { blockChoices, insertTaskView, taskViewChoices } from "./docCompletion.ts";
 
 const labels = (typed: string, home?: string) => taskViewChoices(typed, home).map(({ label }) => label);
 
@@ -14,6 +14,17 @@ function insert(before: string, after: string) {
   const at = next.selection.main.head;
   return { text: next.sliceDoc(), rest: next.sliceDoc(at), line: next.doc.lineAt(at).text.trim() };
 }
+
+const offered = (typed: string, pick?: () => void) => blockChoices(EditorState.create({ doc: `/${typed}` }), typed.length + 1, undefined, pick)?.options.map(({ label }) => label) ?? [];
+
+describe("the file `/` offers (T-2148)", () => {
+  it("comes after the blocks and goes by its words, where there is a way to add one", () => {
+    expect(offered("", () => undefined)).toContain("File or picture");
+    expect(offered("up", () => undefined)).toEqual(["File or picture"]);
+    expect(offered("image", () => undefined)).toEqual(["File or picture"]);
+    expect(offered("up")).toEqual([]);
+  });
+});
 
 describe("the Task views `/` offers (T-1725)", () => {
   it("are two, the second only in a Doc of a channel", () => {

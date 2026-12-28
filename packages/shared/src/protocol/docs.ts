@@ -259,6 +259,10 @@ export interface SubmitDocBody {
    * changed and what they said about it arrive together, and wake each agent once.
    */
   readonly publish_drafts?: boolean | undefined;
+  /** With `publish_drafts`: only the drafts with these numbers, those the writer saw. One made since stays a draft. */
+  readonly drafts?: readonly number[] | undefined;
+  /** The page saves by itself, without its writer's word. Refused for the guide of a channel they see. */
+  readonly by_itself?: boolean | undefined;
   /**
    * How to settle conflicts a submission of this same text was refused for: each names the conflict
    * by its `theirs` and `yours` text and the base block it starts at, `base_block`, as the refusal gave them.
@@ -484,7 +488,12 @@ export interface DocCommentResponse {
   readonly not_woken_archived?: readonly string[] | undefined;
 }
 
-/** `POST /api/docs/:ref/review`: publishes all the caller's drafts on the Doc at once. */
+/** `POST /api/docs/:ref/review`: publishes the caller's drafts on the Doc at once. */
+export interface PublishDocReviewBody {
+  /** Only the drafts with these numbers, as in `SubmitDocBody`. Without it, all of them. */
+  readonly drafts?: readonly number[] | undefined;
+}
+
 export interface PublishDocReviewResponse {
   readonly comments: readonly DocCommentDto[];
   /** Agents the review would have woken, had the limit on agents waking agents not been reached. */

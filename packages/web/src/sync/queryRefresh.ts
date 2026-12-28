@@ -139,7 +139,7 @@ export const RESUME_FALLBACK_QUERIES: QueryFilters = {
   predicate: ({ queryKey }) => {
     const [root, second, third] = queryKey;
     if (root === "me") return queryKey.length === 1 || (queryKey.length === 2 && second === "email");
-    // Channel creation and guide changes emit only `conv:updated` on the server, not `channels:updated`.
+    // Channel creation emits only `conv:updated` on the server, not `channels:updated`.
     if (root === "channels") return true;
     if (root === "saved" || root === "search") return true;
     if (root === "conversation-context" || root === "agent-mcp") return true;

@@ -55,7 +55,10 @@ async function readRecap(
   traced: boolean,
 ): Promise<Omit<RecapResponse, "day" | "time_zone" | "since" | "until" | "hours">> {
   const [since, until] = [new Date(span.since), new Date(span.until)];
-  const turns = await turnsOfDay(tx, span);
+  const recorded = await turnsOfDay(tx, span);
+  // Turns that took no time, by a clock ahead or with no start on record, do not say when anyone was at work: then the
+  // day's running time is not known, and it is not said that nobody was.
+  const turns = recorded?.length && recorded.every((turn) => msWithin(turn, span) === 0) ? undefined : recorded;
   const gaps = await gapsBetween(tx, starts[0]!, until);
   const tokens = await tokensOfDay(tx, starts, until, gaps);
   const decisions = await decisionsOfDay(tx, since, until);

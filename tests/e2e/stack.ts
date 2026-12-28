@@ -110,6 +110,8 @@ export interface Stack {
   readonly databaseUrl: string;
   readonly workspace: Workspace;
   readonly channel: string;
+  /** The daemon's own directory. */
+  readonly pierHome: string;
   server: PierServer;
   daemon: Daemon;
   /** `pier ...` as the owner runs it in their own terminal. */
@@ -218,6 +220,7 @@ export async function startStack(options: StackOptions): Promise<Stack> {
     databaseUrl: postgres.url,
     workspace,
     channel: `#${workspace.channelName}`,
+    pierHome: join(home, "pier"),
     server,
     daemon: await launchDaemon(),
     asOwner: (...args) => runCommand(process.execPath, [cliEntry, ...args], ownerEnv),

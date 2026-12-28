@@ -584,7 +584,7 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
       await page.reload({ waitUntil: "networkidle" });
       await page.waitForSelector('h1:has-text("Runs")');
       expect((await page.locator("main header").textContent()) ?? "").toContain("0 at work");
-      expect((await page.locator("main > div").textContent()) ?? "").toBe("No agent is at work.");
+      expect((await page.locator("main > div:not([data-notices])").textContent()) ?? "").toBe("No agent is at work.");
 
       // 3. Queue-only: directly shows reason without `"No agent is at work."`.
       const nowMs = Date.now();
@@ -608,7 +608,7 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
       };
       await page.reload({ waitUntil: "networkidle" });
       await page.waitForSelector('section[aria-label="Blocked"]');
-      const queueOnlyText = (await page.locator("main > div").textContent()) ?? "";
+      const queueOnlyText = (await page.locator("main > div:not([data-notices])").textContent()) ?? "";
       expect(queueOnlyText).not.toContain("No agent is at work.");
       expect(queueOnlyText).toContain("in a conversation you cannot see");
       expect(queueOnlyText).toContain("the machine studio-mini is not connected");
@@ -639,7 +639,7 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
       };
       await page.reload({ waitUntil: "networkidle" });
       await page.waitForSelector('section[aria-label="Idle"]');
-      expect(((await page.locator("main > div").textContent()) ?? "").replace(/\s+/g, " ").trim()).toBe("Idle1");
+      expect(((await page.locator("main > div:not([data-notices])").textContent()) ?? "").replace(/\s+/g, " ").trim()).toBe("Idle1");
 
       // 5. Activity re-sorting preserves an open `Ask` panel and its draft on the original Run.
       const runAlphaId = "aaaa1111-0000-4000-8000-000000000001";

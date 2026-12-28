@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_DOC_COMMENT_LENGTH } from "@pier/shared/protocol";
 
 import { checkQuote } from "./docPage.ts";
-import { extractDocOutline } from "./toc.ts";
+import { extractDocOutline, parseDoc } from "./toc.ts";
 
 describe("Doc selections in Markdown source coordinates", () => {
   it("keeps partial words inside formatted runs, skipping destinations even when their text matches a later word", () => {
@@ -65,5 +65,21 @@ describe("Doc selections in Markdown source coordinates", () => {
     expect(checkQuote(quote, "A\n\n- C").ok).toBe(false);
     const long = "x".repeat(MAX_DOC_COMMENT_LENGTH + 1);
     expect(checkQuote(long, long).ok).toBe(false);
+  });
+
+  it("goes on after the words of a table cell, and between the bars of an empty one", () => {
+    const content = "Before\n\n| Item | Who | Notes |\r\n| --- | --- | --- |\r\n| Sync | | A \\| b |\r\n|One||  |\r\nTwo | Ada | x";
+    const root = parseDoc(content);
+    const { text } = extractDocOutline(content, root);
+    const marked = root.children!.find(({ type }) => type === "table")!.children!.map((row) => row.children!.map((cell) => {
+      const at = text.cellEnd(cell.position!.start!.offset!);
+      return `${content.slice(content.lastIndexOf("\n", at - 1) + 1, at)}^`;
+    }));
+    expect(marked).toEqual([
+      ["| Item^", "| Item | Who^", "| Item | Who | Notes^"],
+      ["| Sync^", "| Sync |^", "| Sync | | A \\| b^"],
+      ["|One^", "|One|^", "|One|| ^"],
+      ["Two^", "Two | Ada^", "Two | Ada | x^"],
+    ]);
   });
 });

@@ -110,7 +110,7 @@ import {
   type FreshSessionPolicy,
   type PendingDeliveries,
 } from "./runLifecycle.ts";
-import { recordFailure, waitsAfterFailures, type FailurePolicy } from "./failures.ts";
+import { pastFailures, recordFailure, waitsAfterFailures, type FailurePolicy } from "./failures.ts";
 import { runsToEnd } from "./runsToEnd.ts";
 import { signOfLife } from "./runLease.ts";
 import { workspaceSettled, workspacesToSettle } from "../tasks/workspaces.ts";
@@ -166,6 +166,8 @@ export interface OrchestratorOptions {
   /** Sends a frame to the runner's daemon. False when it has no connection. */
   readonly send: (runnerId: string, frame: ServerFrame) => boolean;
   readonly config?: Partial<OrchestratorConfig>;
+  /** Settles once all else the runner's daemon said before `runner:ready` is recorded too. When it rejects, there is no welcome. */
+  readonly beforeWelcome?: (runnerId: string) => Promise<void>;
   /** A Run started, ended, or changed between working and waiting. */
   readonly onRunsChanged?: () => void;
   /** Only what a Run at work is doing changed (`runActivity`). */
@@ -336,6 +338,7 @@ export function createOrchestrator({
   db,
   send,
   config: overrides,
+  beforeWelcome,
   onRunsChanged,
   onRunActivity,
   onConversationUpdated,
@@ -625,9 +628,10 @@ export function createOrchestrator({
     if (need.taskId !== null && task === undefined) return;
     // Weighed before the delivery: a session that starts afresh is shown what it cannot remember.
     const last = await lastSessionOf(db, agent.id, need, runnerId, runtime);
+    const { leave, givenUp } = await pastFailures(db, agent.id, need.conversationId, last);
     const deliveryFor = (sessionStart: SessionStart) =>
-      composeDelivery(db, agent, need.conversationId, { wakeDepthLimit: config.wakeDepthLimit, firstOfRun: true, sessionStart, retry: need.retry });
-    let decision = resumeDecision(last, now, config.freshSession);
+      composeDelivery(db, agent, need.conversationId, { wakeDepthLimit: config.wakeDepthLimit, firstOfRun: true, sessionStart, retry: need.retry, givenUp });
+    let decision = resumeDecision(last, now, config.freshSession, { leave });
     let delivery = await deliveryFor(decision.sessionStart);
     // Weighed again for what the delivery turned out to be: only wakes with a rule coming back are no reason to go on.
     if (delivery?.onlyEveryWakes === true && decision.resume !== undefined) {
@@ -1075,6 +1079,7 @@ export function createOrchestrator({
           .from(panelRuns)
           .where(and(eq(panelRuns.runnerId, runnerId), eq(panelRuns.status, "running")))
       : [];
+    await beforeWelcome?.(runnerId);
     // Gone meanwhile: a welcome would answer the next connection, for frames of it that are still to be recorded.
     if (readyRunners.get(runnerId) !== ready) return;
     const liveAtWork = new Set(live.filter((run) => isRunAtWork(run.status)).map((run) => run.id));

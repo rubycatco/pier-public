@@ -19,6 +19,7 @@ describe("a runtime's name", () => {
   it("is the one people know the harness by, or else the one it was given", () => {
     expect(runtimeName("claude")).toBe("Claude Code");
     expect(runtimeName("codex")).toBe("Codex");
+    expect(runtimeName("grok")).toBe("Grok Build");
     expect(runtimeName("scripted")).toBe("scripted");
   });
 });

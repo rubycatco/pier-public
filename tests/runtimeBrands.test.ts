@@ -26,6 +26,8 @@ const VENDORED_FILES = [
   "dsh-on-light.svg",
   "dsh-on-dark.svg",
   "minimax-code.svg",
+  "grok-on-light.svg",
+  "grok-on-dark.svg",
   "NOTICE.md",
 ] as const;
 
@@ -37,6 +39,7 @@ const RUNTIME_ASSET_FILES = {
   kimi: ["kimi-on-light.svg", "kimi-on-dark.svg"],
   dsh: ["dsh-on-light.svg", "dsh-on-dark.svg"],
   "minimax-code": ["minimax-code.svg"],
+  grok: ["grok-on-light.svg", "grok-on-dark.svg"],
 } as const satisfies Readonly<Record<(typeof AGENT_RUNTIMES)[number], readonly (typeof VENDORED_FILES)[number][]>>;
 
 describe("vendored runtime brand assets", () => {

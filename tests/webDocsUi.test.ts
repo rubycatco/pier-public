@@ -26,6 +26,7 @@ import {
 } from "../packages/server/src/db/testing.ts";
 import { seedNewerDocs, seedUnreadTasks } from "../packages/server/src/docs/testing.ts";
 
+import { asGuide } from "./web/docWriting.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 /** The vertical middle of a bounding box, to tell which line of the wrapped filters something sits on. */
@@ -61,7 +62,7 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
     privateChannelName = extras.secretName;
   }, 60_000);
 
-  it("supports empty-state creation with Home channel, search/status/unread filters, pinned grouping, j/k stepping, Masthead draft resume, and commenting on a selection with Cmd/Ctrl+Enter", async ({ web }) => {
+  it("begins the first Doc from an empty list, supports search/status/unread filters, pinned grouping, j/k stepping, Masthead draft resume, and commenting on a selection with Cmd/Ctrl+Enter", async ({ web }) => {
     const { api, browser, database, server, signIn, workspace } = web;
     const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
     const mobile = await browser.newContext({
@@ -78,14 +79,14 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       await signIn(page);
       await signIn(mPage);
 
-      // 1. Empty workspace on `#/docs`: inline creation form is expanded immediately and can pick a Home channel.
+      // 1. Empty workspace on `#/docs`: `New Doc` opens an empty page, on which the Home channel can be chosen.
       await page.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });
-      const titleInput = page.locator('input[aria-label="Title of a new Doc"]');
-      await titleInput.waitFor();
-      await page.getByRole("combobox", { name: "Home channel of the new Doc" }).click();
-      await page.getByRole("option", { name: `In #${privateChannelName}` }).click();
+      await page.getByText("No Docs yet. Press New Doc and start writing.").waitFor();
+      await page.getByRole("button", { name: "New Doc" }).click();
+      await page.getByRole("combobox", { name: "Who can see the Doc" }).click();
+      await page.getByRole("option", { name: `Seen in #${privateChannelName}` }).click();
+      const titleInput = page.getByRole("textbox", { name: "Name of the Doc" });
       await titleInput.fill("Private Runbook Without Leading H1");
-      await page.getByRole("button", { name: "Create", exact: true }).click();
 
       await expect.poll(() => page.url()).toContain("#/d/D-1");
       const d1Ref = "D-1";
@@ -93,7 +94,7 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       const masthead = page.locator("[data-doc-masthead]");
       await masthead.waitFor();
       expect((await masthead.textContent()) ?? "").toContain(privateChannelName);
-      expect(await page.locator("[data-doc-masthead-title]").textContent()).toBe("Private Runbook Without Leading H1");
+      expect(await titleInput.inputValue()).toBe("Private Runbook Without Leading H1");
 
       // Seed body on D-1 (starting directly with prose), plus D-2 (with leading H1, settled & pinned) and D-3 (archived).
       await api(
@@ -146,11 +147,9 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
         teammate.token,
       );
 
-      // 2. Return to `#/docs`: creation form is now collapsed behind `New Doc`, `Escape` dismisses and restores focus,
-      //    archived D-3 is hidden under `Active`, pinned D-2 sits in `Pinned` without duplicate rows, and `j`/`k` steps focus.
+      // 2. Return to `#/docs`: archived D-3 is hidden under `Active`, pinned D-2 sits in `Pinned` without duplicate rows, and `j`/`k` steps focus.
       await page.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });
       await page.waitForSelector('input[aria-label="Search Docs"]');
-      expect(await page.locator('input[aria-label="Title of a new Doc"]').count()).toBe(0);
 
       // T-557: a Doc's status line shows under its title on one line, as plain text; a Doc without one shows none.
       const d2StatusLine = page.locator(`main a[data-doc-row="${d2.ref}"] [data-doc-row-status-line]`);
@@ -161,13 +160,6 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       expect(await page.locator(`main a[data-doc-row="${d1Ref}"] > div:first-child > [data-doc-status]`).isVisible()).toBe(true);
       const dTimeX = async (row: string) => (await page.locator(`main a[data-doc-row="${row}"] time:visible`).boundingBox())?.x;
       expect(await dTimeX(d1Ref)).toBe(await dTimeX(d2.ref));
-
-      const newDocBtn = page.getByRole("button", { name: "New Doc" });
-      await newDocBtn.click();
-      await titleInput.waitFor();
-      await page.keyboard.press("Escape");
-      expect(await page.locator('input[aria-label="Title of a new Doc"]').count()).toBe(0);
-      expect(await page.evaluate("document.activeElement?.textContent?.trim()")).toBe("New Doc");
 
       // Pinned D-2 appears once (under Pinned), active D-1 appears once, archived D-3 is hidden by default.
       expect(await page.locator(`main a[data-doc-row="${d2.ref}"]`).count()).toBe(1);
@@ -208,6 +200,9 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       expect(dActiveBtnBox?.height).toBeLessThanOrEqual(24);
       expect(dStatusGroupBox?.height).toBeLessThanOrEqual(28);
       expect(Math.abs((dStatusGroupBox?.height ?? 0) - (dUnreadBtnBox?.height ?? 99))).toBeLessThanOrEqual(1);
+      // T-2257: the pickers beside the field are as tall as it is.
+      const dSearchBox = (await searchInput.boundingBox())!;
+      expect(await page.getByRole("combobox", { name: "Sort Docs" }).boundingBox()).toMatchObject({ y: dSearchBox.y, height: dSearchBox.height });
       await unreadBtn.click();
       expect(await page.locator(`main a[data-doc-row="${d2.ref}"]`).count()).toBe(1);
       expect(await page.locator(`main a[data-doc-row="${d1Ref}"]`).count()).toBe(0);
@@ -224,10 +219,8 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       const mUnreadPill = mPage.getByRole("button", { name: /^Unread\b/ });
       const mStatusGroupBox = await mStatusGroup.boundingBox();
       const mActivePillBox = await mActivePill.boundingBox();
-      const mUnreadPillBox = await mUnreadPill.boundingBox();
       expect(mActivePillBox?.height).toBeLessThanOrEqual(24);
       expect(mStatusGroupBox?.height).toBeLessThanOrEqual(28);
-      expect(Math.abs((mStatusGroupBox?.height ?? 0) - (mUnreadPillBox?.height ?? 99))).toBeLessThanOrEqual(1);
       expect((await mPage.locator(`main a[data-doc-row="${d2.ref}"]`).boundingBox())?.height).toBeGreaterThanOrEqual(44);
       expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
       // On a phone the status line takes up to two lines, and stays inside its row.
@@ -270,12 +263,31 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       // T-355, T-901: search, Unread and Filter share a line, the status tabs the next; Filter opens the pickers between them.
       const mSearchBox = await mPage.getByRole("searchbox", { name: "Search Docs" }).boundingBox();
       const mFilter = mPage.getByRole("button", { name: "Filter", exact: true });
-      expect(Math.abs(middle(mUnreadPillBox) - middle(mSearchBox))).toBeLessThanOrEqual(2);
-      expect(Math.abs(middle(await mFilter.boundingBox()) - middle(mSearchBox))).toBeLessThanOrEqual(2);
+      // T-2257: Unread and Filter are as tall as the field, also on an iPhone, which gives its text a taller line than asked.
+      const mSearch = mPage.getByRole("searchbox", { name: "Search Docs" });
+      const mSpans = () => Promise.all([mSearch, mUnreadPill, mFilter].map(async (part) => {
+        const box = (await part.boundingBox())!;
+        return [box.y, box.height];
+      }));
+      const fieldSpan = [mSearchBox!.y, mSearchBox!.height];
+      expect(await mSpans()).toEqual([fieldSpan, fieldSpan, fieldSpan]);
+      await mSearch.evaluate((field) => { field.style.lineHeight = "22px"; });
+      const [tall, ...beside] = await mSpans();
+      expect(tall![1]).toBe(32);
+      expect(beside).toEqual([tall, tall]);
+      // A finger has 44px of height on each, past the edges they are drawn with.
+      for (const button of [mUnreadPill, mFilter]) {
+        expect(await button.evaluate((node) => {
+          const { left, top, width, height } = node.getBoundingClientRect();
+          return [-21, 21].map((from) => node.contains(node.ownerDocument.elementFromPoint(left + width / 2, top + height / 2 + from)));
+        })).toEqual([true, true]);
+      }
+      await mSearch.evaluate((field) => { field.style.lineHeight = ""; });
       expect(await mPage.getByRole("combobox", { name: "Sort Docs" }).isVisible()).toBe(false);
       expect((mStatusGroupBox?.y ?? 999) - (mSearchBox?.y ?? 0)).toBeLessThanOrEqual(50);
       await mFilter.click();
       expect(await mFilter.getAttribute("aria-expanded")).toBe("true");
+      expect(await mSpans()).toEqual([fieldSpan, fieldSpan, fieldSpan]);
       const mSortBox = await mPage.getByRole("combobox", { name: "Sort Docs" }).boundingBox();
       const mHomeBox = await mPage.getByRole("combobox", { name: "Filter Docs by Home channel" }).boundingBox();
       const mOpenStatusBox = await mStatusGroup.boundingBox();
@@ -293,13 +305,15 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       await page.goto(`${server.url}/#/d/${d1Ref}`, { waitUntil: "networkidle" });
       await page.waitForSelector(`article[aria-label="Text of ${d1Ref}"]`);
       // D-1 starts directly with prose, so Masthead shows its serif title AND both contributors (@owner, @reviewerAgent).
-      expect(await page.locator("[data-doc-masthead-title]").textContent()).toBe("Private Runbook Without Leading H1");
+      expect(await titleInput.inputValue()).toBe("Private Runbook Without Leading H1");
       const d1MastheadText = (await page.locator("[data-doc-masthead]").textContent()) ?? "";
       expect(d1MastheadText).toContain(`@${workspace.owner.handle}`);
       expect(d1MastheadText).toContain(`@${reviewerAgent.handle}`);
 
       // Create an unsaved edit draft on D-1, return to reading view -> Masthead shows `Resume draft` / `Discard draft`
       // and `#/docs` shows the `draft` badge on D-1's row.
+      // A guide is saved by hand, so its draft stays one.
+      await asGuide(api, d1Ref, privateChannelName);
       await page.getByRole("button", { name: /^Edit$/ }).click();
       const cmSelector = `.cm-content[aria-label="Text of ${d1Ref}"]`;
       await page.locator(cmSelector).waitFor();

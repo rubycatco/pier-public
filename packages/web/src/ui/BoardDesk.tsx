@@ -87,6 +87,8 @@ export interface DeskProps {
   readonly scrollerRef: Ref<HTMLDivElement>;
   /** What the reader chose to see: a change to it shows at once, also while they scroll. */
   readonly chosen: string;
+  /** Called whenever the lines were drawn anew, before they are painted: while the reader scrolls, that waits. */
+  onDrawn(): void;
   readonly me: MeResponse["actor"];
   readonly agents: ReadonlySet<string> | undefined;
   readonly runs: readonly RunDto[] | undefined;
@@ -453,7 +455,7 @@ export function BoardDesk(props: DeskProps) {
   return (
     // A floating Task pane lies over the desk, which keeps its width and layout (T-512); side by side, the desk narrows.
     <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : props.review ? "review" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 max-sm:data-[board-view=overview]:px-2 data-[board-view=overview]:[overflow-anchor:none] @min-[40rem]:px-5 bg-paper data-[board-view=decisions]:bg-transparent dark:bg-ink-900 dark:data-[board-view=decisions]:bg-ink-900">
-      <StillWhileScrolled on={props.overview !== undefined} alone={props.alone} own={props.chosen} className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
+      <StillWhileScrolled on={props.overview !== undefined} alone={props.alone} own={props.chosen} onDrawn={props.onDrawn} className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
         {props.overview ? (
           <>
             <BoardOverview phone={props.phone} settings={{ ...props, decide: props.decisions.select }} groups={props.overview} metrics={props.metrics} oldest={props.oldest} empty={empty}>

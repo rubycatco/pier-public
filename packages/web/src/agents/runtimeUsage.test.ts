@@ -1,13 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { span } from "@pier/shared/protocol";
 
-import { balanceText, heldResets, percentUsed, randomUuid, readAgo, resetCount, resetNote, upcoming, usageLevel, usageRuntimes } from "./runtimeUsage.ts";
+import {
+  balanceText,
+  heldResets,
+  keepPendingReset,
+  pendingReset,
+  percentUsed,
+  randomUuid,
+  readAgo,
+  resetBody,
+  resetCount,
+  resetNote,
+  upcoming,
+  usageLevel,
+  usageRuntimes,
+} from "./runtimeUsage.ts";
 
 const NOW = new Date("2026-12-07T10:00:00.000Z");
 const at = (iso: string): string => `at ${iso.slice(11, 16)}`;
 
 describe("a computer's runtime usage", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("is asked of the runtimes its daemon found installed and signed in", () => {
     expect(usageRuntimes({ runtimes: { claude: { status: "ok", models: [] }, antigravity: { status: "unavailable", reason: "not installed" }, codex: { status: "ok", models: [] } } })).toEqual([
       "claude",
@@ -60,5 +76,30 @@ describe("a computer's runtime usage", () => {
 
     expect(keys.size).toBe(50);
     for (const key of keys) expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  it("keeps an attempt with the account it was confirmed on, and reads one kept before accounts were named", () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (name: string) => kept.get(name) ?? null,
+      setItem: (name: string, value: string) => void kept.set(name, value),
+      removeItem: (name: string) => void kept.delete(name),
+    });
+    const key = randomUuid();
+
+    // What it names the account by is the server's own affair, spaces included.
+    for (const accountRef of ["ref-of-ada", "ref of ada", undefined]) {
+      keepPendingReset("mini", "codex", { key, accountRef });
+      expect(pendingReset("mini", "codex")).toEqual({ key, accountRef });
+    }
+    expect(pendingReset("mini", "claude")).toBeUndefined();
+    keepPendingReset("mini", "codex", undefined);
+    expect(pendingReset("mini", "codex")).toBeUndefined();
+
+    kept.set("pier.limitReset.mini.codex", key);
+    const old = pendingReset("mini", "codex");
+    expect(old).toEqual({ key, accountRef: undefined });
+    expect(resetBody(old!)).toStrictEqual({ idempotency_key: key });
+    expect(resetBody({ key, accountRef: "ref-of-ada" })).toStrictEqual({ idempotency_key: key, account_ref: "ref-of-ada" });
   });
 });

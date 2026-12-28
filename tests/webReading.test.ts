@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { expect } from "vitest";
 
 import type { DocResponse, InboxResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
@@ -162,7 +164,8 @@ describeWeb("Reading and responding", () => {
 
   it("returns to the next unread Doc after a delayed refresh removes the one just read", async ({ web }) => {
     const { api, browser, signIn, server, workspace } = web;
-    const folder = "reviews";
+    // It counts what is unread there, and a second attempt runs on the same Pier.
+    const folder = `reviews-${randomUUID().slice(0, 8)}`;
     for (const title of ["Design notes", "Release notes"]) {
       const { doc } = await api<DocResponse>("POST", "/api/docs", { title, folder, content: "Please review." });
       await api("POST", `/api/docs/${doc.ref}/comments`, { body: `@${workspace.owner.handle} ready for review.` }, workspace.agent.token);
@@ -198,10 +201,13 @@ describeWeb("Reading and responding", () => {
       await unread.waitFor();
       expect(await unread.getAttribute("aria-pressed")).toBe("true");
       expect(await rows.count()).toBe(2);
+      // The list does not wait for the refresh: the focus is back at once, and moves on when its row goes.
+      const focused = () => page.evaluate("document.activeElement?.dataset.docRow");
+      await expect.poll(focused).toBe(first);
       refresh.resolve();
       await expect.poll(() => rows.count()).toBe(1);
       expect(await rows.first().getAttribute("data-doc-row")).toBe(next);
-      await expect.poll(() => page.evaluate("document.activeElement?.dataset.docRow")).toBe(next);
+      await expect.poll(focused).toBe(next);
     } finally {
       refresh.resolve();
       await context.close();

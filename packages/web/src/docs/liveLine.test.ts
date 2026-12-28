@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isTableRule, linePrefix, lineShape, nextMark, rowCells, typedMark } from "./liveLine.ts";
+import { boxAt, isTableRule, linePrefix, lineShape, nextMark, rowCells, ticked, typedMark } from "./liveLine.ts";
 
 describe("What stands before the words of a line", () => {
   it("knows headings, quotes, items and to-dos, and nothing that only looks like one", () => {
@@ -46,5 +46,17 @@ describe("The cells of a row", () => {
   it("are told from the line under the head", () => {
     expect(["|---|---|", "| :-- | --: |", "---|---"].map(isTableRule)).toEqual([true, true, true]);
     expect(["| a | b |", "|  |  |"].map(isTableRule)).toEqual([false, false]);
+  });
+});
+
+describe("The box of a to-do", () => {
+  it("is found from where its item begins, and ticked in the text", () => {
+    const text = "Now:\n\n- [ ] Buy rope\n  1. [x] Two metres\n- Paint";
+    const [first, second, third] = [text.indexOf("- ["), text.indexOf("1. ["), text.indexOf("- Paint")] as const;
+    expect(ticked(text, boxAt(text, first)!)).toBe(text.replace("[ ]", "[x]"));
+    expect(ticked(text, boxAt(text, second)!)).toBe(text.replace("[x]", "[ ]"));
+    expect(boxAt(text, third)).toBeUndefined();
+    // Words that look like one further on are not the item's.
+    expect(boxAt("- See [ ] here", 0)).toBeUndefined();
   });
 });

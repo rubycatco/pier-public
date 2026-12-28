@@ -21,7 +21,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import type { Socket } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -64,7 +64,7 @@ import {
 import { createLeftovers } from "./leftovers.ts";
 import { spawnRunProcess, type LaunchRunProcess } from "./launchRunProcess.ts";
 import { reachRunProcess, readRecord, type Reached } from "./reachRunProcess.ts";
-import { unsentPath } from "./runProcess.ts";
+import { readUnsent } from "./unsent.ts";
 
 /** How long a process may take to listen once started. */
 const READY_WITHIN_MS = 30_000;
@@ -91,6 +91,11 @@ export interface RunProcessesOptions extends Omit<RunSupervisorOptions, "loginOf
   readonly buildSha?: string | undefined;
   /** The daemon's own sign-in gates (runtime/loginGate.ts). */
   readonly loginOf?: (kind: RuntimeKind) => LoginGate | undefined;
+  /**
+   * The runtime's sign-in may have changed under an earlier daemon that told no Run (runtime/runtimeLogins.ts): the end
+   * of a turn reported until they are told may be of the account before, and says so. Without a runtime, of any.
+   */
+  readonly loginUnsettled?: (kind: RuntimeKind | undefined) => boolean;
   /** The machine's `pier bg` processes. */
   readonly background?: BackgroundProcesses;
   /** The daemon's debug log, which Runs' processes record in and read (runs/debugLog.ts). */
@@ -196,17 +201,6 @@ function isAlive(pid: number): boolean {
   }
 }
 
-/** What a Run's process left unsent (runProcess.ts `leaveUnsent`): undefined when it worked for another runner. */
-async function readUnsent(pierHome: string, runId: string, runner: string): Promise<RunEvent[] | undefined> {
-  let left: { readonly runner?: string; readonly events?: RunEvent[] };
-  try {
-    left = JSON.parse(await readFile(unsentPath(pierHome, runId), "utf8")) as typeof left;
-  } catch {
-    return [];
-  }
-  return left.runner === runner && Array.isArray(left.events) ? left.events : undefined;
-}
-
 export async function startRunProcesses(options: RunProcessesOptions): Promise<RunProcesses> {
   const { pierHome } = options;
   if (options.launch === undefined && options.processEntry === undefined) throw new Error("Runs' processes need an entry or a launch.");
@@ -295,6 +289,10 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
     }
   };
 
+  /** A report as it is handed on: see `loginUnsettled`. */
+  const asOfLogin = (runtime: RuntimeKind | undefined, event: RunEvent): RunEvent =>
+    event.kind === "turn_ended" && options.loginUnsettled?.(runtime) === true ? { ...event, accountSwitched: true } : event;
+
   /** Hands a report on, then acknowledges it once the frame made of it is kept. */
   const handOn = (run: Attached, seq: number, event: RunEvent): void => {
     // Once the daemon is closing, the process keeps what it reports for the next one.
@@ -306,7 +304,7 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
       // (its idle limit, a retirement): that start waits until this process has gone and what it left is swept.
       if (run.taskRef !== undefined) stopAsked(run.runId);
     }
-    options.onEvent(run.runId, event);
+    options.onEvent(run.runId, asOfLogin(run.runtime, event));
     tidy(acknowledge(run));
   };
   /** What a process says it has reported and heard nothing of, in its hello: handed on if it was not, and acknowledged if it was. */
@@ -478,8 +476,8 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
     const { clean, done } = await leftovers.sweep(runId, taskRef);
     const unsent = silent ? undefined : await readUnsent(pierHome, runId, runner);
     if (unsent === undefined && !silent) console.info(`Run ${runId}: it worked for another runner; nothing it left is sent.`);
-    for (const event of unsent ?? []) options.onEvent(runId, event);
-    if (unsent !== undefined && !stopped && !unsent.some((event) => event.kind === "stopped")) {
+    for (const event of unsent?.events ?? []) options.onEvent(runId, asOfLogin(unsent?.runtime, event));
+    if (unsent !== undefined && !stopped && !unsent.events.some((event) => event.kind === "stopped")) {
       options.onEvent(runId, { kind: "stopped", reason: "failed", usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } });
     }
     // Removed once nothing of it runs and its reports are kept: at the start, that is once the daemon has its link.

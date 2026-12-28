@@ -3,6 +3,7 @@
  * first word takes the mark away, a mark typed there makes the block another kind, Tab goes through the cells of a table.
  */
 
+import { startCompletion } from "@codemirror/autocomplete";
 import { selectLineDown, selectLineUp } from "@codemirror/commands";
 import { EditorSelection, Prec, type EditorState, type Line, type Text, type TransactionSpec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
@@ -250,7 +251,7 @@ function cellEnd(view: EditorView, forward: boolean, extend: boolean): boolean {
 
 // --- Words
 
-export type Format = "bold" | "italic" | "code" | "link" | "heading";
+export type Format = "bold" | "italic" | "code" | "link" | "heading" | "bullet" | "todo";
 
 /** Two marks around the cursor, for the words to come, or taken away when nothing stands between them. */
 function pairAtCursor(state: EditorState, mark: string): TransactionSpec {
@@ -309,10 +310,38 @@ export function formatWords(view: EditorView, what: Format): boolean {
   } else if (kind === "tableRow") return false;
   else {
     const now = linePrefix(line.text)?.mark;
-    view.dispatch(reline(state, now === "##" || now === "###" ? "### " : "## "));
+    view.dispatch(reline(state, what === "bullet" ? "- " : what === "todo" ? "- [ ] " : now === "##" || now === "###" ? "### " : "## "));
   }
   view.focus();
   return true;
+}
+
+/** Goes on writing under the last words, on an empty line of its own. */
+export function writeUnder(view: EditorView): void {
+  const { state } = view;
+  const text = state.doc.toString();
+  const end = text.trimEnd().length;
+  const gap = lineBreak(state.doc, state.doc.length).repeat(2);
+  if (end > 0) view.dispatch({ changes: { from: end, to: text.length, insert: gap }, selection: { anchor: end + gap.length }, userEvent: "input.split" });
+  view.focus();
+}
+
+/** Opens the list of blocks, on an empty line: this one, or a new one under the block the cursor is in. */
+export function offerBlocks(view: EditorView): void {
+  const { state } = view;
+  if (state.readOnly || view.composing) return;
+  const line = state.doc.lineAt(state.selection.main.head);
+  if (line.text.trim() !== "") {
+    const end = lineBreak(state.doc, line.to);
+    const { to } = state.field(liveSpan);
+    // The next item of a list stands right below: it goes on after the new block.
+    const next = to < state.doc.length && state.doc.lineAt(to).number < state.doc.lines ? state.doc.line(state.doc.lineAt(to).number + 1).text.trim() : "";
+    view.dispatch({ changes: { from: to, insert: end.repeat(next === "" ? 2 : 3) }, selection: { anchor: to + end.length * 2 }, userEvent: "input.split" });
+  }
+  const { head } = view.state.selection.main;
+  view.dispatch({ changes: { from: head, insert: "/" }, selection: { anchor: head + 1 }, userEvent: "input.type" });
+  view.focus();
+  startCompletion(view);
 }
 
 /** An address pasted over words makes them a link. In a cell, all that is pasted stays in the cell. */

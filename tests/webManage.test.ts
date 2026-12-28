@@ -580,6 +580,11 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       // Open folded Filter toolbar and search across description + channel
       await agentsSection.getByRole("button", { name: "Filter agents" }).click();
       const agentSearch = agentsSection.getByRole("searchbox", { name: "Filter agents" });
+      // T-2257: the buttons beside the field are as tall as it is, pressed or not.
+      const { y, height } = (await agentSearch.boundingBox())!;
+      for (const name of ["Filter agents", "Add an agent"]) {
+        expect(await agentsSection.getByRole("button", { name }).boundingBox()).toMatchObject({ y, height });
+      }
       await agentSearch.fill("polishes #dev");
       expect(await agentsSection.locator("ul > li").count()).toBe(1);
       expect((await agentsSection.locator("ul > li").first().textContent()) ?? "").toContain(`@${uiAgent.handle}`);
@@ -1111,83 +1116,6 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       // What was read of the old account is not shown again: the card reads the new one.
       await card.getByText("17%").waitFor();
       await card.getByText("ada@keel.example", { exact: true }).waitFor();
-    } finally {
-      await context.close();
-    }
-  }, 60_000);
-
-  it("offers the same switch on a computer's Codex card, in Codex's words, and drops an attempt to spend the old account's reset (T-749)", async ({
-    web: { browser, server, signIn },
-  }) => {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
-    const page = await context.newPage();
-    const accounts = [
-      { id: "ada@example.com", email: "ada@example.com", plan: "pro", active: true },
-      { id: "bob@example.com", email: "bob@example.com", plan: "plus", active: false },
-    ];
-    const asked: string[] = [];
-    let runnerId = "";
-    let switched = false;
-    await page.route((url) => url.pathname === "/api/runners", async (route) => {
-      const response = await route.fetch();
-      const json = (await response.json()) as { runners: Record<string, unknown>[] };
-      await route.fulfill({
-        response,
-        json: { ...json, runners: json.runners.map((runner) => ({ ...runner, online: true, accepts_work: true, runtimes: { codex: { status: "ok", models: [] } } })) },
-      });
-    });
-    await page.route((url) => url.pathname.includes("/runtime-usage/"), async (route) => {
-      runnerId = new URL(route.request().url()).pathname.split("/")[3] ?? "";
-      await route.fulfill({
-        json: {
-          runner_id: runnerId,
-          runtime: "codex",
-          read_at: new Date().toISOString(),
-          can_redeem: false,
-          usage: { status: "available", account: switched ? "bob@example.com" : "ada@example.com", rate_limited: false, windows: [{ label: "Codex · 1 week", used_ratio: switched ? 0.04 : 1 }] },
-        },
-      });
-    });
-    await page.route((url) => url.pathname.includes("/runtime-accounts/"), async (route) => {
-      const request = route.request();
-      asked.push(`${request.method()} ${new URL(request.url()).pathname.split("/").slice(4).join("/")} ${request.postData() ?? ""}`.trim());
-      if (request.method() === "POST") switched = true;
-      await route.fulfill({
-        json: switched
-          ? { runner_id: runnerId, runtime: "codex", outcome: "switched", accounts: accounts.map((each) => ({ ...each, active: each.email === "bob@example.com" })), message: "Codex is signed in to this account now." }
-          : { runner_id: runnerId, runtime: "codex", outcome: "listed", accounts },
-      });
-    });
-
-    try {
-      await signIn(page);
-      await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
-      await page.locator("section#manage-computers").getByRole("button", { name: "Account limits on workstation-local" }).click();
-      const card = page.locator("[data-side-pane]").getByRole("article", { name: "Codex usage" });
-      await card.getByText("100%").waitFor();
-      // An attempt to spend a reset of the account in use, whose outcome this tab did not see.
-      const pendingKey = `pier.limitReset.${runnerId}.codex`;
-      await page.evaluate((key) => sessionStorage.setItem(key, "11111111-1111-4111-8111-111111111111"), pendingKey);
-
-      await card.getByRole("button", { name: "How this works" }).click();
-      await card.getByText("magpie accounts codex --json").waitFor();
-      await card.getByText("magpie accounts switch codex <account>").waitFor();
-      await card.getByText("codex app-server").waitFor();
-      await card.getByText("magpie accounts add codex").waitFor();
-      expect(asked).toEqual([]);
-
-      await card.getByRole("button", { name: "Switch account" }).click();
-      const list = card.getByRole("region", { name: "Codex accounts" });
-      await list.getByText("bob@example.com").waitFor();
-      expect(asked).toEqual(["GET runtime-accounts/codex"]);
-      await list.getByRole("button", { name: "Use" }).click();
-      await list.getByText(/Every Codex agent on this computer starts its next session on it/).waitFor();
-      await list.getByRole("button", { name: "Switch", exact: true }).click();
-      await list.getByText("Codex is signed in to this account now.").waitFor();
-      expect(asked.at(-1)).toBe('POST runtime-accounts/codex/switch {"account":"bob@example.com"}');
-      await card.getByText("4%").waitFor();
-      // It is not tried again on the new account.
-      expect(await page.evaluate((key) => sessionStorage.getItem(key), pendingKey)).toBeNull();
     } finally {
       await context.close();
     }

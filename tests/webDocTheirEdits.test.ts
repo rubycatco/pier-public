@@ -8,6 +8,7 @@ import { expect } from "vitest";
 
 import type { DocContentResponse } from "../packages/shared/src/protocol/index.ts";
 import { unsaved } from "./web/docUnder.ts";
+import { asGuide } from "./web/docWriting.ts";
 import { describeWeb, webTest as it, type WebApi } from "./web/harness.ts";
 
 const paragraph = (n: number) => `Paragraph ${n} stands here, to be read.`;
@@ -20,8 +21,10 @@ const notice = (page: Page) => page.getByText("changed while you were editing");
 const lineOf = (page: Page, n: number) => page.locator(".doc-prose > .markdown > p", { hasText: `Paragraph ${n} ` });
 const topOf = async (page: Page, n?: number) => (await (n === undefined ? source(page) : lineOf(page, n)).boundingBox())!.y;
 
-async function open(api: WebApi, token: string, content: string) {
+/** With `byHand` nothing is saved until the writer does, so that what comes in always meets unsaved words. */
+async function open(api: WebApi, token: string, content: string, byHand = false) {
   const { doc } = await api<DocContentResponse>("POST", "/api/docs", { title: "Notes", content });
+  if (byHand) await asGuide(api, doc.ref);
   return {
     ref: doc.ref,
     /** The agent changes the text. */
@@ -51,7 +54,7 @@ async function startIn(page: Page, n: number): Promise<void> {
 
 describeWeb("Others' changes while a Doc is written or read (T-1726)", () => {
   it("lays them in around the cursor, and undoes and saves only the writer's words", async ({ web: { api, browser, server, signIn, workspace } }) => {
-    const { ref, write, text } = await open(api, workspace.agent.token, LONG);
+    const { ref, write, text } = await open(api, workspace.agent.token, LONG, true);
     const context = await browser.newContext({ viewport: { width: 1500, height: 860 }, serviceWorkers: "block" });
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
@@ -100,7 +103,7 @@ describeWeb("Others' changes while a Doc is written or read (T-1726)", () => {
   }, 60_000);
 
   it("waits while an input method composes, then brings the latest in once and keeps it through a reload", async ({ web: { api, browser, server, signIn, workspace } }) => {
-    const { ref, write, text } = await open(api, workspace.agent.token, LONG);
+    const { ref, write, text } = await open(api, workspace.agent.token, LONG, true);
     await api("POST", `/api/docs/${ref}/comments`, { body: "Not sent yet.", draft: true });
     const context = await browser.newContext({ viewport: { width: 1320, height: 860 }, serviceWorkers: "block" });
     const page = await context.newPage();
@@ -153,7 +156,7 @@ describeWeb("Others' changes while a Doc is written or read (T-1726)", () => {
   }, 60_000);
 
   it("leaves the focus, an empty line and another window's draft alone, and asks where both changed one place", async ({ web: { api, browser, server, signIn, workspace } }) => {
-    const { ref, write, text } = await open(api, workspace.agent.token, "# Notes\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.");
+    const { ref, write, text } = await open(api, workspace.agent.token, "# Notes\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.", true);
     const { comment } = await api<{ comment: { number: number } }>("POST", `/api/docs/${ref}/comments`, { body: "What of this?", quote: "Five." });
     const context = await browser.newContext({ viewport: { width: 1500, height: 860 }, serviceWorkers: "block" });
     const page = await context.newPage();
@@ -224,7 +227,7 @@ describeWeb("Others' changes while a Doc is written or read (T-1726)", () => {
   }, 90_000);
 
   it("undoes and redoes a deleted question beside its answer, and never writes into another paragraph", async ({ web: { api, browser, server, signIn, workspace } }) => {
-    const { ref, write } = await open(api, workspace.agent.token, "# Notes\n\nUp.\n\nAsk?\n\nDown.");
+    const { ref, write } = await open(api, workspace.agent.token, "# Notes\n\nUp.\n\nAsk?\n\nDown.", true);
     const context = await browser.newContext({ viewport: { width: 1320, height: 860 }, serviceWorkers: "block" });
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
@@ -249,7 +252,7 @@ describeWeb("Others' changes while a Doc is written or read (T-1726)", () => {
       await expect.poll(draft).toMatchObject(without);
 
       // A paragraph removed between undo and redo: the redone letter has no other to go into, and the save asks (T-1726:23).
-      const gone = await open(api, workspace.agent.token, "Up\n\nAsk\n\nDown");
+      const gone = await open(api, workspace.agent.token, "Up\n\nAsk\n\nDown", true);
       await page.goto(`${server.url}/#/d/${gone.ref}`);
       await shown(page).getByText("Ask", { exact: true }).click({ position: { x: 10, y: 12 } });
       await expect.poll(() => source(page).innerText()).toBe("Ask");

@@ -35,6 +35,7 @@ import {
   type SidebarCollapsedState,
   type SidebarSectionId,
 } from "../sidebar.ts";
+import { topBar } from "../topBar.ts";
 import type { Liveness } from "../sync/eventSocket.ts";
 import { Avatar } from "./Avatar.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
@@ -327,6 +328,7 @@ export function MobileConversationList({
   return (
     <ThreadMarks value={threadMarks}>
       <div
+        ref={topBar}
         data-mobile-conversations-header=""
         className="flex h-14 shrink-0 items-center gap-2.5 pr-2 pl-4 max-[368px]:gap-1.5 max-[368px]:pl-3"
       >

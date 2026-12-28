@@ -8,9 +8,10 @@
 import type { Locator } from "playwright";
 import { expect } from "vitest";
 
-import type { TaskResponse, TaskTrendsResponse, WorkspaceUsageResponse } from "../packages/shared/src/protocol/index.ts";
+import type { TaskResponse, TasksResponse, TaskTrendsResponse, WorkspaceUsageResponse } from "../packages/shared/src/protocol/index.ts";
 
 import { describeWeb, webTest as it } from "./web/harness.ts";
+import { hold, signInAndReload, textIn } from "./web/kept.ts";
 
 // WebKit rounds the scroll offset to whole pixels but reports fractional line edges. For example, after a
 // 145px scroll the line can end at 360.17px in a 360px viewport. A half pixel or more still counts as clipped.
@@ -314,6 +315,77 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
         expect(await usage.getAttribute("href")).toBe("#/usage?period=7d&by=agent");
         await today.press("Enter");
       }
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps a Task opened from its address in sight when the server's longer lists replace those kept, unless the reader has scrolled (T-2199)", { timeout: 90_000 }, async ({
+    web: { api, browser, server, signIn, workspace: { owner, agent } },
+  }) => {
+    // The first list has to be short enough to need no scrolling: what the tests above left on the Board goes.
+    for (const { ref } of (await api<TasksResponse>("GET", "/api/tasks?status=backlog,todo,in_progress,waiting&limit=200")).tasks) await api("PATCH", `/api/tasks/${ref}`, { status: "canceled" });
+    const make = async (title: string, wait: object) => {
+      const { task } = await api<TaskResponse>("POST", "/api/tasks", { title, assignee: agent.handle });
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" });
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "waiting", ...wait });
+      return task.ref;
+    };
+    let asked = 0;
+    const ask = () => make(`Question number ${++asked}.`, { waiting_on: "answer", waiting_for: owner.handle, waiting_note: "Which way?" });
+    await ask();
+    const vendor = await make("Something that waits for a vendor outside", { waiting_on: "external", waiting_note: "The vendor replies." });
+
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1440, height: 460 } });
+    try {
+      const page = await context.newPage();
+      const desk = page.locator("[data-board-desk]");
+      const cards = desk.locator("[data-task-card]");
+      const line = desk.locator("li", { has: page.locator(`[data-task-card="${vendor}"]`) });
+      const scrollTop = () => desk.evaluate((element) => element.scrollTop);
+      await signInAndReload(page, signIn);
+      await page.goto(`${server.url}/#/board`);
+      /** Has five more questions asked while the Board is closed, and opens it at the Task, drawn from what was kept. */
+      const reopen = async () => {
+        await expect.poll(() => cards.count()).toBe(asked + 1);
+        await expect.poll(() => textIn(page), { timeout: 10_000 }).toContain(`Question number ${asked}.`);
+        const before = asked + 1;
+        await page.goto("about:blank");
+        for (let n = 0; n < 5; n++) await ask();
+        const answer = await hold(page, "**/api/{tasks,inbox}*");
+        // What was kept has only so long to be read once the server has said who is signed in.
+        const known = await hold(page, "**/api/me");
+        await page.goto(`${server.url}/#/board?task=${vendor}`);
+        await expect.poll(() => cards.count(), { timeout: 10_000 }).toBe(before);
+        await known();
+        await expect.poll(() => lineInSight(desk, line)).toBe(true);
+        return async () => {
+          await answer();
+          await expect.poll(() => cards.count()).toBe(asked + 1);
+        };
+      };
+
+      // From a list that fits, where the Board stands at its very top, and from one it had to scroll.
+      let answer = await reopen();
+      expect(await scrollTop()).toBe(0);
+      await answer();
+      await expect.poll(() => lineInSight(desk, line)).toBe(true);
+      answer = await reopen();
+      const kept = await scrollTop();
+      expect(kept).toBeGreaterThan(0);
+      await answer();
+      await expect.poll(() => lineInSight(desk, line)).toBe(true);
+      expect(await scrollTop()).toBeGreaterThan(kept);
+
+      // The reader went back to the top meanwhile, and stays there.
+      answer = await reopen();
+      await desk.hover({ position: { x: 200, y: 200 } });
+      await page.mouse.wheel(0, -5_000);
+      await expect.poll(scrollTop).toBe(0);
+      await answer();
+      await page.waitForTimeout(500);
+      expect(await scrollTop()).toBe(0);
+      expect(await lineInSight(desk, line)).toBe(false);
     } finally {
       await context.close();
     }

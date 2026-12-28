@@ -32,6 +32,9 @@ const OPTIONS: OpenSessionOptions = {
   systemPrompt: "You are an agent in Pier.",
 };
 
+/** The daemon's directory, for runtimes that keep something there: nothing here may make it. */
+const PIER_HOME = "/nonexistent/pier";
+
 const sessions: RuntimeSession[] = [];
 afterEach(async () => {
   for (const session of sessions.splice(0)) await session.dispose();
@@ -159,7 +162,7 @@ process.exit(1);
       );
       const events: RuntimeEvent[] = [];
       const arrived = changes();
-      const driver = await loadRuntimeDriver("claude");
+      const driver = await loadRuntimeDriver("claude", PIER_HOME);
       const session = await driver.open({ ...OPTIONS, cwd: dir, env: { ...OPTIONS.env, OAR_CLAUDE_BIN: claude } }, (event) => {
         events.push(event);
         arrived.notify();
@@ -227,14 +230,14 @@ process.exit(1);
   });
 
   it.each(["kimi", "dsh"] as const)("loads the %s adapter, which the runner package bundles", async (kind) => {
-    const driver = await loadRuntimeDriver(kind);
+    const driver = await loadRuntimeDriver(kind, PIER_HOME);
     expect(typeof driver.open).toBe("function");
     expect(typeof driver.listModels).toBe("function");
   });
 
   it("loads the MiniMax Code adapter, a community runtime the runner package bundles, which lists its models", async () => {
     // Not called here: listing starts the machine's own mcode.
-    const driver = await loadRuntimeDriver("minimax-code");
+    const driver = await loadRuntimeDriver("minimax-code", PIER_HOME);
     expect(typeof driver.open).toBe("function");
     expect(typeof driver.listModels).toBe("function");
     const { createMiniMaxCodeRuntime } = await import("@botiverse/oar/community/minimax-code");
@@ -324,7 +327,7 @@ process.exit(1);
       ],
     });
     const loggedOut: Runtime = { ...runtime, listModels: async () => ({ kind: "unauthenticated" }) };
-    expect(await oarDriver(loggedOut).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: "It is not logged in on this machine." });
+    expect(await oarDriver(loggedOut).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: "It is not logged in on this machine.", signed_out: true });
     const missing: Runtime = { ...runtime, installation: async () => ({ kind: "not_found" }) };
     expect(await oarDriver(missing).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: "It is not installed on this machine." });
   });
@@ -354,7 +357,7 @@ process.exit(1);
 
     expect(await oarDriver(saysWhyPiIsMissing(missing)).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: PI_PACKAGES_MISSING });
     expect(await oarDriver(saysWhyPiIsMissing(tooOld)).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: "Pi RPC requires at least 1.4.0" });
-    expect(await oarDriver(saysWhyPiIsMissing(ok)).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: PI_SIGNED_OUT });
+    expect(await oarDriver(saysWhyPiIsMissing(ok)).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: PI_SIGNED_OUT, signed_out: true });
     // Only pi lists nothing for want of a sign-in.
     expect(await oarDriver({ ...ok, id: "codex" }).listModels?.(process.cwd())).toEqual({ status: "ok", models: [] });
   });
@@ -1109,7 +1112,7 @@ process.stdin.on("end", () => {
 
   /** Asks as the daemon does, with its environment changes for a side question on top of `extra`. */
   async function ask(claude: string, extra: Record<string, string> = {}, timeoutMs = 10_000) {
-    const driver = await loadRuntimeDriver("claude");
+    const driver = await loadRuntimeDriver("claude", PIER_HOME);
     return driver.sideQuestion?.({
       sessionId: SESSION,
       cwd: process.cwd(),
@@ -1488,7 +1491,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     const events: RuntimeEvent[] = [];
     const log: unknown[] = [];
     const arrived = changes();
-    const session = await (await loadRuntimeDriver("antigravity")).open(
+    const session = await (await loadRuntimeDriver("antigravity", PIER_HOME)).open(
       { ...OPTIONS, env: { ...OPTIONS.env, OAR_ANTIGRAVITY_BIN: agy }, onLog: ({ at: _at, ...entry }) => void log.push(entry) },
       (event) => {
         events.push(event);

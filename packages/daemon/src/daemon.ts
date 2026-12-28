@@ -32,19 +32,22 @@ import {
   RUNNER_PROTOCOLS, SIDE_ANSWER_KEPT_MS,
   type RunStartFrame, type ServerFrame,
   STEERS_PER_END,
-  TASK_PR_WATCH_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE,
-  PANEL_RUN_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, TASK_PRS_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE,
+  TASK_PR_WATCH_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, RUNTIME_LOGIN_FEATURE,
+  LIMIT_RESET_FEATURE, PANEL_RUN_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, TASK_PRS_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE,
   type TaskPrsRequestFrame, type TaskPrWatchRequestFrame, type TaskReviewMaterialRequestFrame,
   type TokenUsage, type WorkspaceSettleFrame,
 } from "@pier/shared/protocol";
 
 import { startBackgroundProcesses, startMarkOf } from "./background/backgroundProcesses.ts";
 import { createWakeReports } from "./background/wakeReports.ts";
-import { connectToServer, type ServerLinkOptions } from "./link/serverLink.ts";
+import { runnerDigest } from "./link/runnerDigest.ts";
+import { connectToServer, leftToSend, type ServerLinkOptions } from "./link/serverLink.ts";
 import { timeLogLines } from "./logTimes.ts";
 import { createPanelRunner } from "./panels/panelRunner.ts";
 import { loadRuntimeDriver } from "./runtime/oarAdapter.ts";
-import { createRuntimeAccounts, signInChecks, type Exec } from "./runtime/runtimeAccounts.ts";
+import { loginGates } from "./runtime/loginGate.ts";
+import { createRuntimeAccounts, type Exec } from "./runtime/runtimeAccounts.ts";
+import { createRuntimeLogins, loginReportName } from "./runtime/runtimeLogins.ts";
 import { reportRuntimeModels, RUNTIME_MODELS_INTERVAL_MS, runtimeModelsLister } from "./runtimeModels.ts";
 import { checkSandboxOnce } from "./runtime/sandboxCheck.ts";
 import { isRuntimeKind, RUNTIME_KINDS, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "./runtime/runtimeSession.ts";
@@ -174,6 +177,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     throttleTimer?: NodeJS.Timeout | undefined;
   }
   /** What was last reported for each Run on the open connection, and any coalesced summary timer. */
+  const loadDriver = options.loadDriver ?? ((kind: RuntimeKind) => loadRuntimeDriver(kind, options.pierHome));
   const reportedRuns = new Map<string, ReportedRun>();
   /** How often the server connected to wants to hear of a Run at rest; undefined until it says: at every heartbeat. */
   let idleReportMs: number | undefined;
@@ -238,15 +242,30 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     runnerToken: options.runnerToken,
     daemon: { version: options.version, sha: options.buildSha },
   });
-  // Each switchable runtime's sign-in, which a switch to another of the owner's accounts changes (runtimeAccounts.ts).
-  const resetsSpent = (runtime: string): Promise<void> => resetsByRuntime.get(runtime) ?? Promise.resolve();
-  const accounts = createRuntimeAccounts({ checks: signInChecks(usageNow), settled: resetsSpent, ...(options.accountsExec === undefined ? {} : { exec: options.accountsExec }) });
+  // The sign-ins of the runtimes, which a switch to another of the owner's accounts changes (runtimeAccounts.ts).
+  const accounts = createRuntimeAccounts({ gates: loginGates(), ...(options.accountsExec === undefined ? {} : { exec: options.accountsExec }) });
+  // Signing a runtime in by a code, also what became of one an earlier daemon left (runtimeLogins.ts).
+  const outboxPath = join(options.pierHome, "outbox.json");
+  const leftReports = leftToSend(outboxPath, options.runnerToken);
+  const logins = await createRuntimeLogins({
+    pierHome: options.pierHome, runner: runnerDigest(options.runnerToken),
+    gateOf: accounts.gateOf, settled: (runtime) => resetsByRuntime.get(runtime) ?? Promise.resolve(),
+    signIn: async (runtime) => (isRuntimeKind(runtime) ? (await loadDriver(runtime)).signIn : undefined),
+    reported: (loginId) => leftReports.has(loginReportName(loginId)),
+    send: (frame, ended) => link.send(frame, ended ? { keep: true, repeatAs: loginReportName(frame.login_id) } : undefined),
+    kept: () => link.flushed(),
+    finishing: (work) => counted("accounts", work),
+    onEnded(runtime) {
+      if (isRuntimeKind(runtime)) usageReads.delete(runtime);
+      runtimeModels.again();
+    },
+  });
   // Before the link exists, a Run taken over from an earlier daemon may report: held until there is one to send by.
   const early: [string, RunEvent][] = [];
   const linkMade = Promise.withResolvers<void>();
   const supervisor = await startRunProcesses({
     background,
-    loginOf: accounts.gateOf,
+    loginOf: accounts.gateOf, loginUnsettled: logins.unsettled,
     version: options.version,
     buildSha: options.buildSha,
     debugLog,
@@ -266,6 +285,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     ...(options.memoryTidyIntervalMs === undefined ? {} : { memoryTidyIntervalMs: options.memoryTidyIntervalMs }),
     ...(options.idleLimitMs === undefined ? {} : { idleLimitMs: options.idleLimitMs }),
   });
+  // Before the server can give a Run taken over more to do: one still on an account signed out since must know.
+  await logins.tookOver();
   /** The main checkouts Runs here may not change, moved on to their remote's default branch (T-1258). */
   const mainCheckouts = followMainCheckouts({ pierHome: options.pierHome });
   // Only where Runs have processes of their own, which are what is put in a sandbox: not in tests.
@@ -273,7 +294,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
 
   const panels = createPanelRunner({
     pierHome: options.pierHome, loginOf: accounts.gateOf,
-    loadDriver: options.loadDriver ?? loadRuntimeDriver,
+    loadDriver,
     wireUsage,
     send: (frame, sendOptions) => link.send(frame, sendOptions),
     connected: () => linked && link.connected,
@@ -321,19 +342,20 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         background: background.list(),
         background_ended: background.ended(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
-        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, PANEL_RUN_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE],
+        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, RUNTIME_LOGIN_FEATURE, LIMIT_RESET_FEATURE, PANEL_RUN_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE],
         protocols: RUNNER_PROTOCOLS,
         ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
       };
     },
     onFrame: handle,
-    outboxPath: join(options.pierHome, "outbox.json"),
+    outboxPath,
     ...options.link,
   });
   linked = true;
   linkMade.resolve();
   // Sent before the first announcement: the server reads what the Runs did before it is told which are here.
   for (const [runId, event] of early.splice(0)) report(runId, event);
+  void logins.linked();
 
   function sendRunEvent(
     run: {
@@ -399,7 +421,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
 
   /** What each runtime here offers: asked on each connection and every `runtimeModelsMs` (`runtimeModels.ts`). */
   const runtimeModels = reportRuntimeModels({
-    list: runtimeModelsLister(options.loadDriver ?? loadRuntimeDriver, options.pierHome),
+    list: runtimeModelsLister(loadDriver, options.pierHome),
     connected: () => linked && link.connected,
     send: (frame) => link.send(frame),
     everyMs: options.runtimeModelsMs ?? RUNTIME_MODELS_INTERVAL_MS,
@@ -681,10 +703,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     );
   }
 
-  /** One read of a runtime's account usage, by a process of the runtime's started now: also how a switch is checked. */
-  async function usageNow(kind: RuntimeKind, timeoutMs: number = RUNTIME_USAGE_TIMING.readTimeoutMs): Promise<RuntimeUsageDto> {
+  /** One read of a runtime's account usage, by a process of the runtime's started now. */
+  async function usageNow(kind: RuntimeKind): Promise<RuntimeUsageDto> {
+    const timeoutMs = RUNTIME_USAGE_TIMING.readTimeoutMs;
     try {
-      const driver = await (options.loadDriver ?? loadRuntimeDriver)(kind);
+      const driver = await loadDriver(kind);
       if (driver.accountUsage === undefined) return { status: "unsupported", reason: "It cannot report its usage." };
       // The adapter bounds the read itself; this is for one that hangs regardless.
       const late = sleep(timeoutMs + 5_000, { status: "unavailable", reason: "It did not report its usage in time." } as const, { ref: false });
@@ -729,9 +752,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       );
     const work = async (): Promise<void> => {
       if (!isRuntimeKind(frame.runtime)) return answer("unsupported", `This daemon runs ${RUNTIME_LIST}, not "${frame.runtime}".`);
-      // Which account it would be spent on is not known until the switch is over (runtimeAccounts.ts).
-      if (accounts.switching(frame.runtime)) return answer("not_attempted", "This computer is switching to another account now. Nothing was spent; try again once it has.");
-      const driver = await (options.loadDriver ?? loadRuntimeDriver)(frame.runtime);
+      // Which account it would be spent on is not known until the sign-in is over (runtimeLogins.ts).
+      if (logins.underWay(frame.runtime)) return answer("not_attempted", "This computer is being signed in to an account now. Nothing was spent; finish or cancel that first.");
+      const driver = await loadDriver(frame.runtime);
       if (driver.redeemLimitReset === undefined) return answer("unsupported", "Pier does not spend this runtime's limit resets.");
       const result = await driver.redeemLimitReset({
         idempotencyKey: frame.idempotency_key,
@@ -834,6 +857,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         if (frame.pause === undefined) resumed();
         else paused(frame.pause);
         runtimeModels.welcomed();
+        logins.welcomed();
         sendMachine();
         const live = new Set(frame.live_run_ids);
         // Also a Run with a frame still being handled: one that is being started is not yet among the running ones.
@@ -925,6 +949,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
           console.error(`Answering account request ${frame.request_id} failed.`, error);
         });
         break;
+      case "runtime:login_request":
+        void logins.request(frame);
+        break;
       case "bg:stop":
         background.stop(frame.id).catch((error: unknown) => console.error(`Stopping background process ${frame.id} failed.`, error));
         break;
@@ -986,7 +1013,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         drain = undefined;
         for (const state of reportedRuns.values()) clearThrottle(state);
         link.send({ type: "runner:draining" });
-        await Promise.allSettled(workByRun.values());
+        await Promise.allSettled([...workByRun.values(), logins.close()]);
         // Until the link is closed, what the server sends still goes to the Runs, whose processes go on (T-1138).
         await link.close();
         await Promise.allSettled(workByRun.values());

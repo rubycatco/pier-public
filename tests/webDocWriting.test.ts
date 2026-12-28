@@ -4,6 +4,7 @@ import type { Page } from "playwright";
 import { expect } from "vitest";
 
 import type { DocContentResponse, DocResponse } from "../packages/shared/src/protocol/index.ts";
+import { leaveSaved, startWriting } from "./web/docWriting.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 import type { WebStack } from "./web/stack.ts";
 
@@ -12,13 +13,31 @@ const BODY = [
   "Opening words, then **heavy** ones and a [chart](https://example.com/chart).",
   "## Pilots",
   "- Ada comes first\n- Ben comes later\n   - Cora waits",
-  "- [ ] Buy rope\n- [x] Paint hull",
+  "- [ ] Buy rope\n- [x] Paint hull\n  - [ ] Sand it",
   "1. Cast off\n2. Turn north",
   "> Quoted advice",
   "| Ship | Berth |\n| --- | --- |\n| Swan | Three |\n| Heron | Four |\n|| Five |",
   "### Closing",
+  "#### Leaving",
   "Last words.",
 ].join("\n\n");
+
+const ANDROID = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36";
+/** What Chrome on Android gives an input method in place of the page: the letters go into it, and so do the events of composing. */
+const EDIT_CONTEXT = `window.EditContext = class extends EventTarget {
+  constructor(init) { super(); Object.assign(this, init); }
+  updateText(from, to, text) { this.text = this.text.slice(0, from) + text + this.text.slice(to); }
+  updateSelection(from, to) { [this.selectionStart, this.selectionEnd] = [from, to]; }
+  updateSelectionBounds() {}
+  updateCharacterBounds() {}
+  write(letters) {
+    const [updateRangeStart, updateRangeEnd] = [this.base ??= this.selectionStart, this.selectionEnd];
+    this.updateText(updateRangeStart, updateRangeEnd, letters);
+    this.updateSelection(updateRangeStart + letters.length, updateRangeStart + letters.length);
+    const { selectionStart, selectionEnd } = this;
+    this.dispatchEvent(Object.assign(new Event("textupdate"), { updateRangeStart, updateRangeEnd, text: letters, selectionStart, selectionEnd }));
+  }
+}`;
 
 /** Where these words are drawn, on the page or in the editor over it. */
 const drawn = (page: Page, words: string) => page.evaluate(`(() => {
@@ -57,18 +76,20 @@ async function drag(page: Page, first: string, last = first): Promise<void> {
   await page.mouse.up();
 }
 
-async function withDoc(web: WebStack, content: string, act: (page: Page, saved: () => Promise<string>) => Promise<void>): Promise<void> {
+const crewed = (ship: string, empty: string) => `Above.\n\n| ${ship} | Berth | Crew |\n| --- | --- | --- |\n| Swan | ${empty} | Ada |\n\nBelow.`;
+
+async function withDoc(web: WebStack, content: string, act: (page: Page, saved: () => Promise<string>) => Promise<void>, asAndroid = false): Promise<void> {
   const { doc: { ref } } = await web.api<DocResponse>("POST", "/api/docs", { title: "Harbor", content });
-  const context = await web.browser.newContext({ viewport: { width: 1280, height: 1100 }, serviceWorkers: "block" });
+  const context = await web.browser.newContext({ viewport: { width: 1280, height: 1100 }, serviceWorkers: "block", ...(asAndroid ? { userAgent: ANDROID } : {}) });
   try {
     const page = await context.newPage();
+    if (asAndroid) await page.addInitScript(EDIT_CONTEXT);
     page.setDefaultTimeout(10_000);
     await web.signIn(page);
     await page.goto(`${web.server.url}/#/d/${ref}`);
     await page.locator(".doc-prose .markdown > *").first().waitFor();
     await act(page, async () => {
-      await page.keyboard.press("ControlOrMeta+s");
-      await page.locator(".cm-content").waitFor({ state: "detached" });
+      await leaveSaved(page);
       return (await web.api<DocContentResponse>("GET", `/api/docs/${ref}`)).content;
     });
   } finally {
@@ -81,18 +102,18 @@ describeWeb("Writing in a Doc as it is read (T-2148)", () => {
     await withDoc(web, BODY, async (page, saved) => {
       // One list in Markdown: the plain items keep their bullets beside the to-dos (T-2201).
       expect(await page.evaluate(`[...document.querySelectorAll(".doc-prose .markdown > ul > li")].map((item) => getComputedStyle(item).listStyleType)`)).toEqual(["disc", "disc", "none", "none"]);
-      for (const words of ["Harbor", "Opening words", "Pilots", "Ben comes", "Cora waits", "Buy rope", "Turn north", "Quoted advice", "Heron", "Five", "Closing", "Last words"]) {
+      for (const words of ["Harbor", "Opening words", "Pilots", "Ben comes", "Cora waits", "Buy rope", "Sand it", "Turn north", "Quoted advice", "Heron", "Five", "Closing", "Leaving", "Last words"]) {
         const [before, below] = [(await drawn(page, words))!, (await drawn(page, "Last words"))!];
         await into(page, words);
         const [after, stillBelow] = [(await drawn(page, words))!, (await drawn(page, "Last words"))!];
         const moved = Math.max(Math.abs(after.left - before.left), Math.abs(after.top - before.top), Math.abs(stillBelow.top - below.top));
-        expect({ words, moved: moved > 1.5 ? moved : 0, look: after.look }).toEqual({ words, moved: 0, look: before.look });
+        expect({ words, moved: moved > 0.6 ? moved : 0, look: after.look }).toEqual({ words, moved: 0, look: before.look });
       }
       const shown = await page.locator(".cm-content").innerText();
       expect(shown).toBe("Last words.");
-      // From the button, the first words typed go after the mark of a heading too.
-      await page.getByRole("button", { name: /^Cancel$/ }).click();
-      await page.getByRole("button", { name: /^Edit$/ }).click();
+      // From the menu, the first words typed go after the mark of a heading too.
+      await page.keyboard.press("Escape");
+      await startWriting(page);
       await page.locator(".cm-content:focus").waitFor();
       await page.keyboard.type("New ");
       expect(await saved()).toBe(BODY.replace("# Harbor", "# New Harbor"));
@@ -160,6 +181,100 @@ describeWeb("Writing in a Doc as it is read (T-2148)", () => {
       await page.keyboard.type("id");
       expect((await saved()).trimEnd()).toBe("Above.\n\nSee [change](https://a.b), end.\n\n**vid**, end.\n\nBelow.");
     });
+  }, 60_000);
+
+  it("keeps what is written over words of two cells in the first one, also when that loses none of its own", async ({ web }) => {
+    await withDoc(web, "Above.\n\n| Ship | Berth |\n| --- | --- |\n| Swan | Three |\n\nBelow.", async (page, saved) => {
+      const select = async (word: string, seen: string) => {
+        await into(page, word, true);
+        for (let press = 0; press < 2; press++) await page.keyboard.press("Shift+ArrowRight");
+        await expect.poll(async () => String(await page.evaluate("getSelection().toString()")).trim()).toBe(seen);
+      };
+      await select("Ship", "B");
+      await page.keyboard.type("sX");
+      await select("Swan", "T");
+      // An input method finds the words gone, and the cursor in the first cell.
+      await page.evaluate(`document.querySelector(".cm-content").dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }))`);
+      await expect.poll(() => page.locator(".cm-content .live-cell").allInnerTexts()).toEqual(["Swan", "hree"]);
+      await page.evaluate(`document.querySelector(".cm-content").dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }))`);
+      await page.keyboard.type("s");
+      expect((await saved()).trimEnd()).toBe("Above.\n\n| ShipsX | erth |\n| --- | --- |\n| Swans | hree |\n\nBelow.");
+    });
+  }, 60_000);
+
+  it("keeps what an input method writes in its cell, also in an empty one and when the next word begins at once", async ({ web }) => {
+    await withDoc(web, crewed("**Ship**", ""), async (page, saved) => {
+      const cells = () => page.locator(".cm-content .live-cell").allTextContents();
+      const compose = (type: string) => page.evaluate(`document.querySelector(".cm-content").dispatchEvent(new CompositionEvent("${type}", { bubbles: true }))`);
+      // A cell is one box, whatever is bold in it.
+      await into(page, "Ship", true);
+      await page.keyboard.type("s");
+      await expect.poll(cells).toEqual(["Ships", "Berth", "Crew"]);
+      // An input method writes where the page's cursor is: at the end of a cell that is still in it.
+      await into(page, "Swan");
+      for (const key of ["Home", "End"]) await page.keyboard.press(key);
+      expect(await page.evaluate(`getSelection().focusNode.parentElement?.closest(".live-cell")?.textContent`)).toBe("Swan");
+      await page.keyboard.press("Tab");
+      await compose("compositionstart");
+      for (const letters of ["h", "ha"]) {
+        // As Safari does: it writes into the page, says that all the letters are selected, and then where the cursor is.
+        await page.evaluate(`{ const { focusNode: text } = getSelection(); text.data = "${letters} "; getSelection().collapse(text, ${letters.length}); }`);
+        for (const from of [0, letters.length]) {
+          await page.waitForTimeout(60);
+          await page.evaluate(`{ const { focusNode: text } = getSelection(); getSelection().setBaseAndExtent(text, ${from}, text, ${letters.length}); }`);
+        }
+        await page.waitForTimeout(60);
+      }
+      // The next word begins before this one is drawn: nothing is drawn while it is composed.
+      for (const type of ["compositionend", "compositionstart"]) await compose(type);
+      await page.waitForTimeout(200);
+      expect(await cells()).toEqual(["Swan", "ha ", "Ada"]);
+      // What is selected before this one is drawn can be formatted once it is.
+      await page.evaluate(`{
+        const { focusNode: text } = getSelection();
+        document.querySelector(".cm-content").dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+        getSelection().setBaseAndExtent(text, 1, text, 2);
+      }`);
+      await expect.poll(cells).toEqual(["Swan", "ha", "Ada"]);
+      await page.getByRole("group", { name: "Format" }).waitFor();
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.type("!");
+      // A cell that is written over whole keeps a space, or it would go when Safari takes out the letters for the chosen word. One undo gives all of it back.
+      await page.keyboard.press("Tab");
+      await expect.poll(() => page.evaluate("getSelection().toString()")).toBe("Ada");
+      await compose("compositionstart");
+      expect(await page.evaluate(`getSelection().focusNode.parentElement?.closest(".live-cell")?.textContent`)).toBe(" ");
+      await page.evaluate(`{ const { focusNode: text } = getSelection(); text.data = "Bo "; getSelection().collapse(text, 2); }`);
+      await compose("compositionend");
+      await expect.poll(cells).toEqual(["Swan", "ha!", "Bo"]);
+      await page.keyboard.press("ControlOrMeta+z");
+      await expect.poll(cells).toEqual(["Swan", "ha!", "Ada"]);
+      expect((await saved()).trimEnd()).toBe(crewed("**Ship**s", "ha!"));
+    });
+  }, 60_000);
+
+  it("keeps what an input method writes in its cell on Android, where the page is told of no composing", async ({ web }) => {
+    await withDoc(web, "Above.\n\n| Ship | Berth | Crew |\n| --- | --- | --- |\n| Swan || Ada |\n\nBelow.", async (page, saved) => {
+      const cells = () => page.locator(".cm-content .live-cell").allTextContents();
+      await into(page, "Swan");
+      await page.keyboard.press("Tab");
+      await page.evaluate(`{
+        const context = document.querySelector(".cm-content").editContext;
+        context.dispatchEvent(new Event("compositionstart"));
+        context.write("h");
+        context.write("ha");
+      }`);
+      expect(await cells()).toEqual(["Swan", "ha", "Ada"]);
+      await page.evaluate(`{
+        const context = document.querySelector(".cm-content").editContext;
+        context.write("Bo");
+        context.dispatchEvent(new Event("compositionend"));
+      }`);
+      expect(await cells()).toEqual(["Swan", "Bo", "Ada"]);
+      await page.keyboard.press("Shift+ArrowLeft");
+      await page.getByRole("group", { name: "Format" }).waitFor();
+      expect((await saved()).trimEnd()).toBe("Above.\n\n| Ship | Berth | Crew |\n| --- | --- | --- |\n| Swan |Bo| Ada |\n\nBelow.");
+    }, true);
   }, 60_000);
 
   it("gives back the same link when a part of it is copied or cut along with what is beside it and pasted there", async ({ web }) => {
@@ -250,6 +365,12 @@ describeWeb("Writing in a Doc as it is read (T-2148)", () => {
       // Dragged over all that is bold and on, the words go with both of their marks.
       await drag(page, "bold", "words.");
       await page.keyboard.insertText("calm words.");
+      // The first Escape only lets go of the words.
+      await page.keyboard.press("Shift+ArrowLeft");
+      await expect.poll(() => format.count()).toBe(1);
+      await page.keyboard.press("Escape");
+      await expect.poll(() => format.count()).toBe(0);
+      expect(await page.locator(".cm-content").count()).toBe(1);
       expect(await saved()).toBe("Some *plain* words here.\n\n[Other ](#/docs)calm words.\n\n```\nsome code\n```");
       expect(await format.count()).toBe(0);
     });

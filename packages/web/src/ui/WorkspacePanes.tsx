@@ -123,7 +123,8 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
 
   const onToggleMaximize = () => setMaximized((now) => !now);
   const shell = { maximized, onToggleMaximize, onClose: close };
-  const supportsPanes = source && ["activity", "board", "conversation", "doc", "manage", "computers"].includes(source.kind);
+  // A new Doc has none yet, but becomes a Doc on this very page: it must not move to another place in the tree then.
+  const supportsPanes = source && ["activity", "board", "conversation", "doc", "new-doc", "manage", "computers"].includes(source.kind);
   const backLabel = source?.kind === "board" ? "Back to Board"
     : source?.kind === "activity" ? (source.threads ? "Back to Threads" : "Back to Activity") : source?.kind === "conversation" ? `Back to ${source.target}`
     : "Back to Doc";

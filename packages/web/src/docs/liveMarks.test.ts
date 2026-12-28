@@ -1,9 +1,9 @@
-import { EditorSelection, EditorState, Text } from "@codemirror/state";
+import { EditorSelection, EditorState, StateEffect, Text, Transaction } from "@codemirror/state";
 import { EditorView, type DecorationSet } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
 
-import { liveSpan } from "./liveDoc.ts";
-import { liveMarks, outsideMarks, seenSelection } from "./liveMarks.ts";
+import { beingComposed, liveSpan, putsInLetters, redrawMarks } from "./liveDoc.ts";
+import { fillsCell, liveMarks, outsideMarks, seenSelection } from "./liveMarks.ts";
 
 function open(text: string, at: number, focused = true): EditorState {
   const state = EditorState.create({ doc: Text.of(text.split("\n")), selection: { anchor: at }, extensions: [EditorState.lineSeparator.of("\n"), liveSpan, liveMarks] });
@@ -28,16 +28,26 @@ function seen(state: EditorState): string {
 
 /** The columns of the row being written, as their widths are set. */
 const cells = (text: string) => {
-  const found: string[] = [];
-  for (const set of open(text, text.indexOf("a")).facet(EditorView.decorations) as DecorationSet[]) {
+  const found: { at: number; what: string }[] = [];
+  const state = open(text, text.indexOf("a"));
+  for (const set of [...state.facet(EditorView.decorations), ...state.facet(EditorView.outerDecorations)] as DecorationSet[]) {
     for (const cursor = set.iter(); cursor.value !== null; cursor.next()) {
       const { widget, class: name, attributes } = cursor.value.spec as { widget?: object; class?: string; attributes?: { style: string } };
-      if (name === "live-cell") found.push(attributes!.style);
-      else if (widget !== undefined && "column" in widget) found.push(`empty ${String(widget.column)}`);
+      if (name === "live-cell") found.push({ at: cursor.from, what: attributes!.style });
+      else if (widget !== undefined && "column" in widget) found.push({ at: cursor.from, what: `empty ${String(widget.column)}` });
     }
   }
-  return found;
+  return found.toSorted((a, b) => a.at - b.at).map(({ what }) => what);
 };
+
+/** What stands in each cell that is drawn. */
+function boxes(state: EditorState): string[] {
+  const found: string[] = [];
+  for (const set of state.facet(EditorView.outerDecorations) as DecorationSet[]) {
+    for (const cursor = set.iter(); cursor.value !== null; cursor.next()) found.push(state.sliceDoc(cursor.from, cursor.to));
+  }
+  return found;
+}
 
 describe("The block being written", () => {
   it.each([
@@ -116,6 +126,34 @@ describe("The block being written", () => {
     expect(cells("|a||\n| --- | --- |")).toEqual(["width:var(--cell-0)", "empty 1"]);
   });
 
+  it.each([
+    ["| ab¦ | cd |", -1], ["| a¦b | cd |", 0], ["| ¦ab | cd |", 0], ["| ab | cd¦ |", -1], ["| **ab**¦ | cd |", -1], ["ab | cd¦", -1], ["| ¦ | cd |", 0], ["|  ¦| cd |", -1], ["|¦| cd |", 0],
+  ])("holds the cursor of %j to the words before it only at the end of a cell", (marked, side) => {
+    const at = marked.indexOf("¦");
+    const text = `${marked.replace("¦", "")}\n| --- | --- |`;
+    const state = open(text, text.length - 1);
+    const at0 = state.update({ selection: { anchor: at } }).state;
+    expect([at0.selection.main.head, at0.selection.main.assoc]).toEqual([at, side]);
+    // Also while an input method composes, and when another one's words are laid in.
+    if (side === 0) return;
+    const composed = at0.update({ changes: { from: at, insert: "h" }, selection: { anchor: at + 1 }, userEvent: "input.type.compose" }).state;
+    expect([composed.selection.main.head, composed.selection.main.assoc]).toEqual([at + 1, -1]);
+    const laid = at0.update({ changes: { from: 0, insert: "New\n\n" }, selection: { anchor: at + 5 }, annotations: Transaction.remote.of(true) }).state;
+    expect([laid.selection.main.head, laid.selection.main.assoc]).toEqual([at + 5, -1]);
+  });
+
+  it.each([
+    ["| ab | ¦cd¦ |", true], ["|¦ab¦| cd |", true], ["¦ab¦ | cd", true], ["| ab | ¦c¦d |", false], ["| a¦b | c¦d |", false], ["| ab |¦¦| cd |", false],
+  ])("knows whether all of a cell is selected in %j", (marked, whole) => {
+    const [from, to] = [marked.indexOf("¦"), marked.lastIndexOf("¦") - 1];
+    const state = open(`${marked.replaceAll("¦", "")}\n| --- | --- |`, from).update({ selection: { anchor: from, head: to } }).state;
+    expect(fillsCell(state, { from, to })).toBe(whole);
+  });
+
+  it("draws a cell as one box around what is bold in it, however far that goes", () => {
+    expect(boxes(open("| **ab** | `cd` |\n| --- | --- |", 8))).toEqual(["**ab**", "`cd`"]);
+  });
+
   it("shows a line without bars right under a table, which is a row of one cell", () => {
     const text = "| a | b |\n| --- | --- |\nright under it";
     expect(seen(open(text, text.length))).toBe("right under it");
@@ -125,6 +163,45 @@ describe("The block being written", () => {
     const state = open("A word", 6);
     const composed = state.update({ changes: { from: 6, insert: " **b**" }, selection: { anchor: 12 }, userEvent: "input.type.compose" }).state;
     expect(seen(composed)).toBe("A word **b**");
+  });
+
+  it("draws nothing anew until an input method is done, also when the browser says where the cursor is", () => {
+    const at = 7;
+    let state = open("| ab |  | cd |\n| --- | --- | --- |", at);
+    for (const letter of ["h", "a"]) {
+      const { head } = state.selection.main;
+      state = state.update({ changes: { from: head, insert: letter }, selection: { anchor: head + 1 }, userEvent: "input.type.compose" }).state;
+      const [before, { preview }] = [state.facet(EditorView.decorations), state.field(liveSpan)];
+      // Safari has all of the letters selected for a moment.
+      for (const anchor of [at, head + 1]) state = state.update({ selection: { anchor, head: head + 1 }, userEvent: "select" }).state;
+      expect(state.facet(EditorView.decorations)).toEqual(before);
+      expect(state.field(liveSpan).preview).toBe(preview);
+    }
+    // The space after the letters is a part of the cell as long as they are composed.
+    expect(boxes(state)).toEqual(["ab", "ha ", "cd"]);
+    expect(boxes(state.update({ effects: redrawMarks.of(null) }).state)).toEqual(["ab", "ha", "cd"]);
+    expect(boxes(state.update({ changes: { from: at + 2, insert: "b" }, userEvent: "input.type" }).state)).toEqual(["ab", "hab", "cd"]);
+  });
+
+  it("draws each letter at once where the browser writes none of them itself", () => {
+    const at = 6;
+    let state = open("| ab || cd |\n| --- | --- | --- |", at);
+    state = state.update({ effects: StateEffect.appendConfig.of(putsInLetters.of(true)) }).state;
+    for (const letters of ["h", "ha"]) {
+      state = state.update({ changes: { from: at, to: state.selection.main.head, insert: letters }, selection: { anchor: at + letters.length }, userEvent: "input.type.compose" }).state;
+      expect(boxes(state)).toEqual(["ab", letters, "cd"]);
+      expect([state.selection.main.assoc, state.field(beingComposed)]).toEqual([-1, undefined]);
+    }
+  });
+
+  it("draws the block the cursor goes to before an input method is done", () => {
+    const text = "One **two**\n\n- [ ] milk";
+    const composed = open(text, 3).update({ changes: { from: 3, insert: "h" }, selection: { anchor: 4 }, userEvent: "input.type.compose" }).state;
+    const state = composed.update({ selection: { anchor: text.length }, userEvent: "select" }).state;
+    expect(seen(state)).toBe("milk");
+    // A word composed there is all that is held.
+    const next = state.update({ changes: { from: text.length + 1, insert: "y" }, selection: { anchor: text.length + 2 }, userEvent: "input.type.compose" }).state;
+    expect(next.field(beingComposed)).toEqual({ from: text.length + 1, to: text.length + 2 });
   });
 
   it("draws only that block: the rest of a long Doc is the page's", () => {

@@ -36,7 +36,7 @@ export const ImageSizesContext = createContext<Timeline["image_sizes"]>(undefine
 export const MarkdownAttachmentContext = createContext<MarkdownAttachmentScope | undefined>(undefined);
 
 /** Uploads each file to `to`, in order, and returns the Markdown that links them, one per line. */
-export function useAttach(to: string) {
+export function useAttach(to: string | (() => Promise<string>)) {
   const { api } = useSession();
   const [busy, setBusy] = useState(false);
   // A paste or drop may start a batch while another is uploading: busy until the last one ends.
@@ -54,7 +54,8 @@ export function useAttach(to: string) {
     setProblem(undefined);
     try {
       const lines: string[] = [];
-      for (const file of files) lines.push((await api.attach(to, file)).attachment.markdown);
+      const target = typeof to === "string" ? to : await to();
+      for (const file of files) lines.push((await api.attach(target, file)).attachment.markdown);
       return lines.join("\n");
     } catch (error) {
       setProblem(`Not attached: ${messageOf(error)}`);

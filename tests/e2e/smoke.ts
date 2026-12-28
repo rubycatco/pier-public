@@ -5,7 +5,7 @@
  * expected to answer, in the thread under the mention or in the channel. By
  * default a script plays the agent, so the check needs no model, login or
  * tokens and proves the plumbing only. With
- * `--runtime claude`, `codex`, `antigravity`, `pi`, `kimi`, `dsh` or `minimax-code` the agent is this machine's real
+ * `--runtime claude`, `codex`, `antigravity`, `pi`, `kimi`, `dsh`, `minimax-code` or `grok` the agent is this machine's real
  * runtime: that also proves the runtime starts, reads Pier's prompt and uses
  * the `pier` command, and shows what the second turn read from the prompt cache.
  *
@@ -20,13 +20,13 @@ import { messagesOf, readStatesOf, runsOf, threadMessagesOf } from "../../packag
 import buildCli from "./buildCli.ts";
 import { eventually, startStack, type AgentScript, type Stack } from "./stack.ts";
 
-const USAGE = `Usage: pnpm dev:smoke [--runtime scripted|claude|codex|antigravity|pi|kimi|dsh|minimax-code] [--model <name>]
+const USAGE = `Usage: pnpm dev:smoke [--runtime scripted|claude|codex|antigravity|pi|kimi|dsh|minimax-code|grok] [--model <name>]
 
   scripted (default)  A script plays the agent. No model is called.
   claude, codex,      The agent is this machine's Claude Code, Codex, Antigravity
-  antigravity (agy),  (agy), pi, Kimi Code (kimi), DeepSeek Harness (dsh) or
-  pi, kimi, dsh,      MiniMax Code (mcode), with your login. It runs as you,
-  minimax-code        without asking before it acts, and spends tokens.
+  antigravity (agy),  (agy), pi, Kimi Code (kimi), DeepSeek Harness (dsh),
+  pi, kimi, dsh,      MiniMax Code (mcode) or Grok Build (grok), with your login. It
+  minimax-code, grok  runs as you, without asking before it acts, and spends tokens.
   --model <name>      With a real runtime: the runtime's own name of the model to use,
                       such as gpt-6.2-sol or deepseek-official/deepseek-v4-pro.
                       Without it

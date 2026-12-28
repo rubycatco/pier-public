@@ -16,6 +16,7 @@ import {
   listDocsQuerySchema,
   markDocReadBodySchema,
   parseWith,
+  publishDocReviewBodySchema,
   submitDocBodySchema,
   updateDocBodySchema,
   updateDocCommentBodySchema,
@@ -218,9 +219,11 @@ export function serveDocs(
   });
 
   app.post("/api/docs/:ref/review", async (c) => {
+    // It took no body at first, and some callers still send none.
+    const { drafts } = valid(parseWith(publishDocReviewBodySchema, (await c.req.text()) === "" ? {} : await jsonBody(c.req)));
     const published = publishing(c);
     const { review, notWoken } = await db.transaction(async (tx) => {
-      const reviewed = await publishReview(tx, c.var.actor, c.req.param("ref"), published);
+      const reviewed = await publishReview(tx, c.var.actor, c.req.param("ref"), published, drafts);
       return { review: reviewed, notWoken: await notWokenBy(tx, [reviewed.message?.id]) };
     });
     if (review.message !== undefined) onMessageSent?.(review.message, WAKES_UNCHANGED);

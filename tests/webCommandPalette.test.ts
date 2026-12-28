@@ -131,14 +131,14 @@ describeWeb("Command palette and global keys in WebKit", () => {
       await page.keyboard.press("Enter");
       await expect.poll(() => hashOf(page)).toBe("#/search?q=tide%20tables");
 
-      // New Doc opens the Docs page with its own form, title field focused.
+      // New Doc opens an empty page, with the cursor in its name.
       await blur(page);
       await page.keyboard.press("ControlOrMeta+k");
       await input.fill("new doc");
       await expect.poll(() => selectedItem(page)).toBe("action:new-doc");
       await page.keyboard.press("Enter");
-      await expect.poll(() => hashOf(page)).toBe("#/docs");
-      await expect.poll(() => activeAttr(page, "aria-label")).toBe("Title of a new Doc");
+      await expect.poll(() => hashOf(page)).toBe("#/docs/new");
+      await expect.poll(() => activeAttr(page, "aria-label")).toBe("Name of the Doc");
 
       // ⌘K a second time closes the palette again.
       await page.keyboard.press("ControlOrMeta+k");

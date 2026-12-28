@@ -1,20 +1,22 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { RunnerDto, RuntimeAccountDto, RuntimeAccountsResponse } from "@pier/shared/protocol";
 import { ALERT, CHIP, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, INSET } from "@pier/design/bits";
 
 import { runtimeName } from "../agents/agentDetails.ts";
 import { ACCOUNTS_GUIDE_URL, accountCommands, accountLabel, accountsSay, needsSetup } from "../agents/runtimeAccounts.ts";
+import { HowItWorks, HowItWorksToggle, KEEPS_NOTHING } from "./HowItWorks.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";
 const COMMAND = "font-mono wrap-anywhere text-ink-800 dark:text-ink-200";
+const SAID = { fine: "text-sm break-words text-ink-700 dark:text-ink-300", warn: ALERT } as const;
 
-/** What Switch account depends on and does, folded away until asked for (T-709); the full guide is in the repository's docs. */
-function HowItWorks({ computer, name, runtime }: { readonly computer: string; readonly name: string; readonly runtime: string }) {
+/** The full guide is in the repository's docs. */
+function HowMagpieWorks({ computer, name, runtime }: { readonly computer: string; readonly name: string; readonly runtime: string }) {
   const commands = accountCommands(runtime);
   return (
-    <div className="mt-1.5 space-y-1.5 text-xs leading-5 text-ink-600 dark:text-ink-400">
+    <HowItWorks>
       <p>
         <a href="https://github.com/yetone/magpie" target="_blank" rel="noreferrer" className={LINK}>
           magpie
@@ -23,9 +25,7 @@ function HowItWorks({ computer, name, runtime }: { readonly computer: string; re
         <code className={COMMAND}>{commands.list}</code> to list them and <code className={COMMAND}>{commands.switchTo}</code> to switch, then checks with a new{" "}
         <code className={COMMAND}>{commands.check}</code>.
       </p>
-      <p>
-        Pier stores no password or token and never switches by itself. Sessions at work finish their turn first, then go on with the new account.
-      </p>
+      <p>{KEEPS_NOTHING}</p>
       <p>
         To set it up, install magpie on {computer} (<code className={COMMAND}>curl -fsSL https://usemagpie.ai/install.sh | sh</code>), then run{" "}
         <code className={COMMAND}>{commands.add}</code> for each account. While a Mac&apos;s keychain is locked, magpie gives up after about 15 seconds.{" "}
@@ -33,21 +33,13 @@ function HowItWorks({ computer, name, runtime }: { readonly computer: string; re
           Setup guide
         </a>
       </p>
-    </div>
-  );
-}
-
-function HowItWorksToggle({ shown, onToggle }: { readonly shown: boolean; onToggle(): void }) {
-  return (
-    <button type="button" className={`${QUIET_BUTTON} -ml-1.5 text-xs`} aria-expanded={shown} onClick={onToggle}>
-      How this works
-    </button>
+    </HowItWorks>
   );
 }
 
 /**
- * For the owner: the accounts magpie keeps for the runtime on this computer, read from the computer when asked, and
- * switching to another (T-649; the same for each runtime Pier switches, T-749). `onMoved` is told once the runtime is, or may be, signed in to another account.
+ * For the owner: the accounts magpie keeps for the runtime on this computer, read from it when asked, to switch to
+ * another (T-649). A runtime that Pier signs in by a code has RuntimeSignIn instead.
  */
 export function RuntimeAccounts({
   runner,
@@ -56,7 +48,7 @@ export function RuntimeAccounts({
 }: {
   readonly runner: RunnerDto;
   readonly runtime: string;
-  /** The sign-in changed or may have: what was read of the account before, or begun on it, such as spending a limit reset, is not gone on with. */
+  /** The runtime is, or may be, signed in to another account: what was read of the one before is out of date. */
   onMoved(): void;
 }) {
   const { api } = useSession();
@@ -67,41 +59,56 @@ export function RuntimeAccounts({
   const [chosen, setChosen] = useState<RuntimeAccountDto | undefined>(undefined);
   const [explain, setExplain] = useState(false);
   const name = runtimeName(runtime);
+  /** Counts the requests: an answer to an earlier one than the last, or to one from before the list was closed, is not shown. */
+  const request = useRef(0);
+
+  const close = (): void => {
+    request.current += 1;
+    setOpen(false);
+    setBusy(undefined);
+    setAnswer(undefined);
+    setFailure(undefined);
+    setChosen(undefined);
+  };
 
   const list = async (): Promise<void> => {
+    const mine = (request.current += 1);
     setOpen(true);
     setBusy("listing");
     setFailure(undefined);
     setChosen(undefined);
     try {
       const listed = await api.runtimeAccounts(runner.id, runtime);
+      if (request.current !== mine) return;
       setAnswer(listed);
       if (needsSetup(listed)) setExplain(true);
     } catch (error) {
-      setFailure(messageOf(error));
+      if (request.current === mine) setFailure(messageOf(error));
     } finally {
-      setBusy(undefined);
+      if (request.current === mine) setBusy(undefined);
     }
   };
 
   const switchTo = async (account: RuntimeAccountDto): Promise<void> => {
+    const mine = (request.current += 1);
     setBusy("switching");
     setFailure(undefined);
     try {
       const result = await api.switchRuntimeAccount(runner.id, runtime, account.id);
+      if (result.outcome === "switched" || result.outcome === "unknown") onMoved();
+      if (request.current !== mine) return;
       setAnswer(result);
       setChosen(undefined);
       if (needsSetup(result)) setExplain(true);
-      if (result.outcome === "switched" || result.outcome === "unknown") onMoved();
     } catch (error) {
-      setFailure(messageOf(error));
+      if (request.current === mine) setFailure(messageOf(error));
     } finally {
-      setBusy(undefined);
+      if (request.current === mine) setBusy(undefined);
     }
   };
 
   const toggle = <HowItWorksToggle shown={explain} onToggle={() => setExplain(!explain)} />;
-  const howItWorks = explain && <HowItWorks computer={runner.name} name={name} runtime={runtime} />;
+  const howItWorks = explain && <HowMagpieWorks computer={runner.name} name={name} runtime={runtime} />;
   if (!open) {
     return (
       <div className="mt-1">
@@ -121,14 +128,14 @@ export function RuntimeAccounts({
     <section aria-label={`${name} accounts`} className={`${INSET} mt-2 p-2.5`}>
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-medium">Accounts on {runner.name}</p>
-        <button type="button" className={`${QUIET_BUTTON} -my-1 text-xs`} onClick={() => setOpen(false)} disabled={busy === "switching"}>
+        <button type="button" className={`${QUIET_BUTTON} -my-1 text-xs`} onClick={close} disabled={busy === "switching"}>
           Close
         </button>
       </div>
       {busy === "listing" && <p className={`mt-1 ${NOTE}`}>Asking magpie on {runner.name}…</p>}
       {failure !== undefined && <p className={`mt-1 ${ALERT}`}>{failure}</p>}
       {said !== undefined && (
-        <p role="status" className={`mt-1 text-sm break-words ${said.tone === "fine" ? "text-ink-700 dark:text-ink-300" : "text-amber-800 dark:text-amber-300"}`}>
+        <p role="status" className={`mt-1 ${SAID[said.tone]}`}>
           {said.text}
         </p>
       )}

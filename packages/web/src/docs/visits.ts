@@ -14,14 +14,14 @@ export interface DocVisit {
 const visits = new WeakMap<object, Map<string, DocVisit>>();
 
 /** Opens the Doc's row at `href`, its page's back control returning to the list as it stood. */
-export function openFromDocs(session: object, visit: DocVisit, href: string): void {
+export function openFromDocs(session: object, visit: DocVisit, href: string, more: object = {}): void {
   const recent = visits.get(session) ?? new Map<string, DocVisit>();
   visits.set(session, recent);
   const key = randomKey();
   recent.set(key, visit);
   if (recent.size > 50) recent.delete(recent.keys().next().value!);
   history.replaceState({ docList: key }, "", visit.hash);
-  navigateHash(href, "push", { fromDocs: key });
+  navigateHash(href, "push", { ...more, fromDocs: key });
 }
 
 export function returningList(session: object): DocVisit | undefined {
@@ -35,6 +35,6 @@ export function originList(session: object, ref: string): string | undefined {
 }
 
 /** Reading an unread Doc or archiving it can remove the row. Keep the next one within keyboard reach. */
-export function returnRow(visit: DocVisit, refs: readonly string[]): string | undefined {
+export function returnRow(visit: Pick<DocVisit, "ref" | "index">, refs: readonly string[]): string | undefined {
   return refs.includes(visit.ref) ? visit.ref : refs[Math.min(visit.index, refs.length - 1)];
 }

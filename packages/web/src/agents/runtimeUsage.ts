@@ -3,6 +3,8 @@
  * the page shares with `pier runners --usage` is in `@pier/shared/protocol` (T-407).
  */
 
+import type { LimitResetBody } from "@pier/shared/protocol";
+
 export {
   balanceText,
   heldResets,
@@ -15,26 +17,43 @@ export {
   usageRuntimes,
 } from "@pier/shared/protocol";
 
-/**
- * The key of an attempt to spend a reset whose outcome is not known yet, kept in this tab's session storage so that
- * trying again, even after reloading the page, is the same attempt and cannot spend a second reset.
- */
-const pendingKeyName = (runnerId: string, runtime: string): string => `pier.limitReset.${runnerId}.${runtime}`;
+/** An attempt to spend a reset, as it is sent: each time it is tried again too, whatever the card shows by then. */
+export interface ResetAttempt {
+  readonly key: string;
+  /** The `account_ref` of the usage its owner confirmed on; undefined where the server named none. */
+  readonly accountRef: string | undefined;
+}
 
-export function pendingResetKey(runnerId: string, runtime: string): string | undefined {
+export const resetBody = ({ key, accountRef }: ResetAttempt): LimitResetBody => ({
+  idempotency_key: key,
+  // A server that names no account refuses a request that does.
+  ...(accountRef === undefined ? {} : { account_ref: accountRef }),
+});
+
+/**
+ * An attempt whose outcome is not known yet, kept in this tab's session storage so that trying again, even after
+ * reloading the page, is the same attempt and cannot spend a second reset. Written as its key, then a space and its
+ * account where it has one: a page from before accounts were named left the key alone.
+ */
+const pendingName = (runnerId: string, runtime: string): string => `pier.limitReset.${runnerId}.${runtime}`;
+
+export function pendingReset(runnerId: string, runtime: string): ResetAttempt | undefined {
   try {
-    return sessionStorage.getItem(pendingKeyName(runnerId, runtime)) ?? undefined;
+    const kept = sessionStorage.getItem(pendingName(runnerId, runtime));
+    if (kept === null) return undefined;
+    const space = kept.indexOf(" ");
+    return space === -1 ? { key: kept, accountRef: undefined } : { key: kept.slice(0, space), accountRef: kept.slice(space + 1) };
   } catch {
     return undefined;
   }
 }
 
-export function keepPendingResetKey(runnerId: string, runtime: string, key: string | undefined): void {
+export function keepPendingReset(runnerId: string, runtime: string, attempt: ResetAttempt | undefined): void {
   try {
-    if (key === undefined) sessionStorage.removeItem(pendingKeyName(runnerId, runtime));
-    else sessionStorage.setItem(pendingKeyName(runnerId, runtime), key);
+    if (attempt === undefined) sessionStorage.removeItem(pendingName(runnerId, runtime));
+    else sessionStorage.setItem(pendingName(runnerId, runtime), attempt.accountRef === undefined ? attempt.key : `${attempt.key} ${attempt.accountRef}`);
   } catch {
-    // Without storage the key lives as long as the card does.
+    // Without storage the attempt lives as long as the card does.
   }
 }
 

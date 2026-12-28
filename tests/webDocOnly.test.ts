@@ -180,7 +180,7 @@ describeWeb("One section of a Doc alone (T-1724)", () => {
       // Neither showing the whole Doc for an edit, nor a second and a third section after that, loses the way back.
       await page.getByRole("button", { name: "Edit", exact: true }).tap();
       await bar(page).waitFor({ state: "detached" });
-      await page.getByRole("button", { name: "Cancel" }).tap();
+      await page.getByRole("button", { name: "Done" }).tap();
       await only("Departures").tap();
       await bar(page).waitFor();
       await page.getByRole("button", { name: "Whole Doc" }).tap();

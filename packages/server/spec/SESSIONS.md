@@ -173,7 +173,7 @@ Nothing about memory makes a turn fail. When it cannot be stored just now, what 
 
 - How long without a sign of life is too long. (Pier: thirty minutes.)
 - Whether a command that a turn left running may still say something after the turn ended well.
-- Whether a turn that runs too long is ended, and whether a session goes on after a turn that failed, was lost or was stopped.
+- Whether a turn that runs too long is ended, and whether a session goes on after a turn that failed, was lost or was stopped. (Pier: it goes on after one failure. After the second in a row there, and after giving up, the next turn begins a new one, since what fails may be the session: a provider that refuses something in it refuses every turn.)
 - Whether a new session is begun although there is one to go on with. Pier does so when it is both large and old, 128,000 tokens and an hour: going on would cost more than reading up.
 - Whether a whole machine can be paused, so that nothing begins there until someone lifts it.
 - What a new session is shown of the conversation before its calls.

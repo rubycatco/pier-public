@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 
 /**
  * A page can handle a request from the command palette or a global key while mounted (T-425). The Board supplies
- * its filters for a new Task and marks the card it made. Docs opens its new-Doc card. A request made just before
+ * its filters for a new Task and marks the card it made. Docs opens an empty page for a new Doc. A request made just before
  * navigation expires after a few seconds so a page that failed to load does not open a form much later.
  * A Doc pane and the Board or Doc under it stay mounted together. Each keeps its own shortcut handler.
  */

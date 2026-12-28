@@ -7,7 +7,7 @@ export const ACCOUNTS_GUIDE_URL = "https://github.com/rubycatco/pier-public/blob
 
 /**
  * What the daemon runs for a runtime, as the card tells it: magpie's commands under its name for the runtime, and how
- * the new sign-in is checked, which differs by runtime (daemon/src/runtime/runtimeAccounts.ts).
+ * the new sign-in is checked (daemon/src/runtime/runtimeAccounts.ts), which is Claude's, the only one switched so.
  */
 export function accountCommands(runtime: string): { readonly list: string; readonly switchTo: string; readonly add: string; readonly check: string } {
   const agent = MAGPIE_AGENTS[runtime] ?? runtime;
@@ -15,11 +15,11 @@ export function accountCommands(runtime: string): { readonly list: string; reado
     list: `magpie accounts ${agent} --json`,
     switchTo: `magpie accounts switch ${agent} <account>`,
     add: `magpie accounts add ${agent}`,
-    check: runtime === "claude" ? "claude auth status" : "codex app-server",
+    check: "claude auth status",
   };
 }
 
-/** What the computer needs before Pier can list or switch: magpie is missing or did not answer, or keeps no account. */
+/** The computer needs something before Pier can list or switch: magpie is missing or did not answer, or keeps no account. */
 export function needsSetup(answer: RuntimeAccountsResponse): boolean {
   if (answer.outcome === "listed") return answer.accounts.length === 0;
   return answer.outcome === "unavailable" || answer.outcome === "failed";

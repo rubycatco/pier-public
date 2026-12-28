@@ -17,6 +17,7 @@ import {
   type CreateDocCommentBody,
   type EditDocBody,
   type MarkDocReadBody,
+  type PublishDocReviewBody,
   type SubmitDocBody,
   type UpdateDocBody,
   type UpdateDocCommentBody,
@@ -58,6 +59,10 @@ export const editDocBodySchema: z.ZodType<EditDocBody> = z.strictObject({
   reopen: z.boolean().optional(),
 });
 
+const draftNumbers = z.array(z.number().int().min(1)).max(1_000).optional();
+
+export const publishDocReviewBodySchema: z.ZodType<PublishDocReviewBody> = z.strictObject({ drafts: draftNumbers });
+
 export const submitDocBodySchema: z.ZodType<SubmitDocBody> = z.strictObject({
   base_version: z.number().int().min(1),
   content: docContent,
@@ -65,6 +70,8 @@ export const submitDocBodySchema: z.ZodType<SubmitDocBody> = z.strictObject({
   keep_others: z.boolean().optional(),
   reopen: z.boolean().optional(),
   publish_drafts: z.boolean().optional(),
+  drafts: draftNumbers,
+  by_itself: z.boolean().optional(),
   resolutions: z
     .array(
       z.strictObject({

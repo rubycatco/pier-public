@@ -35,8 +35,8 @@ export function AllAccountsButton({ className = "", children = "All accounts" }:
 }
 
 /**
- * Every account magpie keeps for Claude and Codex on each computer, with what it last read of each one's usage
- * (T-828). Read when opened and on Refresh; each computer's runtime is a block of its own that ends with a reason.
+ * Every account magpie keeps for Claude on each computer, with what it last read of each one's usage (T-828). Read when
+ * opened and on Refresh; each computer's runtime is a block of its own that ends with a reason.
  */
 export function AccountsUsageDialog({ onClose }: { onClose(): void }) {
   const runners = useRunners();
@@ -49,7 +49,7 @@ export function AccountsUsageDialog({ onClose }: { onClose(): void }) {
       size="medium"
       onClose={onClose}
       title="All accounts"
-      subtitle="What magpie last read of each Claude and Codex account on your computers. Only you can see this."
+      subtitle="What magpie last read of each Claude account on your computers. Only you can see this."
       actions={
         <button type="button" className={`${QUIET_BUTTON} -my-1 text-xs`} onClick={() => setRound((value) => value + 1)}>
           Refresh

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -15,7 +15,8 @@ import { startDaemon, type Daemon, type DaemonOptions } from "./daemon.ts";
 import { fitted } from "./runtimeModels.ts";
 import { fakeServer, type FakeServer } from "./link/testing.ts";
 import { fileMemory } from "./memory/agentMemory.ts";
-import type { RuntimeDriver } from "./runtime/runtimeSession.ts";
+import { runnerDigest } from "./link/runnerDigest.ts";
+import type { RuntimeDriver, SignInAnswer } from "./runtime/runtimeSession.ts";
 import { pierSystemPrompt } from "./runs/systemPrompt.ts";
 import { heldTurns, scriptedDriver } from "./runtime/testing.ts";
 import { endRunsInThisProcess } from "./runs/host/launchRunProcess.ts";
@@ -408,7 +409,7 @@ onThisPlatform("a Run the server starts", () => {
         run_id: RUN_ID,
         outcome: "error",
         error_class: "unsupported_runtime",
-        reason: 'This daemon runs claude, codex, antigravity, pi, kimi, dsh, and minimax-code, not "gemini".',
+        reason: 'This daemon runs claude, codex, antigravity, pi, kimi, dsh, minimax-code, and grok, not "gemini".',
         usage: { input_new: 0, cache_read: 0, cache_write: 0, output: 0 },
       },
     ]);
@@ -724,8 +725,8 @@ onThisPlatform("after a lost connection", () => {
     await untilSent("runner:ready", 2);
 
     expect(sentOf("runner:ready")).toEqual([
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], active_panel_run_ids: [], received_through: {}, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_accounts", "panel_run", "release_watch", "repo_pulls"], protocols: [1] },
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], active_panel_run_ids: [], received_through: { [RUN_ID]: 0 }, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_accounts", "panel_run", "release_watch", "repo_pulls"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], active_panel_run_ids: [], received_through: {}, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_accounts", "runtime_login", "limit_reset", "panel_run", "release_watch", "repo_pulls"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], active_panel_run_ids: [], received_through: { [RUN_ID]: 0 }, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_accounts", "runtime_login", "limit_reset", "panel_run", "release_watch", "repo_pulls"], protocols: [1] },
     ]);
     expect(running.connected).toBe(true);
   });
@@ -1072,7 +1073,7 @@ onThisPlatform("a closed Task's worktree", () => {
 
 const SOL = { status: "ok", models: [{ id: "gpt-6.2-sol", effort_levels: ["low", "high"], default: true }] } as const;
 const ASTRA = { status: "ok", models: [{ id: "gpt-6.3-astra", effort_levels: ["low", "ultra"] }, ...SOL.models] } as const;
-const SIGNED_OUT = { status: "unavailable", reason: "It is not logged in on this machine." } as const;
+const SIGNED_OUT = { status: "unavailable", reason: "It is not logged in on this machine.", signed_out: true } as const;
 const codexOf = (frame: DaemonFrame | undefined) => (frame?.type === "runner:models" ? frame.runtimes.codex : undefined);
 const modelsOn = (connection: number) => (server.connections[connection]?.frames ?? []).filter((frame) => frame.type === "runner:models");
 
@@ -1115,6 +1116,7 @@ onThisPlatform("what the runtimes here offer", () => {
           kimi: { status: "unavailable", reason: "It cannot list its models." },
           dsh: { status: "unavailable", reason: "It cannot list its models." },
           "minimax-code": { status: "unavailable", reason: "It cannot list its models." },
+          grok: { status: "unavailable", reason: "It cannot list its models." },
         },
       },
     ]);
@@ -1207,6 +1209,13 @@ describe("what a runtime offers, as the daemon sends it", () => {
     expect(many.status === "ok" && many.models[0]).toEqual({ id: "model-0", effort_levels: ["low", "high"] });
     // Untrimmed, the server refuses the whole frame.
     expect(parseWith(daemonFrameSchema, { ...frame, runtimes: { claude: { status: "unavailable", reason: "x".repeat(5_000) } } }).ok).toBe(false);
+  });
+
+  it("tells one that only needs a sign-in from one that is not there, and the server keeps that", () => {
+    const frame = { type: "runner:models", runtimes: { grok: fitted(SIGNED_OUT), kimi: fitted({ status: "unavailable", reason: "It is not installed on this machine." }) } };
+
+    expect(frame.runtimes).toEqual({ grok: SIGNED_OUT, kimi: { status: "unavailable", reason: "It is not installed on this machine." } });
+    expect(parseWith(daemonFrameSchema, frame)).toEqual({ ok: true, value: frame });
   });
 
   it("leaves out codex's persistent effort, which a Pier Run does not run", () => {
@@ -1362,7 +1371,7 @@ describe("a runtime's account usage, when the server asks", () => {
           type: "runtime:usage",
           request_id: "u-5",
           runtime: "opencode",
-          usage: { status: "unavailable", reason: 'This daemon runs claude, codex, antigravity, pi, kimi, dsh, and minimax-code, not "opencode".' },
+          usage: { status: "unavailable", reason: 'This daemon runs claude, codex, antigravity, pi, kimi, dsh, minimax-code, and grok, not "opencode".' },
         },
       ]),
     );
@@ -1675,60 +1684,172 @@ onThisPlatform("a switch of Claude's account, when the server asks for the owner
     expect(await untilStanding((status) => status?.quiet === true)).toMatchObject({ in_flight: { accounts: 0 } });
     expect(sentOf("runtime:account_result")).toMatchObject([{ request_id: "a-2", outcome: "switched" }]);
   });
+});
 
-  it("switches Codex by the same frames, checked by a usage read of its own, and spends no limit reset while it does (T-749)", async () => {
-    const listed = JSON.stringify([
-      { agent: "codex", user: "ada@example.com", active: true },
-      { agent: "codex", user: "bob@example.com", active: false },
-    ]);
-    const ran: string[] = [];
-    const held: { switched?: () => void; spent?: () => void } = {};
-    const holding = (what: "switched" | "spent") => expect.poll(() => held[what]).toBeDefined();
-    const exec: DaemonOptions["accountsExec"] = async (_file, args) => {
-      ran.push(args.join(" "));
-      if (args[1] === "switch") await new Promise<void>((resolve) => (held.switched = resolve));
-      return { code: 0, stdout: args[1] === "switch" ? "✓" : listed, stderr: "", timedOut: false, missing: false };
+const markPath = (): string => join(home, "runner", "login-codex.json");
+const kept = (name: string): Promise<string> => readFile(join(home, name), "utf8").catch(() => "");
+const askLogin = (login_id: string): void => server.send({ type: "runtime:login_request", login_id, runtime: "codex", action: "start" });
+const loginsSaid = (): string[] => sentOf("runtime:login").map(({ login_id, status }) => `${login_id} ${status}`);
+
+/** What a daemon that was killed left: the mark of L1, and what it had still to send. */
+const killed = async (...frames: DaemonFrame[]): Promise<void> => {
+  const runner = runnerDigest("pier_rnr_the-daemons-own");
+  await mkdir(join(home, "runner"), { recursive: true });
+  await writeFile(markPath(), JSON.stringify({ runner, login_id: "L1" }));
+  await writeFile(join(home, "outbox.json"), JSON.stringify({ runner, frames: frames.map((frame) => ({ frame, repeatAs: "runtime_login L1" })) }));
+};
+
+onThisPlatform("signing Codex in by a code, when the server asks for the owner (T-2265)", () => {
+  const LINK = "https://auth.openai.com/codex/device";
+  const CODE = "WXYZ-12345";
+
+  /** A runtime whose turns stay open, and whose sign-ins give the code at once and end as the test says. */
+  function codex(extra: Partial<RuntimeDriver> = {}) {
+    const runtime = heldTurns();
+    const signIns: { readonly signal: AbortSignal; answer(answer: SignInAnswer): void }[] = [];
+    const driver: RuntimeDriver = {
+      ...runtime.driver,
+      signIn: ({ signal, onCode }) =>
+        new Promise((resolve) => {
+          signIns.push({ signal, answer: resolve });
+          signal.addEventListener("abort", () => resolve({ outcome: "cancelled" }));
+          onCode({ verificationUrl: LINK, userCode: CODE });
+        }),
+      ...extra,
     };
-    await daemon(
-      {
-        ...scriptedDriver(() => undefined),
-        accountUsage: async () => {
-          ran.push("usage read");
-          return { status: "available", account: "bob@example.com", rate_limited: false, windows: [] };
-        },
-        redeemLimitReset: async ({ idempotencyKey }) => {
-          ran.push(`reset ${idempotencyKey}`);
-          if (idempotencyKey === "key-1") await new Promise<void>((resolve) => (held.spent = resolve));
-          return { outcome: "reset" };
-        },
-      },
-      { accountsExec: exec },
-    );
+    return { runtime, driver, signIns };
+  }
 
-    // A reset asked for first is spent on the account there is, and the switch waits for it.
+  it("shows the code while turns go on, and says it is signed in before the turn of a session on the old account ends", async () => {
+    const said = (["log", "info", "warn", "error"] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => undefined));
+    let asked = 0;
+    const { runtime, driver, signIns } = codex({ listModels: async () => ((asked += 1), { status: "unavailable", reason: "none here" }) as never });
+    await daemon(driver);
+    expect(sentOf("runner:ready")[0]?.features).toContain("runtime_login");
+    start(RUN_ID, { runtime: "codex" });
+    deliver("work on this");
+    await runtime.untilTurn(1);
+
+    askLogin("L1");
+    await untilSent("runtime:login");
+    expect(sentOf("runtime:login")).toMatchObject([{ login_id: "L1", runtime: "codex", status: "waiting", verification_url: LINK, user_code: CODE }]);
+    // A server that restarted hears of it again.
+    server.drop();
+    await untilSent("runner:ready", 2);
+    server.send({ type: "runner:welcome", live_run_ids: [RUN_ID] });
+    await untilSent("runtime:login", 2);
+    expect(loginsSaid()).toEqual(["L1 waiting", "L1 waiting"]);
+    await vi.waitFor(() => expect(asked).toBeGreaterThan(0));
+    const before = asked;
+
+    // No reset, which would be of an account nobody can name now.
     server.send({ type: "runtime:limit_reset", request_id: "r-1", runtime: "codex", idempotency_key: "key-1" });
-    await holding("spent");
-    server.send({ type: "runtime:account_request", request_id: "a-3", runtime: "codex", switch_to: "bob@example.com" });
-    // One asked for while the switch waits or runs is not tried: it would be spent on an account nobody chose.
-    server.send({ type: "runtime:limit_reset", request_id: "r-2", runtime: "codex", idempotency_key: "key-2" });
-    await sleep(20);
-    expect(ran).toEqual(["reset key-1"]);
-    held.spent?.();
-    await untilSent("runtime:limit_reset_result", 2);
-    expect(sentOf("runtime:limit_reset_result")).toMatchObject([
-      { request_id: "r-1", outcome: "reset" },
-      { request_id: "r-2", outcome: "not_attempted", reason: expect.stringContaining("switching") },
-    ]);
-    await holding("switched");
-    held.switched?.();
-    await untilSent("runtime:account_result");
-    expect(sentOf("runtime:account_result")).toMatchObject([{ request_id: "a-3", runtime: "codex", outcome: "switched", from: "ada@example.com" }]);
-    expect(ran).toEqual(["reset key-1", "accounts codex --json", "accounts switch codex bob@example.com", "usage read"]);
+    await untilSent("runtime:limit_reset_result");
+    expect(sentOf("runtime:limit_reset_result")).toMatchObject([{ outcome: "not_attempted", reason: expect.stringContaining("signed in") }]);
+    const onDisk = `${await kept("outbox.json")}${await readFile(markPath(), "utf8")}`;
 
-    // Once it is over a reset is spent again, on the account the owner now sees.
-    server.send({ type: "runtime:limit_reset", request_id: "r-3", runtime: "codex", idempotency_key: "key-3" });
-    await untilSent("runtime:limit_reset_result", 3);
-    expect(ran.at(-1)).toBe("reset key-3");
+    signIns[0]?.answer({ outcome: "signed_in", email: "bob@example.com", plan: "plus" });
+    await untilSent("runtime:login", 3);
+    runtime.finishTurn();
+    await untilSent("run:turn_end");
+    expect(sentOf("runtime:login").at(-1)).toEqual({ type: "runtime:login", login_id: "L1", runtime: "codex", status: "signed_in", email: "bob@example.com", plan: "plus" });
+    expect(sentOf("run:turn_end")).toMatchObject([{ run_id: RUN_ID, outcome: "ok", account_switched: true }]);
+    const order = server.frames().filter(({ type }) => type === "runtime:login" || type === "run:turn_end").map(({ type }) => type);
+    expect(order.at(-1)).toBe("run:turn_end");
+    await vi.waitFor(() => expect(asked).toBeGreaterThan(before));
+    await vi.waitFor(() => expect(existsSync(markPath())).toBe(false));
+
+    // Neither the link nor the code went anywhere but to the server.
+    for (const text of [onDisk, await kept("outbox.json"), JSON.stringify(said.flatMap((each) => each.mock.calls))]) {
+      expect(text).not.toContain(CODE);
+      expect(text).not.toContain(LINK);
+    }
+    for (const frame of server.frames()) expect(parseWith(daemonFrameSchema, frame).ok).toBe(true);
+  });
+
+  it("sends the ends of several again after a lost connection in the order they ended, before it announces itself", async () => {
+    const { driver, signIns } = codex();
+    await daemon(driver);
+    askLogin("L1");
+    await untilSent("runtime:login");
+    signIns[0]?.answer({ outcome: "cancelled" });
+    await untilSent("runtime:login", 2);
+    askLogin("L2");
+    await untilSent("runtime:login", 3);
+    signIns[1]?.answer({ outcome: "signed_in" });
+    await untilSent("runtime:login", 4);
+
+    server.drop();
+    await untilSent("runner:ready", 2);
+    const again = server.connections[1]?.frames.map((frame) => (frame.type === "runtime:login" ? `${frame.login_id} ${frame.status}` : frame.type)) ?? [];
+    expect(again.slice(0, again.indexOf("runner:ready"))).toEqual(["L1 cancelled", "L2 signed_in"]);
+  });
+
+  it("lets an upgrade go on while it waits for the owner, but not while its end is being seen to", async () => {
+    const opening = Promise.withResolvers<void>();
+    const letOpen = Promise.withResolvers<void>();
+    const held = codex();
+    const running = await daemon({
+      ...held.driver,
+      open: async (...given) => {
+        opening.resolve();
+        await letOpen.promise;
+        return held.runtime.driver.open(...given);
+      },
+    });
+    // Also when an assertion fails: the daemon waits for it to close.
+    cleanups.push(async () => letOpen.resolve());
+    askLogin("L1");
+    await untilSent("runtime:login");
+    server.send({ type: "runner:paused", pause: PAUSE });
+    expect(await untilStanding((status) => status?.quiet === true)).toMatchObject({ in_flight: { accounts: 0 } });
+
+    server.send({ type: "runner:resumed" });
+    await untilStanding((status) => status === undefined);
+    start(RUN_ID, { runtime: "codex" });
+    deliver("work on this");
+    await opening.promise;
+    server.send({ type: "runner:paused", pause: PAUSE });
+    // The session being opened has to be let through first.
+    held.signIns[0]?.answer({ outcome: "signed_in" });
+    expect(await untilStanding((status) => status?.in_flight.accounts === 1)).toMatchObject({ quiet: false });
+    expect(running.quiet()).toBe(false);
+    expect(loginsSaid()).toEqual(["L1 waiting"]);
+    letOpen.resolve();
+    await untilSent("runtime:login", 2);
+    await untilStanding((status) => status?.in_flight.accounts === 0);
+    await held.runtime.untilTurn(1);
+    held.runtime.finishTurn();
+  });
+
+  it("cancels it when it closes, and says so before it goes", async () => {
+    const { driver, signIns } = codex();
+    const running = await daemon(driver);
+    askLogin("L1");
+    await untilSent("runtime:login");
+    await running.close();
+    expect(signIns[0]?.signal.aborted).toBe(true);
+    expect(loginsSaid()).toEqual(["L1 waiting", "L1 cancelled"]);
+    expect(existsSync(markPath())).toBe(false);
+  });
+
+  it("says that nobody knows how one ended that a killed daemon had given a code for", async () => {
+    await killed();
+    await daemon(codex().driver);
+    await untilSent("runtime:login");
+    expect(sentOf("runtime:login")).toMatchObject([{ login_id: "L1", status: "unknown", reason: expect.stringContaining("stopped before") }]);
+    await vi.waitFor(() => expect(existsSync(markPath())).toBe(false));
+  });
+
+  it("leaves the report of the end as it is when the daemon was killed between keeping it and removing the mark", async () => {
+    await killed({ type: "runtime:login", login_id: "L1", runtime: "codex", status: "signed_in", email: "bob@example.com" });
+    await daemon(codex().driver);
+    await untilSent("runtime:login");
+    await vi.waitFor(() => expect(existsSync(markPath())).toBe(false));
+    // Once more to the server's next connection, where the first was not answered: still the same.
+    server.drop();
+    await untilSent("runner:ready", 2);
+    expect(new Set(loginsSaid())).toEqual(new Set(["L1 signed_in"]));
   });
 });
 

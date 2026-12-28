@@ -14,6 +14,8 @@ import codexDarkSvg from "./brands/codex-on-dark.svg?raw";
 import codexLightSvg from "./brands/codex-on-light.svg?raw";
 import dshDarkSvg from "./brands/dsh-on-dark.svg?raw";
 import dshLightSvg from "./brands/dsh-on-light.svg?raw";
+import grokDarkSvg from "./brands/grok-on-dark.svg?raw";
+import grokLightSvg from "./brands/grok-on-light.svg?raw";
 import kimiDarkSvg from "./brands/kimi-on-dark.svg?raw";
 import kimiLightSvg from "./brands/kimi-on-light.svg?raw";
 import minimaxCodeSvg from "./brands/minimax-code.svg?raw";
@@ -43,6 +45,7 @@ const RUNTIME_BRAND_ICONS = {
   kimi: { light: toSvgDataUri(kimiLightSvg), dark: toSvgDataUri(kimiDarkSvg) },
   dsh: { light: toSvgDataUri(dshLightSvg), dark: toSvgDataUri(dshDarkSvg) },
   "minimax-code": { light: minimaxCodeUri, dark: minimaxCodeUri },
+  grok: { light: toSvgDataUri(grokLightSvg), dark: toSvgDataUri(grokDarkSvg) },
 } as const satisfies Readonly<Record<KnownRuntime, RuntimeBrandIcons>>;
 
 /** Returns light and dark standalone SVG data URLs for a known runtime, or `null` for an unknown one. */

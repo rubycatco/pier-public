@@ -27,6 +27,7 @@ import { hashForDoc, hashForTarget } from "../packages/web/src/routeHash.ts";
 
 import { seedAgentMemory } from "./web/agentMemory.ts";
 import { buildSolidPng } from "./web/png.ts";
+import { startWriting } from "./web/docWriting.ts";
 import { describeWeb, webTests } from "./web/harness.ts";
 
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -628,12 +629,14 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.waitForSelector(`section[aria-label="Task ${waitingTaskRef}"]`);
       await assertNoHorizontalOverflowAndValidInputs("Board Task overlay");
 
-      // 7. Docs list (with search/filter toolbar and expanded inline New Doc form)
+      // 7. Docs list (with search/filter toolbar), and a new Doc before it is made
       await page.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });
       await page.waitForSelector('input[aria-label="Search Docs"]');
-      await page.getByRole("button", { name: "New Doc" }).click();
-      await page.waitForSelector('input[aria-label="Title of a new Doc"]');
       await assertNoHorizontalOverflowAndValidInputs("Docs list");
+      await page.getByRole("button", { name: "New Doc" }).click();
+      await page.getByRole("textbox", { name: "Name of the Doc" }).waitFor();
+      await page.getByRole("button", { name: "Add to a folder" }).click();
+      await assertNoHorizontalOverflowAndValidInputs("New Doc");
 
       // 8. Doc reading, comment textarea, reply input, and CodeMirror editor
       await page.goto(`${server.url}/${hashForDoc(docRef)}`, { waitUntil: "networkidle" });
@@ -2661,13 +2664,12 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await commentsAside.isVisible()).toBe(false);
       expect((await commentsToggle.textContent()) ?? "").toContain("1");
 
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
-      await page.waitForSelector('.cm-content[contenteditable="true"]');
+      await startWriting(page);
       expect(await commentsAside.isVisible()).toBe(false);
       const inboxDuringCollapsedEdit = await callApi<{ docs?: { needs_me: number } }>("GET", "/api/inbox");
       expect(inboxDuringCollapsedEdit.docs?.needs_me).toBe(inboxBeforeSecond.docs?.needs_me);
-      await page.getByRole("button", { name: "Cancel" }).click();
-      await page.waitForSelector(`article[aria-label="Text of ${secondRef}"]`);
+      await page.keyboard.press("Escape");
+      await page.locator(".cm-content").waitFor({ state: "detached" });
 
       // Expanding Comments fetches `/comments` without peek, reveals the comment, and clears `docs.needs_me`.
       await commentsToggle.click();

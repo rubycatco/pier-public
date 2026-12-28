@@ -680,6 +680,7 @@ export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId | u
       return "board";
     case "docs":
     case "doc":
+    case "new-doc":
       return "docs";
     case "saved":
     case "runs":

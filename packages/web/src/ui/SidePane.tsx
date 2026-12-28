@@ -25,6 +25,7 @@ import {
   sidePaneSectionClass,
   sidePaneWidthStore,
 } from "../sidePane.ts";
+import { topBar } from "../topBar.ts";
 import { SkyStrip } from "./SkyStrip.tsx";
 import { isPlainLeftClick } from "../routes.ts";
 import { InsidePane, usePane } from "./PaneContext.ts";
@@ -154,7 +155,7 @@ export function SidePane({
         }}
         className="absolute inset-y-0 -left-1.5 max-lg:hidden"
       />
-      <header className={`${HEADER} max-sm:flex-nowrap @max-md/pane:gap-x-1 @max-md/pane:px-2`}>
+      <header ref={topBar} className={`${HEADER} max-sm:flex-nowrap @max-md/pane:gap-x-1 @max-md/pane:px-2`}>
         {backHref !== undefined ? (
           <BackLink href={backHref} label={backLabel} until="lg" className={PHONE_TAP} onClick={(event) => {
             if (!isPlainLeftClick(event)) return;

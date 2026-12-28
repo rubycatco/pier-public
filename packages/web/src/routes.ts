@@ -64,6 +64,8 @@ export const INBOX_HASH = "#/inbox";
 export const BOARD_HASH = "#/board";
 export const DECISIONS_HASH = `${BOARD_HASH}?view=decisions`;
 export const DOCS_HASH = "#/docs";
+/** A Doc that is not made yet (T-2148). Who will see it is in `history.state`, not in a link. */
+export const NEW_DOC_HASH = "#/docs/new";
 export const RUNS_HASH = "#/runs";
 export const SEARCH_HASH = "#/search";
 export const SAVED_HASH = "#/saved";
@@ -238,6 +240,7 @@ export type Place =
    * other than Active, which is the default.
    */
   | { readonly kind: "docs"; readonly folder?: string | null; readonly status?: DocsStatusTab; readonly home?: `#${string}` }
+  | { readonly kind: "new-doc" }
   | {
       readonly kind: "doc";
       readonly comment?: number | undefined;
@@ -477,6 +480,7 @@ export function placeFromHash(hash: string): Place | undefined {
   if (path === DOCS_HASH) return docsPlaceFromSearch(query);
   if (path === RUNS_HASH && query === "") return { kind: "runs" };
   if (path === SEARCH_HASH) return searchPlaceFromSearch(query);
+  if (path === NEW_DOC_HASH) return { kind: "new-doc" };
   if (path === SAVED_HASH && query === "") return { kind: "saved" };
   if (RETIRED_FOR_BOARD.has(path)) return { kind: "board" };
   if (path === SETTINGS_HASH && query === "") return { kind: "settings" };

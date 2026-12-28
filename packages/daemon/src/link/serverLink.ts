@@ -127,6 +127,10 @@ function readOutbox(path: string | undefined, runner: string): KeptFrame[] {
   return outbox.frames.map(({ frame, repeatAs, keepUntil }) => ({ frame, repeatAs: repeatAs ?? undefined, ...(keepUntil == null ? {} : { keepUntil }) }));
 }
 
+/** The names (`repeatAs`) of what an earlier daemon left to be sent for this runner. */
+export const leftToSend = (outboxPath: string, runnerToken: string): ReadonlySet<string> =>
+  new Set(readOutbox(outboxPath, runnerDigest(runnerToken)).flatMap(({ repeatAs }) => (repeatAs === undefined ? [] : [repeatAs])));
+
 /** Service Restart's wait: short, and spread so that daemons do not all come back at once. */
 const restartWaitMs = (): number => 50 + 200 * Math.random();
 

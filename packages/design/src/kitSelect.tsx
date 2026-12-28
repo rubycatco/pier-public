@@ -29,6 +29,7 @@ export function Select<const Value>({
   value,
   options,
   onChange,
+  onOpenChange,
   disabled = false,
   className = "",
 }: {
@@ -40,6 +41,7 @@ export function Select<const Value>({
   readonly options: readonly SelectOption<Value>[];
   /** The options say what the values are, as in `Segmented`. */
   onChange(value: NoInfer<Value>): void;
+  onOpenChange?(open: boolean): void;
   readonly disabled?: boolean;
   /** For the trigger: its width and size. */
   readonly className?: string;
@@ -52,6 +54,7 @@ export function Select<const Value>({
       items={options.map((option, index) => ({ value: index, label: option.label }))}
       value={chosen === -1 ? null : chosen}
       disabled={disabled}
+      {...(onOpenChange === undefined ? {} : { onOpenChange: (open: boolean) => onOpenChange(open) })}
       onValueChange={(index, details) => {
         // Base UI can reset a stale index as the options shrink. Only closed-trigger typeahead
         // also commits without a native event, synchronously inside the trigger's keydown.
@@ -90,7 +93,7 @@ export function Select<const Value>({
       <BaseSelect.Portal>
         <BaseSelect.Positioner className="z-50 outline-none" sideOffset={4} alignItemWithTrigger={false} align="start">
           <BaseSelect.Popup className={`${SURFACE} ${POP} min-w-[var(--anchor-width)] max-w-[calc(100vw-1rem)] p-1`}>
-            <BaseSelect.List className="max-h-[min(20rem,var(--available-height))] overflow-y-auto">
+            <BaseSelect.List className="max-h-[min(20rem,var(--available-height))] overflow-y-auto pointer-coarse:max-h-[min(24rem,var(--available-height))]">
               {options.map((option, index) => (
                 <BaseSelect.Item key={option.label} value={index} className={`${MENU_ITEM} min-w-0 pr-6`}>
                   <span className="w-3.5 shrink-0 text-ink-950 dark:text-ink-50">

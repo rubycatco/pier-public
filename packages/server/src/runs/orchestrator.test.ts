@@ -1157,7 +1157,7 @@ describe("the session a Run continues", () => {
     expect(starts()[0]?.run_id).toBe((await allRuns())[2]?.id);
   });
 
-  it("is the latest of several there on this machine, passing over a Run that never opened one", async () => {
+  it("is the latest of several there on this machine", async () => {
     const ended = { agentId: workspace.agentId, targetConversationId: workspace.channelId, runnerId: workspace.runnerId, runtime: "claude" };
     const elsewhere = await database.db.transaction(seedWorkspace);
     await database.db.insert(runs).values([
@@ -1167,13 +1167,24 @@ describe("the session a Run continues", () => {
       { ...ended, runtime: "codex", status: "stopped", runtimeSessionId: "of-another-runtime", startedAt: ago(7), endedAt: ago(5) },
       { ...ended, status: "stopped", runtimeSessionId: "the-latest", startedAt: ago(4), endedAt: ago(2) },
       { ...ended, status: "stopped", runtimeSessionId: "an-older-one", startedAt: ago(9), endedAt: ago(8) },
-      // Failed before its runtime opened a session.
-      { ...ended, status: "failed", startedAt: ago(1), endedAt: ago(1) },
     ]);
 
     await say(channel, `${mention} once more`);
 
     expect(starts()).toMatchObject([{ resume: "the-latest" }]);
+  });
+
+  it("is a new one after a Run that began anew and ended before it named its session", async () => {
+    const ended = { agentId: workspace.agentId, targetConversationId: workspace.channelId, runnerId: workspace.runnerId, runtime: "claude" };
+    await database.db.insert(runs).values([
+      { ...ended, status: "stopped", runtimeSessionId: "left-behind", startedAt: ago(4), endedAt: ago(2) },
+      { ...ended, status: "failed", startedAt: ago(1), endedAt: ago(1) },
+    ]);
+
+    await say(channel, `${mention} once more`);
+
+    expect(starts()).toHaveLength(1);
+    expect(starts()[0]?.resume).toBeUndefined();
   });
 
   it.each(["claude", "codex", "antigravity"] as const)("is the one a %s Run had before it was stopped for sitting idle", async (runtime) => {

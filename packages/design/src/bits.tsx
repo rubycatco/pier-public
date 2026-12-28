@@ -296,6 +296,11 @@ export const ICON_BUTTON_SM = `${ICON_ACTION} size-6`;
 /** Inputs, selects and text areas. Add the width. */
 export const FIELD =
   "min-w-0 border border-line bg-paper px-2.5 py-1 text-base leading-5 sm:text-sm outline-none placeholder:text-ink-500 focus:ring-1 focus:ring-line disabled:opacity-55 dark:placeholder:text-ink-400";
+/**
+ * A row of a field and the buttons and pickers that go with it, such as a search and its filters. They take the height of
+ * the field, which an iPhone draws taller than other browsers do, so give them none of their own. Add the gap.
+ */
+export const FIELD_ROW = "flex items-stretch";
 /** A list filter with a leading search icon. A clear action fits on the right once there is text. */
 export const SEARCH_FIELD =
   "h-9 min-w-0 bg-ink-700/10 pr-8 pl-8 text-base leading-5 text-ink-900 outline-none placeholder:text-ink-500 placeholder-shown:pr-1 focus:ring-2 focus:ring-focus disabled:opacity-60 dark:bg-ink-800 dark:text-ink-50 dark:placeholder:text-ink-300 [&::-webkit-search-cancel-button]:hidden";
@@ -525,8 +530,10 @@ export function Disclosure({ label, detail, children }: {
 export const PAGE_TITLE = "page-title title-type text-xl leading-tight sm:text-[22px]";
 export const PAGE_REF = "page-title font-mono text-lg leading-tight font-medium tracking-[-0.01em]";
 export const CONTENT_TITLE = "title-type text-xl leading-[1.35] sm:text-2xl";
+/** A `textarea` in that title, where it can be written: it looks as the title does when read, and is as high as its words. */
+export const CONTENT_TITLE_FIELD = "title-field block w-full resize-none overflow-hidden text-balance outline-none placeholder:text-ink-500 dark:placeholder:text-ink-400";
 
-/** Keep a filter trigger compact even when it sits beside a text input. */
+/** A compact filter trigger. In a `FIELD_ROW` it is as tall as the field beside it. */
 export const FILTER_SELECT =
   "max-w-full border-line bg-paper px-2 py-1 text-xs font-medium text-ink-950 hover:bg-ink-100 sm:px-2.5 dark:text-ink-50 dark:hover:bg-ink-800";
 

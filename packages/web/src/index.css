@@ -397,12 +397,14 @@
   @apply border-ink-300 dark:border-ink-600;
 }
 .markdown input[type="checkbox"] {
-  @apply mr-1.5 align-middle;
+  /* It cannot be used itself, and would keep a press from the page, which ticks it in a Doc (docPresses.ts). */
+  @apply pointer-events-none mr-1.5 align-middle;
 }
 .markdown .task-list-item {
   list-style: none;
 }
-.markdown .contains-task-list:not(:has(> :not(.task-list-item))) {
+/* Not those under another item, which stand as deep in it as plain ones do. */
+.markdown .contains-task-list:not(li > *, :has(> :not(.task-list-item))) {
   @apply pl-1;
 }
 /* Markdown makes one list of plain items and to-dos below them, even across an empty line: the boxes stand where the bullets do. */
@@ -785,6 +787,7 @@ li[data-doc-fold] > [data-fold-handle] {
 
   nav[aria-label="Conversations"],
   [data-mobile-bottom-nav],
+  #root [data-notices],
   main > [role="status"],
   main > [role="region"],
   [data-doc-toolbar],
@@ -823,6 +826,7 @@ li[data-doc-fold] > [data-fold-handle] {
   }
 
   [data-doc-masthead] [data-doc-masthead-title] {
+    display: block !important;
     color: #111111 !important;
   }
 

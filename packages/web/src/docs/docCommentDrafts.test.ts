@@ -1,34 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { clearDraftsOf } from "../draftStorage.ts";
-import type { DraftStorage } from "../messages/drafts.ts";
+import { clearDraftsOf, DOC_COMMENT_DRAFT_STORAGE_PREFIX, DOC_DRAFT_STORAGE_PREFIX, isOf, itemsIn } from "../draftStorage.ts";
 import { SESSION_KEY } from "../session.ts";
-import {
-  createDocCommentDraftStore,
-  docCommentDraftStorageKey,
-  type DocCommentDraft,
-} from "./docCommentDrafts.ts";
+import { createDocCommentDraftStore, type DocCommentDraft } from "./docCommentDrafts.ts";
 import { docSelectionOffer, placeBesideAnchor } from "./docCommentPopup.ts";
-import { docEditDraftStorageKey } from "./docEditDrafts.ts";
+import { memory } from "./testing.ts";
 
-function createMemoryStorage(): DraftStorage {
-  const map = new Map<string, string>();
-  return {
-    getItem: (key) => map.get(key) ?? null,
-    setItem: (key, value) => {
-      map.set(key, value);
-    },
-    removeItem: (key) => {
-      map.delete(key);
-    },
-  };
-}
-
+const itemsOf = (storage: ReturnType<typeof memory>, item: string) => itemsIn(storage).filter((name) => isOf(name, item)).map((name) => [name, JSON.parse(storage.getItem(name)!) as unknown]);
 const draft = (body: string, quote?: string, asDraft = false): DocCommentDraft => ({ quote, body, asDraft });
 
 describe("Unsent Doc comment store", () => {
   it("keeps one draft per Doc for the signed-in actor, apart from the Doc edit drafts, and across reloads", () => {
-    const storage = createMemoryStorage();
+    const storage = memory();
     storage.setItem(SESSION_KEY, "sk-1");
     const store = createDocCommentDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage });
 
@@ -38,15 +21,15 @@ describe("Unsent Doc comment store", () => {
     expect(store.get("D-12")).toEqual(draft("Is this the date?", "Ship on Monday."));
     const reloaded = createDocCommentDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage });
     expect(reloaded.get("d-15")).toEqual(draft("Whole Doc note.", undefined, true));
-    expect(JSON.parse(storage.getItem(docCommentDraftStorageKey("actor-1"))!)).toEqual({
-      "D-12": { quote: "Ship on Monday.", body: "Is this the date?" },
-      "D-15": { body: "Whole Doc note.", as_draft: true },
-    });
-    expect(storage.getItem(docEditDraftStorageKey("actor-1"))).toBeNull();
+    const mine = `${DOC_DRAFT_STORAGE_PREFIX}actor-1`;
+    expect(itemsOf(storage, mine)).toEqual([
+      [`${mine}:COMMENT:D-12`, { "D-12": { quote: "Ship on Monday.", body: "Is this the date?" } }],
+      [`${mine}:COMMENT:D-15`, { "D-15": { body: "Whole Doc note.", as_draft: true } }],
+    ]);
   });
 
   it("refuses an empty draft and clears only the snapshot that was posted or discarded", () => {
-    const storage = createMemoryStorage();
+    const storage = memory();
     const store = createDocCommentDraftStore({ actorId: "actor-1", storage });
 
     store.set("D-1", draft(""));
@@ -64,7 +47,7 @@ describe("Unsent Doc comment store", () => {
   });
 
   it("keeps replies separate by Doc and thread and preserves text another tab changed while sending", () => {
-    const storage = createMemoryStorage();
+    const storage = memory();
     const options = { actorId: "actor-1", storage };
     const a = createDocCommentDraftStore(options);
     const sent = draft("This looks good.");
@@ -81,7 +64,7 @@ describe("Unsent Doc comment store", () => {
   });
 
   it("is cleared on sign-out and never read by the next person", () => {
-    const storage = createMemoryStorage();
+    const storage = memory();
     storage.setItem(SESSION_KEY, "sk-ada");
     const ada = createDocCommentDraftStore({ actorId: "actor-ada", sessionKey: "sk-ada", storage });
     ada.set("D-7", draft("Ada's thought."));
@@ -89,7 +72,7 @@ describe("Unsent Doc comment store", () => {
     storage.removeItem(SESSION_KEY);
     clearDraftsOf("actor-ada", storage);
     ada.set("D-7", draft("Late keystroke after sign-out."));
-    expect(storage.getItem(docCommentDraftStorageKey("actor-ada"))).toBeNull();
+    expect(itemsOf(storage, `${DOC_DRAFT_STORAGE_PREFIX}actor-ada`)).toEqual([]);
 
     storage.setItem(SESSION_KEY, "sk-keel");
     const keel = createDocCommentDraftStore({ actorId: "actor-keel", sessionKey: "sk-keel", storage });
@@ -97,8 +80,8 @@ describe("Unsent Doc comment store", () => {
   });
 
   it("ignores malformed entries", () => {
-    const storage = createMemoryStorage();
-    storage.setItem(docCommentDraftStorageKey("actor-1"), JSON.stringify({
+    const storage = memory();
+    storage.setItem(`${DOC_COMMENT_DRAFT_STORAGE_PREFIX}actor-1`, JSON.stringify({
       "D-1": { body: 3 },
       "D-2": { body: "", quote: 7 },
       "D-3": { body: "" },

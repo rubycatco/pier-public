@@ -467,7 +467,7 @@ export interface ConversationPeerMetrics {
  * Each agent's new sessions here in the window, by what came before each: no earlier Run of that agent here
  * (`first`); the last turn of its previous Run here ending less than an hour before (`within_hour`: what going on
  * in one session could have saved); an hour or more before, or a start Pier made anew because the old session had
- * gone cold (`later`); or a previous Run whose last turn is not known (`unknown`).
+ * gone cold (`later`); or a previous Run that failed, or whose last turn is not known (`unknown`).
  */
 export interface ConversationFreshByAgent {
   readonly agent_handle: string;

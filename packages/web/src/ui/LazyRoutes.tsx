@@ -4,6 +4,7 @@ import type { DeviceNotificationsState } from "./PushSettings.tsx";
 import { pushTargetPath } from "../pushTarget.ts";
 import { isImplicitRootHash, placeFromHash, type Place } from "../routes.ts";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
+import { docMount, newDocMount } from "./docMounts.ts";
 import { PageSkyAhead } from "./PageSky.tsx";
 
 // Lazy-loaded top-level routes (everything but a conversation).
@@ -64,9 +65,10 @@ export function LazyPlaceView({
   readonly place: Exclude<Place, { readonly kind: "conversation" | "activity" }>;
 }) {
   // Keep the agent filter when a computer opens its list of agents.
+  const docKey = place.kind === "new-doc" ? newDocMount() : place.kind === "doc" ? docMount(place.ref) : "";
   const resetKey =
-    place.kind === "doc"
-      ? `doc:${place.ref}`
+    docKey !== ""
+      ? `doc:${docKey}`
       : place.kind === "push"
         ? `push:${place.actorId}/${pushTargetPath(place.target)}`
         : place.kind === "computers" ? "manage" : place.kind;
@@ -97,7 +99,7 @@ export function LazyPlaceView({
       ) : place.kind === "scheduled" ? (
         <LazyScheduled filters={place.filters} />
       ) : (
-        <LazyDocPage key={place.ref} docRef={place.ref} comment={place.comment} section={place.section} heading={place.heading} only={place.only} />
+        <LazyDocPage key={docKey} {...(place.kind === "doc" ? { docRef: place.ref, comment: place.comment, section: place.section, heading: place.heading, only: place.only } : {})} />
       )}
     </LazySlot>
   );

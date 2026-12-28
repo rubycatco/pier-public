@@ -26,6 +26,7 @@ export interface RecapResponse {
    * index into it, null for all the rest. A thread, Task or Doc counts as its channel. Empty when `jobs` is null.
    */
   readonly channels: readonly string[];
+  /** Null when the running time of the day's turns is not on record, also when every one of them came to no time. */
   readonly jobs: RecapJobs | null;
   readonly tokens: RecapTokens | null;
   /** What the owner approved or declined, in Tasks and in messages, oldest first. */

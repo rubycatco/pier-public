@@ -6,12 +6,14 @@ import {
   CheckSquare,
   CHIP,
   CONTENT_TITLE,
+  CONTENT_TITLE_FIELD,
   COUNT_BUTTON,
   DANGER_BUTTON,
   Disclosure,
   FIELD,
   FIELD_HELP,
   FIELD_LABEL,
+  FIELD_ROW,
   FILTER_SELECT,
   GROUP_LABEL,
   Icon,
@@ -399,6 +401,13 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
         sample: <h2 className={CONTENT_TITLE}>Release notes for Pier 2</h2>,
       },
       {
+        name: "CONTENT_TITLE_FIELD",
+        from: "@pier/design/bits",
+        use: "A title the reader can write where it stands: a `textarea` of one row in a `CONTENT_TITLE`, whose look it takes. It grows with its words. The placeholder says what it is called without a name.",
+        code: `<div className={CONTENT_TITLE}><textarea rows={1} aria-label="Name of the Doc" placeholder="Untitled" className={CONTENT_TITLE_FIELD} /></div>`,
+        sample: <div className={CONTENT_TITLE}><textarea rows={1} aria-label="Name of a Doc" placeholder="Untitled" defaultValue="Release notes for Pier 2" className={CONTENT_TITLE_FIELD} /></div>,
+      },
+      {
         name: "BackLink",
         from: "@pier/design/bits",
         use: "Back to the list a screen came from. Hidden from md up, where the sidebar is that list, unless `always`.",
@@ -695,6 +704,18 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
         use: "A compact Select for filters and sorting, also beside a text field. compactLabel is what a phone shows.",
         code: `<Select label="Sort Docs" compactLabel="Updated" value={sort} options={SORTS}\n  onChange={setSort} className={FILTER_SELECT} />`,
         sample: <SelectSample filter />,
+      },
+      {
+        name: "FIELD_ROW",
+        from: "@pier/design/bits",
+        use: "A field and what goes with it, all as tall as the field. Add the gap.",
+        code: `<div className={\`\${FIELD_ROW} gap-2\`}>\n  <input type="search" aria-label="Search Docs" className={\`\${FIELD} w-full\`} />\n  <button type="button" className={OUTLINE_BUTTON}>Unread</button>\n</div>`,
+        sample: (
+          <div className={`${FIELD_ROW} gap-2`}>
+            <input type="search" aria-label="Search Docs" placeholder="Search Docs…" className={`${FIELD} w-full`} />
+            <button type="button" className={OUTLINE_BUTTON}>Unread</button>
+          </div>
+        ),
       },
       {
         name: "QUIET_SELECT",

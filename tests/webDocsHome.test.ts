@@ -20,12 +20,11 @@ describeWeb("A channel's Docs", () => {
     try {
       await signIn(page);
       await page.goto(`${server.url}/#/docs?home=${encodeURIComponent(home)}&folder=start`, { waitUntil: "networkidle" });
-      await page.getByLabel("Title of a new Doc").fill("First steps");
-      await page.getByRole("link", { name: "All channels" }).first().click();
-      expect(await page.getByLabel("Home channel of the new Doc").innerText()).toContain(home);
       const sent = page.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname === "/api/docs");
-      await page.getByRole("button", { name: "Create", exact: true }).click();
-      expect((await sent).postDataJSON()).toMatchObject({ title: "First steps", home, folder: "start" });
+      await page.getByRole("button", { name: "New Doc" }).click();
+      expect(await page.getByRole("combobox", { name: "Who can see the Doc" }).innerText()).toContain(home);
+      await page.getByRole("textbox", { name: "Name of the Doc" }).fill("First steps");
+      expect((await sent).postDataJSON()).toMatchObject({ title: "First steps", home: secret.id, folder: "start" });
       await page.locator("[data-doc-masthead]").waitFor();
     } finally {
       await page.context().close();

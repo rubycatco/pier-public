@@ -18,6 +18,7 @@ import type { ReleaseWatchFrame, ReleaseWatchRequestFrame } from "./releaseWatch
 import type { RepoPullsFrame, RepoPullsRequestFrame } from "./repoPulls.ts";
 import type { PrFeedbackDto } from "./prFeedback.ts";
 import type { RuntimeAccountRequestFrame, RuntimeAccountResultFrame } from "./runtimeAccounts.ts";
+import type { RuntimeLoginFrame, RuntimeLoginRequestFrame } from "./runtimeLogins.ts";
 import type { RuntimeLimitResetFrame, RuntimeLimitResetResultFrame, RuntimeUsageFrame, RuntimeUsageRequestFrame } from "./runtimeUsage.ts";
 import type { ContextInputPart, RunContextPartsDto, RunContextReading, RunMcpReading } from "./usage.ts";
 
@@ -389,6 +390,7 @@ export type ServerFrame =
   | RuntimeUsageRequestFrame
   | RuntimeLimitResetFrame
   | RuntimeAccountRequestFrame
+  | RuntimeLoginRequestFrame
   | RunSideQuestionFrame
   | RunnerWelcomeFrame
   | RunnerPausedFrame
@@ -551,7 +553,7 @@ export interface RunTurnEndFrame {
    * report repeated after a reconnection still dates the turn to its real end.
    */
   readonly ended_at?: string | undefined;
-  /** Its session was opened before a switch to another account (runtimeAccounts.ts): its limit or success is that account's. */
+  /** Its session was opened before the sign-in changed, or may have (runtimeAccounts.ts, runtimeLogins.ts): its limit or success is that account's. */
   readonly account_switched?: true | undefined;
   /** The `steer_id`s this end settles: a turn that ended well ran them. */
   readonly steered?: readonly string[] | undefined;
@@ -744,7 +746,15 @@ export type RuntimeCatalogDto =
       /** Why `isolated_panel` is not enabled on this machine when `status === "ok"`. */
       readonly isolated_panel_reason?: string | undefined;
     }
-  | { readonly status: "unavailable"; readonly reason: string };
+  | {
+      readonly status: "unavailable";
+      readonly reason: string;
+      /**
+       * It is installed, and unavailable only because it is signed in nowhere, so a sign-in is what it needs. Not every
+       * runtime says so: Codex lists its models signed out too. Absent from older daemons.
+       */
+      readonly signed_out?: true | undefined;
+    };
 
 /** The models each runtime on the machine offers, sent once the daemon has asked them. */
 export interface RunnerModelsFrame {
@@ -846,4 +856,5 @@ export type DaemonFrame =
   | RunnerMachineFrame
   | RuntimeUsageFrame
   | RuntimeLimitResetResultFrame
-  | RuntimeAccountResultFrame;
+  | RuntimeAccountResultFrame
+  | RuntimeLoginFrame;

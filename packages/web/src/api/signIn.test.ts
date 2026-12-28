@@ -5,7 +5,7 @@ import { endSignIn, rememberSignIn } from "./signIn.ts";
 
 const alice = { id: "a", kind: "human", role: "owner", handle: "alice" } as const;
 const bob = { ...alice, id: "b", handle: "bob" };
-const drafts = ["drafts", "taskFormDrafts", "docEditDrafts", "docCommentDrafts"];
+const drafts = ["drafts", "taskFormDrafts", "docEditDrafts", "docCommentDrafts", "newDocDrafts"];
 
 function device() {
   const items = new Map<string, string>();
@@ -70,7 +70,11 @@ describe("Ending or verifying the page's own sign-in", () => {
 
   it("purges other people's drafts on verification and removes the key before erasing the rest on explicit sign-out", async () => {
     const { items, removed } = device();
+    // Each on its own, also of someone whose id begins like another one.
+    const [bobs, others] = ["pier.newDocDrafts.b:EDIT:D-1", ["pier.newDocDrafts.a:EDIT:D-1", "pier.newDocDrafts.a:COMMENT:D-1:3", "pier.newDocDrafts.bc:NEW:1"]];
+    for (const name of [bobs, ...others]) items.set(name, "text");
     await rememberSignIn("current", { actor: bob });
+    expect([items.has(bobs), others.filter((name) => items.has(name))]).toEqual([true, []]);
     for (const name of drafts) {
       expect(items.get(`pier.${name}.b`)).toBe("bob's text");
       expect(items.has(`pier.${name}.a`)).toBe(false);

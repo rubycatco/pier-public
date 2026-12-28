@@ -27,6 +27,12 @@
   }
 }
 
+/* Over a page's rule that fields are 16px on a phone, so that iOS does not zoom in: a title is larger than that. */
+.title-field {
+  field-sizing: content;
+  font-size: inherit;
+}
+
 @layer base {
   time { @apply font-mono tracking-[-0.02em]; }
   :root {

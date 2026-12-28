@@ -218,6 +218,15 @@ describeWeb("A Doc's @media print RFC-memo paper styles in WebKit", () => {
           }),
         )
         .toBe("none");
+
+      // The notices over the page's header stay off the paper too, on a phone and on a desktop.
+      const lost = page.getByText("The connection to the server is lost.");
+      await desktop.setOffline(true);
+      for (const width of [375, 1280]) {
+        await page.setViewportSize({ width, height: 812 });
+        await lost.waitFor({ state: "attached" });
+        await expect.poll(() => lost.isVisible(), { message: `at ${width} px` }).toBe(false);
+      }
     } finally {
       await desktop.close();
     }

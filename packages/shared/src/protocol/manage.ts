@@ -10,7 +10,7 @@ import type { RuntimeUsageWindowDto } from "./runtimeUsage.ts";
 import type { CredentialLimitDto } from "./index.ts";
 
 /** The runtimes a daemon can start (its `RUNTIME_KINDS`); it refuses any other when a Run starts. */
-export const AGENT_RUNTIMES = ["claude", "codex", "antigravity", "pi", "kimi", "dsh", "minimax-code"] as const;
+export const AGENT_RUNTIMES = ["claude", "codex", "antigravity", "pi", "kimi", "dsh", "minimax-code", "grok"] as const;
 
 /** One of them. */
 export type AgentRuntime = (typeof AGENT_RUNTIMES)[number];

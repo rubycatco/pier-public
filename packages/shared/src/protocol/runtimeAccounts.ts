@@ -1,9 +1,10 @@
 /**
- * The accounts a runtime on a machine may be signed in to, and switching it to another one (T-649; Codex with T-749).
- * The owner keeps several accounts of a runtime on a machine with magpie (github.com/yetone/magpie), which moves the
- * runtime's own sign-in between them; Pier holds no credential and only asks the machine's daemon to run magpie there. Listing and switching
- * share one pair of frames: `runtime:account_request` names `switch_to` to switch, and nothing to list. A daemon that
- * says `RUNTIME_ACCOUNTS_FEATURE` understands them; magpie may still be missing there, which the answer says.
+ * The accounts a runtime on a machine may be signed in to, and switching it to another one (T-649). Claude only: Codex
+ * is put on another account by a code (runtimeLogins.ts). The owner keeps several accounts of a runtime on a machine
+ * with magpie (github.com/yetone/magpie), which moves the runtime's own sign-in between them; Pier holds no credential
+ * and only asks the machine's daemon to run magpie there. Listing and switching share one pair of frames:
+ * `runtime:account_request` names `switch_to` to switch, and nothing to list. A daemon that says
+ * `RUNTIME_ACCOUNTS_FEATURE` understands them; magpie may still be missing there, which the answer says.
  *
  * A switch changes what new runtime processes on the machine sign in with; one already open keeps its account until it
  * is closed. The daemon counts the sign-ins it switched to (a generation): a session opened before the latest is on the
@@ -29,7 +30,7 @@ export const RUNTIME_ACCOUNTS_FEATURE = "runtime_accounts";
  * The runtimes whose accounts Pier lists and switches, and magpie's name for each (`magpie accounts <agent>`). How a
  * runtime's sign-in is checked after a switch is the daemon's (daemon/src/runtime/runtimeAccounts.ts).
  */
-export const MAGPIE_AGENTS: Readonly<Record<string, string>> = { claude: "claude", codex: "codex" };
+export const MAGPIE_AGENTS: Readonly<Record<string, string>> = { claude: "claude" };
 
 /** The runtimes whose accounts Pier lists and switches. */
 export const SWITCHABLE_RUNTIMES: readonly string[] = Object.keys(MAGPIE_AGENTS);
@@ -61,7 +62,7 @@ export interface RuntimeAccountDto {
   readonly lapsed?: boolean | undefined;
   /** The account's allowances as magpie last read them (T-828); absent when magpie reported none, or is older. */
   readonly windows?: readonly RuntimeAccountWindowDto[] | undefined;
-  /** What is left of a balance, in magpie's words, such as Codex's `26010.96 credits`. */
+  /** What is left of a balance, in magpie's words, such as `26010.96 credits`. */
   readonly balance?: string | undefined;
   /** When magpie last read the account's usage: it reads accounts not in use less often. */
   readonly read_at?: string | undefined;
@@ -70,8 +71,7 @@ export interface RuntimeAccountDto {
 /**
  * `listed`: here are the accounts. `switched`: the runtime is signed in to the account asked for now, checked by a new
  * process of the runtime's. `same`: it already was, and nothing changed. `unknown_account`, `lapsed`: nothing was
- * done. `unavailable`: magpie is not installed or did not answer, and nothing changed. `unsupported`: not this runtime,
- * or not by this daemon, which is older than the server.
+ * done. `unavailable`: magpie is not installed or did not answer, and nothing changed. `unsupported`: not this runtime.
  * `failed`: magpie refused, as when the keychain is locked; nothing changed. `unknown`: the switch was made or may have
  * been, and the new sign-in could not be checked: look at the list again.
  */
