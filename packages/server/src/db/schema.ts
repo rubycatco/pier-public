@@ -65,6 +65,7 @@ import {
   type NotWoken,
   type PanelFindingDto,
   type PanelSubjectDto,
+  type ClaudeAccountRef,
   type RuntimeCatalogDto,
   type TaskMergedPrDto,
   type TaskResult,
@@ -119,6 +120,8 @@ export interface PendingDelivery {
    * runtime took (`run:received`): stopped before it does, the turn leaves them owed (T-1799, runs/stopRun.ts).
    */
   readonly untaken?: readonly UntakenDelivery[];
+  /** When each delivery was let through: a wait for a limit that had run out by then may end with its turn (runs/credentialLimits.ts). */
+  readonly admitted?: readonly { readonly delivery: number; readonly at: string }[];
 }
 
 export interface UntakenDelivery {
@@ -215,6 +218,11 @@ export const actors = pgTable(
     model: text("model"),
     /** The runtime's own name for a reasoning effort; null leaves it to the runtime. */
     effort: text("effort"),
+    /**
+     * Agents only: the Claude accounts its owner chose for it, in the order to use them (T-2321); one at most until Pier goes
+     * on to the next by itself (T-2322). Null: its computer's default. Also for an agent on another runtime: its reviews.
+     */
+    claudeAccounts: jsonb("claude_accounts").$type<readonly ClaudeAccountRef[]>(),
     description: text("description"),
     /** Optional custom seed for deterministic pixel avatars; null derives from `handle`. */
     avatarSeed: text("avatar_seed"),
@@ -522,7 +530,7 @@ export const runs = pgTable(
       .references(() => runners.id),
     /** Local process-group marker, or a cloud sandbox id in Phase 2. */
     externalRef: text("external_ref"),
-    /** What concurrency admission counts by. */
+    /** The account it runs on (runs/credentialLimits.ts), and what concurrency admission counts by. */
     credentialKey: text("credential_key"),
     /** Left over from an earlier design: always NULL, and nothing reads it. */
     leaseEpoch: bigint("lease_epoch", { mode: "number" }),
@@ -1407,6 +1415,8 @@ export const panelRuns = pgTable(
     /** Invitation order (`0, 1, ...`) so model rows render deterministically. */
     ordinal: integer("ordinal").notNull().default(0),
     runtime: text("runtime").notNull(),
+    /** The account it runs on, as in `runs.credential_key`. Null: the machine's own sign-in, also from before accounts (T-2321). */
+    credentialKey: text("credential_key"),
     model: text("model"),
     priceVersion: text("price_version"),
     status: text("status", { enum: PANEL_RUN_STATUSES }).notNull(),

@@ -66,15 +66,15 @@ describe("receiptWaits (T-1756)", () => {
 
   it("gives every other reason in the words the Runs page uses", () => {
     expect(waitOf(queued("runner_offline"))).toEqual({
-      label: "keel · Machine offline",
+      label: "keel · Computer offline",
       busy: false,
       target: null,
-      text: "the machine laptop is not connected",
+      text: "the computer laptop is not connected",
       inTask: false,
     });
     expect(waitOf(queued("runner_paused", { paused_by: "owner" }))).toMatchObject({
-      label: "keel · Machine paused",
-      text: "the machine laptop is paused by an owner and takes no new work until the pause is lifted",
+      label: "keel · Computer paused",
+      text: "the computer laptop is paused by an owner and takes no new work until the pause is lifted",
     });
     expect(waitOf(queued("backoff", { until: "2026-12-23T16:30:00.000Z" }))).toMatchObject({
       label: "keel · Retrying after a failure",

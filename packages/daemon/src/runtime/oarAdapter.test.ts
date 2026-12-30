@@ -76,6 +76,25 @@ describe("opening a session", () => {
     expect(seen[0]?.model).toBeUndefined();
   });
 
+  it("goes on in a copy under a new id where asked, and tells Claude Code that the account is another (T-2322)", async () => {
+    const given: Parameters<Runtime["session"]>[1][] = [];
+    const scripted = scriptedRuntime({ id: "claude", turn: () => {} });
+    const runtime: Runtime = {
+      ...scripted,
+      session: (installation, options) => {
+        given.push(options);
+        const { fork: _fork, launchArgs: _launchArgs, resume: _resume, ...rest } = options;
+        return scripted.session(installation, rest);
+      },
+    };
+    await open(runtime, { ...OPTIONS, resume: "of-team-1", fork: true });
+    await open(runtime, { ...OPTIONS, resume: "its-own" });
+    expect(given[0]).toMatchObject({ resume: "of-team-1", fork: {}, launchArgs: ["--allow-account-switch"] });
+    expect(given[1]).toMatchObject({ resume: "its-own" });
+    expect(given[1]).not.toHaveProperty("fork");
+    expect(given[1]).not.toHaveProperty("launchArgs");
+  });
+
   it("starts the runtime in a sandbox of the Run's own where asked, but not one set to sandbox itself (T-1138)", async () => {
     const directory = await mkdtemp(join(tmpdir(), "pier-sandbox-open-"));
     const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
@@ -327,9 +346,9 @@ process.exit(1);
       ],
     });
     const loggedOut: Runtime = { ...runtime, listModels: async () => ({ kind: "unauthenticated" }) };
-    expect(await oarDriver(loggedOut).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: "It is not logged in on this machine.", signed_out: true });
+    expect(await oarDriver(loggedOut).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: "It is not logged in on this computer.", signed_out: true });
     const missing: Runtime = { ...runtime, installation: async () => ({ kind: "not_found" }) };
-    expect(await oarDriver(missing).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: "It is not installed on this machine." });
+    expect(await oarDriver(missing).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: "It is not installed on this computer." });
   });
 
   it("gives the runtime 45 s to list, and lets a failed listing throw so that the daemon keeps the list it had", async () => {
@@ -382,7 +401,7 @@ process.exit(1);
     const runtime: Runtime = { ...scriptedRuntime({ turn: () => {} }), installation: async () => ({ kind: "not_found" }) };
 
     await expect(oarDriver(runtime).open(OPTIONS, () => {})).rejects.toThrow(RuntimeUnavailableError);
-    await expect(oarDriver(runtime).open(OPTIONS, () => {})).rejects.toThrow(/not installed on this machine/);
+    await expect(oarDriver(runtime).open(OPTIONS, () => {})).rejects.toThrow(/not installed on this computer/);
     // A service has only the PATH of the terminal it was installed from: one installed since, or only on an
     // interactive shell's PATH (nvm, mise), is not found (T-712).
     await expect(oarDriver(runtime).open(OPTIONS, () => {})).rejects.toThrow(/run pier daemon install again\.$/);
@@ -400,7 +419,7 @@ process.exit(1);
           return { kind: "not_found" };
         },
       };
-      await expect(oarDriver(runtime).open(OPTIONS, () => {})).rejects.toThrow(/not installed on this machine/);
+      await expect(oarDriver(runtime).open(OPTIONS, () => {})).rejects.toThrow(/not installed on this computer/);
     }
 
     const { antigravity, ...others } = given;
@@ -1282,7 +1301,7 @@ describe("a runtime's account usage", () => {
   it("says why there is none: a login to renew, a version too old, a token expired", () => {
     expect(usageDto("codex", { kind: "reauth_required", reason: "credentials_missing" })).toEqual({
       status: "reauth_required",
-      reason: "Log in to codex again on this machine (credentials missing).",
+      reason: "Log in to codex again on this computer (credentials missing).",
     });
     expect(usageDto("claude", { kind: "unsupported", reason: "version_unsupported", installedVersion: "2.1.0", requiredVersion: "2.1.300" })).toEqual({
       status: "unsupported",
@@ -1312,7 +1331,7 @@ describe("a runtime's account usage", () => {
     expect(await oarDriver(failing).accountUsage?.({ timeoutMs: 10 })).toEqual({ status: "unavailable", reason: "It did not report its usage in time." });
 
     const missing = withUsage({ installation: async () => ({ kind: "not_found" }), accountUsage: async () => codexSnapshot as never });
-    expect(await oarDriver(missing).accountUsage?.({ timeoutMs: 10 })).toEqual({ status: "unavailable", reason: "It is not installed on this machine." });
+    expect(await oarDriver(missing).accountUsage?.({ timeoutMs: 10 })).toEqual({ status: "unavailable", reason: "It is not installed on this computer." });
 
     expect(oarDriver(withUsage({})).accountUsage).toBeUndefined();
   });

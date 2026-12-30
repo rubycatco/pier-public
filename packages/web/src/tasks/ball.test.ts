@@ -7,7 +7,8 @@ import type { TaskCard } from "./board.ts";
 import { arrangeDesk, deskOrder, emptyRequestNote, groupByWork, phoneStep, waitingOnYou } from "./desk.ts";
 import { allCards, byWork } from "./byWork.ts";
 import { arrangeBoard } from "./board.ts";
-import { doingNow } from "../runs/activity.ts";
+import { doingNow, type ShownTaskQueuedWake } from "../runs/activity.ts";
+import { taskLine } from "./taskLine.ts";
 
 const NOW = Date.parse("2026-12-17T08:00:00.000Z");
 const agents = new Set(["ada", "bob"]);
@@ -63,6 +64,21 @@ const card = (t: TaskDto, overrides: Partial<Omit<TaskCard, "ball">> = {}, seen:
   });
   return { ...made, ball: place };
 };
+
+describe("a Task whose agent waits for its Claude account", () => {
+  it("has a cross for an account to be set right, and none while its usage is still to be read (T-2377)", () => {
+    const line = (more: Partial<ShownTaskQueuedWake>) => {
+      const queued: ShownTaskQueuedWake = { agent_handle: "ada", reason: "account_unavailable", since: new Date(NOW - 20_000).toISOString(), until: null, account: "team", runner_name: "mini", heldBy: [], busyTarget: null, ...more };
+      const waiting = card(task(1, "in_progress"), { queued });
+      const { status, tone } = taskLine(waiting, ballOf(waiting, { now: NOW, zone: "UTC" }), { now: NOW, zone: "UTC" });
+      return [status, tone];
+    };
+    expect(line({ account_obstacle: "usage_unread" })).toEqual(["Usage check pending", "plain"]);
+    expect(line({ account_obstacle: "usage_unread", until: new Date(NOW + 900_000).toISOString() })).toEqual(["Account unavailable", "quiet"]);
+    expect(line({ account_obstacle: "signed_out" })).toEqual(["Account unavailable", "failed"]);
+    expect(line({ reason: "usage_limit", until: new Date(NOW + 900_000).toISOString() })).toEqual(["Usage limit", "quiet"]);
+  });
+});
 
 const wake = (dueMs: number, reason: string, every: string | null = null): WakeDto => ({
   number: 1,

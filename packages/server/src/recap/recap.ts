@@ -10,6 +10,7 @@ import { requireOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { TRACE_RETENTION_MS } from "../runs/wakeTraces.ts";
+import type { DayWindow } from "../usage/spentByDay.ts";
 import { parseUsageTimeZone, reportDay, shiftDateKey, startOfDayInZone } from "../usage/workspaceUsage.ts";
 import { atWork, longestOf, msWithin, type DaySpan, type Turn } from "./atWork.ts";
 import { decisionsOfDay, doneOfDay, mergedOfDay, pullRequestOf } from "./lists.ts";
@@ -36,7 +37,7 @@ export async function getRecap(db: DbPool, reader: Actor, query: { readonly day:
   const span: DaySpan = { since, until: Math.min(end, now.getTime()), end, hours };
   // Wake records go after a week, counted in hours: after a day of 25, the sixth day before has lost some too.
   const traced = startOfDayInZone(shiftDateKey(day, TRACED_DAYS), formatter) > now && since >= now.getTime() - TRACE_RETENTION_MS;
-  const recap = await db.transaction((tx) => readRecap(tx, reader.id, span, starts, traced), { isolationLevel: "repeatable read", accessMode: "read only" });
+  const recap = await db.transaction((tx) => readRecap(tx, reader.id, span, { days: starts, end: new Date(end), now }, traced), { isolationLevel: "repeatable read", accessMode: "read only" });
   return {
     day,
     time_zone: timeZone,
@@ -51,7 +52,7 @@ async function readRecap(
   tx: DbTx,
   readerId: string,
   span: DaySpan,
-  starts: readonly Date[],
+  week: DayWindow,
   traced: boolean,
 ): Promise<Omit<RecapResponse, "day" | "time_zone" | "since" | "until" | "hours">> {
   const [since, until] = [new Date(span.since), new Date(span.until)];
@@ -59,8 +60,8 @@ async function readRecap(
   // Turns that took no time, by a clock ahead or with no start on record, do not say when anyone was at work: then the
   // day's running time is not known, and it is not said that nobody was.
   const turns = recorded?.length && recorded.every((turn) => msWithin(turn, span) === 0) ? undefined : recorded;
-  const gaps = await gapsBetween(tx, starts[0]!, until);
-  const tokens = await tokensOfDay(tx, starts, until, gaps);
+  const gaps = await gapsBetween(tx, week.days[0]!, until);
+  const tokens = await tokensOfDay(tx, week, gaps);
   const decisions = await decisionsOfDay(tx, since, until);
   const done = await doneOfDay(tx, since, until);
   const merged = await mergedOfDay(tx, since, until);

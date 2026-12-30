@@ -13,8 +13,10 @@ import {
   doingBriefly,
   doingNow,
   heldByForWake,
+  awaitsUsageCheck,
   queuedWakeForTask,
   WAKE_WAIT_LABEL,
+  wakeWaitLabel,
 } from "./activity.ts";
 
 const NOW = Date.parse("2026-12-06T17:10:00.000Z");
@@ -201,6 +203,17 @@ describe("busyTargetForWake, queuedWakeForTask, and BusyWaitNote (T-78)", () => 
 
     // Live `/api/runs` clears stale snapshots once nothing waits.
     expect(queuedWakeForTask(unassignedTask, [threadRun], [])).toBeUndefined();
+  });
+
+  it("tells an account whose usage is still to be read from one that cannot be used, live and from a snapshot (T-2377)", () => {
+    const waits = { reason: "account_unavailable", account: "team", account_obstacle: "usage_unread", until: null } as const;
+    const live = queuedWakeForTask({ workroom_conversation_id: "room-80", queued_wake: null }, [], [{ ...busyWake([]), ...waits }])!;
+    const snapshot = queuedWakeForTask({ workroom_conversation_id: "room-80", queued_wake: { agent_handle: "max", since: "2026-12-06T17:08:00.000Z", ...waits } }, undefined, undefined)!;
+    expect([live, snapshot].map((wake) => [wakeWaitLabel(wake), awaitsUsageCheck(wake), wake.account])).toEqual([["Usage check pending", true, "team"], ["Usage check pending", true, "team"]]);
+    // With a time it could not be read, and an older server gives no obstacle.
+    for (const other of [{ ...waits, until: "2026-12-06T17:25:00.000Z" }, { ...waits, account_obstacle: "signed_out" as const }, { reason: waits.reason }]) {
+      expect([wakeWaitLabel(other), awaitsUsageCheck(other)]).toEqual(["Account unavailable", false]);
+    }
   });
 
   it("renders BusyWaitNote with a clickable link for visible targets and matches CLI formatWakeWait word for word", () => {

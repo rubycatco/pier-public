@@ -4,7 +4,9 @@
  * longer offered stays a choice, so that opening the form never changes it.
  */
 
-import type { RunnerDto, RuntimeModelDto } from "@pier/shared/protocol";
+import { OWN_CLAUDE_ACCOUNT, type RunnerDto, type RuntimeModelDto } from "@pier/shared/protocol";
+
+import { accountName, CLAUDE } from "./claudeAccounts.ts";
 
 interface Choice {
   /** Null: the runtime's default. */
@@ -22,11 +24,19 @@ interface Choices {
 const DEFAULT = "Default";
 const defaultNamed = (name: string | undefined): string => (name === undefined ? DEFAULT : `${DEFAULT} (${name})`);
 
-/** What the runtime offers on the computer, or why that is not known. */
-function offered(runner: RunnerDto | undefined, runtime: string): { readonly models: readonly RuntimeModelDto[] } | { readonly note: string } {
+/**
+ * What the runtime offers on the computer, or why that is not known. `account` is the Claude account the agent uses
+ * first, as its plan may offer other models than the computer's own sign-in.
+ */
+function offered(runner: RunnerDto | undefined, runtime: string, account?: string): { readonly models: readonly RuntimeModelDto[] } | { readonly note: string } {
   if (runner === undefined) return { note: "Pick a computer to see its models." };
   if (runner.disabled_runtimes?.includes(runtime)) {
     return { note: `This runtime is off on ${runner.name}. The agent will wait until you turn it on in Computers or choose another computer or runtime.` };
+  }
+  if (runtime === CLAUDE && account !== undefined && account !== OWN_CLAUDE_ACCOUNT) {
+    const catalog = runner.claude_accounts?.accounts.find(({ name }) => name === account)?.catalog;
+    if (catalog === undefined) return { note: `${runner.name} did not say what ${accountName(account)} offers.` };
+    return catalog.status === "ok" ? { models: catalog.models } : { note: catalog.reason };
   }
   const catalog = runner.runtimes?.[runtime];
   if (catalog === undefined) {
@@ -38,8 +48,8 @@ function offered(runner: RunnerDto | undefined, runtime: string): { readonly mod
 const keeping = (options: Choice[], current: string | null): Choice[] =>
   current === null || options.some((option) => option.value === current) ? options : [...options, { value: current, label: `${current} (not offered)` }];
 
-export function modelChoices(runner: RunnerDto | undefined, runtime: string, current: string | null): Choices {
-  const found = offered(runner, runtime);
+export function modelChoices(runner: RunnerDto | undefined, runtime: string, current: string | null, account?: string): Choices {
+  const found = offered(runner, runtime, account);
   if ("note" in found) return { options: keeping([{ value: null, label: DEFAULT }], current), note: found.note };
   const usual = found.models.find((model) => model.default === true);
   return {
@@ -54,8 +64,8 @@ export function modelChoices(runner: RunnerDto | undefined, runtime: string, cur
 }
 
 /** The efforts the chosen model takes; with no model chosen, those of the one the runtime would use, when it says. */
-export function effortChoices(runner: RunnerDto | undefined, runtime: string, model: string | null, current: string | null): Choices {
-  const found = offered(runner, runtime);
+export function effortChoices(runner: RunnerDto | undefined, runtime: string, model: string | null, current: string | null, account?: string): Choices {
+  const found = offered(runner, runtime, account);
   if ("note" in found) return { options: keeping([{ value: null, label: DEFAULT }], current) };
   const entry = model === null ? found.models.find((m) => m.default === true) : found.models.find((m) => m.id === model);
   const levels = [...new Set(entry?.effort_levels)];
@@ -69,16 +79,16 @@ export function effortChoices(runner: RunnerDto | undefined, runtime: string, mo
 }
 
 /** The effort to keep once the model changes: the same one when the new model takes it, else the default. */
-export function effortAfterModelChange(runner: RunnerDto | undefined, runtime: string, model: string | null, effort: string | null): string | null {
-  return effortChoices(runner, runtime, model, null).options.some((option) => option.value === effort) ? effort : null;
+export function effortAfterModelChange(runner: RunnerDto | undefined, runtime: string, model: string | null, effort: string | null, account?: string): string | null {
+  return effortChoices(runner, runtime, model, null, account).options.some((option) => option.value === effort) ? effort : null;
 }
 
 /**
  * An agent's model by the name its edit form gives it (`Fable 5.2`, `Default (Fable 5.2)`), so the list and the form
  * agree; the id when the computer does not list it.
  */
-export function modelLabel(runner: RunnerDto | undefined, runtime: string, model: string | null): string {
-  const found = offered(runner, runtime);
+export function modelLabel(runner: RunnerDto | undefined, runtime: string, model: string | null, account?: string): string {
+  const found = offered(runner, runtime, account);
   if (model === null) {
     const usual = "note" in found ? undefined : found.models.find((entry) => entry.default === true);
     const named = defaultNamed(usual?.display_name ?? usual?.id);

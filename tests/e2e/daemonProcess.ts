@@ -10,7 +10,7 @@
 import { fileURLToPath } from "node:url";
 
 import { startDaemon, type DaemonOptions } from "../../packages/daemon/src/daemon.ts";
-import { endRunProcesses } from "../../packages/daemon/src/runs/host/runProcesses.ts";
+import { endRunProcesses } from "../../packages/daemon/src/runs/host/endRunProcesses.ts";
 
 const { driverModule, ...options } = JSON.parse(process.argv[2] ?? "{}") as Omit<DaemonOptions, "runProcess"> & { readonly driverModule: string };
 const daemon = await startDaemon({

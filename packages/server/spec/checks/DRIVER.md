@@ -34,7 +34,7 @@ Whoever acts is given as `"by": "<handle of a person>"` or `"turn": "<id of a tu
 
 | Request | Answer, besides `ok` |
 |---|---|
-| `{"op":"setup","people":["alice"],"agents":["ada","bo"],"channels":{"general":["ada","bo"]},["slots":1]}` Always first, once. The first of the people is the owner. People are members of every channel, agents of those that list them. All agents are on one machine. `slots`: how many turns in Tasks it runs at once (SESSIONS 4); without it, as many as there are. | |
+| `{"op":"setup","people":["alice"],"agents":["ada","bo"],"channels":{"general":["ada","bo"]},["slots":1],["accounts":["own","team"]]}` Always first, once. The first of the people is the owner. People are members of every channel, agents of those that list them. All agents are on one machine. `slots`: how many turns in Tasks it runs at once (SESSIONS 4); without it, as many as there are. `accounts`: see below; without it there is one, which all agents use. | |
 | `{"op":"watch","agent":"ada","channel":"general","on":true}` `false` stops it. | |
 | `{"op":"follow","agent":"ada","thread":"<root id>","on":false}` `true` starts again. | |
 
@@ -104,12 +104,21 @@ So your implementation needs a clock that the driver can move. It stays moved wh
 | Request | Answer, besides `ok` |
 |---|---|
 | `{"op":"wakes"}` | `turns` |
-| `{"op":"end","turn":"<id>","ok":true,["untaken":["<message id>"]]}` The machine says that the turn ended well; `false`: that it failed. `untaken`: messages the turn was handed after it had begun, and never took (SESSIONS 3). It has done nothing between being handed them and this. Those you hold for the next turn anyway need nothing. | |
+| `{"op":"end","turn":"<id>","ok":true,["limit":60],["untaken":["<message id>"]]}` The machine says that the turn ended well; `false`: that it failed, or, with `limit`, that it ran out: the agent program says that the limit is over in so many minutes (SESSIONS 2). `untaken`: messages the turn was handed after it had begun, and never took (SESSIONS 3). It has done nothing between being handed them and this. Those you hold for the next turn anyway need nothing. | |
 | `{"op":"lose","which":"<turn id>"}` The machine came back without that turn (SESSIONS 3). The others go on. | |
 | `{"op":"stop","by":"alice","which":"<turn id>",["untaken":["<message id>"]]}` Stops the turn (SESSIONS 5). `untaken`: as with `end`; the machine had not said yet that they were taken. | |
 | `{"op":"forget","agent":"ada"}` The agent program has none of the agent's sessions any more. Comes only between its turns. Its memory is untouched. | |
 
 `end` and `lose` can come for a turn that has ended already. Then nothing changes, and you may answer that it is refused.
+
+**Accounts** (SESSIONS 2)
+
+| Request | Answer, besides `ok` |
+|---|---|
+| `{"op":"choose_account","by":"alice","agent":"ada","account":"team",["next":["own"]]}` Which account the agent uses from its next turn on. `next`: those it goes on to, in this order, while the ones before have nothing left or cannot be used. Without it, `account` is the only one. | |
+| `{"op":"account","account":"team","now":"gone"}` What became of the account on the machine. `gone`: nobody is signed in to it, so it cannot be used. `back`: whoever was before is again. `another`: somebody else is. Nobody's act, like `end`. | |
+
+These come only when `setup` had `accounts`: the names of the accounts that the machine has for the agent program. The first is the machine's own, which agents use until the owner chooses. If yours knows of one account alone, answer such a `setup` with `"ok": true` and `"unsupported": true`: that scenario is left out.
 
 **Memory** (SESSIONS 9)
 
@@ -192,5 +201,6 @@ Starts every turn that can start now, and answers with them:
 - `input` is the whole text the agent program would be handed, letter by letter: memory, how the Task stands, why it was woken, the messages. Not the standing instructions. The checks look for words in it that a person or an agent wrote, without regard to case, and never for your own.
 - Every turn is reported once. A turn goes on until `end`, `lose` or `stop`, also across a restart.
 - If you hand a call into a turn under way, report that turn again, with the same `turn` and `session`, the `hop` it has now, and in `why`, `messages` and `input` only what is new. If you hold it for the next turn, that is fine too: the checks take both. A call with a higher hop has to be held (WAKING 7).
-- Take any wait of yours before a failed turn is tried again as over.
+- `account` is the account the turn uses, as your server has recorded it. Leave it out when `setup` had no `accounts`.
+- Take any wait of yours before a failed turn is tried again as over. That for a limit is not one of these: only `pass` brings its end.
 - More turns than `slots` allows are not started. They come with a later `wakes`, when there is room.

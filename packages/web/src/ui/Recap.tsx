@@ -477,6 +477,7 @@ const WAITED_FOR: Readonly<Record<string, string>> = {
   runner_paused: "The computer was paused",
   backoff: "A short pause after an error",
   usage_limit: "Its account had reached a limit",
+  account_unavailable: "Its Claude account was not ready",
   runtime_disabled: "Its runtime was turned off",
   no_runner: "It had no computer",
 };
@@ -545,7 +546,7 @@ function Counting({ recap: { jobs, tokens, calls, waits, merged, time_zone: zone
             </>
           )}
           {tokens !== null && (
-            <li>Tokens count when the turn that used them ended. Token usage counts a whole run on the day it began, and headless panels too, so its number for the day differs.{tokens.partial && " Some turns of this day are not on record, so the real number is higher."}</li>
+            <li>Tokens count on the day the turn that used them ended, the same as on Token usage. Headless panels are in the total and belong to no agent.{tokens.partial && " Some turns around midnight are not on record, so a part of these tokens may belong to the day before or after."}</li>
           )}
           {merged !== null && <li>Pull requests are those Pier recorded as merged, for a Task or in a repository that a channel follows, some minutes after the merge.</li>}
           {calls !== null && <li>A call is a message that calls on an agent. An agent’s calls to itself and Pier’s own messages are left out.</li>}

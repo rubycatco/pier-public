@@ -112,6 +112,20 @@ describe("pier runners --usage (T-407)", () => {
     expect(shown[0]).toContain("claude (off)");
   });
 
+  it("reads each other Claude account of a computer that is signed in there too, by its name (T-2321)", async () => {
+    const accounts = [{ name: "computer" }, { name: "team" }, { name: "spare", problem: "signed_out" as const }];
+    const mini = { ...MINI, claude_accounts: { supported: true, default_account: { name: "team" }, accounts } };
+    const { context, asked, shown } = server((runtime) => (runtime === "claude" ? CLAUDE : CODEX), mini);
+    await runnersCommand(context, ["--usage", "--refresh"]);
+    const url = "/api/runners/id-mini/runtime-usage";
+    expect(asked).toEqual(["/api/runners", `${url}/claude?refresh=true`, `${url}/codex?refresh=true`, `${url}/claude?refresh=true&account=team`]);
+    expect(shown[0]).toContain('claude, account "team"');
+
+    const off = server(() => CODEX, { ...mini, disabled_runtimes: ["claude"] });
+    await runnersCommand(off.context, ["--usage"]);
+    expect(off.asked).toEqual(["/api/runners", `${url}/codex`]);
+  });
+
   it("reads the runtimes the Computers page shows a card for, and asks for a fresh read only with --refresh", async () => {
     const plain = server((runtime) => (runtime === "claude" ? CLAUDE : CODEX));
     await runnersCommand(plain.context, ["--usage"]);

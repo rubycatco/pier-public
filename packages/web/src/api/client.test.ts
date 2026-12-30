@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { RUNTIME_ACCOUNT_TIMING, RUNTIME_LOGIN_TIMING, RUNTIME_USAGE_TIMING } from "@pier/shared/protocol";
+import { RUNTIME_LOGIN_TIMING, RUNTIME_USAGE_TIMING } from "@pier/shared/protocol";
 
 import { createOpening } from "../kept/opening.ts";
 import { serverClock } from "../serverClock.ts";
@@ -58,17 +58,14 @@ describe("request deadlines", () => {
     }
   });
 
-  it("lets the server finish listing and switching accounts and spending a reset", async () => {
+  it("lets the server finish spending a reset and reading usage", async () => {
     const request = answering(200, {});
     const api = createApi("t", { fetch: request });
     const deadline = vi.spyOn(AbortSignal, "timeout");
     try {
-      await api.runtimeAccounts("runner", "codex");
-      await api.switchRuntimeAccount("runner", "codex", "work");
       await api.spendLimitReset("runner", "codex", { idempotency_key: "test-reset" });
       await api.runtimeUsage("runner", "codex", true);
-      const accounts = RUNTIME_ACCOUNT_TIMING.serverWaitMs + 10_000;
-      expect(deadline.mock.calls.map(([ms]) => ms)).toEqual([accounts, accounts, RUNTIME_USAGE_TIMING.resetTimeoutMs + 20_000, 30_000]);
+      expect(deadline.mock.calls.map(([ms]) => ms)).toEqual([RUNTIME_USAGE_TIMING.resetTimeoutMs + 20_000, RUNTIME_USAGE_TIMING.serverWaitMs + 10_000]);
       for (const [i, [, init]] of request.mock.calls.entries()) expect(init?.signal).toBe(deadline.mock.results[i]?.value);
     } finally {
       deadline.mockRestore();

@@ -22,7 +22,8 @@ import {
 } from "@pier/shared/protocol";
 
 import { lasted, runtimeName } from "../agents/agentDetails.ts";
-import { busyTargetForWake, describeRunActivity, heldByForWake, WAKE_WAIT_LABEL, type ShownRunActivity } from "./activity.ts";
+import { accountName, CLAUDE, hasOtherAccounts } from "../agents/claudeAccounts.ts";
+import { busyTargetForWake, describeRunActivity, heldByForWake, wakeWaitLabel, type ShownRunActivity } from "./activity.ts";
 
 export type TaskSlotsParseResult =
   | { readonly ok: true; readonly value: number }
@@ -85,12 +86,19 @@ export interface RuntimeSlotCounts {
   readonly summary: string;
 }
 
+/** An account that waits for a limit. `account` is what to call it, where the computer has several for the runtime. */
+export interface AccountLimit {
+  readonly limit: CredentialLimitDto;
+  readonly account?: string | undefined;
+}
+
 export interface ComputerRuntimeSlotGroup {
   /** Runtime key (`"claude"`, `"codex"`, `"antigravity"`, etc.), or `null` when an agent has no runtime set. */
   readonly runtime: string | null;
   readonly label: string;
   readonly counts: RuntimeSlotCounts | null;
-  readonly limit: CredentialLimitDto | null;
+  /** The accounts of the runtime here that wait for a limit, the computer's own sign-in first. */
+  readonly limits: readonly AccountLimit[];
   /** Runs holding a slot (`starting` or `running`), oldest `started_at` first. */
   readonly atWork: readonly SlotRunEntry[];
   /** Conversations waiting for a Run on this `(runner_id, runtime)`, oldest `since` first. */
@@ -134,7 +142,7 @@ function toSlotRunEntry(run: RunDto, nowMs: number, nowDate: Date): SlotRunEntry
 function toSlotQueuedEntry(wake: QueuedWakeDto, allRuns: readonly RunDto[], nowDate: Date): SlotQueuedEntry {
   return {
     wake,
-    label: WAKE_WAIT_LABEL[wake.reason],
+    label: wakeWaitLabel(wake),
     waitingFor: lasted(wake.since, null, nowDate),
     heldBy: heldByForWake(wake, allRuns),
     busyTarget: busyTargetForWake(wake, allRuns),
@@ -185,7 +193,7 @@ export function buildComputerRuntimeSlots({
   limits = [],
   nowMs = Date.now(),
 }: {
-  readonly runner: Pick<RunnerDto, "id" | "name" | "task_slots" | "runtimes">;
+  readonly runner: Pick<RunnerDto, "id" | "name" | "task_slots" | "runtimes" | "claude_accounts">;
   readonly agents?: readonly Pick<ManagedAgentDto, "handle" | "runtime" | "runner_name">[] | undefined;
   readonly runs: readonly RunDto[];
   readonly queued?: readonly QueuedWakeDto[] | undefined;
@@ -239,13 +247,17 @@ export function buildComputerRuntimeSlots({
       runnerQueued.filter((wake) => wake.runtime === runtime),
       (wake) => wake.since,
     ).map((wake) => toSlotQueuedEntry(wake, runs, nowDate));
-    const limit = runtime === null ? null : (runnerLimits.find((candidate) => candidate.runtime === runtime) ?? null);
+    const several = runtime === CLAUDE && hasOtherAccounts(runner);
+    const groupLimits = runnerLimits
+      .filter((limit) => limit.runtime === runtime)
+      .toSorted((a, b) => Number(a.account !== undefined) - Number(b.account !== undefined))
+      .map((limit): AccountLimit => ({ limit, ...(several || limit.account !== undefined ? { account: accountName(limit.account) } : {}) }));
 
     return {
       runtime,
       label: runtime === null ? "No runtime set" : runtimeName(runtime),
       counts: runtime === null ? null : computeSlotCounts(atWork, runner.task_slots),
-      limit,
+      limits: groupLimits,
       atWork,
       queued: groupQueued,
       idle,

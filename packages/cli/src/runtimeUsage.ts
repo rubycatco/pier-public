@@ -7,6 +7,7 @@
 import {
   balanceText,
   formatMinute,
+  OWN_CLAUDE_ACCOUNT,
   percentUsed,
   readAgo,
   resetCount,
@@ -21,8 +22,8 @@ import type { Client } from "./api.ts";
 
 /** One runtime on one machine: what the server answered, or why it could not. */
 export type RuntimeUsageEntry =
-  | { readonly runtime: string; readonly usage: RuntimeUsageResponse }
-  | { readonly runtime: string; readonly error: string };
+  | { readonly runtime: string; readonly account?: string; readonly usage: RuntimeUsageResponse }
+  | { readonly runtime: string; readonly account?: string; readonly error: string };
 
 export interface RunnerUsage {
   readonly runner: RunnerDto;
@@ -33,6 +34,15 @@ export interface RunnersUsageResponse {
   readonly runners: readonly RunnerUsage[];
 }
 
+/** What is read of a machine: each runtime the page shows a card for, and each of its other Claude accounts that is signed in. */
+function toRead(runner: RunnerDto): readonly { readonly runtime: string; readonly account?: string }[] {
+  const others = runner.disabled_runtimes?.includes("claude") === true ? [] : (runner.claude_accounts?.accounts ?? []);
+  return [
+    ...usageRuntimes(runner).map((runtime) => ({ runtime })),
+    ...others.filter(({ name, problem }) => name !== OWN_CLAUDE_ACCOUNT && problem === undefined).map(({ name }) => ({ runtime: "claude", account: name })),
+  ];
+}
+
 /**
  * Reads each machine's runtimes, those the page shows a card for, one after another: the server reads a machine's
  * runtimes one at a time anyway. A runtime that cannot be read says why on its own line; the others are still shown.
@@ -41,14 +51,15 @@ export async function readRunnersUsage(client: Client, { runners }: RunnersRespo
   const read: RunnerUsage[] = [];
   for (const runner of runners) {
     const usage: RuntimeUsageEntry[] = [];
-    for (const runtime of usageRuntimes(runner)) {
+    for (const each of toRead(runner)) {
       try {
-        const path = `/api/runners/${encodeURIComponent(runner.id)}/runtime-usage/${encodeURIComponent(runtime)}${refresh ? "?refresh=true" : ""}`;
-        usage.push({ runtime, usage: await client.get<RuntimeUsageResponse>(path) });
+        const query = new URLSearchParams({ ...(refresh ? { refresh: "true" } : {}), ...(each.account === undefined ? {} : { account: each.account }) }).toString();
+        const path = `/api/runners/${encodeURIComponent(runner.id)}/runtime-usage/${encodeURIComponent(each.runtime)}${query === "" ? "" : `?${query}`}`;
+        usage.push({ ...each, usage: await client.get<RuntimeUsageResponse>(path) });
       } catch (error) {
         // Refused for the caller as a whole: say so once, not on every line.
         if (isForbidden(error)) throw error;
-        usage.push({ runtime, error: error instanceof Error ? error.message : String(error) });
+        usage.push({ ...each, error: error instanceof Error ? error.message : String(error) });
       }
     }
     read.push({ runner, usage });
@@ -72,8 +83,9 @@ export function formatRunnersUsage({ runners }: RunnersUsageResponse, formatRunn
 }
 
 function formatEntry(entry: RuntimeUsageEntry, now: Date): string[] {
-  if ("error" in entry) return [`  ${entry.runtime}: not read: ${entry.error}`];
-  const { runtime, usage: response } = entry;
+  const runtime = entry.account === undefined ? entry.runtime : `${entry.runtime}, account "${entry.account}"`;
+  if ("error" in entry) return [`  ${runtime}: not read: ${entry.error}`];
+  const { usage: response } = entry;
   const { usage } = response;
   const read = `read ${readAgo(response.read_at, now)} (${formatMinute(response.read_at)})`;
   const lines: string[] = [];

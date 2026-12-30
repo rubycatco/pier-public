@@ -45,7 +45,7 @@ import { TaskNotFoundError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { annotateMergedPrs, mergedPrsOf, type LiveReleases } from "../release.ts";
 import type { RunActivityReader } from "../runs/runActivity.ts";
-import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
+import { causeShown, type WaitingWakesReader } from "../runs/waitingWakes.ts";
 import { openAsksSql, type OpenAsk } from "./asks.ts";
 import { isWatched, watchedPrsByRoom } from "./prWatch.ts";
 import { quietSinceOf } from "./quietSince.ts";
@@ -459,9 +459,8 @@ async function queuedWakesOf(
     if (taskId === undefined || handle === undefined || byTask.has(taskId)) continue;
     byTask.set(taskId, {
       agent_handle: handle,
-      reason: wake.cause.reason,
       since: wake.since.toISOString(),
-      until: wake.cause.reason === "backoff" ? wake.cause.until.toISOString() : null,
+      ...causeShown(wake.cause),
     });
   }
   return byTask;

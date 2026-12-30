@@ -19,7 +19,7 @@ import {
   type TaskResponse,
   type UpdateTaskBody,
 } from "@pier/shared/protocol";
-import { ALERT_TEXT, Icon, ChannelIcon, CHIP, CONTENT_TITLE, DANGER_BUTTON, FIELD, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working, PANEL } from "@pier/design/bits";
+import { ChannelIcon, CHIP, CONTENT_TITLE, DANGER_BUTTON, FIELD, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working, PANEL } from "@pier/design/bits";
 import { MoreMenu, reportFailure } from "@pier/design/kit";
 import { Select } from "@pier/design/kitSelect";
 
@@ -29,7 +29,7 @@ import { Markdown } from "../messages/Markdown.tsx";
 import { BOARD_HASH, hashForTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
-import { describeTaskActivity, queuedWakeForTask, type ShownTaskQueuedWake, WAKE_WAIT_LABEL } from "../runs/activity.ts";
+import { describeTaskActivity, queuedWakeForTask, type ShownTaskQueuedWake, wakeWaitLabel } from "../runs/activity.ts";
 import { askEntry, liveRunForTask } from "../runs/sideQuestion.ts";
 import { asksOf } from "../tasks/asks.ts";
 import { asksAnAgent, statusLabel } from "../tasks/board.ts";
@@ -44,6 +44,7 @@ import { ReferencesChip } from "./References.tsx";
 import { PINNED_HEADING, usePinnedRequest } from "./requestLayout.ts";
 import { messageOf, useActors, useNow, useRuns, useSession, useTask } from "./session.ts";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
+import { TaskDecisions } from "./TaskDecisions.tsx";
 import { TaskRequests } from "./TaskWaitingBox.tsx";
 import { TaskLabels } from "./TaskLabels.tsx";
 import { TaskReview } from "./TaskReview.tsx";
@@ -350,7 +351,7 @@ export function TaskOverview({
         )}
         {queued !== undefined && (
           <span role="status" className="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-ink-700 dark:text-ink-300">
-            <span className={`${CHIP} ${TONE.amber}`}>{WAKE_WAIT_LABEL[queued.reason]}</span>
+            <span className={`${CHIP} ${TONE.amber}`}>{wakeWaitLabel(queued)}</span>
             <span className="min-w-0 break-words">
               <Who handle={queued.agent_handle} /> waits since <time dateTime={queued.since}>{formatTime(queued.since)}</time>:{" "}
               {queued.reason === "busy" ? (
@@ -431,22 +432,7 @@ export function TaskOverview({
           <Markdown text={task.result.summary} />
         </div>
       )}
-      {task.decisions.length > 0 && (
-        <ul aria-label="Decisions" className={`mt-2 space-y-0.5 ${META}`}>
-          {task.decisions.map((each) => (
-            <li key={each.decided_at} className="break-words">
-              {each.decision === "approved" ? (
-                <Icon name="check" className="inline size-3.5 text-emerald-700 dark:text-emerald-400" />
-              ) : (
-                <Icon name="close" className={`inline size-3.5 ${ALERT_TEXT}`} />
-              )}{" "}
-              <Who handle={each.decided_by} /> {each.decision}
-              {each.request === null ? "" : ` “${each.request}”`}, <time dateTime={each.decided_at}>{formatTime(each.decided_at)}</time>
-              {each.note === null ? "" : ` · ${each.note}`}
-            </li>
-          ))}
-        </ul>
-      )}
+      <TaskDecisions decisions={task.decisions} />
       {heldUp.length > 0 && (
         <p className={`mt-2 break-words ${META}`}>
           Needs first:{" "}

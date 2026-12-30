@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { type RunnerDto } from "@pier/shared/protocol";
+import { claudeAccountOf, type RunnerDto } from "@pier/shared/protocol";
 import { CHIP, Icon, LINK, PRESSED_BUTTON, QUIET_BUTTON, TONE, Working } from "@pier/design/bits";
 
 import { limitNote } from "../agents/agentDetails.ts";
+import { accountProblem, heldLabel, type HeldAccounts } from "../agents/claudeAccounts.ts";
 import { modelLabel } from "../agents/modelChoices.ts";
 import { groupQueuedWaits } from "../manage/agentRows.ts";
 import { type ManagedAgentView } from "../manage/manageView.ts";
@@ -107,7 +108,7 @@ export function AgentRow({
             {agent.runtime !== null && (
               <>
                 <Dot />
-                <span className="break-all text-ink-700 dark:text-ink-300">{modelLabel(agentRunner, agent.runtime, agent.model)}</span>
+                <span className="break-all text-ink-700 dark:text-ink-300">{modelLabel(agentRunner, agent.runtime, agent.model, claudeAccountOf(agent.claude_accounts, agentRunner?.claude_accounts?.default_account))}</span>
               </>
             )}
             {agent.effort !== null && (
@@ -205,6 +206,19 @@ function Dot() {
   );
 }
 
+/** Why none of its accounts can be used, unless a chip on what waits says as much. */
+function AccountsHeld({ set, waits }: { readonly set: HeldAccounts; readonly waits: readonly string[] }) {
+  const label = heldLabel(set);
+  const { until } = set.held;
+  if (until === undefined && waits.includes(label)) return null;
+  return (
+    <span className={`${CHIP} ${TONE.amber}`} title={accountProblem(set, (iso) => formatTime(iso))}>
+      {label}
+      {until !== undefined && ` until ${formatTime(until)}`}
+    </span>
+  );
+}
+
 /** Whether the agent is at work, waits, or is held back, each said once. */
 function AgentState({ view }: { readonly view: ManagedAgentView }) {
   const { agent } = view;
@@ -246,6 +260,8 @@ function AgentState({ view }: { readonly view: ManagedAgentView }) {
           {view.usageLimit.failure === "rate_limited" ? "Rate limited" : "Usage limit"} until {formatTime(view.usageLimit.until)}
         </span>
       )}
+
+      {view.accountsHeld !== null && <AccountsHeld set={view.accountsHeld} waits={view.queued.map((wake) => wake.label)} />}
 
       {(agent.runtime === null || agent.runner_name === null) && view.configIssue !== null && view.queued.length === 0 && (
         <span className={`${CHIP} ${TONE.amber}`}>{view.configIssue}</span>

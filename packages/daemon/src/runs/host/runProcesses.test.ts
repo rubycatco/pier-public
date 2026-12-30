@@ -10,14 +10,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BackgroundProcesses } from "../../background/backgroundProcesses.ts";
 import { fileMemory, type AgentMemory } from "../../memory/agentMemory.ts";
-import { LoginGate } from "../../runtime/loginGate.ts";
-import type { RunEvent } from "../runSupervisor.ts";
+import { LoginGate, loginGates } from "../../runtime/loginGate.ts";
+import type { RunEvent, RunSpec } from "../runSupervisor.ts";
 import { runnerDigest } from "../../link/runnerDigest.ts";
 import { HOST_PROTOCOLS, line, readMessages, type FromProcess, type ToProcess } from "./hostProtocol.ts";
 import { findRunProcesses, killRunProcesses, type SweepOptions, type SweepResult } from "../processSweep.ts";
 import { processRecordPath } from "./runProcess.ts";
 import { unsentPath } from "./unsent.ts";
-import { endRunProcesses, startRunProcesses, type RunProcesses, type RunProcessesOptions } from "./runProcesses.ts";
+import { endRunProcesses } from "./endRunProcesses.ts";
+import { startRunProcesses, type RunProcesses, type RunProcessesOptions } from "./runProcesses.ts";
 
 /** The real sweep, unless a test says that something outlives it. */
 vi.mock("../processSweep.ts", async (original) => {
@@ -190,6 +191,32 @@ describe("a daemon taking over a Run's process (T-1138)", () => {
     expect(heard).toContainEqual({ type: "draining", on: false });
   });
 
+  it("says in the log which Run took long to answer, and takes it over all the same (T-2376)", async () => {
+    const said = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const now = Date.now;
+    await leftBehind((socket) => {
+      vi.spyOn(Date, "now").mockImplementation(() => now() + 2_000);
+      socket.write(line(hello([])));
+    });
+    const taken = await takeOver([]);
+    expect(taken.recoveredRunIds).toEqual([]);
+    expect(said.mock.calls.flat().join("\n")).toMatch(new RegExp(`Run ${RUN_ID}: its process took 2\\.\\d s to answer\\.`));
+  });
+
+  it("does not say that a Run answered which refused after as long (T-2376)", async () => {
+    const said = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const now = Date.now;
+    await leftBehind((socket) => {
+      vi.spyOn(Date, "now").mockImplementation(() => now() + 2_000);
+      socket.write(line({ type: "refused", reason: "not now" }));
+    });
+    const taken = await takeOver([]);
+    expect(taken.recoveredRunIds).toEqual([RUN_ID]);
+    const log = said.mock.calls.flat().join("\n");
+    expect(log).toContain("cannot be taken over (not now)");
+    expect(log).not.toContain("to answer");
+  });
+
   it("acknowledges no report whose frame could not be kept, so that the process keeps it", async () => {
     const heard = await leftBehind((socket) => socket.write(line(hello([{ seq: 1, event: given(1) }]))));
     const events: RunEvent[] = [];
@@ -306,6 +333,21 @@ describe("a daemon taking over a Run's process (T-1138)", () => {
     sockets[1]?.write(line({ type: "call", id: 6, call: { kind: "login_opened", token: "an-open" } }));
     await second;
     expect(begun).toBe(true);
+  });
+
+  it("answers at once a Run that an earlier daemon began, which still asks before it opens a session on Claude (T-2390)", async () => {
+    const heard = await leftBehind((socket) => {
+      socket.write(line(hello([])) + line({ type: "call", id: 5, call: { kind: "login_open", runtime: "claude", token: "an-open" } }));
+      socket.write(line({ type: "call", id: 6, call: { kind: "login_opened", token: "an-open" } }));
+    });
+    const gates = loginGates();
+    await takeOver([], { loginOf: (runtime: string) => gates.get(runtime) });
+    await vi.waitFor(() =>
+      expect(heard.filter((message) => message.type === "answer")).toEqual([
+        { type: "answer", id: 5, ok: true, value: 0 },
+        { type: "answer", id: 6, ok: true, value: null },
+      ]),
+    );
   });
 
   it("starts the next Run of a Task whose Run stopped itself only once its process has gone", async () => {
@@ -578,6 +620,49 @@ describe("the limit of a stop (T-1598)", () => {
     expect(ended(escaped)).toBe(false);
     expect(events).toEqual([]);
     expect(await leftRunIds()).toEqual([RUN_ID]);
+  });
+});
+
+/** The start of the next Run, in a Task or not, and whether its process was launched. */
+function next(taken: RunProcesses, launches: string[], taskRef: string | undefined, extra: Partial<RunSpec> = {}) {
+  const { taskRef: _none, ...conversation } = nextRun("T-9");
+  const work = outcomeOf(taken.start({ ...conversation, ...(taskRef === undefined ? {} : { taskRef }), ...extra }));
+  return { work, launched: () => launches.length > 0 };
+}
+
+describe("a Run that goes on with a session of another account (T-2322)", () => {
+  const OTHER_RUN_ID = "5e000000-0000-4000-8000-0000000000a3";
+  const FROM = { name: "team-1", who: "bob" };
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  it.each([undefined, "T-9"])("starts only once the process that had it is gone, whether it was stopped, ended itself or was never told to (%s)", async (taskRef) => {
+    const of = taskRef === undefined ? {} : { taskRef };
+    const heard = await leftBehind((socket) => socket.write(line(hello([], of))));
+    const launches: string[] = [];
+    const taken = await takeOver([], { stopLimits: { stopMs: 60_000 }, launch: ({ spec }) => (launches.push(spec.runId), launched()) });
+    // It says it stopped, and its process is still there.
+    const { work, launched: begun } = next(taken, launches, taskRef, { resume: "of-team-1", resumeAccount: FROM });
+    await vi.waitFor(() => expect(callsOf(heard)).toEqual(["stop"]));
+    await sleep(100);
+    expect(begun()).toBe(false);
+
+    await goAway();
+    expect(await work).toBe("launched");
+    expect(launches).toEqual([NEXT_RUN_ID]);
+  });
+
+  it("waits for no other agent's, for none of the agent's other work, and not at all when it goes on where it was", async () => {
+    await leftBehind((socket) => socket.write(line(hello([], { taskRef: "T-9" }))));
+    await leftBehind((socket) => socket.write(line(hello([], { runId: OTHER_RUN_ID }))), OTHER_RUN_ID);
+    const launches: string[] = [];
+    const taken = await takeOver([], { launch: ({ spec }) => (launches.push(spec.runId), launched()) });
+
+    expect(await next(taken, launches, "T-10", { resume: "of-team-1", resumeAccount: FROM }).work).toBe("launched");
+    expect(await next(taken, launches, undefined, { handle: "keel", resume: "of-team-1", resumeAccount: FROM }).work).toBe("launched");
+    expect(await next(taken, launches, undefined, { resume: "its-own" }).work).toBe("launched");
+    expect(disconnected).toBe(0);
   });
 });
 

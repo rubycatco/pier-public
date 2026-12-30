@@ -6,10 +6,12 @@
  * that library stays there.
  */
 
-import type { LimitResetOutcome, RunLogEntry, RuntimeCatalogDto, RuntimeUsageDto } from "@pier/shared/protocol";
+import type { ClaudeAccountProblem, ClaudeAccountRef, LimitResetOutcome, RunLogEntry, RuntimeCatalogDto, RuntimeUsageDto } from "@pier/shared/protocol";
 
 export const RUNTIME_KINDS = ["claude", "codex", "antigravity", "pi", "kimi", "dsh", "minimax-code", "grok"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
+/** The runtimes a daemon runs, to name to a server that asks for another. */
+export const RUNTIME_LIST = new Intl.ListFormat("en", { type: "conjunction" }).format(RUNTIME_KINDS);
 export const isRuntimeKind = (runtime: string): runtime is RuntimeKind => (RUNTIME_KINDS as readonly string[]).includes(runtime);
 
 export interface OpenSessionOptions {
@@ -34,6 +36,10 @@ export interface OpenSessionOptions {
   readonly effort?: string;
   /** Continue the conversation of an earlier session, named by its `id`. */
   readonly resume?: string;
+  /** With `resume`: in a copy of that conversation under a new id, which the source does not notice (T-2322). */
+  readonly fork?: boolean;
+  /** With `resume`: the Claude account that session is on, when it is another. Only `onClaudeAccount` takes it, and it forks. */
+  readonly resumeAccount?: ClaudeAccountRef;
   /** Told, in order, what the agent is given and what it does: the Run's transcript. */
   readonly onLog?: (entry: RunLogEntry) => void;
   /** Told whenever the root agent's one-line activity summary changes. */
@@ -232,7 +238,7 @@ export interface IsolatedPanelOptions {
   readonly signal?: AbortSignal;
   readonly onLog?: (entry: RunLogEntry) => void;
   readonly onActivity?: (summary: string | null, lastEventAt: number) => void;
-  /** Runs credential staging and session opening inside the runtime's login gate (`loginGate.ts`). */
+  /** Runs credential staging and session opening inside the runtime's login gate (`loginGate.ts`), or once its account is confirmed (`claudeAccounts.ts`). */
   readonly openInLogin?: <T>(open: () => Promise<T>) => Promise<T>;
 }
 
@@ -292,6 +298,21 @@ export type SignInAnswer =
   | { readonly outcome: "signed_in"; readonly email?: string; readonly plan?: string }
   | { readonly outcome: "failed" | "cancelled"; readonly reason?: string };
 
+/** The account a runtime would use, or why none can be told (`RuntimeDriver.signedIn`). */
+export type SignedIn =
+  | {
+      readonly ok: true;
+      /** Tells the account from any other, and says nothing else of it. */
+      readonly who: string;
+      readonly email?: string;
+      readonly organization?: string;
+      readonly plan?: string;
+    }
+  | { readonly ok: false; readonly problem: ClaudeAccountProblem; readonly reason: string };
+
+/** Changes to the daemon's environment for a runtime's process: null takes a variable away. */
+type EnvironmentChanges = Readonly<Record<string, string | null>>;
+
 export interface RuntimeDriver {
   /**
    * Opens a session. Events reach `onEvent` in the order the runtime reported them.
@@ -306,7 +327,12 @@ export interface RuntimeDriver {
    * `unavailable`; asking that failed in a way that may pass (a timeout, a crash) throws, and the caller keeps the
    * list it had (`runtimeModels.ts`).
    */
-  listModels?(cwd: string): Promise<RuntimeCatalogDto>;
+  listModels?(cwd: string, env?: EnvironmentChanges): Promise<RuntimeCatalogDto>;
+  /**
+   * Which account a session started in `cwd` with `env` would use (T-2321), by the runtime's own word, asked now.
+   * Absent: Pier runs this runtime on the machine's own sign-in only.
+   */
+  signedIn?(place: { readonly cwd: string; readonly env: EnvironmentChanges }): Promise<SignedIn>;
   /**
    * Answers one question from a copy of the conversation `sessionId`, without tools, and leaves the
    * conversation itself as it was. Never throws. Absent: the runtime cannot.
@@ -321,7 +347,7 @@ export interface RuntimeDriver {
    * How much of its account's limits the runtime has used, as it reports it now, trimmed to fit
    * `RUNTIME_USAGE_LIMITS`. Starts a short-lived process of the runtime's. Never throws. Absent: it cannot say.
    */
-  accountUsage?(options: { readonly timeoutMs: number }): Promise<RuntimeUsageDto>;
+  accountUsage?(options: { readonly timeoutMs: number; readonly env?: EnvironmentChanges }): Promise<RuntimeUsageDto>;
   /**
    * Spends one of the account's limit resets. Only on its owner's explicit request: it uses up something of
    * theirs. Never throws. Absent: Pier does not spend this runtime's resets.

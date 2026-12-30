@@ -224,6 +224,12 @@ It also decides what has to be in the first input. If an agent cannot go on from
 
 *SESSIONS 2.* When ten turns end in the same moment for one outside reason (see "What failed comes back"), nothing is wrong with any of them. What is no fault of the turn must not bring its conversation closer to being given up.
 
+## An account that cannot be used is waited for
+
+*SESSIONS 2.* It is tempting to go on with whichever account still works. But two accounts on one machine may be paid for by two people. A system that chooses between them by itself spends the money of one on the work of the other, and nobody sees it before the bill. A wait is seen at once, and the owner ends it with one choice.
+
+An order is that choice, made before. It names the accounts that may pay for this agent, so going on to the next one spends nobody's money that was not offered. An account outside it is still never used.
+
 ## The turn that was given up must not speak last
 
 *SESSIONS 2.* "I hear nothing of it" does not mean that it stands still. A laptop that was closed for an hour wakes up with its agents in the middle of a sentence. By then someone else has done the work. The server cannot reach them, but it can refuse them, and that is why every change says which turn makes it.

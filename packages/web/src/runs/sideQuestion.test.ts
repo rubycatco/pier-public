@@ -32,9 +32,9 @@ const failure = (status: number, message: string) => Object.assign(new Error(mes
 describe("the way to ask a Run", () => {
   it("is offered when the server allows it, and shown with the reason when it cannot be asked now", () => {
     expect(askEntry({ available: true })).toEqual({ kind: "ready" });
-    expect(askEntry({ available: false, allowed: true, reason: "The machine the Run is on is not connected." })).toEqual({
+    expect(askEntry({ available: false, allowed: true, reason: "The Run's computer is offline." })).toEqual({
       kind: "unavailable",
-      reason: "The machine the Run is on is not connected.",
+      reason: "The Run's computer is offline.",
     });
   });
 

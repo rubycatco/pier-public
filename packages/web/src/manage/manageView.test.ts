@@ -69,6 +69,19 @@ function makeRun(overrides: Partial<RunDto> & { id: string; agent_handle: string
   };
 }
 
+const claudeLimit = (account: string | undefined, until: string): CredentialLimitDto => ({
+  runner_id: "runner-mini", runner_name: "mini", runtime: "claude", failure: "quota", limit_type: null, reason: "", reset_reported: true,
+  since: "2026-12-08T17:00:00.000Z", until: `2026-12-08T${until}:00.000Z`, ...(account === undefined ? {} : { account }),
+});
+const onMini = (handle: string, runtime: string, claude_accounts?: ManagedAgentDto["claude_accounts"]): ManagedAgentDto => ({
+  handle, runtime, model: null, effort: null, runner_name: "mini", runner_id: "runner-mini", channels: [], role: "member", ...(claude_accounts === undefined ? {} : { claude_accounts }),
+});
+
+const unreadAccount = (agent_handle: string, until: string | null): QueuedWakeDto => ({
+  agent_handle, runner_id: "runner-mini", runner_name: "mini", runtime: "claude", for_task: true, conversation: null, since: "2026-12-08T17:59:50.000Z", until, held_by: [],
+  reason: "account_unavailable", account: "team", account_obstacle: "usage_unread",
+});
+
 describe("manageView helpers", () => {
   it("normalizes pairing codes, suggests clean runner names, and truncates build SHAs", () => {
     expect(normalizePairCode(" abcd-ef12 ")).toBe("ABCDEF12");
@@ -516,6 +529,48 @@ describe("manageView helpers", () => {
       totalAttention: 2,
       totalAdmin: 1,
     });
+  });
+
+  it("holds an agent up for its own Claude accounts only, and only when none of them can be used (T-2323)", () => {
+    const team = { name: "team", who: "t1" };
+    const spare = { name: "spare", who: "s1" };
+    const mini = makeRunner({
+      id: "runner-mini", name: "mini",
+      claude_accounts: { supported: true, directory: "/a", default_account: null, accounts: [{ name: "computer", who: "c1" }, { ...team }, { ...spare }] },
+    });
+    const gone = { name: "gone", who: "g1" };
+    const agents = [onMini("by-default", "claude"), onMini("on-team", "claude", [team]), onMini("either", "claude", [team, spare]), onMini("mixed", "claude", [gone, team]), onMini("lost", "claude", [gone]), onMini("codex", "codex", [gone])];
+    const views = buildManagedAgentViews({ agents, actors: [], runners: [mini], runs: [], queued: [], limits: [claudeLimit("team", "19:00")], nowMs: NOW_MS });
+    expect(views.map((view) => [view.agent.handle, view.usageLimit?.until.slice(11, 16), view.accountsHeld !== null, view.needsAttention])).toEqual([
+      ["by-default", undefined, false, false],
+      ["on-team", "19:00", false, true],
+      ["either", undefined, false, false],
+      ["mixed", "19:00", false, true],
+      ["lost", undefined, true, true],
+      ["codex", undefined, false, false],
+    ]);
+    // The computer's own sign-in waits: those on another account do not.
+    const own = buildManagedAgentViews({ agents, actors: [], runners: [mini], runs: [], queued: [], limits: [claudeLimit(undefined, "19:00")], nowMs: NOW_MS });
+    expect(own.filter((view) => view.usageLimit !== null).map((view) => view.agent.handle)).toEqual(["by-default"]);
+  });
+
+  it("goes by what the server says of an agent's own accounts, and does not call reading their usage a trouble (T-2377)", () => {
+    const team = { name: "team", who: "t1" };
+    const mini = makeRunner({
+      id: "runner-mini", name: "mini",
+      claude_accounts: { supported: true, directory: "/a", default_account: null, accounts: [{ name: "computer", who: "c1" }, { ...team }] },
+    });
+    const until = "2026-12-08T19:00:00.000Z";
+    const agents = [onMini("near", "claude", [{ ...team, standing: "used_up", until }]), onMini("reading", "claude", [{ ...team, standing: "to_read" }]), onMini("unread", "claude", [{ ...team, standing: "unread", until }])];
+    const views = buildManagedAgentViews({ agents, actors: [], runners: [mini], runs: [], queued: [unreadAccount("reading", null), unreadAccount("unread", until)], limits: [], nowMs: NOW_MS });
+    expect(views.map((view) => [view.agent.handle, view.usageLimit, view.accountsHeld?.held.standing, view.queued[0]?.label, view.needsAttention])).toEqual([
+      ["near", null, "used_up", undefined, true],
+      ["reading", null, undefined, "Usage check pending", false],
+      ["unread", null, "unread", "Account unavailable", true],
+    ]);
+    // Waiting for usage is a limit in the count over the list, though Claude Code reported none.
+    expect(buildAgentsSectionSummary(views.slice(0, 1)).attentionLabel).toBe("1 limited");
+    expect(filterManagedAgents(views, { ...DEFAULT_AGENT_LIST_FILTER, query: "usage limit" }).items.map((view) => view.agent.handle)).toEqual(["near"]);
   });
 
   it("filters channels by name, former_names, guide Doc, and visibility tabs", () => {

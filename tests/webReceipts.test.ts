@@ -313,7 +313,7 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         const latestRow = page.locator(`li[data-conv-seq="${latestPending.conv_seq}"]`);
         await latestRow.waitFor();
         // The agent has no machine to run on, and that is what the message waits for (T-1756).
-        await latestRow.locator("[data-receipt-summary]").getByText(`${agentCharlie.handle} · No machine set`).waitFor();
+        await latestRow.locator("[data-receipt-summary]").getByText(`${agentCharlie.handle} · No computer set`).waitFor();
         expect(await page.locator('[data-message-receipts="inline"]').count()).toBe(1);
 
         // Tap the row outside the clickable @mention link (T-152) to reveal the continued row's touch action bar.
@@ -325,7 +325,7 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         expect(await dialog.locator(`li[data-receipt-actor="${agentCharlie.handle}"]`).textContent()).toContain(
           "Not received yet",
         );
-        await dialog.getByText("the agent has no runtime or machine set, so it cannot be woken").waitFor();
+        await dialog.getByText("the agent has no runtime or computer set, so it cannot be woken").waitFor();
         await dialog.getByRole("button", { name: "Close" }).tap();
       } finally {
         await context.close();

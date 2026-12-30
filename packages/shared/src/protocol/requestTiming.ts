@@ -1,10 +1,3 @@
-/** How long the daemon gives magpie, and the runtime's own check of the sign-in, each; the server waits for all of it. */
-export const RUNTIME_ACCOUNT_TIMING = {
-  stepTimeoutMs: 40_000,
-  /** Listing, or switching: a list, the switch, and the check of the sign-in after it. */
-  serverWaitMs: 3 * 40_000 + 10_000,
-} as const;
-
 /** How long the server waits for what the machine says of a sign-in by code (runtimeLogins.ts). */
 export const RUNTIME_LOGIN_TIMING = {
   /** For the link and the code: the daemon looks for the runtime, starts it, and the runtime asks its vendor. */
@@ -24,6 +17,13 @@ export const RUNTIME_USAGE_TIMING = {
   refreshAfterMs: 30_000,
   /** How long the daemon gives the runtime to answer. */
   readTimeoutMs: 20_000,
+  /** Then the daemon answers that it came to nothing, whatever still runs: a read is also asked whose account it is of. */
+  daemonWaitMs: 25_000,
+  /**
+   * How long the server waits for that answer: longer than the daemon takes to give it. When both gave up at the same
+   * moment, the next request joined the read that was just ending, and failed with it at once (T-2403).
+   */
+  serverWaitMs: 30_000,
   /** How long the daemon gives the runtime to spend a reset; the server waits a little longer. */
   resetTimeoutMs: 30_000,
 } as const;

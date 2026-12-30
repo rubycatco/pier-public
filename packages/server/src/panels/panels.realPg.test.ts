@@ -1,18 +1,21 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   PANEL_RUN_FEATURE,
+  type ClaudeAccountRef,
+  type ClaudeAccountReport,
   type PanelStartFrame,
   type PrStatusDto,
   type RuntimeCatalogDto,
   type ServerFrame,
 } from "@pier/shared/protocol";
 
-import type { Database } from "../db/client.ts";
-import { panels, runners, tasks, taskWorkspaces } from "../db/schema.ts";
+import type { Database, DbTx } from "../db/client.ts";
+import { actors, panels, runners, tasks, taskWorkspaces } from "../db/schema.ts";
 import {
+  createActor,
   createRealPgDatabase,
   seedWorkspace,
   startRun,
@@ -22,6 +25,7 @@ import {
 } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
+import { createClaudeAccounts } from "../runs/claudeAccounts.ts";
 import { createPanels, type Panels } from "./service.ts";
 import { trySettlePanel } from "./settlePanel.ts";
 
@@ -51,6 +55,9 @@ let panelsSvc: Panels;
 let api: ApiClient;
 let startedFrames: PanelStartFrame[];
 
+const setDefaultAccount = (tx: Database["db"] | DbTx, account: ClaudeAccountRef) =>
+  tx.update(runners).set({ config: sql`${runners.config} || ${JSON.stringify({ claude_default_account: account })}::jsonb` }).where(eq(runners.id, workspace.runnerId));
+
 function makePanelsService(dbPool: Database["db"], now = () => new Date()): Panels {
   return createPanels({
     db: dbPool,
@@ -79,6 +86,12 @@ function makePanelsService(dbPool: Database["db"], now = () => new Date()): Pane
     },
     isRunnerOnline: () => true,
     acceptsWork: () => true,
+    knowsClaudeAccounts: () => true,
+    // Every account has usage left.
+    accountUsage: {
+      of: () => ({ last: { readAt: now().getTime(), usage: { status: "available", rate_limited: false, windows: [{ id: "five_hour", label: "5 hours", used_ratio: 0.1 }] } } }),
+      read: () => Promise.resolve(),
+    },
     wakeDepthLimit: 4,
     now,
     sweepEveryMs: 0,
@@ -248,5 +261,39 @@ describe("real Postgres concurrency, lock ordering, and restart recovery for pan
     ]);
     expect([same1.status, same2.status].toSorted()).toEqual([200, 202]);
     expect(same1.body.panel.id).toBe(same2.body.panel.id);
+  });
+
+  describe("asked for while the owner changes which Claude account pays (T-2321)", () => {
+    const [TEAM, SPARE]: readonly ClaudeAccountRef[] = [{ name: "team", who: "keel" }, { name: "spare", who: "alice" }] as const;
+
+    it.each(["by hand, the assignee's own", "for a pull request, its computer's default"])("%s: it waits for the change and is on the new one", async (which) => {
+      const byHand = which.startsWith("by hand");
+      const accounts = [TEAM!, SPARE!].map((account): ClaudeAccountReport => ({ ...account, email: `${account.who}@example.com`, catalog: BOTH_ISOLATED.claude! }));
+      await createClaudeAccounts(database.db).reported(workspace.runnerId, { directory: "/Users/ada/.pier/runtimes/claude", accounts }, new Date());
+      await setDefaultAccount(database.db, TEAM!);
+      const agent = await database.db.transaction((tx) => createActor(tx, "agent", { defaultRunnerId: workspace.runnerId, runtime: "codex" }));
+      if (byHand) await database.db.update(actors).set({ claudeAccounts: [TEAM!] }).where(eq(actors.id, agent.id));
+      const task = (await api.createTask(workspace.owner, { title: "Whose account", assignee: agent.handle, labels: { review: "pr" } })).body.task;
+      await database.db.insert(taskWorkspaces).values({
+        taskId: task.id,
+        runnerId: workspace.runnerId,
+        repoPath: "/Users/test/space/pier",
+        path: `/Users/test/.pier/worktrees/${task.ref}/pier`,
+        branch: `pier/${task.ref}`,
+        madeBy: agent.id,
+      });
+      const plan = (await api.send(workspace.owner, task.ref, "Plan")).body.message;
+      const pr: PrStatusDto = { repo: REPO, number: 302, url: `https://github.com/${REPO}/pull/302`, state: "open", head: HEAD_SHA, base_ref: "main" };
+      startedFrames = [];
+
+      let review: Promise<unknown> | undefined;
+      await database.db.transaction(async (tx) => {
+        await (byHand ? tx.update(actors).set({ claudeAccounts: [SPARE!] }).where(eq(actors.id, agent.id)) : setDefaultAccount(tx, SPARE!));
+        review = byHand ? api.reviewTask(workspace.owner, task.ref, { plan: `${task.ref}:${plan.conv_seq}` }) : panelsSvc.reviewOpenPrs(task.id, [pr]);
+        await untilABackendWaitsForLock(observer, "transactionid");
+      });
+      await review;
+      expect(startedFrames).toMatchObject([{ claude_account: SPARE }]);
+    });
   });
 });

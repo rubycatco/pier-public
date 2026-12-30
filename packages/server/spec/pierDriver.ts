@@ -19,7 +19,7 @@ import { promisify } from "node:util";
 
 import { eq, inArray, sql } from "drizzle-orm";
 
-import { ACTIVE_RUN_STATUSES, outcomeOf, REFS_PATH, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER } from "@pier/shared/protocol";
+import { ACTIVE_RUN_STATUSES, CLAUDE_ACCOUNTS_FEATURE, outcomeOf, OWN_CLAUDE_ACCOUNT, REFS_PATH, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER } from "@pier/shared/protocol";
 import type { AgentMemoryFileResponse, AgentMemoryLogResponse, AgentMemoryResponse, DeliveredMessages, MessageDto, ReadMessagesResponse, RefsResponse, RunDeliverFrame, RunStartFrame, ServerFrame, TaskDto, TokenUsage, UnseenMessagesResponse } from "@pier/shared/protocol";
 
 import { gitMemory, type AgentMemory } from "../../daemon/src/memory/agentMemory.ts";
@@ -62,6 +62,10 @@ interface KeptRun {
   session: string;
   /** The session has been given nothing yet. */
   awaitsFirstInput: boolean;
+  /** What Pier calls the account it was told to use. */
+  readonly account: string;
+  /** It ends when its turn has: its agent is to use another account. */
+  leaves?: true;
 }
 /** What the daemon would still know after the server died. */
 interface Kept {
@@ -78,6 +82,8 @@ interface Kept {
   /** Messages that came from `send`. */
   readonly sent: string[];
   readonly turns: Record<string, Turn>;
+  /** Who is signed in to each account of the machine, its own first; none for a scenario that has no accounts. */
+  readonly accounts: Record<string, { who: string; gone: boolean }>;
   /** How far the clock is ahead of the computer's, in ms: `pass` moves it. */
   ahead: number;
   /** What each Run saw, in order. */
@@ -131,6 +137,11 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
   const waitingWakes = createWaitingWakesRegistry();
   const orchestrator = createOrchestrator({
     db: database.db,
+    accountUsage: {
+      // Every account has plenty left as far as it can be read: here the agent program alone says that one ran out.
+      of: () => ({ last: { readAt: clock().getTime(), usage: { status: "available", rate_limited: false, windows: [{ id: "five_hour", label: "5 hours", used_ratio: 0.1 }] } } }),
+      read: () => Promise.resolve(),
+    },
     send: (_runner, frame) => {
       frames.push(frame);
       return true;
@@ -142,7 +153,15 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
   const api = apiClient(createApp({ db: database.db, isDraining: () => false, waitingWakes, isRunnerOnline: () => true, runnerPauses: orchestrator, defaultTaskSlots: 50, memoryRoot, now: clock }));
 
   const liveRuns = async (): Promise<string[]> => (await database.db.select({ id: runs.id }).from(runs).where(inArray(runs.status, [...ACTIVE_RUN_STATUSES]))).map((run) => run.id);
-  const ready = (active: readonly string[]): Promise<void> => orchestrator.handleFrame(world().runnerId, { type: "runner:ready", runner_version: "spec", active_run_ids: active });
+  const hasAccounts = (): boolean => Object.keys(world().accounts).length > 0;
+  const ready = (active: readonly string[]): Promise<void> => orchestrator.handleFrame(world().runnerId, { type: "runner:ready", runner_version: "spec", active_run_ids: active, ...(hasAccounts() ? { features: [CLAUDE_ACCOUNTS_FEATURE] } : {}) });
+  /** The machine's own account has one name in Pier, whatever a scenario calls it. */
+  const nameInPier = (account: string): string => (account === Object.keys(world().accounts)[0] ? OWN_CLAUDE_ACCOUNT : account);
+  /** The daemon says who is signed in to its accounts. */
+  const reportAccounts = async (): Promise<void> => {
+    const accounts = Object.entries(world().accounts).map(([name, { who, gone }]) => ({ name: nameInPier(name), ...(gone ? { problem: "signed_out" as const } : { who }) }));
+    await orchestrator.claudeAccountsReported(world().runnerId, { directory: "/accounts", accounts });
+  };
   /**
    * The machine takes work only during `wakes`. A turn's end and a daemon that says it is ready make Pier look for work at
    * once, and what it began then would begin between two requests, sooner or later as the computer is less or more busy.
@@ -295,8 +314,10 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
         return {
           runnerId: workspace.runnerId, runnerToken: workspace.runnerToken, tokens, sent: [], turns: {}, seen: {}, late: [], runs: {}, sessions: {}, ahead: 0,
           agents: Object.fromEntries(agents.map((handle) => [handle, ids[handle] ?? ""])),
+          accounts: Object.fromEntries(((request.accounts as string[] | undefined) ?? []).map((name) => [name, { who: `whoever has ${name}`, gone: false }])),
         };
       });
+      if (hasAccounts()) await reportAccounts();
       return {};
     },
 
@@ -502,8 +523,12 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
             turns.push(await given(frame));
             news = true;
           } else if (frame.type === "run:stop") {
-            await orchestrator.handleFrame(world().runnerId, { type: "run:stopped", run_id: frame.run_id, reason: "requested", usage: NO_USAGE });
-            news = true;
+            const run = world().runs[frame.run_id];
+            if (frame.when_quiet === true && run !== undefined && Object.values(world().turns).some((turn) => turn.open && turn.runId === frame.run_id)) run.leaves = true;
+            else {
+              await stopped(frame.run_id);
+              news = true;
+            }
           }
         }
         if (!news) {
@@ -526,7 +551,9 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
         type: "run:turn_end", run_id: turn.runId, turn_seq: turn.number, outcome: request.ok === false ? "error" : "ok", usage: NO_USAGE, delivered_through: took.at(-1)?.seq ?? 0, ended_at: clock().toISOString(),
         ...(run === undefined ? {} : { runtime_session_id: run.session }),
         ...(request.ok === false ? { reason: "it failed" } : {}),
+        ...(request.limit === undefined ? {} : { error_class: "quota", resets_at: new Date(clock().getTime() + Number(request.limit) * 60_000).toISOString() }),
       });
+      if (run?.leaves === true) await stopped(turn.runId);
       return {};
     },
     async lose(request) {
@@ -557,6 +584,21 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
       world().ahead += Number(request.minutes) * 60_000;
       // The daemon has said all the while that its Runs are there.
       for (const id of await liveRuns()) await orchestrator.handleFrame(world().runnerId, { type: "run:event", run_id: id });
+      return {};
+    },
+    async choose_account(request) {
+      const { token, runId } = callerOf(request);
+      const order = [text(request.account), ...((request.next as string[] | undefined) ?? [])];
+      const body = { claude_accounts: order.map((account) => ({ name: nameInPier(account), who: world().accounts[account]?.who })) };
+      done(await api.call(token, "PATCH", `/api/agents/${text(request.agent)}`, { body, headers: runId === undefined ? {} : { "x-pier-run-id": runId } }));
+      return {};
+    },
+    async account(request) {
+      const account = world().accounts[text(request.account)];
+      if (account === undefined) throw new Error(`No account ${text(request.account)}`);
+      if (request.now === "another") account.who = `whoever came after ${account.who}`;
+      account.gone = request.now === "gone";
+      await reportAccounts();
       return {};
     },
     async forget(request) {
@@ -664,13 +706,24 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
     return [took, late];
   }
 
+  const stopped = (runId: string): Promise<void> => orchestrator.handleFrame(world().runnerId, { type: "run:stopped", run_id: runId, reason: "requested", usage: NO_USAGE });
+
+  /** The account the server has recorded for the Run, as the scenario calls it. The daemon has to have been told the same. */
+  async function accountOf(runId: string, run: KeptRun): Promise<{ readonly account?: string | undefined }> {
+    if (!hasAccounts()) return {};
+    const { key } = firstRow(await database.db.select({ key: runs.credentialKey }).from(runs).where(eq(runs.id, runId)));
+    const recorded = key?.split("/")[2] ?? OWN_CLAUDE_ACCOUNT;
+    if (recorded !== run.account) throw new Error(`The Run is recorded on ${recorded}, and its machine was told ${run.account}`);
+    return { account: Object.keys(world().accounts).find((name) => nameInPier(name) === recorded) };
+  }
+
   /** The daemon starts the agent program: in the session it is told to go on with, or in a new one when that is gone. */
   function started(frame: RunStartFrame): void {
     const mine = (world().sessions[frame.agent_handle] ??= []);
     const goesOn = frame.resume !== undefined && mine.includes(frame.resume);
     const session = goesOn ? (frame.resume ?? "") : randomUUID();
     if (!goesOn) mine.push(session);
-    world().runs[frame.run_id] = { agent: frame.agent_handle, session, awaitsFirstInput: !goesOn };
+    world().runs[frame.run_id] = { agent: frame.agent_handle, session, awaitsFirstInput: !goesOn, account: frame.claude_account?.name ?? OWN_CLAUDE_ACCOUNT };
   }
 
   /** The Run begins a turn with what was handed to it. */
@@ -684,7 +737,7 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
     await orchestrator.handleFrame(world().runnerId, { type: "run:event", run_id: runId });
     await orchestrator.handleFrame(world().runnerId, { type: "run:turn_start", run_id: runId, turn_seq: number });
     const remembered = await rememberedBy(run);
-    return { turn: id, ...handed.report, session: run.session, input: [remembered, handed.text].filter((part) => part !== "").join("\n\n") };
+    return { turn: id, ...handed.report, ...(await accountOf(runId, run)), session: run.session, input: [remembered, handed.text].filter((part) => part !== "").join("\n\n") };
   }
 
   /** A delivery reached the daemon: it goes into the Run's turn under way, or begins one. */

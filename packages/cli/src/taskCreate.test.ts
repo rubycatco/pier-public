@@ -129,7 +129,7 @@ describe("the option names agents guess for a Task (T-1498)", () => {
       await taskCommand({ ...context, client }, ["update", "T-9", option, "@ada"]);
     }
     expect(sent).toEqual([{ title: "Fix it", assignee: "@ada" }, { assignee: "@ada" }, { title: "Fix it", assignee: "@ada" }, { assignee: "@ada" }]);
-    expect(() => taskCommand(context, ["update", "T-9", "--assignee", "@ada", "--unassign"])).toThrow(UsageError);
+    await expect(taskCommand(context, ["update", "T-9", "--assignee", "@ada", "--unassign"])).rejects.toThrow(UsageError);
   });
 
   it("asks for at most --limit Tasks", async () => {

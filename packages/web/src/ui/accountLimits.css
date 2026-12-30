@@ -1,0 +1,21 @@
+/* The windows of several accounts of one runtime. The columns have the same width in each, so that the bars compare. */
+.account-windows {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.account-windows > li {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr) 4.25rem;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.account-windows > li > :last-child {
+  text-align: right;
+}

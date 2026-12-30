@@ -1,6 +1,6 @@
 // A request or one execution of a periodic job owns its own query counters, and writes at most one log line:
-// a slow one, a refused request (4xx from a caller the server recognises), or a failure (5xx). One JSON object
-// per line, with extra query and pool detail on slow operations. Weekly and per-release reports read the same lines
+// a slow one, or a failed request (5xx). A refused request (4xx) has a line only when it was slow. One JSON object
+// per line, with extra query and pool detail on slow operations. The weekly count of failures reads the same lines
 // (`scripts/request-log.ts`). Never a raw path, message text, target name, handle or token. A slow read of a Task,
 // Doc or inbox list says which list it is (`variant`), and a read the web page made for a listed reason says it
 // (`cause`): both fixed names, so slow reads can be put down to what started them (T-1351).
@@ -279,13 +279,6 @@ export function startRequestCounts(intervalMs = 60_000): () => void {
   };
 }
 
-/** Whether a request is logged whatever its duration: any failure, and refusals of callers the server recognises. */
-const loggedAnyway = (status: number | null, caller: Caller): boolean =>
-  status !== null && (status >= 500 || (status >= 400 && caller !== "none"));
-
-const eventOf = (status: number | null): string =>
-  status === null || status < 400 ? "slow_request" : status < 500 ? "rejected" : "failed";
-
 const fetchCauses = new Set<string>(FETCH_CAUSES);
 
 /** Why the web page says it asked (T-1351), when that is one of the fixed names; anything else is dropped. */
@@ -364,13 +357,15 @@ export function timeRequests(listener: RequestListener): RequestListener {
       res.off("finish", done);
       res.off("close", done);
       const status = res.headersSent ? res.statusCode : null;
+      // A failure is logged whatever its duration.
+      const failed = status !== null && status >= 500;
       // A token the server did not accept still says a program, not a passer-by, was refused.
       const caller = op.caller ?? (req.headers.authorization === undefined ? "none" : "token");
       const method = req.method && methods.has(req.method) ? req.method : "OTHER";
       const route = op.unmatched ? "not_found" : op.route?.() ?? "unmatched";
       const variant = method === "GET" ? listVariant(route, req.url) : undefined;
       const slow = finish(op, () => ({
-        event: eventOf(status),
+        event: failed ? "failed" : "slow_request",
         commit: deployedCommit,
         method,
         route,
@@ -379,7 +374,7 @@ export function timeRequests(listener: RequestListener): RequestListener {
         caller,
         ...(method === "GET" && listedReads(variant, req.headers[FETCH_CAUSE_HEADER])),
         ...op.failure,
-      }), loggedAnyway(status, caller));
+      }), failed);
       count(`${method} ${route}`, slow, variant);
     };
     res.once("finish", done);

@@ -40,7 +40,7 @@ import { isUnauthenticatedError } from "../api/client.ts";
 import {
   buildTimelineItems,
   formatHourMinute,
-  isServerRelease,
+  isRelease,
   parseJoinEvent,
   visibleOriginTasks,
   type ActivityEntry,
@@ -132,7 +132,8 @@ import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { AllContextButton } from "./decisionContextOpen.tsx";
-import { DocChangeLines, DocChangeResizeContext } from "./DocChangeLines.tsx";
+import { DocChangeLines } from "./DocChangeLines.tsx";
+import { InsetRowResizeContext } from "./InsetRow.tsx";
 import { PanelRow } from "./PanelRow.tsx";
 
 function isInteractiveRowTarget(target: EventTarget | null, row: HTMLElement): boolean {
@@ -264,7 +265,7 @@ function ThreadLink({
   readonly seq: number;
   readonly presentation: ThreadLinkPresentation;
   readonly thread: Pick<RowThread, "open" | "href">;
-  readonly starterPlacement?: "toolbar" | "touchBar";
+  readonly starterPlacement?: "toolbar" | "touchBar" | "row";
 }) {
   if (href === undefined) return null;
   return (
@@ -278,10 +279,11 @@ function ThreadLink({
       className={
         starterPlacement === "touchBar"
           ? `${THREAD_CHIP} bg-paper text-ink-700 ring-line active:bg-ink-100 dark:text-ink-200 dark:active:bg-ink-800`
-          : "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-ink-600 no-underline transition-colors hover:bg-ink-100 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-700/70 dark:hover:text-ink-100"
+          : `${starterPlacement === "row" ? "-my-0.5 " : ""}inline-flex items-baseline gap-1 rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-ink-600 no-underline transition-colors hover:bg-ink-100 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-700/70 dark:hover:text-ink-100`
       }
     >
-      <Icon name="thread" className={starterPlacement === "touchBar" ? "size-3 text-ink-400 dark:text-ink-400" : "size-3.5 text-ink-400 dark:text-ink-400"} />
+      {/* Centered by itself, so that the link stands on the line of its words, not of its icon. */}
+      <Icon name="thread" className={starterPlacement === "touchBar" ? "size-3 text-ink-400 dark:text-ink-400" : "size-3.5 self-center text-ink-400 dark:text-ink-400"} />
       <span>{presentation.label}</span>
     </a>
   );
@@ -316,7 +318,7 @@ function EventThreadLink({ message, threads }: { readonly message: MessageDto; r
     hasOriginTasks: false,
     hasWorkingRun: threads.working?.(seq) !== undefined,
   });
-  return <ThreadLink seq={seq} presentation={presentation} thread={{ open: threads.open === seq, href: threads.href(seq) }} />;
+  return <ThreadLink seq={seq} presentation={presentation} thread={{ open: threads.open === seq, href: threads.href(seq) }} starterPlacement="row" />;
 }
 
 function EventRow({
@@ -368,6 +370,8 @@ function EventRow({
   const join = parseJoinEvent(message.content);
   const serverLine = inThread && message.by_server === true;
   const pull = serverLine ? repoPullLine(message.content) : undefined;
+  // One with a thread, such as the day's record of merged pull requests, is read by itself: in line with the messages, and as far from the row above as a release.
+  const threaded = threads !== undefined && threads.counts(message).totalEntries > 0;
   return (
     <li
       ref={anchor}
@@ -382,7 +386,7 @@ function EventRow({
             }
           : undefined
       }
-      className={`group ${MESSAGE_ROW.row} px-3 text-xs text-ink-600 sm:px-4 dark:text-ink-300 ${failure || wait || entry.follow?.start ? "py-1.5" : "py-0.5"} ${
+      className={`group ${MESSAGE_ROW.row} px-3 text-xs text-ink-600 sm:px-4 dark:text-ink-300 ${failure || wait || entry.follow?.start ? "py-1.5" : "py-0.5"} ${threaded ? "pt-3.5 @3xl/messages:px-6" : ""} ${
         touchSelected ? "bg-ink-100/70 dark:bg-ink-800/40" : ""
       }`}
     >
@@ -708,7 +712,7 @@ function ActivityGroupRows({
   readonly onTouchSelect: ((seq: number) => void) | undefined;
 }) {
   const reveal = locate && entries.some((entry) => entry.message.conv_seq === locate.seq) ? locate.nonce : undefined;
-  const releases = entries.every(isServerRelease);
+  const releases = entries.every(isRelease);
   const fold = useActivityFold(onUserBodyResize, { reveal, scrollOnOpen: releases });
   if (releases) {
     return (
@@ -1783,7 +1787,7 @@ export function MessageList({
       )}
       <div className={`relative min-h-0 flex-1 overflow-hidden ${compact ? "" : "@container/messages"}`}>
         <div ref={box} onScroll={onScroll} data-message-scroller className={`relative h-full overflow-y-auto overscroll-contain pb-2 ${fullWidth ? "chat-stream" : ""}`}>
-          <DocChangeResizeContext value={onUserBodyResize}>
+          <InsetRowResizeContext value={onUserBodyResize}>
           {top}
           {head}
           {/* A very old deleted root sits above Load earlier until its own page arrives. Keep the loaded range contiguous. */}
@@ -1910,7 +1914,7 @@ export function MessageList({
           </PaintGroupsContext>
           </LiveRequestsContext>
           </ImageSizesContext>
-          </DocChangeResizeContext>
+          </InsetRowResizeContext>
         </div>
         {!atBottom && (
           <button

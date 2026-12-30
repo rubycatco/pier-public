@@ -156,4 +156,4 @@ Pier has these too. They are left out because you can build the rest without the
 - **Notifications** to a person's phone. Nothing here depends on them.
 - **Watching pull requests**, so that a finished check wakes whoever has the Task. A convenience for one kind of work.
 - **Several machines.** Each agent belongs to one, and each machine has places of its own (SESSIONS 4).
-- **Deployment, accounts and sign-in.** They change nothing in these rules.
+- **Deployment, and how people and agent programs are signed in.** They change nothing in these rules. What holds where a machine has several accounts for one agent program is in SESSIONS 2 and 6.

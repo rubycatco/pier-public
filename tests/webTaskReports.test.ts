@@ -178,7 +178,7 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
       await api("POST", `/api/tasks/${ref}/approve`, {});
       await expect.poll(() => row.getAttribute("data-read")).toBe("true");
       await expect.poll(() => row.locator("[data-task-report]").count()).toBe(0);
-      await expect.poll(() => row.locator(`[data-thread-task="${ref}"]`).textContent()).toContain("machine offline");
+      await expect.poll(() => row.locator(`[data-thread-task="${ref}"]`).textContent()).toContain("computer offline");
     } finally {
       await context.close();
     }
@@ -247,7 +247,7 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
           // Reopened elsewhere, which says nothing in the thread: the kept row stops saying it is done (T-1213:12).
           await update(ref, { status: "todo" });
           await expect.poll(() => row.locator("[data-task-report]").count()).toBe(0);
-          await expect.poll(() => row.locator(`[data-thread-task="${ref}"]`).textContent()).toContain("machine offline");
+          await expect.poll(() => row.locator(`[data-thread-task="${ref}"]`).textContent()).toContain("computer offline");
           expect(await row.getAttribute("data-read")).toBe("true");
         }
 

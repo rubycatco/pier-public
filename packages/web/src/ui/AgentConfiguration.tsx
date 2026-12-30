@@ -9,8 +9,10 @@ import type { AgentDetailsResponse, RunnerDto } from "@pier/shared/protocol";
 import { OUTLINE_BUTTON, LIST_PANEL, PANEL, SECTION_TITLE } from "@pier/design/bits";
 
 import { runtimeName, type AgentRunnerState } from "../agents/agentDetails.ts";
+import { CLAUDE, type AgentAccounts } from "../agents/claudeAccounts.ts";
 import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { formatTime } from "../time.ts";
+import { AccountsSet, accountsLabel, showsAccounts } from "./AgentClaudeAccounts.tsx";
 import { AgentSettingsForm, PANE_FORM_GRID } from "./AgentSettingsForm.tsx";
 import { useManagedAgents, useSession } from "./session.ts";
 
@@ -36,6 +38,7 @@ export function AgentConfiguration({
   role,
   runnerState,
   runners,
+  accounts,
   editing,
   onEditingChange,
 }: {
@@ -44,12 +47,15 @@ export function AgentConfiguration({
     readonly role: AgentDetailsResponse["agent"]["role"];
     readonly runnerState: AgentRunnerState | null;
     readonly runners: readonly RunnerDto[] | undefined;
+    /** The Claude accounts it may use, once the owner's page knows them. */
+    readonly accounts: AgentAccounts | undefined;
     readonly editing: boolean;
     onEditingChange(editing: boolean): void;
 }) {
   const canEdit = useCanEditAgent(agent);
   // Manage's own list: it names the computer by id, which stays when a computer is renamed (T-162).
   const managed = useManagedAgents(canEdit).data?.agents.find((candidate) => candidate.handle === agent.handle);
+  const home = runners?.find((runner) => runner.id === managed?.runner_id);
   const ready = managed !== undefined && runners !== undefined;
   const open = canEdit && editing && ready;
 
@@ -129,6 +135,11 @@ export function AgentConfiguration({
               </span>
             )}
           </ConfigRow>
+          {accounts !== undefined && (agent.runtime === CLAUDE || showsAccounts(home, managed?.claude_accounts ?? [])) && (
+            <ConfigRow name={accountsLabel(agent.runtime)}>
+              <AccountsSet set={accounts} runtime={agent.runtime} />
+            </ConfigRow>
+          )}
           {role === "admin" && (
             <ConfigRow name="Role">
               <span>Admin (manages channels it can see)</span>

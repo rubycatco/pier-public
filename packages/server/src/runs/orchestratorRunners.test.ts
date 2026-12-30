@@ -244,7 +244,7 @@ describe("a turn that reaches a limit of its account's (T-25)", () => {
     expect(deliveredTo(atWorkRun).at(-1)?.text).toContain("anyone?");
   });
 
-  it("ends for every agent on the account when a turn there that was given messages ends well, but not on a repeated report of one", async () => {
+  it("ends for every agent on the account when a turn let through once it had run out ends well: not one given its messages before, nor a repeated report", async () => {
     const working = await anotherAgent();
     const next = await anotherAgent();
     await say(channel, `@${working.handle} a long job`);
@@ -254,22 +254,41 @@ describe("a turn that reaches a limit of its account's (T-25)", () => {
     const [first] = deliveredTo(workingRun);
     expect(deliveredTo(workingRun)).toHaveLength(2);
     await say(channel, `${mention} first`);
-    await limitReached(await runIdOf(workspace.agentId), { resetsAt: new Date(now.getTime() + 3 * HOUR) });
+    await limitReached(await runIdOf(workspace.agentId));
     await say(channel, `@${next.handle} you are next`);
     expect(await runOf(next.id)).toBeUndefined();
 
     // It read the channel during its turn, which moves what it has read and not what it was given.
     expect((await api.read(asRunOf(workingRun), channel)).status).toBe(200);
     await turnEnds(workingRun, "ok", { deliveredThrough: first?.delivery_seq ?? 0 });
-    expect(await limits()).toEqual([]);
+    expect(await limits()).toMatchObject([{ strikes: 1 }]);
+    expect(await runOf(next.id)).toBeUndefined();
+
+    // The wait runs out. The turn that the second delivery began was let through before it, and ends only now: were the
+    // wait forgotten for it, the next one would begin at a minute again.
+    advance(MINUTE);
     forgetSent();
+    await turnEnds(workingRun, "ok");
+    expect(await limits()).toMatchObject([{ strikes: 1 }]);
     await orchestrator.reconcile();
     expect(startedFor().toSorted()).toEqual([workspace.agent.handle, next.handle].toSorted());
+    await limitReached(await runIdOf(workspace.agentId));
+    expect(await limits()).toMatchObject([{ strikes: 2, limitedUntil: new Date(now.getTime() + 2 * MINUTE) }]);
 
+    // Let through a minute ago, when the first wait had run out: the second one, reached since, stands.
+    await turnEnds(await runIdOf(next.id));
+    expect(await limits()).toMatchObject([{ strikes: 2 }]);
+    advance(2 * MINUTE);
+    await orchestrator.reconcile();
+    const last = await runIdOf(workspace.agentId);
+    await turnEnds(last);
+    expect(await limits()).toEqual([]);
+
+    await say(channel, `@${next.handle} once more`);
     await limitReached(await runIdOf(next.id));
     expect(await limits()).toMatchObject([{ strikes: 1 }]);
     // The daemon repeats its report of that turn's end, as it does when it cannot know that the first arrived.
-    await turnEnds(workingRun, "ok", { deliveredThrough: first?.delivery_seq ?? 0 });
+    await turnEnds(last);
     expect(await limits()).toMatchObject([{ strikes: 1 }]);
   });
 

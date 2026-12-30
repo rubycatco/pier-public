@@ -42,7 +42,7 @@ describe("the computer comparison", () => {
     });
     const rows = comparisonRows(runner, groups, [snapshot(weekly)], now);
     expect(rows.map((row) => row.runtime)).toEqual(["claude", "codex"]);
-    expect(rows[0]).toMatchObject({ slots: { used: 2, cap: 2, full: true }, quota: { remaining: "4%" }, age: "4m ago" });
+    expect(rows[0]).toMatchObject({ slots: { used: 2, cap: 2, full: true }, readings: [{ account: undefined, quota: { remaining: "4%" }, age: "4m ago" }] });
     expect(rows[1]?.slots).toMatchObject({ used: 0, full: false });
     expect(comparisonRows(runner, undefined, [], now)[0]?.slots).toBeUndefined();
     expect(comparisonRows({ ...runner, accepts_work: false }, [], [], now)[0]?.slots).toBeUndefined();
@@ -59,10 +59,10 @@ describe("the computer comparison", () => {
     expect(quotaGap(snapshot({ ...weekly, duration_ms: 18_000_000 }), now)).toBe("No weekly limit");
     expect(quotaGap(snapshot(weekly), Date.parse(weekly.resets_at))).toBe("Reset since read");
     const rows = comparisonRows(runner, [], [snapshot(weekly)], now);
-    expect(rows.find((row) => row.runtime === "claude")).toMatchObject({ gap: undefined, stale: false });
-    expect(rows.find((row) => row.runtime === "codex")).toMatchObject({ gap: "Not read yet", stale: false, age: undefined });
+    expect(rows.find((row) => row.runtime === "claude")).toMatchObject({ readings: [{ gap: undefined, stale: false }] });
+    expect(rows.find((row) => row.runtime === "codex")).toMatchObject({ readings: [{ gap: "Not read yet", stale: false, age: undefined }] });
     const old = comparisonRows(runner, [], [{ ...snapshot(weekly), read_at: "2026-12-11T05:00:00Z" }], now);
-    expect(old.find((row) => row.runtime === "claude")).toMatchObject({ stale: true, age: "1d 13h ago" });
+    expect(old.find((row) => row.runtime === "claude")).toMatchObject({ readings: [{ stale: true, age: "1d 13h ago" }] });
   });
 
   it("puts what needs a hand first: quota used up, then running low, then the daemon", () => {
@@ -70,10 +70,10 @@ describe("the computer comparison", () => {
     const high = { remaining: "8%", level: "high" as const, reset: "2h", resetAt: undefined };
     const normal = { remaining: "83%", level: "normal" as const, reset: "14h", resetAt: undefined };
     const rows = [
-      { runtime: "claude", label: "Claude", quota: high },
-      { runtime: "codex", label: "Codex", quota: full },
-      { runtime: "pi", label: "Pi", quota: normal },
-      { runtime: "kimi", label: "Kimi", quota: undefined },
+      { runtime: "claude", label: "Claude", readings: [{ quota: high }] },
+      { runtime: "codex", label: "Codex", readings: [{ quota: full }] },
+      { runtime: "pi", label: "Pi", readings: [{ quota: normal }] },
+      { runtime: "kimi", label: "Kimi", readings: [{ quota: undefined }] },
     ];
     const disk = { kind: "disk" as const, low: true, usedRatio: 0.934, title: "The disk" };
     const memory = { kind: "memory" as const, low: false, usedRatio: 0.5, title: "Memory" };
@@ -85,10 +85,32 @@ describe("the computer comparison", () => {
       ["Daemon out of date", "neutral"],
     ]);
     expect(items[0]?.title).toBe("Resets in 4d 16h");
-    expect(computerAttention({ online: true, rows: [{ ...rows[0]!, quota: { ...high, reset: "—" } }], machine: [], daemonChanges: 0 })[0]?.title).toBeUndefined();
+    expect(computerAttention({ online: true, rows: [{ ...rows[0]!, readings: [{ quota: { ...high, reset: "—" } }] }], machine: [], daemonChanges: 0 })[0]?.title).toBeUndefined();
     expect(items.at(-1)?.title).toBe("12 agent changes since it was built: run pier daemon upgrade on it.");
     expect(computerAttention({ online: false, rows, machine: [disk], daemonChanges: 1 })).toEqual([]);
     expect(computerAttention({ online: true, rows: [], machine: [memory], daemonChanges: 0 })).toEqual([]);
+  });
+
+  it("gives each Claude account its own reading, also while the computer's own sign-in is out (T-2323)", () => {
+    const accounts = [{ name: "computer", problem: "signed_out" as const }, { name: "team", who: "t1" }, { name: "made" , problem: "signed_out" as const }];
+    const several: RunnerDto = {
+      ...runner,
+      runtimes: { codex: ready, claude: { status: "unavailable", reason: "Signed out.", signed_out: true } },
+      claude_accounts: { supported: true, directory: "/a", default_account: null, accounts: [{ ...accounts[0]!, who: "c1" }, accounts[1]!, accounts[2]!] },
+    };
+    const usage = [{ ...snapshot({ ...weekly, used_ratio: 0.1 }) }, { ...snapshot(weekly), account: "team" }];
+    const rows = comparisonRows(several, [], usage, now);
+    expect(rows[0]?.runtime).toBe("claude");
+    expect(rows[0]?.slots).toMatchObject({ used: 0, cap: 2 });
+    // A folder nobody signed in to is no account.
+    expect(rows[0]?.readings.map(({ account, quota, gap }) => [account, quota?.remaining, gap])).toEqual([
+      ["Own sign-in", undefined, "Signed out"], ["team", "4%", undefined],
+    ]);
+    expect(computerAttention({ online: true, rows, machine: [], daemonChanges: 0 })).toEqual([
+      { key: "quota-claude/team", runtime: "claude", text: "Claude (team) 4% left this week", tone: "amber", title: "Resets in 2h" },
+    ]);
+    // Turned off, it is a runtime like any other that is off.
+    expect(comparisonRows({ ...several, disabled_runtimes: ["claude"] }, [], usage, now).map((row) => row.runtime)).toEqual(["codex"]);
   });
 
   it("needs a continuous changelog from this deployment to call the daemon older", () => {

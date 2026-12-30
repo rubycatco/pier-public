@@ -23,7 +23,7 @@ let server: RealPgDatabase;
 let database: Database;
 let dataDir: string;
 beforeAll(async () => {
-  server = await createRealPgDatabase();
+  server = await createRealPgDatabase({ fromEmpty: true });
   database = server.connect({ maxConnections: 1 });
   dataDir = await mkdtemp(join(tmpdir(), "pier-newer-database-"));
 });

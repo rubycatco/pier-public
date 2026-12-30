@@ -15,7 +15,7 @@ import { Markdown } from "../messages/Markdown.tsx";
 import { LaterMenuSlot } from "./LazyLater.tsx";
 import { taskLaterTarget } from "../later.ts";
 import { hashForTarget, isPlainLeftClick } from "../routes.ts";
-import { describeTaskActivity, doingNow, WAKE_WAIT_LABEL } from "../runs/activity.ts";
+import { describeTaskActivity, doingNow, wakeWaitLabel } from "../runs/activity.ts";
 import { channelBareName } from "../sidebar.ts";
 import {
   asksAnAgent,
@@ -271,7 +271,7 @@ export function Card({
         <p data-task-live-state="queued" className="mt-1.5 text-xs font-medium break-words text-amber-800 dark:text-amber-300" title={nonBusyTitle}>
           {queued.reason === "busy" ? (
             <><Who handle={queued.agent_handle} />: <BusyWaitNote target={queued.busyTarget} className="relative z-10" /></>
-          ) : WAKE_WAIT_LABEL[queued.reason]}
+          ) : wakeWaitLabel(queued)}
         </p>
       )}
       {awaitedCommands.length > 0 && (

@@ -6,11 +6,11 @@
 import { formatWakeWait, type ReceiptDto, type RunsResponse } from "@pier/shared/protocol";
 
 import { threadOf } from "../routes.ts";
-import { queuedWakeIn, WAKE_WAIT_LABEL } from "../runs/activity.ts";
+import { queuedWakeIn, wakeWaitLabel } from "../runs/activity.ts";
 
 /** Why an agent has not received a message yet. */
 export interface ReceiptWait {
-  /** In a few words, such as `keel · Machine offline`, or `keel is busy in` before the name of `target`. */
+  /** In a few words, such as `keel · Computer offline`, or `keel is busy in` before the name of `target`. */
   readonly label: string;
   /** Its one Run outside its Tasks is at work elsewhere. */
   readonly busy: boolean;
@@ -38,7 +38,7 @@ export function receiptWaits(
     if (wake === undefined) continue;
     const busy = wake.reason === "busy";
     const target = wake.busyTarget;
-    const label = busy ? `${handle} is busy ${target === null ? "elsewhere" : "in"}` : `${handle} · ${WAKE_WAIT_LABEL[wake.reason]}`;
+    const label = busy ? `${handle} is busy ${target === null ? "elsewhere" : "in"}` : `${handle} · ${wakeWaitLabel(wake)}`;
     waits.set(handle, { label, busy, target, text: formatWakeWait(wake, wake.heldBy, formatAt), inTask: wake.conversation?.kind === "task" });
   }
   return waits;

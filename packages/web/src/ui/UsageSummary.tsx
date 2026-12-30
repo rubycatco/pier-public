@@ -64,7 +64,7 @@ export function UsageSummary({ summary, bars }: { readonly summary: UsageSummary
         <Figure
           name="Output tokens"
           value={<TokenText item={tokens.output} />}
-          note={<>{exactCount(runs)} {runs === 1 ? "Run" : "Runs"} started</>}
+          note={<>{exactCount(runs)} {runs === 1 ? "Run" : "Runs"}</>}
           trend={<Trend values={daily.map((day) => day.tokens.output.value)} className="text-violet-500 dark:text-violet-400" />}
         />
       </Figures>

@@ -1,5 +1,5 @@
-// The one log line per refused or failed request (slowOperations.ts), through the real server, with a threshold
-// no request here reaches: every line below is written because of its status, not its duration.
+// The one log line per failed request (slowOperations.ts), through the real server, with a threshold no request here
+// reaches: a line is written because of its status, not its duration, and a refusal (4xx) writes none.
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { createRealPgDatabase, seedWorkspace, type RealPgDatabase } from "./db/testing.ts";
 import { createApp } from "./http/app.ts";
@@ -25,7 +25,7 @@ function databaseFailure(secret: string): Error {
   });
 }
 
-it("writes one line per refusal or failure with the route template, code and caller, and nothing people wrote", async () => {
+it("writes one line per failure with the route template, code and caller, nothing people wrote, and none for a refusal", async () => {
   const { db } = postgres.connect();
   const { owner, agent, channelName } = await db.transaction(seedWorkspace);
   const setup = apiClient(createApp({ db, isDraining: () => false }));
@@ -43,18 +43,18 @@ it("writes one line per refusal or failure with the route template, code and cal
   };
   const lines = () => log.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
   try {
-    // An agent asks for a Task that does not exist: the endpoint matched, so the line names it.
+    // Refusals of every kind of caller, none of them logged: a Task that does not exist,
     expect(await call("/api/tasks/T-99999", {}, agent.token)).toBe(404);
-    // The Freshness Gate: the 409 body lists the unseen message; the line only names the code.
+    // the Freshness Gate,
     const messages = `/api/conversations/${encodeURIComponent(target)}/messages`;
     expect(await call(messages, { method: "POST", body: JSON.stringify({ content: "PRIVATE-SEND-TEXT" }) }, agent.token)).toBe(409);
-    // No endpoint at all.
+    // no endpoint at all,
     expect(await call("/api/no-such-endpoint/PRIVATE-PATH", {}, agent.token)).toBe(404);
-    // A token the server does not know is a program refused; a passer-by with no token is not logged.
+    // a token the server does not know, a passer-by with no token,
     expect(await call("/api/tasks/T-1", {}, "pier_usr_PRIVATE-TOKEN")).toBe(401);
     expect(await call("/api/tasks/T-1")).toBe(401);
     expect(await call("/PRIVATE-scanner-probe.php")).toBe(404);
-    // A runner's daemon refused.
+    // and a runner's daemon.
     expect(await call("/api/runner/pause", { method: "POST", body: "{" }, owner.token)).toBe(401);
 
     // An unexpected failure: the API's 500.
@@ -68,19 +68,12 @@ it("writes one line per refusal or failure with the route template, code and cal
   const requests = lines().filter((line) => line.event !== "slow_tick");
   const commit = COMMIT.slice(0, 12);
   const durations = { duration_ms: expect.any(Number), query_count: expect.any(Number), query_ms: expect.any(Number), checkout_ms: expect.any(Number) };
-  expect(requests).toEqual(expect.arrayContaining([
-    { event: "rejected", commit, method: "GET", route: "/api/tasks/:ref", status: 404, code: "TASK_NOT_FOUND", caller: "agent", ...durations },
-    { event: "rejected", commit, method: "POST", route: "/api/conversations/:target/messages", status: 409, code: "UNSEEN_MESSAGES", caller: "agent", ...durations },
-    { event: "rejected", commit, method: "GET", route: "not_found", status: 404, code: "NOT_FOUND", caller: "agent", ...durations },
-    { event: "rejected", commit, method: "GET", route: "/api/tasks/:ref", status: 401, code: "UNAUTHENTICATED", caller: "token", ...durations },
-    { event: "rejected", commit, method: "POST", route: "/api/runner/pause", status: 401, code: "UNAUTHENTICATED", caller: "token", ...durations },
+  expect(requests).toEqual([
     {
       event: "failed", commit, method: "GET", route: "/api/tasks/:ref", status: 500, code: "INTERNAL", caller: "token",
       error: "DrizzleQueryError", sqlstate: "23505", constraint: "messages_pkey", at: expect.any(Array), ...durations,
     },
-  ]));
-  // The anonymous 401 and the probe are not logged; every other request is, once.
-  expect(requests).toHaveLength(6);
+  ]);
   for (const frame of requests.flatMap((line) => (line.at as string[] | undefined) ?? [])) expect(frame).toMatch(/^server\/src\/[\w./-]+\.ts:\d+$/);
   expect(JSON.stringify(requests)).not.toContain("PRIVATE");
   expect(JSON.stringify(requests)).not.toContain(channelName);

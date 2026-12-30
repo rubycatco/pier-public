@@ -8,7 +8,7 @@
  * every agent of that runtime on the machine works on.
  *
  * A sign-in the runtime says went through ends the waits for a limit that the account before left (`credential_limits`),
- * as a switch does (runtimeAccounts.ts), in the orchestrator's queue in the order the daemon's frames came. Only the
+ * in the orchestrator's queue in the order the daemon's frames came. Only the
  * first such report does, of a sign-in this server knew to be under way. A daemon sends the reports of every sign-in
  * since it last connected again, in order, when it reconnects, and by then the new account may wait for a limit of its
  * own, or a reset may have been spent on it: so a report of one whose end was heard here before does nothing at all

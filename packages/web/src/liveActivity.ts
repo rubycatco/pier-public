@@ -16,7 +16,7 @@ import { approvalTargets, taskLaterTarget, type LaterTarget } from "./later.ts";
 import { requestHeadline } from "./messages/ownerRequests.ts";
 import { withMessage } from "./routeHash.ts";
 import { hashForTarget } from "./routes.ts";
-import { WAKE_WAIT_LABEL } from "./runs/activity.ts";
+import { wakeWaitLabel, type WaitsFor } from "./runs/activity.ts";
 import { formatHourMinute } from "./time.ts";
 import { asksOf } from "./tasks/asks.ts";
 import { everyoneAsked } from "./tasks/ball.ts";
@@ -40,8 +40,8 @@ interface ActivitySources {
   readonly zone: string;
 }
 
-const queuedChip = (wake: Pick<QueuedWakeDto, "reason" | "agent_handle">): ActivityChip => ({
-  label: `@${wake.agent_handle} · ${WAKE_WAIT_LABEL[wake.reason]}`,
+const queuedChip = (wake: WaitsFor & Pick<QueuedWakeDto, "agent_handle">): ActivityChip => ({
+  label: `@${wake.agent_handle} · ${wakeWaitLabel(wake)}`,
   tone: "active",
 });
 

@@ -154,8 +154,8 @@ describe("signing a computer's Codex in by a code (T-2265)", () => {
     await limitHit();
     const { start, asked, says, moved } = serverWith();
     const started = start();
-    says((await asked(1)).login_id, "failed", { reason: "It is not installed on this machine." });
-    expect((await started).login).toMatchObject({ status: "failed", message: "It is not installed on this machine." });
+    says((await asked(1)).login_id, "failed", { reason: "It is not installed on this computer." });
+    expect((await started).login).toMatchObject({ status: "failed", message: "It is not installed on this computer." });
 
     const quiet = serverWith({ codeWaitMs: 30 });
     expect((await quiet.start()).login).toMatchObject({ status: "failed", message: expect.stringContaining("did not give a code in time") });

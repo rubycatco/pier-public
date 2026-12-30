@@ -5,11 +5,14 @@ import {
   AGENT_DESCRIPTION_MAX_LENGTH,
   AGENT_PORTRAITS,
   AGENT_RUNTIMES,
+  CLAUDE_ACCOUNT_LIMITS,
   HANDLE_PATTERN,
   RUNTIME_CATALOG_LIMITS,
   type SetAgentDescriptionBody,
   type UpdateAgentBody,
 } from "../protocol/index.ts";
+
+import { claudeAccountRefSchema } from "./claudeAccounts.ts";
 
 /**
  * An agent's description as saved: line breaks as `\n`, trimmed, empty as null. Tabs and line breaks are kept; other
@@ -42,6 +45,11 @@ export const updateAgentBodySchema: z.ZodType<UpdateAgentBody, unknown> = z.stri
   model: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.id).nullable().optional(),
   effort: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.effort).nullable().optional(),
   runner: z.string().min(1).max(100).optional(),
+  claude_accounts: z
+    .array(claudeAccountRefSchema)
+    .max(CLAUDE_ACCOUNT_LIMITS.per_agent)
+    .refine((order) => new Set(order.map(({ name }) => name)).size === order.length, "Name each Claude account once.")
+    .optional(),
   role: z.enum(["admin", "member"]).optional(),
   description: agentDescriptionSchema.optional(),
   avatar_seed: z.enum(AGENT_PORTRAITS).nullable().optional(),

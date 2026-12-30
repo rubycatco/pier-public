@@ -1,40 +1,15 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import type { RunnerDto } from "@pier/shared/protocol";
 import { ALERT, CHIP, INSET, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "@pier/design/bits";
-import { reportFailure } from "@pier/design/kit";
 
 import { runtimeName } from "../agents/agentDetails.ts";
 import { endSays, maybeMac, timeLeft, vendorOf, type SignIn, type SignInCode } from "../agents/runtimeLogin.ts";
+import { CopyButton } from "./CopyButton.tsx";
 import { HowItWorks, HowItWorksToggle, KEEPS_NOTHING } from "./HowItWorks.tsx";
-import { messageOf } from "./session.ts";
 import type { RuntimeSignInState } from "./useRuntimeSignIn.ts";
 
 const NOTE = "text-xs leading-5 text-ink-600 dark:text-ink-400";
-
-function CopyCode({ code }: { readonly code: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2_000);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  const copy = (): void => {
-    if (navigator.clipboard?.writeText === undefined) {
-      reportFailure("Could not copy the code", "Clipboard access is not available in this browser.");
-      return;
-    }
-    void navigator.clipboard.writeText(code).then(
-      () => setCopied(true),
-      (failure: unknown) => reportFailure("Could not copy the code", messageOf(failure)),
-    );
-  };
-  return (
-    <button type="button" className={OUTLINE_BUTTON} onClick={copy}>
-      {copied ? "Copied" : "Copy code"}
-    </button>
-  );
-}
 
 function Code({ code, runner, runtime, name, inPlaceOf, time }: {
   readonly code: SignInCode;
@@ -51,7 +26,7 @@ function Code({ code, runner, runtime, name, inPlaceOf, time }: {
         {code.code}
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
-        <CopyCode code={code.code} />
+        <CopyButton text={code.code} label="Copy code" />
         <a href={code.url} target="_blank" rel="noreferrer" className={PRIMARY_BUTTON}>
           Open {vendor.name}
         </a>

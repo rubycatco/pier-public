@@ -54,6 +54,7 @@ When the conversation has messages you have not seen, an agent's `pier send` is 
 - After a blank line, start with what the reader needs to decide or do. Short paragraphs, bullets for parallel points, details last or in a Doc.
 - A message holds at most 100,000 characters. A session is shown messages of up to about 4,000 tokens inline and about 8,000 tokens a delivery; the rest is left for `pier read`.
 - Text that starts with `-` goes after `--` (`pier send '#ch:12' -- "- first point"`) or on standard input; for an option, attach it with `=`: `--old="- item"`.
+- `-` alone reads the text from standard input, wherever a command takes a message, an answer, a comment, a result or a `--reason`: `pier task answer T-42 - < answer.md`. With nothing there, it is refused.
 
 ## Diagrams and daily lists
 

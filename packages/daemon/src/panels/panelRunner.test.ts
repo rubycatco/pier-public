@@ -86,7 +86,7 @@ describe("createPanelRunner", () => {
         return {
           ok: true,
           output: '{"position":"ok","flip_condition":"none","body":"done"}',
-          model: "claude-opus-5-5",
+          model: "gpt-6",
           usage: null,
           usageByModel: [],
         };
@@ -112,7 +112,7 @@ describe("createPanelRunner", () => {
         panel_run_id: "00000000-0000-4000-8000-000000000077",
         panel_id: "00000000-0000-4000-8000-000000000078",
         kind: "discuss",
-        runtime: "claude",
+        runtime: "codex",
         system_prompt: "sys",
         prompt: "hi",
         output_schema: { type: "object" },

@@ -1,11 +1,12 @@
 /** The turns of a day and what they spent, from `run_turn_usage` and, for the last week, `wake_traces` (recap.ts). */
 
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 
 import type { RecapTokens } from "@pier/shared/protocol";
 
 import type { DbTx } from "../db/client.ts";
 import { actors, runs, runTurnUsage, wakeTraces } from "../db/schema.ts";
+import { spentByDay, type DayWindow } from "../usage/spentByDay.ts";
 import type { DaySpan, Turn } from "./atWork.ts";
 
 /** How long after a day's end the turns that began in it are looked for: the longest turn yet took 6 hours (T-2179). */
@@ -99,7 +100,11 @@ export async function gapsBetween(tx: DbTx, since: Date, until: Date): Promise<G
 /** Whether one of the missing turns may have run between the two. */
 export const anyMissing = (gaps: readonly Gap[], since: Date, until: Date): boolean => gaps.some(({ after, before }) => after < until && before >= since);
 
-/** What an agent's turns that ended on one day spent in one conversation. */
+/** Whether one of the missing turns may have ended on either side of a midnight: what it spent may then count on the wrong day. */
+const anyAcross = (gaps: readonly Gap[], midnights: readonly Date[]): boolean =>
+  gaps.some(({ after, before }) => midnights.some((midnight) => after < midnight && before >= midnight));
+
+/** What an agent's Run spent on one day in its conversation. */
 interface Spent {
   readonly handle: string;
   readonly conversationId: string | null;
@@ -110,49 +115,30 @@ export interface DayTokens extends Pick<RecapTokens, "total" | "cache_read" | "a
   readonly spent: readonly Spent[];
 }
 
-interface SpentRow {
-  readonly day: number | string;
-  readonly handle: string;
-  readonly conversation_id: string | null;
-  readonly tokens: string | number | null;
-  readonly cache_read: string | number | null;
-}
-
-/** What a count grew by from the turn before, joined as `before`; what it is for a Run's first turn. */
-const more = (column: string): SQL => sql.raw(`greatest(0, "run_turn_usage"."${column}" - coalesce("before"."${column}", 0))`);
-
 /**
- * What the turns that ended in the day spent. `days` are the beginnings of the six days before and of the day itself.
- * A turn spent what its Run's running total grew by from the turn before, as in usage/agentUsage.ts `turnsOf`: with
- * that one not kept, what it spent is not known, and the total is never taken for it. `gaps` are those of all the days.
- * Undefined when turns were not recorded yet.
+ * What was spent on the day, by the rule Token usage counts by too (usage/spentByDay.ts), Headless panels among it. `days`
+ * are the beginnings of the six days before and of the day itself, `end` is when that one ends. `gaps` are those of all
+ * the days. Undefined when turns were not recorded yet.
  */
-export async function tokensOfDay(tx: DbTx, days: readonly Date[], until: Date, gaps: readonly Gap[]): Promise<DayTokens | undefined> {
+export async function tokensOfDay(tx: DbTx, window: DayWindow, gaps: readonly Gap[]): Promise<DayTokens | undefined> {
+  const { days, end } = window;
   const today = days.length - 1;
   const [firstDay, since] = [days[0]!, days[today]!];
-  if (!(await turnsRecorded(tx, since, until))) return undefined;
-  const dayOf = sql`CASE ${sql.join(days.slice(1).map((next, index) => sql`WHEN ${runTurnUsage.endedAt} < ${next.toISOString()}::timestamptz THEN ${index}::int`), sql` `)} ELSE ${today}::int END`;
-  const known = sql`(${runTurnUsage.turnSeq} = 1 OR "before"."run_id" IS NOT NULL)`;
-  const result = (await tx.execute(sql`
-    SELECT ${dayOf} AS "day", ${actors.handle} AS "handle",
-      CASE WHEN ${runTurnUsage.endedAt} >= ${since.toISOString()}::timestamptz THEN ${runs.targetConversationId} END AS "conversation_id",
-      sum(${more("input_tokens")} + ${more("output_tokens")}) FILTER (WHERE ${known}) AS "tokens",
-      sum(${more("cache_read_tokens")}) FILTER (WHERE ${runTurnUsage.cacheReadTokens} IS NOT NULL
-        AND (${runTurnUsage.turnSeq} = 1 OR "before"."cache_read_tokens" IS NOT NULL)) AS "cache_read"
-    FROM ${runTurnUsage}
-    LEFT JOIN ${runTurnUsage} AS "before" ON "before"."run_id" = ${runTurnUsage.runId} AND "before"."turn_seq" = ${runTurnUsage.turnSeq} - 1
-    INNER JOIN ${runs} ON ${runs.id} = ${runTurnUsage.runId}
-    INNER JOIN ${actors} ON ${actors.id} = ${runs.agentId}
-    WHERE ${runTurnUsage.endedAt} >= ${firstDay.toISOString()}::timestamptz AND ${runTurnUsage.endedAt} < ${until.toISOString()}::timestamptz
-    GROUP BY 1, 2, 3`)) as { readonly rows: readonly SpentRow[] };
-  const rows = result.rows.map((row) => ({ ...row, day: Number(row.day), tokens: Number(row.tokens ?? 0) }));
+  if (!(await turnsRecorded(tx, since, end))) return undefined;
+  const rows = (await spentByDay(tx, window)).flatMap(({ agent, conversationId, parts }) =>
+    parts.map(({ day, spent: { counts, byModel } }) => ({
+      day, handle: agent?.handle ?? null, conversationId, tokens: counts.input + counts.output,
+      // Of a Run that does not know it, what its models are known to have read, as on Token usage.
+      cacheReads: counts.cacheRead === null ? byModel.map((part) => part.cache_read) : [counts.cacheRead],
+    })),
+  );
   const ofDay = rows.filter((row) => row.day === today);
-  const total = ofDay.reduce((sum, row) => sum + row.tokens, 0);
-  const cached = ofDay.filter((row) => row.cache_read !== null);
+  const cached = ofDay.flatMap(({ cacheReads }) => cacheReads.filter((count) => count !== null));
+  const spent = ofDay.flatMap(({ handle, conversationId, tokens }) => (handle === null ? [] : [{ handle, conversationId, tokens }]));
   const byAgent = new Map<string, number>();
-  for (const { handle, tokens } of ofDay) byAgent.set(handle, (byAgent.get(handle) ?? 0) + tokens);
+  for (const { handle, tokens } of spent) byAgent.set(handle, (byAgent.get(handle) ?? 0) + tokens);
 
-  const compared = !anyMissing(gaps, firstDay, since) && (await turnsRecorded(tx, firstDay, days[1]!));
+  const compared = !anyAcross(gaps, days) && (await turnsRecorded(tx, firstDay, days[1]!));
   // A day nobody spent anything on has no shares, and is left out of the average.
   const totals = days.slice(0, today).map((_, day) => rows.reduce((sum, row) => (row.day === day ? sum + row.tokens : sum), 0));
   const spentOn = totals.filter((each) => each > 0).length;
@@ -161,14 +147,14 @@ export async function tokensOfDay(tx: DbTx, days: readonly Date[], until: Date, 
       ? null
       : rows.reduce((sum, row) => (row.day < today && row.handle === handle && totals[row.day]! > 0 ? sum + row.tokens / totals[row.day]! : sum), 0) / spentOn;
   return {
-    total,
-    cache_read: cached.length === 0 ? null : cached.reduce((sum, row) => sum + Number(row.cache_read), 0),
+    total: ofDay.reduce((sum, row) => sum + row.tokens, 0),
+    cache_read: cached.length === 0 ? null : cached.reduce((sum, count) => sum + count, 0),
     agents: [...byAgent]
       .filter(([, tokens]) => tokens > 0)
       .map(([handle, tokens]) => ({ handle, tokens, usual_share: usualShare(handle) }))
       .toSorted((a, b) => b.tokens - a.tokens || a.handle.localeCompare(b.handle)),
-    partial: anyMissing(gaps, since, until),
-    spent: ofDay.map((row) => ({ handle: row.handle, conversationId: row.conversation_id, tokens: row.tokens })),
+    partial: anyAcross(gaps, [since, end]),
+    spent,
   };
 }
 

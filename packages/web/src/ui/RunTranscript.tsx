@@ -254,10 +254,10 @@ export function TranscriptView({
 }) {
   const data = logs.data;
   if (data === undefined) {
-    return <p className="text-sm break-words text-ink-500">{logs.error === null ? "Asking its machine…" : messageOf(logs.error)}</p>;
+    return <p className="text-sm break-words text-ink-500">{logs.error === null ? "Asking its computer…" : messageOf(logs.error)}</p>;
   }
   if (data.total === 0) {
-    return <p className="text-sm text-ink-500">{live ? "Nothing in its transcript yet." : "Its machine has no transcript of this Run."}</p>;
+    return <p className="text-sm text-ink-500">{live ? "Nothing in its transcript yet." : "Its computer has no transcript of this Run."}</p>;
   }
   let minute = "";
   return (

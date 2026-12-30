@@ -17,6 +17,7 @@ import {
 import { UsageError, type Client } from "./api.ts";
 import { parseArgs } from "./arguments.ts";
 import { formatWakeCanceled, formatWakes, formatWakeSet } from "./format.ts";
+import { textGiven } from "./standardInput.ts";
 
 interface WakeContext {
   readonly client: Client;
@@ -59,7 +60,7 @@ export async function wakeCommand({ client, env, show }: WakeContext, args: stri
       if ("error" in parsed) throw new UsageError(`${parsed.error} pier wake --every takes ${EVERY_FORMS}.`);
       when = { every: values.every?.trim() };
     }
-    const reason = positionals.join(" ").trim();
+    const reason = await textGiven(positionals.join(" ").trim(), "what to come back for");
     if (reason === "") {
       throw new UsageError(`Say what to come back for: pier wake ${flag} ${values[name] ?? ""} "look at the review". You are given it back when woken.`);
     }

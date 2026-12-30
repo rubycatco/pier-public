@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { RecapResponse, WakeTraceStep } from "@pier/shared/protocol";
@@ -55,6 +55,14 @@ async function turn(runId: string, turnSeq: number, start: Date | null, end: Dat
   if (start !== null) await writeTraces(database.db, [{ step: "turn_start", runId, conversationId: workspace.channelId, turnSeq, dedupeKey: `turn_start ${runId} ${turnSeq}` }], start);
   if (end === null) return;
   await database.db.insert(runTurnUsage).values({ runId, turnSeq, endedAt: end, inputTokens: total.input, cacheReadTokens: total.cached, cacheWriteTokens: 0, outputTokens: total.output });
+  await database.db
+    .update(runs)
+    .set({
+      inputTokens: sql`greatest(coalesce(${runs.inputTokens}, 0), ${total.input})`,
+      cacheReadTokens: sql`greatest(${runs.cacheReadTokens}, ${total.cached})`,
+      outputTokens: sql`greatest(${runs.outputTokens}, ${total.output})`,
+    })
+    .where(eq(runs.id, runId));
 }
 const spent = (input: number, output = 0, cached = 0) => ({ input, cached, output });
 async function say(conversationId: string, senderId: string, content: string, at: Date, values: { kind?: "chat" | "event"; metadata?: Record<string, unknown> } = {}): Promise<string> {
@@ -183,16 +191,16 @@ describe("GET /api/recap", () => {
   });
 
   describe("tokens", () => {
-    it("takes what a turn spent from the turn before it, on whatever day, and leaves out what it cannot tell", async () => {
+    it("takes what a turn spent from the turn before it, on whatever day, and says when it cannot tell the day", async () => {
       const id = await run();
       await turn(id, 1, time("24T10:00"), time("24T10:10"), spent(1_000));
       await turn(id, 2, time("26T10:00"), time("26T10:10"), spent(1_500, 100));
       expect((await recap("2026-12-26")).tokens).toMatchObject({ total: 600, partial: false });
-      // As a long Run loses its first turns: the total of the first one kept is not what that turn spent.
+      // As a long Run loses its first turns: what they spent counts with the first one kept, as on Token usage.
       const long = await run({ startedAt: time("25T08:00") });
       await turn(long, 7, time("26T11:00"), time("26T11:10"), spent(9_000_000));
       await turn(long, 8, time("26T12:00"), time("26T12:10"), spent(9_000_050));
-      expect((await recap("2026-12-26")).tokens).toMatchObject({ total: 650, partial: true });
+      expect((await recap("2026-12-26")).tokens).toMatchObject({ total: 9_000_650, partial: true });
       // Those before it may have run the day before too, which must not pass for a quiet one; not before the Run began.
       const [without, before] = [await recap("2026-12-25"), await recap("2026-12-24")];
       expect(without).toMatchObject({ jobs: { turns: 0, partial: true, quiet: [] }, tokens: { total: 0, partial: true } });

@@ -13,7 +13,7 @@ let server: RealPgDatabase;
 let database: Database;
 let agentId: string;
 beforeAll(async () => {
-  server = await createRealPgDatabase();
+  server = await createRealPgDatabase({ fromEmpty: true });
   database = server.connect({ maxConnections: 4 });
   ({ agentId } = await database.db.transaction(seedWorkspace));
 });

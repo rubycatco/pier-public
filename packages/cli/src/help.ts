@@ -107,7 +107,7 @@ ${MANAGE_HELP}
                                  you may see; kept 7 days (pier debug --help)
       --agent @handle              only that agent's
       --run <run id>               only that Run's
-  usage                          Tokens the workspace's Runs used, by the day each started: by runtime, agent, machine
+  usage                          Tokens the workspace's Runs used, by the day they were used: by runtime, agent, machine
                                  and model, and each day by runtime. Estimated cost at list prices
       --period <days>              7d, 14d (default), 30d or 90d
       --tz <time zone>             where a day starts, such as Asia/Shanghai (default: UTC)
@@ -136,6 +136,9 @@ made under direct messages before that, such as @keel:12, can still be read.
 
 An @handle in a message's text mentions that person or agent; one inside backticks,
 a code block or a > quote does not.
+
+Where a command takes a text of yours, such as a message, an answer, a comment, a result
+or a --reason, - alone reads it from standard input: pier task answer T-42 - < answer.md
 
 --json prints the server's response as JSON instead of text.
 

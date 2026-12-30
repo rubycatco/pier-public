@@ -31,9 +31,11 @@ import {
 } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
+import { accountsOn, isPresentSignIn, withoutAccountDetails } from "../runs/claudeAccounts.ts";
 import {
-  clearLimit,
   credentialKeyOf,
+  credentialOf,
+  endLimitRunOutBy,
   isLimitFailure,
   recordLimit,
   type LimitPolicy,
@@ -193,6 +195,8 @@ export async function recordPanelRunAnswer(
         model: panelRuns.model,
         status: panelRuns.status,
         inputNewTokens: panelRuns.inputNewTokens,
+        credentialKey: panelRuns.credentialKey,
+        startedAt: panelRuns.startedAt,
       })
       .from(panelRuns)
       .where(and(eq(panelRuns.id, frame.panel_run_id), eq(panelRuns.runnerId, runnerId)))
@@ -221,15 +225,19 @@ export async function recordPanelRunAnswer(
     }
 
     // Apply credential-limit side effects only on first processing of a live slot's answer, and never when the machine's
-    // sign-in for that runtime switched to another account after the isolated session opened (`account_switched`).
-    if (frame.account_switched !== true) {
+    // sign-in for that runtime switched to another account after the isolated session opened (`account_switched`), or
+    // the Claude account it ran on is another sign-in by now.
+    const on = await accountsOn(tx, runnerId);
+    const said = frame.reason === undefined ? undefined : withoutAccountDetails(frame.reason, on);
+    const credential = credentialOf(row.credentialKey ?? credentialKeyOf(runnerId, row.runtime), runnerId);
+    if (frame.account_switched !== true && isPresentSignIn(credential, row.startedAt, on)) {
       if (isLimitFailure(frame.error_class)) {
         await recordLimit(
           tx,
-          { key: credentialKeyOf(runnerId, row.runtime), runnerId, runtime: row.runtime },
+          credential,
           {
             failure: frame.error_class,
-            reason: frame.reason ?? frame.error_class,
+            reason: said ?? frame.error_class,
             resetsAt: frame.resets_at,
             limitType: frame.limit_type,
           },
@@ -237,7 +245,8 @@ export async function recordPanelRunAnswer(
           now,
         );
       } else if (frame.outcome === "completed") {
-        await clearLimit(tx, credentialKeyOf(runnerId, row.runtime));
+        // Not by a review at work since before the wait ran out.
+        await endLimitRunOutBy(tx, credential.key, row.startedAt);
       }
     }
 
@@ -252,7 +261,7 @@ export async function recordPanelRunAnswer(
     } else {
       nextStatus = frame.outcome === "unsupported" ? "unavailable" : frame.outcome;
       failureReason =
-        frame.reason ??
+        said ??
         (frame.outcome === "timed_out"
           ? "The runtime did not answer before its deadline."
           : frame.outcome === "aborted"

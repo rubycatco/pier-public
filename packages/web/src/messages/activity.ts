@@ -19,7 +19,7 @@ import {
   formatHourMinute,
   sameCalendarDay,
 } from "../time.ts";
-import { parseReleaseAnnouncement, type ReleaseAnnouncement } from "./releaseAnnouncement.ts";
+import { parseReleaseAnnouncement, sameReleases, type ReleaseAnnouncement } from "./releaseAnnouncement.ts";
 import { parseProjection, summarizeProjectionDetail, type ParsedProjection } from "./taskCard.ts";
 import { pairFollowUps, type FollowUp } from "./followUps.ts";
 import { handoffRows, pairHandoffs, type Handoff } from "./handoff.ts";
@@ -69,9 +69,17 @@ export interface EventEntry {
 
 export type ActivityEntry = ProjectionEntry | EventEntry;
 
-/** Only a Pier server announcement belongs under the server's release heading. */
-export function isServerRelease(entry: ActivityEntry): entry is EventEntry & { readonly release: ReleaseAnnouncement } {
-  return entry.kind === "event" && entry.release !== undefined && entry.release.repo === undefined;
+export type ReleaseEntry = EventEntry & { readonly release: ReleaseAnnouncement };
+
+/** The server's own build, or a deployment of another repository. */
+export function isRelease(entry: ActivityEntry): entry is ReleaseEntry {
+  return entry.kind === "event" && entry.release !== undefined;
+}
+
+/** A release right after another of the same repository and environment. A missing or absorbed message between them breaks their run. */
+function continuesReleases(entry: ActivityEntry, previous: ActivityEntry | undefined): boolean {
+  return previous !== undefined && isRelease(previous) && isRelease(entry) &&
+    previous.message.conv_seq + 1 === entry.message.conv_seq && sameReleases(previous.release, entry.release);
 }
 
 export type TimelineItem =
@@ -250,7 +258,7 @@ export function groupedRemovals(entries: readonly ActivityEntry[]) {
 /** Summary line shown on a folded run of 2 or more consecutive activity rows. */
 export function describeActivityGroup(entries: readonly ActivityEntry[]): string {
   const count = entries.length;
-  if (count > 0 && entries.every(isServerRelease)) return `${count} releases`;
+  if (count > 0 && entries.every(isRelease)) return `${count} ${entries[0]?.release.repo === undefined ? "releases" : "deploys"}`;
   // An agent's own wakes coming back again and again (T-629): which, and how often.
   const wakes = entries.map((entry) => (entry.kind === "event" ? entry.message.wake_return : undefined));
   const senders = new Set(entries.map((entry) => entry.message.sender_id));
@@ -524,7 +532,7 @@ export function buildTimelineItems(
     pendingGroup = undefined;
     if (pending.kind !== "updates" || !ridersOnly(pending.entries)) return push(pending);
     const before = items.at(-1);
-    if (before?.kind === "activity_group" && !before.entries.every(isServerRelease) && !pending.startsNew && pending.dayDivider === undefined) {
+    if (before?.kind === "activity_group" && !before.entries.every(isRelease) && !pending.startsNew && pending.dayDivider === undefined) {
       const entries = [...before.entries, ...pending.entries];
       items[items.length - 1] = {
         ...before,
@@ -546,9 +554,8 @@ export function buildTimelineItems(
   };
 
   const fold = (entry: ActivityEntry, kind: Pending["kind"], startsNew: boolean, dayDivider: string | undefined): void => {
-    // A missing or absorbed message between two releases breaks their run too.
     if (pendingGroup !== undefined && (pendingGroup.kind !== kind ||
-      (kind === "releases" && pendingGroup.entries.at(-1)!.message.conv_seq + 1 !== entry.message.conv_seq))) flushGroup();
+      (kind === "releases" && !continuesReleases(entry, pendingGroup.entries.at(-1))))) flushGroup();
     if (pendingGroup !== undefined) {
       pendingGroup.entries.push(entry);
       return;
@@ -665,7 +672,7 @@ export function buildTimelineItems(
       ...(follow === undefined ? {} : { follow }),
       ...(said === undefined || said === message.content ? {} : { said }),
     };
-    if (options.channel && isServerRelease(entry)) {
+    if (options.channel && isRelease(entry)) {
       fold(entry, "releases", startsNew, dayDivider);
       return;
     }
@@ -674,9 +681,9 @@ export function buildTimelineItems(
       return;
     }
     // Who joined a channel (especially a private one) stays visible in the stream rather than folding under Task/Doc updates,
-    // as do other server notices, including deployments of other repositories. Keep Task requests and
-    // replies visible too, including answers from older servers that we can only show verbatim, and a return set or a
-    // Task needed first, whose row says how it ended. An outcome pointing back up folds like any event.
+    // as do other server notices. Keep Task requests and replies visible too, including answers from older servers that
+    // we can only show verbatim, and a return set or a Task needed first, whose row says how it ended. An outcome
+    // pointing back up folds like any event.
     if (
       entry.failure !== undefined ||
       follow?.start !== undefined ||

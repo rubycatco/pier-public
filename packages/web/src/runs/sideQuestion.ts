@@ -1,6 +1,6 @@
 /**
  * Side questions from the page (T-31): a person asks a live Run's agent something, and its machine answers from
- * a throwaway copy of the agent's conversation (T-28). Asking costs the machine's owner, so the question is sent
+ * a throwaway copy of the agent's conversation (T-28). Asking costs the computer's owner, so the question is sent
  * once and never again on its own; the answer is waited for with `GET /api/side-questions/:id?wait=…` until it
  * is no longer pending. What was asked, and how it ended, stays in memory for as long as the page is open: the
  * Runs page drops a Run's row when it ends, and the answer can still be read under the agent's details.
@@ -24,7 +24,7 @@ export function askEntry(availability: SideQuestionAvailability | undefined): As
 
 /** Said before each question, where it is asked. */
 export const ASK_COST_NOTE =
-  "Each question is paid from the account of the machine's owner, and the first one can cost nearly as many tokens as the agent's whole context.";
+  "Each question is paid from the account of the computer's owner, and the first one can cost nearly as many tokens as the agent's whole context.";
 
 /**
  * The live Run to ask about a Task: one in its workroom, the assignee's first, then one at work. Idle Runs count:

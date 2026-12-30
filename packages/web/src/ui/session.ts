@@ -4,7 +4,6 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type {
   ActorsResponse,
   ChannelsResponse,
-  CredentialLimitDto,
   DocDto,
   MeResponse,
   MentionableActorDto,
@@ -289,21 +288,6 @@ export function useWorkspaceUsage(period: WorkspaceUsagePeriod, timeZone: string
     enabled,
     placeholderData: (previous) => previous,
   });
-}
-
-/**
- * Reads what is under `runs` again once the first of these limits has run out. The server announces a change to
- * Runs, and when nothing waited for the account no Run starts at that moment: the note would stay up past its time.
- */
-export function useRefreshWhenLimitsEnd(limits: readonly CredentialLimitDto[]): void {
-  const queries = useQueryClient();
-  const first = Math.min(...limits.map((limit) => Date.parse(limit.until)));
-  useEffect(() => {
-    if (!Number.isFinite(first)) return;
-    // A second late, so that the server has passed the time as well.
-    const timer = setTimeout(() => void queries.invalidateQueries({ queryKey: ["runs"] }), Math.max(0, first - Date.now()) + 1_000);
-    return () => clearTimeout(timer);
-  }, [first, queries]);
 }
 
 // Everything about Tasks is under the key `tasks`: a list added here is kept up to date by `tasks/changedRows.ts`.

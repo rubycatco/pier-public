@@ -2,6 +2,7 @@ import { CancelledError, skipToken, useQuery, useQueryClient } from "@tanstack/r
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type {
+  ClaudeAccountReport,
   CredentialLimitDto,
   LimitResetResponse,
   RunnerDto,
@@ -9,8 +10,8 @@ import type {
   RuntimeUsageResponse,
   RuntimeUsageWindowDto,
 } from "@pier/shared/protocol";
-import { SWITCHABLE_RUNTIMES } from "@pier/shared/protocol";
 import { ALERT, ALERT_TEXT, CHIP, DANGER_BUTTON, METER_FILL, OUTLINE_BUTTON, QUIET_BUTTON, TONE, INSET, PANEL } from "@pier/design/bits";
+import { Meter } from "@pier/design/charts";
 import { reportFailure } from "@pier/design/kit";
 
 import { ApiError } from "../api/client.ts";
@@ -20,25 +21,29 @@ import {
   heldResets,
   keepPendingReset,
   pendingReset,
+  planWindows,
   percentUsed,
   randomUuid,
   readAgo,
   resetBody,
   resetCount,
   resetNote,
+  shortWindow,
+  underWindows,
   upcoming,
   usageLevel,
   type ResetAttempt,
 } from "../agents/runtimeUsage.ts";
-import { accountInUse, listedSignedOut, needsSignIn, usageCards } from "../agents/runtimeLogin.ts";
+import { accountInLimits, accountName, limitUntil } from "../agents/claudeAccounts.ts";
+import { accountInUse, listedSignedOut, needsSignIn } from "../agents/runtimeLogin.ts";
 import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { serverClock } from "../serverClock.ts";
 import { formatTime } from "../time.ts";
-import { RuntimeAccounts } from "./RuntimeAccounts.tsx";
 import { RuntimeSignIn } from "./RuntimeSignIn.tsx";
 import { LimitNotice } from "./Runs.tsx";
 import { COMPUTERS_QUERY, messageOf, useNow, useSession } from "./session.ts";
 import { useRuntimeSignIn } from "./useRuntimeSignIn.ts";
+import "./accountLimits.css";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";
 /** Longer than what a card read is kept once it is closed, which is five minutes from its last read. */
@@ -47,41 +52,40 @@ const REFUSED_KEPT_MS = 15 * 60_000;
 const SAID = { settled: "text-ink-700 dark:text-ink-300", open: "text-amber-800 dark:text-amber-300" } as const;
 
 /**
- * A card for each runtime on the computer: what it reported when last read, read again only on Refresh. `limits` are
- * the accounts that wait for a limit, from the Runs, which the server announces each change of.
+ * The account of a runtime on the computer: what it reported when last read, read again only on Refresh. `limit` is what
+ * the account waits for, from the Runs, which the server announces each change of. A computer signed in to several Claude
+ * accounts has a row for each in one list (AccountLimits.tsx), named after its `account`, with a line for each window, so
+ * that the bars of all of them stand under each other.
  */
-export function RuntimeUsage({ runner, limits }: { readonly runner: RunnerDto; readonly limits: readonly CredentialLimitDto[] }) {
-  const runtimes = usageCards(runner);
-  if (runtimes.length === 0) {
-    return <p className={`px-3 pb-3 ${NOTE}`}>No enabled runtime on this computer has reported being installed and signed in.</p>;
-  }
-  return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3 px-3 pb-3">
-      {runtimes.map((runtime) => (
-        <UsageCard
-          key={runtime}
-          runner={runner}
-          runtime={runtime}
-          limit={limits.find((each) => each.runner_id === runner.id && each.runtime === runtime)}
-        />
-      ))}
-    </div>
-  );
-}
-
-function UsageCard({
+export function UsageCard({
   runner,
   runtime,
   limit,
+  account: one,
+  mark,
+  action,
+  users,
+  children,
 }: {
   readonly runner: RunnerDto;
   readonly runtime: string;
   readonly limit: CredentialLimitDto | undefined;
+  readonly account?: ClaudeAccountReport | undefined;
+  /** Beside the title, such as that the account is the computer's default. */
+  readonly mark?: ReactNode;
+  /** Before Refresh: what the owner can do with the account. */
+  readonly action?: ReactNode;
+  /** Above the usage: who uses the account. */
+  readonly users?: ReactNode;
+  /** Under the usage: what the owner is asked first. */
+  readonly children?: ReactNode;
 }) {
-  const { api, me } = useSession();
+  const { api } = useSession();
   const queries = useQueryClient();
-  const queryKey = ["runtime-usage", runner.id, runtime];
-  const switchable = me.kind === "human" && me.role === "owner" && SWITCHABLE_RUNTIMES.includes(runtime);
+  /** The account's name to the server, which has none for the computer's own sign-in. */
+  const other = one === undefined ? undefined : accountInLimits(one.name);
+  // Another person signed in to the same folder is another account: nothing read of the one before is shown for it.
+  const queryKey = ["runtime-usage", runner.id, runtime, ...(one === undefined ? [] : [one.name, one.who])];
   const updateSummary = () => void queries.invalidateQueries({ queryKey: COMPUTERS_QUERY });
   // Each read starts the runtime on the computer, so the server reads it only the first time, or on Refresh, and
   // otherwise answers with the last read, however old. Asking the server again costs nothing on the computer.
@@ -89,9 +93,9 @@ function UsageCard({
   const usage = useQuery({
     queryKey,
     queryFn: async () => {
-      const answer = await api.runtimeUsage(runner.id, runtime, false);
+      const answer = await api.runtimeUsage(runner.id, runtime, false, other);
       const cached = queries.getQueryData<RunnersResponse>(COMPUTERS_QUERY)?.usage
-        ?.find((entry) => entry.runner_id === runner.id && entry.runtime === runtime);
+        ?.find((entry) => entry.runner_id === runner.id && entry.runtime === runtime && entry.account === other);
       if (answer.usage.status === "available" && answer.read_at !== cached?.read_at) updateSummary();
       return answer;
     },
@@ -118,7 +122,7 @@ function UsageCard({
   const moved = (first = false): void => {
     keepPendingReset(runner.id, runtime, undefined);
     setSignIn((count) => count + 1);
-    // What was read may be of the account before, also when the switch could not be checked: it is read anew, and an
+    // What was read may be of the account before, also when the sign-in could not be checked: it is read anew, and an
     // answer still to come is dropped. At a first look it is most likely of the account there is now: it stays meanwhile.
     void (first ? queries.cancelQueries({ queryKey }).then(() => queries.invalidateQueries({ queryKey })) : queries.resetQueries({ queryKey })).then(updateSummary);
   };
@@ -139,7 +143,7 @@ function UsageCard({
       // closed and opened again meanwhile.
       const fresh = await queries.fetchQuery({
         queryKey: [...queryKey, "refresh"],
-        queryFn: () => api.runtimeUsage(runner.id, runtime, true),
+        queryFn: () => api.runtimeUsage(runner.id, runtime, true, other),
         staleTime: 0,
         gcTime: 0,
         retry: false,
@@ -161,7 +165,7 @@ function UsageCard({
 
   const data = usage.data;
   // Since when the computer's list has said here that the runtime is signed in nowhere (agents/runtimeLogin.ts).
-  const listedOut = listedSignedOut(runner.runtimes?.[runtime]);
+  const listedOut = other === undefined && listedSignedOut(runner.runtimes?.[runtime]);
   const [listedSince, setListedSince] = useState(() => (listedOut ? serverClock.now() : undefined));
   if (listedOut !== (listedSince !== undefined)) setListedSince(listedOut ? serverClock.now() : undefined);
   const account = accountInUse(data, listedSince);
@@ -177,33 +181,39 @@ function UsageCard({
           : `Couldn't read the current ${name} account. Select Refresh to try again.`}
     </p>
   );
+  const about = [account ?? one?.email, one?.organization, one && data && `read ${readAgo(data.read_at, now)}`].filter((each) => each !== undefined);
   return (
-    <article aria-label={`${name} usage`} className={`${PANEL} min-w-0 p-3`}>
+    <article aria-label={one === undefined ? `${name} usage` : `${name} usage, ${accountName(one.name)}`} className={`${one === undefined ? PANEL : ""} min-w-0 p-3`}>
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold">
-          <RuntimeIcon runtime={runtime} className="size-4" />
-          <span className="truncate">{name}</span>
+          {one === undefined && <RuntimeIcon runtime={runtime} className="size-4" />}
+          <span className="truncate">{one === undefined ? name : accountName(one.name)}</span>
         </h3>
+        {mark}
         {data?.usage.status === "available" && data.usage.plan !== undefined && <span className={`${CHIP} ${TONE.neutral} max-w-full wrap-anywhere`}>{data.usage.plan}</span>}
         {data?.usage.status === "available" && data.usage.rate_limited && <span className={`${CHIP} ${TONE.amber}`}>Rate limited</span>}
-        <button
-          type="button"
-          className={`${QUIET_BUTTON} -my-1 ml-auto text-xs`}
-          onClick={() => void refresh()}
-          // Not while the server is merely asked again: that reads nothing on the computer, and would flash (T-424).
-          disabled={refreshing || spending || usage.isPending}
-        >
-          {refreshing ? "Reading…" : "Refresh"}
-        </button>
+        <span className="ml-auto flex">
+          {action}
+          <button
+            type="button"
+            className={`${QUIET_BUTTON} -my-1 text-xs`}
+            onClick={() => void refresh()}
+            // Not while the server is merely asked again: that reads nothing on the computer, and would flash (T-424).
+            disabled={refreshing || spending || usage.isPending}
+          >
+            {refreshing ? "Reading…" : "Refresh"}
+          </button>
+        </span>
       </header>
-      {account !== undefined && <p className={`wrap-anywhere ${NOTE}`}>{account}</p>}
+      {about.length > 0 && <p className={`wrap-anywhere ${NOTE}`}>{about.join(" · ")}</p>}
+      {users}
       {/* Another account: what was read of the old one is not shown again, and the new one is read on the next look. */}
-      {byCode.offered ? (
+      {byCode.offered && (
         <RuntimeSignIn runner={runner} runtime={runtime} signIn={byCode} inUse={account} signedOut={needsSignIn(data, listedSince)} held={spending} />
-      ) : (
-        switchable && <RuntimeAccounts runner={runner} runtime={runtime} onMoved={() => moved()} />
       )}
-      {limit !== undefined && Date.parse(limit.until) > now.getTime() && <LimitNotice limit={limit} className="mt-2" />}
+      {limit !== undefined && Date.parse(limit.until) > now.getTime() && (
+        <LimitNotice limit={limit} note={one && `${limitUntil(limit, (iso) => formatTime(iso))}. Agents with no other account to use wait until then.`} className="mt-2" />
+      )}
 
       {data === undefined ? (
         usage.error === null ? (
@@ -222,6 +232,8 @@ function UsageCard({
         <>
           {data.usage.windows.length === 0 ? (
             <p className={`mt-2 ${NOTE}`}>{name} reported no usage limits.</p>
+          ) : one !== undefined ? (
+            <AccountWindows windows={data.usage.windows} now={now} />
           ) : (
             <ul className="mt-3 space-y-3 border-t border-hairline pt-3">
               {data.usage.windows.map((window, index) => (
@@ -247,7 +259,8 @@ function UsageCard({
             key={signIn}
             runner={runner}
             runtime={runtime}
-            data={data}
+            // How Claude's are spent is said once, under the list.
+            data={one === undefined ? data : { ...data, redeem_note: undefined }}
             spending={spending}
             signingIn={byCode.underWay}
             movedSince={byCode.movedSince}
@@ -268,7 +281,7 @@ function UsageCard({
       )}
       {/* The account there is now may have no usage to show: why nothing was spent is still told. */}
       {data?.usage.status !== "available" && refusal}
-      {data !== undefined && (
+      {data !== undefined && one === undefined && (
         <p className={`mt-3 ${NOTE}`}>
           Read <time dateTime={data.read_at}>{readAgo(data.read_at, now)}, {formatTime(data.read_at, now)}</time>
         </p>
@@ -279,7 +292,34 @@ function UsageCard({
           {byCode.underWay && data.refresh_failed.status === "reauth_required" ? "." : `: ${data.refresh_failed.reason}`}
         </p>
       )}
+      {children}
     </article>
+  );
+}
+
+/** The windows of one of several accounts, a line for each and the same columns in every account, then when they reset. */
+function AccountWindows({ windows, now }: { readonly windows: readonly RuntimeUsageWindowDto[]; readonly now: Date }) {
+  return (
+    <>
+      <ul className="account-windows">
+        {planWindows(windows).map((window, index) => {
+          const level = usageLevel(window.used_ratio);
+          const percent = percentUsed(window.used_ratio);
+          return (
+            <li key={window.id ?? index}>
+              <span>{shortWindow(window.label)}</span>
+              <span role="meter" aria-label={window.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={window.used_ratio * 100} aria-valuetext={`${percent} used`}>
+                <Meter share={window.used_ratio} level={level} />
+              </span>
+              <span className={level === "normal" ? "" : ALERT_TEXT}><b>{percent}</b> used</span>
+            </li>
+          );
+        })}
+      </ul>
+      {underWindows(windows, now, (iso) => formatTime(iso, now)).map((line) => (
+        <p key={line} className={`mt-1 ${NOTE}`}>{line}</p>
+      ))}
+    </>
   );
 }
 

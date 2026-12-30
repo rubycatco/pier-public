@@ -4,11 +4,12 @@ import type { Plugin } from "vitest/config";
 import type { Reporter, Vitest } from "vitest/node";
 
 import { inCI } from "../ciTimeouts.ts";
+import { SMALL_RUN_MAX_FILES } from "../runSize.ts";
 import { begin, readReport, reportPath, runResult, sameFiles, save, type Report, type Suite, version } from "./results.ts";
 import { enter, localDirectory } from "./slots.ts";
 
 export function queueTests(files: number, rerun: boolean): boolean {
-  return !rerun && files > 5;
+  return !rerun && files > SMALL_RUN_MAX_FILES;
 }
 
 // Vitest 5 forwards --testTimeout to child projects but not --hookTimeout.

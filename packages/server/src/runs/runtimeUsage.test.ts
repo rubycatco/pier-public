@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import { eq, type SQL } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 
-import { LIMIT_RESET_FEATURE, type RunnersResponse, type LimitResetBody, type LimitResetOutcome, type LimitResetResponse, type RuntimeUsageDto, type RuntimeUsageResponse, type ServerFrame } from "@pier/shared/protocol";
+import { LIMIT_RESET_FEATURE, OWN_CLAUDE_ACCOUNT, type ClaudeAccountReport, type RunnersResponse, type LimitResetBody, type LimitResetOutcome, type LimitResetResponse, type RuntimeUsageDto, type RuntimeUsageResponse, type ServerFrame } from "@pier/shared/protocol";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Actor } from "../auth/tokens.ts";
@@ -12,6 +12,7 @@ import { createPgliteDatabase, seedWorkspace, type Workspace } from "../db/testi
 import { ForbiddenError, LimitResetRefusedError, RunnerNotFoundError, RunnerUnavailableError } from "../errors.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient } from "../http/testing.ts";
+import { createClaudeAccounts } from "./claudeAccounts.ts";
 import { credentialKeyOf } from "./credentialLimits.ts";
 import { createRuntimeUsage, RESET_ATTEMPTS_PER_WINDOW, type RuntimeUsage } from "./runtimeUsage.ts";
 
@@ -46,11 +47,11 @@ beforeEach(async () => {
  * Runtime usage whose daemons are `connected`, on a clock the test moves. Requests sent to daemons are kept; with
  * `answer` set, a daemon answers each one at once, as a later turn of the event loop.
  */
-function usageWith({ db = database.db, enabled = true, connected = [workspace.runnerId], readWaitMs = 1_000, resetWaitMs = 1_000, held = (_runnerId: string): boolean => false } = {}) {
+function usageWith({ db = database.db, enabled = true, connected = [workspace.runnerId], readWaitMs = 1_000, resetWaitMs = 1_000, held = (_runnerId: string): boolean => false, knowsAccounts = true } = {}) {
   const sent: { runnerId: string; frame: ServerFrame }[] = [];
   const clock = { now: Date.parse("2026-12-07T10:00:00.000Z") };
   const freed: number[] = [];
-  const answer: { usage?: (runtime: string) => RuntimeUsageDto; reset?: (key: string) => LimitResetOutcome | undefined } = {
+  const answer: { usage?: (runtime: string, account?: string) => RuntimeUsageDto; reset?: (key: string) => LimitResetOutcome | undefined } = {
     usage: (runtime) => (runtime === "claude" ? CLAUDE : CODEX),
     reset: () => "reset",
   };
@@ -64,7 +65,7 @@ function usageWith({ db = database.db, enabled = true, connected = [workspace.ru
       sent.push({ runnerId, frame });
       setImmediate(() => {
         if (frame.type === "runtime:usage_request" && answer.usage !== undefined) {
-          usage.answered(runnerId, { type: "runtime:usage", request_id: frame.request_id, runtime: frame.runtime, usage: answer.usage(frame.runtime) });
+          usage.answered(runnerId, { type: "runtime:usage", request_id: frame.request_id, runtime: frame.runtime, usage: answer.usage(frame.runtime, frame.claude_account?.name) });
         }
         const outcome = frame.type === "runtime:limit_reset" ? answer.reset?.(frame.idempotency_key) : undefined;
         if (frame.type === "runtime:limit_reset" && outcome !== undefined) {
@@ -75,6 +76,7 @@ function usageWith({ db = database.db, enabled = true, connected = [workspace.ru
     },
     isRunnerOnline: (runnerId) => connected.includes(runnerId),
     isRunnerHeld: held,
+    knowsClaudeAccounts: () => knowsAccounts,
     onAccountFreed: () => freed.push(clock.now),
     isSigningIn: () => {
       signIn.asked?.();
@@ -334,14 +336,16 @@ describe("reading a runtime's usage on a computer", () => {
     await expect(reading).rejects.toThrow(RunnerUnavailableError);
   });
 
-  it("is read by an admin agent too, to plan work by, from the same read as the owner's; only the owner is offered a reset", async () => {
+  it("is read by an admin agent too, to plan work by, from the same read as the owner's; only the owner is told whose account it is and offered a reset", async () => {
     const { usage, requests, clock } = usageWith();
     const admin: Actor = { id: workspace.agentId, kind: "agent", handle: "scout", role: "admin" };
 
     const byAdmin = await usage.read(admin, workspace.runnerId, "codex", { refresh: false });
     const byOwner = await usage.read(owner, workspace.runnerId, "codex", { refresh: false });
-    const { account_ref: _, ...unnamed } = byOwner;
-    expect(byAdmin).toEqual({ ...unnamed, can_redeem: false });
+    const { account_ref: _, usage: ofOwner, ...unnamed } = byOwner;
+    const { account, ...anyones } = ofOwner as Extract<RuntimeUsageDto, { status: "available" }>;
+    expect(account).toBeDefined();
+    expect(byAdmin).toEqual({ ...unnamed, usage: anyones, can_redeem: false });
     expect(byOwner.can_redeem).toBe(true);
     expect(requests("runtime:usage_request")).toHaveLength(1);
 
@@ -354,6 +358,101 @@ describe("reading a runtime's usage on a computer", () => {
 
     // And it cannot spend the reset it is shown.
     await expect(usage.redeem(admin, workspace.runnerId, "codex", { idempotency_key: randomUUID() })).rejects.toThrow(ForbiddenError);
+  });
+});
+
+const signedIn = (name: string, who: string): ClaudeAccountReport => ({ name, who, email: `${who}@example.com` });
+const cachedHere = async (usage: RuntimeUsage) => (await usage.cached(owner)).filter((each) => each.runner_id === workspace.runnerId);
+const readClaude = (usage: RuntimeUsage, account?: string, refresh = false, by = owner) => usage.read(by, workspace.runnerId, "claude", { refresh, account });
+
+describe("the usage of a computer's other Claude accounts (T-2321)", () => {
+  const DIRECTORY = "/Users/ada/.pier/runtimes/claude";
+  const ofTeam: RuntimeUsageDto = { ...CLAUDE, account: "keel@example.com", windows: [{ label: "Current session", used_ratio: 0.7 }] };
+  const report = (...accounts: ClaudeAccountReport[]) => createClaudeAccounts(database.db).reported(workspace.runnerId, { directory: DIRECTORY, accounts }, new Date());
+
+  beforeEach(async () => {
+    await report(signedIn(OWN_CLAUDE_ACCOUNT, "ada"), signedIn("team", "keel"));
+  });
+
+  it("is read, kept and listed apart from the computer's own, which comes first and as an older server left it", async () => {
+    const { usage, requests, answer } = usageWith();
+    // The computer's own sign-in is no good here; the other is read all the same.
+    answer.usage = (_runtime, account) => (account === "team" ? ofTeam : { status: "reauth_required", reason: "Sign in again." });
+    const team = await readClaude(usage, "team");
+    expect(team).toMatchObject({ runtime: "claude", account: "team", usage: ofTeam });
+    expect((await readClaude(usage)).usage.status).toBe("reauth_required");
+    expect(requests("runtime:usage_request")).toMatchObject([{ runtime: "claude", claude_account: { name: "team", who: "keel" } }, { runtime: "claude" }]);
+    expect(requests("runtime:usage_request")[1]).not.toHaveProperty("claude_account");
+
+    // As a server from before accounts writes: by the runner and the runtime alone.
+    await database.db.execute(sql`insert into runtime_usage_snapshots (runner_id, runtime, usage, read_at) values (${workspace.runnerId}, 'claude', ${JSON.stringify(CLAUDE)}::jsonb, '2026-12-07T11:00:00Z')
+      on conflict (runner_id, runtime) do update set usage = excluded.usage, read_at = excluded.read_at`);
+    const restarted = usageWith();
+    expect(await cachedHere(restarted.usage)).toEqual([
+      { runner_id: workspace.runnerId, runtime: "claude", read_at: "2026-12-07T11:00:00.000Z", windows: CLAUDE.status === "available" ? CLAUDE.windows : [] },
+      { runner_id: workspace.runnerId, runtime: "claude", account: "team", read_at: team.read_at, windows: ofTeam.windows },
+    ]);
+    expect(await readClaude(restarted.usage, "team")).toEqual(team);
+    expect(restarted.sent).toEqual([]);
+    // Naming the computer's own is the same as naming none.
+    expect(await readClaude(restarted.usage, OWN_CLAUDE_ACCOUNT)).toEqual(await readClaude(restarted.usage));
+  });
+
+  it("is void once somebody else is signed in there: what was kept, what is in the database, and a read under way", async () => {
+    const { usage, requests, answer, clock } = usageWith();
+    answer.usage = () => ofTeam;
+    await readClaude(usage, "team");
+    delete answer.usage;
+    clock.now += 60_000;
+    const underWay = readClaude(usage, "team", true);
+    await expect.poll(() => requests("runtime:usage_request").length).toBe(2);
+
+    // Between the daemon's word of it and `forget`, too.
+    await report(signedIn(OWN_CLAUDE_ACCOUNT, "ada"), signedIn("team", "eve"));
+    expect(await cachedHere(usage)).toEqual([]);
+    expect(await cachedHere(usageWith().usage)).toEqual([]);
+    const joined = readClaude(usage, "team", true);
+    const lookedUp = usageWith();
+    lookedUp.answer.usage = () => ({ ...ofTeam, account: "eve@example.com" });
+    expect((await readClaude(lookedUp.usage, "team")).usage).toMatchObject({ account: "eve@example.com" });
+
+    const [, second] = requests("runtime:usage_request") as Extract<ServerFrame, { type: "runtime:usage_request" }>[];
+    const answered = () => usage.answered(workspace.runnerId, { type: "runtime:usage", request_id: second!.request_id, runtime: "claude", usage: ofTeam });
+    // The database answers one query at a time, in turn: past these, the read has joined the one under way.
+    for (let turn = 0; turn < 5; turn += 1) await database.db.select().from(runners).limit(1);
+    answered();
+    expect((await joined).usage).toMatchObject({ status: "unavailable", reason: expect.stringContaining("was switched") });
+    await underWay;
+    await usage.forget(workspace.runnerId, "claude", "team");
+    expect((await cachedHere(usageWith().usage)).map((each) => each.account)).not.toContain("team");
+  });
+
+  it("is not asked of a daemon that would read the computer's own instead, nor of an account that is not there", async () => {
+    const old = usageWith({ knowsAccounts: false });
+    await expect(readClaude(old.usage, "team")).rejects.toThrow(/older than this server/);
+    expect(old.sent).toEqual([]);
+    expect((await readClaude(old.usage)).usage).toEqual(CLAUDE);
+
+    const { usage, sent } = usageWith();
+    await expect(readClaude(usage, "spare")).rejects.toThrow('The Claude account "spare" is not on this computer');
+    await report(signedIn(OWN_CLAUDE_ACCOUNT, "ada"), { name: "fresh", problem: "signed_out" });
+    await expect(readClaude(usage, "fresh")).rejects.toThrow('The Claude account "fresh" is signed out');
+    await expect(usage.read(owner, workspace.runnerId, "codex", { refresh: false, account: "team" })).rejects.toThrow("Only Claude can have several accounts");
+    expect(sent).toEqual([]);
+  });
+
+  it("names nobody to an admin agent: not in the usage, nor in why there is none", async () => {
+    const admin: Actor = { id: workspace.agentId, kind: "agent", handle: "scout", role: "admin" };
+    const { usage, answer, clock } = usageWith();
+    answer.usage = () => ofTeam;
+    expect(JSON.stringify(await readClaude(usage, "team", false, admin))).not.toContain("example.com");
+
+    answer.usage = () => ({ status: "unavailable", reason: `Keel@Example.com could not be read in ${DIRECTORY}/team` });
+    clock.now += 60_000;
+    expect((await readClaude(usage, "team", true, admin)).refresh_failed?.reason).toBe("… could not be read in …/team");
+    expect((await readClaude(usage, "team")).refresh_failed?.reason).toContain("Keel@Example.com");
+    await usage.forget(workspace.runnerId, "claude", "team");
+    expect((await readClaude(usage, "team", false, admin)).usage).toEqual({ status: "unavailable", reason: "… could not be read in …/team" });
   });
 });
 

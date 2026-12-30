@@ -44,9 +44,10 @@ describeWeb("Owner settings", () => {
   }, 45_000);
 
   it("keeps the chosen scheme offline on a phone and loads the Pixel Pier font on reconnect", async ({
-    web: { browser, server, signIn, workspace },
+    web: { newContextOnDisk, server, signIn, workspace },
   }) => {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: "light" });
+    // This opens a new page from the worker's cache after closing the first one (T-1776).
+    const context = await newContextOnDisk({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: "light" });
     try {
       const page = await context.newPage();
       await signIn(page);
@@ -97,7 +98,6 @@ describeWeb("Owner settings", () => {
     };
     try {
       await signIn(page);
-      // The initial request for a session returns 401 before the sign-in form appears.
       page.on("console", (message) => {
         if (message.type() === "error" || message.type() === "warning") errors.push(message.text());
       });

@@ -134,9 +134,9 @@ describe("signing a runtime in by a code (T-2265)", () => {
   });
 
   it("changes nothing when it fails before a code was given out", async () => {
-    const { request, gate, last, order } = await machine({ signIn: async () => ({ outcome: "failed", reason: "It is not installed on this machine." }) });
+    const { request, gate, last, order } = await machine({ signIn: async () => ({ outcome: "failed", reason: "It is not installed on this computer." }) });
     await request("start");
-    expect(last()).toMatchObject({ status: "failed", reason: "It is not installed on this machine." });
+    expect(last()).toMatchObject({ status: "failed", reason: "It is not installed on this computer." });
     expect(gate.generation()).toBe(0);
     expect(order).toEqual(["sent failed"]);
   });

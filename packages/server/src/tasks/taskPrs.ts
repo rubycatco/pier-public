@@ -224,7 +224,7 @@ export async function checkPrsBeforeDone(
   const names = new Map(
     (await db.select({ id: runners.id, name: runners.name }).from(runners).where(inArray(runners.id, runnerIds))).map((row) => [row.id, row.name]),
   );
-  const nameOf = (runnerId: string): string => names.get(runnerId) ?? "its machine";
+  const nameOf = (runnerId: string): string => names.get(runnerId) ?? "its computer";
 
   const outcomes = await Promise.all(
     runnerIds.map(async (runnerId): Promise<PrCheck> => {

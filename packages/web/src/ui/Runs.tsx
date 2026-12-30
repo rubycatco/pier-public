@@ -17,7 +17,7 @@ import {
   Working,
 } from "@pier/design/bits";
 
-import { limitNote, runtimeName } from "../agents/agentDetails.ts";
+import { limitNote } from "../agents/agentDetails.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { COMPUTERS_HASH, RUNS_HASH } from "../routes.ts";
 import {
@@ -47,11 +47,11 @@ import {
   useBackground,
   useDisplayTimeZone,
   useNow,
-  useRefreshWhenLimitsEnd,
   useRuns,
   useSession,
   useTasks,
 } from "./session.ts";
+import { useRefreshWhenLimitsEnd } from "./useRefreshWhenBack.ts";
 import { Transcript } from "./RunTranscript.tsx";
 import { Who } from "./Who.tsx";
 
@@ -99,7 +99,7 @@ export function Runs() {
     [runs.data, processes, openTasks, nowMs, displayTimeZone],
   );
 
-  const offlineTitle = model.blockedWakes.length === 0 ? "Blocked" : "Waiting for a machine";
+  const offlineTitle = model.blockedWakes.length === 0 ? "Blocked" : "Waiting for a computer";
   const [openPanels, setOpenPanels] = useState<Readonly<Record<string, RunRowPanelState>>>({});
   const [idleOpen, setIdleOpen] = useState(false);
   const [prevIdleIds, setPrevIdleIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -333,7 +333,7 @@ function SectionHeading({
 }
 
 /** An account whose agents wait for a limit, used in Agent details and Runtime usage cards. */
-export function LimitNotice({ limit, className = "" }: { readonly limit: CredentialLimitDto; readonly className?: string }) {
+export function LimitNotice({ limit, note, className = "" }: { readonly limit: CredentialLimitDto; readonly note?: string | undefined; readonly className?: string }) {
   return (
     <p
       role="status"
@@ -341,7 +341,7 @@ export function LimitNotice({ limit, className = "" }: { readonly limit: Credent
       className={`${NOTICE} flex items-start gap-2 px-3 py-2 text-sm break-words ${className}`}
     >
       <RuntimeIcon runtime={limit.runtime} className="mt-0.5 size-4" />
-      <span className="min-w-0 flex-1">{limitNote(limit, (iso) => formatTime(iso))}</span>
+      <span className="min-w-0 flex-1">{note ?? limitNote(limit, (iso) => formatTime(iso))}</span>
     </p>
   );
 }
@@ -371,7 +371,7 @@ function CompactLimitBanner({
           <button
             type="button"
             aria-expanded={detailsOpen}
-            aria-label={`Details of ${runtimeName(limit.runtime)} limit on ${limit.runner_name}`}
+            aria-label={`Details of ${item.name} limit on ${limit.runner_name}`}
             onClick={() => setDetailsOpen((open) => !open)}
             className={detailsOpen ? PRESSED_BUTTON : QUIET_BUTTON}
           >

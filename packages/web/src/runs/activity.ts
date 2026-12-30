@@ -166,16 +166,30 @@ export function lastUpdate(said: RunLastSaid, now: number) {
 
 /** A word or two for why something waits for a Run, on a chip; `formatWakeWait` says it in full. */
 export const WAKE_WAIT_LABEL: Record<WakeWaitReason, string> = {
-  no_runner: "No machine set",
-  runner_offline: "Machine offline",
-  runner_paused: "Machine paused",
+  no_runner: "No computer set",
+  runner_offline: "Computer offline",
+  runner_paused: "Computer paused",
   runtime_disabled: "Runtime off",
   backoff: "Retrying after a failure",
   usage_limit: "Usage limit",
+  account_unavailable: "Account unavailable",
   no_slot: "Waiting for a slot",
   no_task_slot: "Waiting for a slot",
   busy: "Busy",
 };
+
+/** What tells a wait from another, of the live list or of a Task's own snapshot. */
+export type WaitsFor = Pick<QueuedWakeDto, "reason"> & Partial<Pick<QueuedWakeDto, "until" | "account_obstacle">>;
+
+/**
+ * What an account of the agent's own has left is still to be read before a turn begins on it (T-2322): nothing is wrong.
+ * Whether it is being read now is not known: while a Run of the agent is at work on the account before, it is not. With a
+ * time it could not be read, and is asked again then.
+ */
+export const awaitsUsageCheck = ({ reason, account_obstacle: obstacle, until }: WaitsFor): boolean =>
+  reason === "account_unavailable" && obstacle === "usage_unread" && until == null;
+
+export const wakeWaitLabel = (wake: WaitsFor): string => (awaitsUsageCheck(wake) ? "Usage check pending" : WAKE_WAIT_LABEL[wake.reason]);
 
 /** Resolves the live Runs a queued wake waits on, keeping hidden conversations as `target: null`. */
 export function heldByForWake(wake: Pick<QueuedWakeDto, "held_by">, runs: readonly RunDto[]): HeldBy[] {
@@ -244,6 +258,8 @@ export function queuedWakeForTask(
     reason: live.reason,
     since: live.since,
     until: live.until,
+    account: live.account,
+    account_obstacle: live.account_obstacle,
     runner_name: live.runner_name,
     heldBy: heldByForWake(live, liveRuns),
     busyTarget: busyTargetForWake(live, liveRuns),

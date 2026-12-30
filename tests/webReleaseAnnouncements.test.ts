@@ -1,8 +1,9 @@
 import { expect } from "vitest";
 
-import { insertTask } from "../packages/server/src/db/testing.ts";
+import { createConversation, insertTask } from "../packages/server/src/db/testing.ts";
 import { announceRelease } from "../packages/server/src/tasks/announceRelease.ts";
 import { tellDeployment } from "../packages/server/src/tasks/releaseWatch.ts";
+import { writeChannelPulls } from "../packages/server/src/tasks/repoPulls.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 /** A merged pull request of a Task, and a deployment of another repository that went live with some (T-1305). */
@@ -10,6 +11,7 @@ const merged = (repo: string, number: number) => ({ number, repo, merge_commit: 
 const deployment = (id: number, commit: string, tasks: { task_id: string; prs: number[] }[]) => ({ id, commit, liveAt: new Date(), prs: new Map<string, boolean>(), tasks });
 
 const middle = (box: { x: number; width: number }) => box.x + box.width / 2;
+const centerLine = (box: { y: number; height: number }) => box.y + box.height / 2;
 
 describeWeb("Channel release announcements", () => {
   it("folds builds up to the unread divider and opens each build’s Tasks separately on a phone", { timeout: 60_000 }, async ({ web }) => {
@@ -178,16 +180,120 @@ describeWeb("Channel release announcements", () => {
         // The newest two rows, after any the first case left in the channel.
         const releases = page.locator("ol > li[data-release]");
         await releases.getByText("acme/blog", { exact: false }).waitFor();
-        const [shop, blog] = (await releases.allInnerTexts()).slice(-2);
-        // A phone leaves out the environment, always the same one, to keep each row on one line.
-        const env = phone ? "" : " (production)";
-        expect(shop).toContain(`acme/shop bbbbbbb${env}`);
-        expect(blog).toContain(`acme/blog ccccccc${env}`);
+        const [shop, blog] = (await releases.allInnerTexts()).slice(-2).map((text) => text.replace(/\s+/g, " "));
+        // Production goes without saying. Whoever hears the row, or points at the repository, is told.
+        expect(shop).toContain("Live acme/shop bbbbbbb");
+        expect(blog).toContain("Live acme/blog ccccccc");
+        expect(shop).not.toContain("production");
+        await releases.getByRole("button", { name: /saw acme\/shop live at bbbbbbb \(production\) with 1 PR here/ }).waitFor();
         if (!phone) expect(shop).toContain("1 PR here");
         if (phone) for (const row of (await releases.all()).slice(-2)) expect((await row.boundingBox())!.height).toBeLessThanOrEqual(36);
       } finally {
         await context.close();
       }
+    }
+  });
+
+  it("folds one repository's deployments in a row into a line, around the day's record of merged pull requests (T-2325)", { timeout: 60_000 }, async ({ web }) => {
+    const { api, browser, database, server, signIn, workspace } = web;
+    const { ownerId } = workspace;
+    const repo = "acme/shop";
+    const now = new Date();
+    const since = new Date(now.getTime() - 60_000).toISOString();
+    const { id: homeId } = await database.db.transaction((tx) => createConversation(tx, { kind: "channel", name: "shop-deploys", githubRepos: [{ repo, since }] }, [ownerId]));
+    const done = (title: string, ...numbers: number[]) =>
+      database.db.transaction((tx) => insertTask(tx, ownerId, { homeId, title, status: "done", mergedPrs: numbers.map((number) => merged(repo, number)) }));
+    // The first Task has a pull request in every deployment, so its title would tell none of them apart.
+    await api("POST", "/api/conversations/%23shop-deploys/messages", { content: "Please ship the receipts today." });
+    const long = await done("Checkout, step by step", 21, 23, 25);
+    const coupon = await done("Coupon field on phones", 22);
+    const receipt = await done("Receipts by email", 24);
+    const deploy = (id: number, commit: string, ...tasks: { task_id: string; prs: number[] }[]) =>
+      tellDeployment(database.db, repo, deployment(id, commit.repeat(40), tasks), { wakeDepthLimit: 4 });
+    await deploy(21, "a", { task_id: long.id, prs: [21] }, { task_id: coupon.id, prs: [22] });
+    await deploy(22, "b", { task_id: long.id, prs: [21, 23] }, { task_id: receipt.id, prs: [24] });
+    await writeChannelPulls(database.db, { channelId: homeId, repo, since }, {
+      repo, read: "all", pulls: [{ number: 24, title: "Send receipts", author: "ada", merged: true, closed_at: now.toISOString() }],
+    }, { askedAt: now, now, senderId: ownerId });
+    await deploy(23, "c", { task_id: long.id, prs: [25] });
+    // Two repositories whose names differ only at the end.
+    const [site, phoneApp] = ["acme-international/checkout-web", "acme-international/checkout-app"] as const;
+    const steps = await database.db.transaction((tx) => insertTask(tx, ownerId, {
+      homeId, title: `Every step of the checkout ${"in detail ".repeat(20)}`, status: "done", mergedPrs: [merged(site, 31), merged(site, 32), merged(phoneApp, 33)],
+    }));
+    await tellDeployment(database.db, site, deployment(31, "d".repeat(40), [{ task_id: steps.id, prs: [31] }]), { wakeDepthLimit: 4 });
+    await tellDeployment(database.db, site, deployment(32, "e".repeat(40), [{ task_id: steps.id, prs: [32] }]), { wakeDepthLimit: 4 });
+    await tellDeployment(database.db, phoneApp, deployment(33, "f".repeat(40), [{ task_id: steps.id, prs: [33] }]), { wakeDepthLimit: 4 });
+    const { messages } = await api<{ messages: { conv_seq: number; content: string }[] }>("GET", "/api/conversations/%23shop-deploys/messages?peek=true");
+    const second = messages.find((message) => message.content.includes("bbbbbbb"))!.conv_seq;
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/c/shop-deploys`, { waitUntil: "networkidle" });
+      const group = page.locator("ol > li[data-release-group]");
+      const releases = page.locator("ol > li[data-release]");
+      const heading = group.getByRole("button", { name: /acme\/shop \(production\).*2 deploys/ });
+      await heading.getByText("latest: Receipts by email").waitFor();
+      // Four pull requests, though two deployments name #21.
+      expect(await heading.innerText()).toContain("4 PRs here");
+      expect(await heading.locator("time").count()).toBe(2);
+      // The record keeps its place, so the deployment after it stands alone.
+      expect((await releases.allInnerTexts()).map((text) => text.replace(/\s+/g, " "))).toEqual(["Live acme/shop ccccccc", "Live acme-international/checkout-app fffffff"].map((text) => expect.stringContaining(text)));
+
+      // What the record says, when, and its thread stand on one line.
+      const record = page.locator("ol > li", { hasText: "pull requests merged or closed on" });
+      const said = centerLine((await record.getByText("Pier server").boundingBox())!);
+      for (const part of [record.locator("time"), record.locator("[data-thread-trigger] > span"), record.locator("span[aria-hidden] > span")]) {
+        expect(Math.abs(centerLine((await part.boundingBox())!) - said)).toBeLessThanOrEqual(1.5);
+      }
+
+      // Its words start where those of a message do.
+      const spoken = (await page.locator("[data-chat-row] .message-prose").last().boundingBox())!;
+      expect((await record.getByText("Pier server").boundingBox())!.x).toBeCloseTo(spoken.x, 0);
+
+      // The menu of a row fits between its words and the line.
+      await releases.first().hover();
+      const menu = (await releases.first().getByRole("button", { name: /More actions for message/ }).boundingBox())!;
+      const lineFrom = await releases.first().evaluate((row) => {
+        const { getComputedStyle } = row.ownerDocument.defaultView!;
+        return row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight) - parseFloat(getComputedStyle(row, "::after").width);
+      });
+      expect(menu.x + menu.width).toBeLessThanOrEqual(lineFrom + 0.5);
+
+      // Opened, the heading says the repository once for all rows, and each row what it brought.
+      await heading.click();
+      const rows = (await releases.allInnerTexts()).slice(0, 2).map((text) => text.replace(/\s+/g, " "));
+      expect(rows).toEqual([expect.stringMatching(/aaaaaaa 2 PRs Coupon field on phones \+1/), expect.stringMatching(/bbbbbbb 3 PRs Receipts by email \+1/)]);
+      expect(rows.join()).not.toContain("acme/shop");
+      await heading.click();
+      expect(await releases.count()).toBe(2);
+
+      // Beside a long title, the name of a repository keeps its room.
+      const uncut = (row: typeof group) => row.getByText("acme-international/checkout-web").evaluate((name) => name.scrollWidth <= name.clientWidth);
+      await group.nth(1).getByText(/^latest: Every step/).waitFor();
+      expect(await uncut(group.nth(1))).toBe(true);
+
+      // A link to a deployment in the run opens it.
+      await page.goto(`${server.url}/#/c/shop-deploys?m=${second}`);
+      await page.locator(`ol > li[data-release][data-conv-seq="${second}"]`).waitFor();
+
+      // On a narrow list the name of a repository may be cut while folded, but not once opened, alone or in a run.
+      const last = [group.last(), releases.last()];
+      for (const row of last) await row.getByRole("button").first().click();
+      for (const width of [375, 320]) {
+        await page.setViewportSize({ width, height: 812 });
+        for (const row of last) {
+          const name = row.getByText(/^acme-international\/checkout-(web|app)/);
+          expect(await name.evaluate((each) => [each.scrollWidth <= each.clientWidth, each.ownerDocument.defaultView!.getComputedStyle(each).textOverflow])).toEqual([true, "clip"]);
+          const box = (await name.boundingBox())!;
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+        }
+        expect(await page.evaluate("document.querySelector('[data-message-scroller]').scrollWidth")).toBe(width);
+      }
+    } finally {
+      await context.close();
     }
   });
 });

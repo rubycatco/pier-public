@@ -30,6 +30,10 @@
  *
  * A daemon from before T-2300 may switch Codex for the server before this one, and say so late or, killed first, never.
  * What is read on it gets no name, so that no reset is spent there until it is updated and the account read again.
+ *
+ * A computer's other Claude accounts (claudeAccounts.ts) are read, kept and shown each on its own, under the runtime
+ * `claude/<name>` in the table and nowhere else: elsewhere it is `claude` and the account's name. Their reads say whose
+ * they are of, and go when somebody else signs in there. No one but the owner is told the email.
  */
 
 import { randomUUID } from "node:crypto";
@@ -38,11 +42,13 @@ import { and, eq, lte, sql } from "drizzle-orm";
 
 import {
   AGENT_RUNTIMES,
+  claudeAccountUnavailable,
   LIMIT_RESET_FEATURE,
   LIMIT_RESET_SERVER_WAIT_MS,
   REDEEMABLE_RUNTIMES,
   RUNTIME_USAGE_TIMING,
   type CachedRuntimeUsageDto,
+  type ClaudeAccountRef,
   type LimitResetBody,
   type LimitResetOutcome,
   type LimitResetResponse,
@@ -59,7 +65,10 @@ import type { DbPool } from "../db/client.ts";
 import { runners, runtimeUsageSnapshots } from "../db/schema.ts";
 import { ForbiddenError, InvalidRequestError, LimitResetRefusedError, RunnerNotFoundError, RunnerUnavailableError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
-import { clearQuotaWait, credentialKeyOf, listLimits, quotaWaitOf, type QuotaWait } from "./credentialLimits.ts";
+import { accountInKey, claudeAccountsOf, withoutAccountDetails, type ClaudeAccountsOfRunner } from "./claudeAccounts.ts";
+import { tellsUsage, type AccountReading } from "./accountOrder.ts";
+import { clearQuotaWait, credentialKeyOf, listLimits, quotaWaitOf } from "./credentialLimits.ts";
+import { EARLIER_ATTEMPT, MESSAGES, SPENT, type Attempt } from "./limitResetAttempts.ts";
 
 /** How many new attempts to spend a reset one account takes in `RESET_ATTEMPT_WINDOW_MS`; retries of one attempt are not counted. */
 export const RESET_ATTEMPTS_PER_WINDOW = 5;
@@ -80,21 +89,27 @@ export interface RuntimeUsage {
   /** One read of the saved windows for Manage, even when no daemon is connected. */
   cached(actor: Actor): Promise<readonly CachedRuntimeUsageDto[]>;
   /** The runtime's usage on the machine as last read: read now only when nobody has yet, or on `refresh` when the last read is not very recent. */
-  read(actor: Actor, runnerId: string, runtime: string, options: { readonly refresh: boolean }): Promise<RuntimeUsageResponse>;
+  read(actor: Actor, runnerId: string, runtime: string, options: { readonly refresh: boolean; readonly account?: string | undefined }): Promise<RuntimeUsageResponse>;
   /** Spends one of the account's limit resets, for the person Pier serves. */
   redeem(actor: Actor, runnerId: string, runtime: string, body: LimitResetBody): Promise<LimitResetResponse>;
   /**
-   * The runtime's sign-in on the machine changed or may have (runtimeAccounts.ts, runtimeLogins.ts): at once, the old
+   * The runtime's sign-in on the machine changed or may have (runtimeLogins.ts, earlierSwitches.ts): at once, the old
    * account's reads are dropped, a read under way is not kept, and the attempts to spend a reset made before are not
    * asked again, which could spend a reset of the new account. Settles once the database has dropped the read too, or
-   * could not: `forgotten` tries that again.
+   * could not: `forgotten` tries that again. `account` for one of its other Claude accounts.
    */
-  forget(runnerId: string, runtime: string): Promise<void>;
+  forget(runnerId: string, runtime: string, account?: string): Promise<void>;
   /**
    * Settles once the database holds no read from before such a change on the machine that a reset could be spent on after
    * a restart. Rejects when it may: the daemon must then say again what changed, to this server or the next.
    */
   forgotten(runnerId: string): Promise<void>;
+  /** What a Claude account was last read to have used, while memory holds it: for the choice among an agent's (accountUsage.ts), and shown to nobody. */
+  claudeReading(runnerId: string, account: string | undefined, on: ClaudeAccountsOfRunner): AccountReading | undefined;
+  /** Brings the last read of a Claude account to memory from the database. Says whether there is one that said it. */
+  loadClaudeReading(runnerId: string, account: string | undefined): Promise<boolean>;
+  /** Reads a Claude account now, however new the last read is, and answers what that said, never what is kept from before. Undefined when its computer did not answer. */
+  readClaude(runnerId: string, account: ClaudeAccountRef): Promise<RuntimeUsageDto | undefined>;
   /** A daemon's `runtime:usage`. */
   answered(runnerId: string, frame: RuntimeUsageFrame): void;
   /** A daemon's `runtime:limit_reset_result`, also one that comes after the server stopped waiting. */
@@ -115,10 +130,19 @@ interface Read {
   readonly accountRef?: string;
   /** A limit reset was spent on the account after this read, at this time. */
   readonly resetSpentAt?: number;
+  /** Whose sign-in it is of, for one of the computer's other Claude accounts. */
+  readonly who?: string;
 }
 
 /** A read's usage in the database: as the daemon reported it, with the account's name beside it. */
-type StoredUsage = RuntimeUsageDto & { readonly account_ref?: string };
+type StoredUsage = RuntimeUsageDto & { readonly account_ref?: string; readonly account_who?: string };
+
+/** What an account's reads are kept under in the table, beside the runner. */
+const storedRuntime = (runtime: string, account: string | undefined): string => (account === undefined ? runtime : `${runtime}/${account}`);
+
+/** Whether a read kept for a Claude account is of whoever is signed in there now; one that does not say is of the computer's own. */
+const isOfWhomIsThere = (who: string | undefined, account: string | undefined, on: ClaudeAccountsOfRunner): boolean =>
+  account === undefined ? true : who !== undefined && on.accounts[account]?.who === who;
 
 /** A refresh that got no usage, while an earlier read did: that read is kept. */
 interface Failed {
@@ -133,50 +157,24 @@ interface Outcome {
   readonly failed?: Failed;
 }
 
+/** Shown to whoever waited for a read that is of the account there was before. */
+const ofTheOldAccount = (readAt: number): Outcome => ({
+  read: { usage: { status: "unavailable", reason: "The account was switched while this was read. Refresh to read the new one." }, readAt },
+});
+
 interface Runner {
   readonly id: string;
   readonly name: string;
+  readonly claude: ClaudeAccountsOfRunner;
 }
 
-interface Attempt {
-  readonly runnerId: string;
-  readonly runtime: string;
-  readonly startedAt: number;
-  /** The account it was confirmed on (`Read.accountRef`). */
-  readonly accountRef: string;
-  /** `pending` while the daemon is at it; `unknown` when its outcome was not seen; otherwise what it was. */
-  state: "pending" | "unknown" | "settled";
-  outcome?: LimitResetOutcome;
-  reason?: string;
-  /** The request now sent to the daemon for it; an attempt tried again has had others before. */
-  requestId?: string;
-  /** The account's wait for a usage limit when the attempt was first sent: the one a reset ends, and no later one. */
-  wait?: QuotaWait;
-  /** Resolves when the daemon answers the request now under way, or the server stops waiting for it. */
-  answer?: Promise<void>;
-  /** Ending the agents' wait and noting the reset on the last read, after a reset: the outcome is told once they are done. */
-  aftermath?: Promise<void>;
-  /** Told when the daemon answers. */
-  wake?: () => void;
-}
-
-/** Outcomes that say the attempt's reset was spent: true whichever request of the attempt says so. */
-const SPENT: ReadonlySet<LimitResetOutcome> = new Set<LimitResetOutcome>(["reset", "already_redeemed"]);
-
-const MESSAGES: Readonly<Record<LimitResetOutcome, (name: string) => string>> = {
-  reset: (name) => `${name}'s usage limits were reset, and one limit reset was spent.`,
-  already_redeemed: () => "This attempt had already gone through: its reset was spent then, and no other one now.",
-  nothing_to_reset: () => "No limit needed resetting, so no reset was spent.",
-  no_reset: () => "The account holds no limit reset to spend.",
-  reauth_required: (name) => `${name} must be logged in again on this computer. Nothing was spent.`,
-  unsupported: (name) => `${name} cannot spend a limit reset here. Nothing was spent.`,
-  not_attempted: () => "Nothing was tried, so nothing was spent. Try again.",
-  unknown: () =>
-    "It is not known whether a reset was spent: the answer did not arrive. Try again to find out: the same attempt cannot spend a second reset.",
+/** Whose account it is, and where, only the owner is told: not by the email, nor in the runtime's words. */
+const shownTo = (actor: Actor, runner: Runner, usage: RuntimeUsageDto): RuntimeUsageDto => {
+  if (isOwner(actor)) return usage;
+  if (usage.status !== "available") return { ...usage, reason: withoutAccountDetails(usage.reason, runner.claude) };
+  const { account: _account, ...rest } = usage;
+  return rest;
 };
-
-/** Said when an attempt this server does not know is refused: it cannot tell a retry from a new one. */
-const EARLIER_ATTEMPT = "If you were retrying an earlier attempt, whether that one spent a reset shows in the usage of the account it was made on.";
 
 export function createRuntimeUsage({
   db,
@@ -186,8 +184,9 @@ export function createRuntimeUsage({
   isRunnerHeld = () => false,
   onAccountFreed,
   isSigningIn = () => false,
+  knowsClaudeAccounts = () => false,
   now = () => Date.now(),
-  readWaitMs = RUNTIME_USAGE_TIMING.readTimeoutMs + 5_000,
+  readWaitMs = RUNTIME_USAGE_TIMING.serverWaitMs,
   resetWaitMs = LIMIT_RESET_SERVER_WAIT_MS,
 }: {
   readonly db: DbPool;
@@ -200,6 +199,8 @@ export function createRuntimeUsage({
   readonly onAccountFreed?: () => void;
   /** The runtime is being signed in to an account by a code there (runtimeLogins.ts): no reset is spent meanwhile. */
   readonly isSigningIn?: (runnerId: string, runtime: string) => boolean;
+  /** Whether the runner's daemon can be told which Claude account to read. One that cannot would read its own sign-in. */
+  readonly knowsClaudeAccounts?: (runnerId: string) => boolean;
   readonly now?: () => number;
   readonly readWaitMs?: number;
   readonly resetWaitMs?: number;
@@ -231,33 +232,36 @@ export function createRuntimeUsage({
   const findRunner = async (runnerId: string): Promise<Runner> => {
     const [row] = isUuid(runnerId)
       ? await db
-          .select({ id: runners.id, name: runners.name })
+          .select({ id: runners.id, name: runners.name, config: runners.config })
           .from(runners)
           .where(eq(runners.id, runnerId.toLowerCase()))
       : [];
     if (row === undefined) throw new RunnerNotFoundError(runnerId);
-    return row;
+    return { id: row.id, name: row.name, claude: claudeAccountsOf(row.config) };
   };
 
   /**
    * The account's last read: from memory, or from the database after a restart. What the database answers counts only
    * while no switch was heard of since the server started: it may be the old account's, not dropped yet or in vain.
    */
-  const lastRead = async (runnerId: string, runtime: string): Promise<Read | undefined> => {
-    const key = credentialKeyOf(runnerId, runtime);
+  const lastRead = async (runner: Runner, runtime: string, account?: string): Promise<Read | undefined> => {
+    const runnerId = runner.id;
+    const key = credentialKeyOf(runnerId, runtime, account);
     const kept = reads.get(key);
-    if (kept !== undefined) return kept;
+    if (kept !== undefined) return isOfWhomIsThere(kept.who, account, runner.claude) ? kept : undefined;
     const [row] = await db
       .select({ usage: runtimeUsageSnapshots.usage, readAt: runtimeUsageSnapshots.readAt, resetSpentAt: runtimeUsageSnapshots.resetSpentAt })
       .from(runtimeUsageSnapshots)
-      .where(and(eq(runtimeUsageSnapshots.runnerId, runnerId), eq(runtimeUsageSnapshots.runtime, runtime)));
+      .where(and(eq(runtimeUsageSnapshots.runnerId, runnerId), eq(runtimeUsageSnapshots.runtime, storedRuntime(runtime, account))));
     if (switches.has(key)) return reads.get(key);
     if (row === undefined) return undefined;
-    const { account_ref: accountRef, ...usage } = row.usage as StoredUsage;
+    const { account_ref: accountRef, account_who: who, ...usage } = row.usage as StoredUsage;
+    if (!isOfWhomIsThere(who, account, runner.claude)) return undefined;
     const stored: Read = {
       usage,
       readAt: row.readAt.getTime(),
       ...(accountRef === undefined ? {} : { accountRef }),
+      ...(who === undefined ? {} : { who }),
       ...(row.resetSpentAt === null ? {} : { resetSpentAt: row.resetSpentAt.getTime() }),
     };
     // A read that ended while the database answered is newer.
@@ -274,13 +278,17 @@ export function createRuntimeUsage({
   };
 
   /** Keeps a read in the database; an older one changes nothing there. */
-  const store = (runnerId: string, runtime: string, read: Read): Promise<void> =>
-    inTurn(credentialKeyOf(runnerId, runtime), async () => {
-      const usage: StoredUsage = { ...read.usage, ...(read.accountRef === undefined ? {} : { account_ref: read.accountRef }) };
+  const store = (runnerId: string, runtime: string, account: string | undefined, read: Read): Promise<void> =>
+    inTurn(credentialKeyOf(runnerId, runtime, account), async () => {
+      const usage: StoredUsage = {
+        ...read.usage,
+        ...(read.accountRef === undefined ? {} : { account_ref: read.accountRef }),
+        ...(read.who === undefined ? {} : { account_who: read.who }),
+      };
       try {
         await db
           .insert(runtimeUsageSnapshots)
-          .values({ runnerId, runtime, usage, readAt: new Date(read.readAt) })
+          .values({ runnerId, runtime: storedRuntime(runtime, account), usage, readAt: new Date(read.readAt) })
           .onConflictDoUpdate({
             target: [runtimeUsageSnapshots.runnerId, runtimeUsageSnapshots.runtime],
             set: { usage: sql`excluded.usage`, readAt: sql`excluded.read_at`, resetSpentAt: null },
@@ -296,8 +304,8 @@ export function createRuntimeUsage({
    * Drops the read of the account before from the database, and says whether it could. Tried again later, it leaves a
    * read of the account there is now.
    */
-  const drop = (runnerId: string, runtime: string): Promise<boolean> => {
-    const key = credentialKeyOf(runnerId, runtime);
+  const drop = (runnerId: string, runtime: string, account?: string): Promise<boolean> => {
+    const key = credentialKeyOf(runnerId, runtime, account);
     const change = switches.get(key);
     if (REDEEMABLE_RUNTIMES.includes(runtime)) undropped.set(key, { runnerId, runtime });
     return inTurn(key, async () => {
@@ -308,7 +316,7 @@ export function createRuntimeUsage({
           .where(
             and(
               eq(runtimeUsageSnapshots.runnerId, runnerId),
-              eq(runtimeUsageSnapshots.runtime, runtime),
+              eq(runtimeUsageSnapshots.runtime, storedRuntime(runtime, account)),
               current === undefined ? undefined : sql`${runtimeUsageSnapshots.usage}->>'account_ref' is distinct from ${current}`,
             ),
           );
@@ -330,18 +338,22 @@ export function createRuntimeUsage({
   };
 
   /** Asks the daemon now, joining a read of the same account already under way. */
-  const readNow = (runner: Runner, runtime: string): Promise<Outcome> => {
-    const key = credentialKeyOf(runner.id, runtime);
+  const readNow = (runner: Runner, runtime: string, account?: ClaudeAccountRef): Promise<Outcome> => {
+    const key = credentialKeyOf(runner.id, runtime, account?.name);
     const underWay = reading.get(key);
     if (underWay !== undefined) return underWay;
     const requestId = randomUUID();
-    const account = switches.get(key) ?? 0;
+    const switchesBefore = switches.get(key) ?? 0;
     // One read at a time on a machine: each starts a runtime there, and a new machine's cards all ask at once. The
     // wait for the daemon begins when the request is sent.
     const ask = (): Promise<RuntimeUsageDto> =>
       new Promise<RuntimeUsageDto>((resolve, reject) => {
         if (isRunnerOnline(runner.id) && !runtimeEnabled(runner.id, runtime)) {
           reject(new RunnerUnavailableError(`${nameOf(runtime)} is not taking work on ${runner.name}.`));
+          return;
+        }
+        if (account !== undefined && isRunnerOnline(runner.id) && !knowsClaudeAccounts(runner.id)) {
+          reject(new RunnerUnavailableError(`The daemon on ${runner.name} is older than this server and reads only the computer's own Claude sign-in: update it.`));
           return;
         }
         usageRequests.set(requestId, { runnerId: runner.id, resolve, reject });
@@ -355,7 +367,7 @@ export function createRuntimeUsage({
           readWaitMs,
         );
         timer.unref();
-        if (!send(runner.id, { type: "runtime:usage_request", request_id: requestId, runtime })) {
+        if (!send(runner.id, { type: "runtime:usage_request", request_id: requestId, runtime, ...(account === undefined ? {} : { claude_account: account }) })) {
           clearTimeout(timer);
           reject(new RunnerUnavailableError(`${runner.name} is not connected, so its usage cannot be read now.`));
         }
@@ -372,13 +384,10 @@ export function createRuntimeUsage({
     // A reset spent meanwhile makes this read stale: it is kept only while it is still the account's current one.
     const read: Promise<Outcome> = asked
       .then(async (usage): Promise<Outcome> => {
-        let done: Read = { usage, readAt: now() };
+        let done: Read = { usage, readAt: now(), ...(account === undefined ? {} : { who: account.who }) };
         // Whoever waited for it is shown what is kept instead, which says a reset was spent since; never another account's.
-        const switched = (): boolean => (switches.get(key) ?? 0) !== account;
-        const ofTheOldOne: Outcome = {
-          read: { usage: { status: "unavailable", reason: "The account was switched while this was read. Refresh to read the new one." }, readAt: done.readAt },
-        };
-        if (switched()) return ofTheOldOne;
+        const switched = (): boolean => (switches.get(key) ?? 0) !== switchesBefore;
+        if (switched()) return ofTheOldAccount(done.readAt);
         if (reading.get(key) !== read) return { read: reads.get(key) ?? done };
         const before = reads.get(key);
         if (usage.status !== "available" && before?.usage.status === "available") {
@@ -391,9 +400,9 @@ export function createRuntimeUsage({
         if (accountRef !== undefined) done = { ...done, accountRef };
         reads.set(key, done);
         failures.delete(key);
-        await store(runner.id, runtime, done);
+        await store(runner.id, runtime, account?.name, done);
         // A switch that came meanwhile drops it from the database behind this write.
-        return switched() ? ofTheOldOne : { read: done };
+        return switched() ? ofTheOldAccount(done.readAt) : { read: done };
       })
       .finally(() => {
         usageRequests.delete(requestId);
@@ -422,8 +431,8 @@ export function createRuntimeUsage({
     }
   };
 
-  const respond = async (actor: Actor, runner: Runner, runtime: string, { read, failed }: Outcome): Promise<RuntimeUsageResponse> => {
-    const { usage } = read;
+  const respond = async (actor: Actor, runner: Runner, runtime: string, { read, failed }: Outcome, account?: string): Promise<RuntimeUsageResponse> => {
+    const usage = shownTo(actor, runner, read.usage);
     const held = usage.status === "available" ? (usage.limit_resets?.available ?? 0) : 0;
     const redeemable = REDEEMABLE_RUNTIMES.includes(runtime);
     const spent = held > 0 && redeemable && read.resetSpentAt !== undefined;
@@ -442,13 +451,14 @@ export function createRuntimeUsage({
                 ? "Refresh before a limit reset is spent here: the computer may be on another account since this was read."
                 : undefined;
     // Pier's own record of the account, which its agents' turns keep up to date: no read of the runtime's.
-    const limit = (await listLimits(db, new Date(now()), { runnerIds: [runner.id] })).find((each) => each.runtime === runtime);
+    const limit = (await listLimits(db, new Date(now()), { runnerIds: [runner.id] })).find((each) => each.runtime === runtime && each.account === account);
     return {
       runner_id: runner.id,
       runtime,
+      ...(account === undefined ? {} : { account }),
       usage,
       read_at: new Date(read.readAt).toISOString(),
-      ...(failed === undefined ? {} : { refresh_failed: { status: failed.status, reason: failed.reason, at: new Date(failed.at).toISOString() } }),
+      ...(failed === undefined ? {} : { refresh_failed: { status: failed.status, reason: isOwner(actor) ? failed.reason : withoutAccountDetails(failed.reason, runner.claude), at: new Date(failed.at).toISOString() } }),
       ...(limit === undefined ? {} : { limit }),
       can_redeem: canRedeem,
       ...(canRedeem ? { account_ref: read.accountRef } : {}),
@@ -533,13 +543,13 @@ export function createRuntimeUsage({
     return attempt.answer;
   };
 
-  const forget = async (runnerId: string, runtime: string): Promise<void> => {
-    const key = credentialKeyOf(runnerId, runtime);
+  const forget = async (runnerId: string, runtime: string, account?: string): Promise<void> => {
+    const key = credentialKeyOf(runnerId, runtime, account);
     switches.set(key, (switches.get(key) ?? 0) + 1);
     reads.delete(key);
     failures.delete(key);
     reading.delete(key);
-    await drop(runnerId, runtime);
+    await drop(runnerId, runtime, account);
   };
 
   return {
@@ -554,8 +564,10 @@ export function createRuntimeUsage({
     async cached(actor) {
       requireOwnerOrAdminAgent(actor);
       const rows = await db.select().from(runtimeUsageSnapshots);
+      const accountsOn = new Map((await db.select({ id: runners.id, config: runners.config }).from(runners)).map((runner) => [runner.id, claudeAccountsOf(runner.config)]));
       const result: CachedRuntimeUsageDto[] = [];
       for (const row of rows) {
+        const [runtime = row.runtime, account] = row.runtime.split("/");
         const key = credentialKeyOf(row.runnerId, row.runtime);
         // A refresh or reset may have completed while the query was in flight.
         const current = reads.get(key);
@@ -565,29 +577,39 @@ export function createRuntimeUsage({
         // A reset invalidates the same reading in both stores, even when only one knows about the reset.
         if (latest?.resetSpentAt !== undefined || (row.resetSpentAt && row.resetSpentAt.getTime() >= readAt)) continue;
         const usage = latest?.usage ?? (row.usage as RuntimeUsageDto);
-        if (usage.status !== "available") continue;
+        const who = latest?.who ?? (row.usage as StoredUsage).account_who;
+        if (usage.status !== "available" || !isOfWhomIsThere(who, account, accountsOn.get(row.runnerId) ?? { accounts: {} })) continue;
         result.push({
           runner_id: row.runnerId,
-          runtime: row.runtime,
+          runtime,
+          ...(account === undefined ? {} : { account }),
           read_at: new Date(readAt).toISOString(),
           windows: usage.windows,
           ...((failures.get(key)?.at ?? -Infinity) > readAt && { refresh_failed: true }),
         });
       }
-      return result;
+      // The computers' own first: a page from before there were others takes the first of a runtime.
+      return result.toSorted((a, b) => Number(a.account !== undefined) - Number(b.account !== undefined));
     },
 
-    async read(actor, runnerId, runtime, { refresh }) {
+    async read(actor, runnerId, runtime, { refresh, account: asked }) {
       // As for the list of machines: the person Pier serves, and the agents they made admins, to plan work by (T-407).
       // Spending a reset stays the person's.
       if (!isOwnerOrAdminAgent(actor)) {
         throw new ForbiddenError("Only an owner, or an agent an owner made an admin, can read a computer's runtime usage. Ask an owner to make you an admin on the Manage page.");
       }
       checkRuntime(runtime);
+      const account = accountInKey(asked);
+      if (account !== undefined && runtime !== "claude") throw new InvalidRequestError(`Only Claude can have several accounts on a computer, not ${nameOf(runtime)}.`);
       const runner = await findRunner(runnerId);
-      const kept = await lastRead(runner.id, runtime);
+      const who = account === undefined ? undefined : runner.claude.accounts[account]?.who;
+      if (account !== undefined && who === undefined) {
+        const problem = runner.claude.accounts[account]?.problem ?? "missing";
+        throw new RunnerUnavailableError(`${claudeAccountUnavailable(account, problem)} (${runner.name}), so its usage cannot be read.`);
+      }
+      const kept = await lastRead(runner, runtime, account);
       if (kept !== undefined) {
-        const failure = failures.get(credentialKeyOf(runner.id, runtime));
+        const failure = failures.get(credentialKeyOf(runner.id, runtime, account));
         const failed = failure !== undefined && failure.at > kept.readAt ? failure : undefined;
         const tried = Math.max(kept.readAt, failed?.at ?? -Infinity);
         // Shown as it is, however old, unless someone asks for another; a machine that is away cannot be read anyway.
@@ -595,10 +617,34 @@ export function createRuntimeUsage({
         const spentSinceTried = kept.resetSpentAt !== undefined && kept.resetSpentAt > tried;
         const soon = now() - tried < RUNTIME_USAGE_TIMING.refreshAfterMs && !spentSinceTried;
         if (!refresh || soon || !isRunnerOnline(runner.id)) {
-          return respond(actor, runner, runtime, failed === undefined ? { read: kept } : { read: kept, failed });
+          return respond(actor, runner, runtime, failed === undefined ? { read: kept } : { read: kept, failed }, account);
         }
       }
-      return respond(actor, runner, runtime, await readNow(runner, runtime));
+      const outcome = await readNow(runner, runtime, account === undefined || who === undefined ? undefined : { name: account, who });
+      // One joined under way may be of whoever was signed in there before.
+      return respond(actor, runner, runtime, outcome.read.who === who ? outcome : ofTheOldAccount(outcome.read.readAt), account);
+    },
+
+    claudeReading(runnerId, account, on) {
+      const kept = reads.get(credentialKeyOf(runnerId, "claude", account));
+      return kept !== undefined && isOfWhomIsThere(kept.who, account, on) ? kept : undefined;
+    },
+
+    async loadClaudeReading(runnerId, account) {
+      const kept = await lastRead(await findRunner(runnerId), "claude", account);
+      return kept !== undefined && tellsUsage(kept.usage);
+    },
+
+    async readClaude(runnerId, account) {
+      const other = accountInKey(account.name) !== undefined;
+      try {
+        const { read, failed } = await readNow(await findRunner(runnerId), "claude", other ? account : undefined);
+        // One joined under way may be of whoever was signed in there before.
+        return failed ?? (other && read.who !== account.who ? ofTheOldAccount(read.readAt).read.usage : read.usage);
+      } catch (error) {
+        if (error instanceof RunnerUnavailableError) return undefined;
+        throw error;
+      }
     },
 
     async redeem(actor, runnerId, runtime, { idempotency_key: given, account_ref: accountRef, reset_id: resetId }) {
@@ -613,7 +659,7 @@ export function createRuntimeUsage({
         );
       }
       // From the database after a restart. What it is compared with below is what memory holds then, not this answer.
-      await lastRead(runner.id, runtime);
+      await lastRead(runner, runtime);
       prune();
       const key = given.toLowerCase();
       const account = credentialKeyOf(runner.id, runtime);

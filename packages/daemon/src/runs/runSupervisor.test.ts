@@ -1037,6 +1037,20 @@ describe("a side question", () => {
     expect(await plain.supervising.askSideQuestion(OTHER_RUN_ID, "Hi?")).toMatchObject({ outcome: "unsupported", usage: null });
   });
 
+  it("is not asked once somebody else has signed in where its account was", async () => {
+    let who = "ada";
+    const { driver, asked } = sideQuestionDriver(async () => ({ ok: true, answer: `Asked of ${who}.`, usage: null }));
+    const { supervising, until } = await supervisor({ ...driver, signedIn: async () => ({ ok: true, who }) });
+    await supervising.start(spec({ account: { name: "computer", who: "ada" } }));
+    await supervising.deliver(RUN_ID, { text: "hello", urgent: true });
+    await until("turn_ended");
+
+    expect(await supervising.askSideQuestion(RUN_ID, "Whose are you?")).toMatchObject({ outcome: "answered", answer: "Asked of ada." });
+    who = "eve";
+    expect(await supervising.askSideQuestion(RUN_ID, "And now?")).toMatchObject({ outcome: "failed", reason: "Another account is signed in to the computer's own Claude sign-in now." });
+    expect(asked).toHaveLength(1);
+  });
+
   it("is one at a time for a Run, and a few at a time for the machine", async () => {
     const pending: ((answer: SideAnswer) => void)[] = [];
     const { driver } = sideQuestionDriver(() => new Promise((resolve) => pending.push(resolve)));
@@ -1052,7 +1066,7 @@ describe("a side question", () => {
     expect(await supervising.askSideQuestion(RUN_ID, "Two?")).toMatchObject({ outcome: "busy", reason: expect.stringMatching(/already answering/) });
     const second = supervising.askSideQuestion(OTHER_RUN_ID, "Three?");
     expect(SIDE_QUESTIONS_AT_ONCE).toBe(2);
-    expect(await supervising.askSideQuestion(THIRD_RUN_ID, "Four?")).toMatchObject({ outcome: "busy", reason: expect.stringMatching(/this machine/i) });
+    expect(await supervising.askSideQuestion(THIRD_RUN_ID, "Four?")).toMatchObject({ outcome: "busy", reason: expect.stringMatching(/this computer/i) });
     await vi.waitFor(() => expect(pending).toHaveLength(2));
 
     for (const resolve of pending.splice(0)) resolve({ ok: true, answer: "Done.", usage: null });

@@ -3,7 +3,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, expect } from "vitest";
 
-import type { RunDeliverFrame, RunStartFrame, RunStopFrame, ServerFrame, TaskDto, TokenUsage } from "@pier/shared/protocol";
+import { OWN_CLAUDE_ACCOUNT, type RunDeliverFrame, type RunStartFrame, type RunStopFrame, type RuntimeUsageWindowDto, type ServerFrame, type TaskDto, type TokenUsage } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
 import {
@@ -19,6 +19,8 @@ import {
 } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
+import type { AccountReading } from "./accountOrder.ts";
+import { createAccountUsages } from "./accountUsage.ts";
 import { createOrchestrator, type Orchestrator, type OrchestratorConfig } from "./orchestrator.ts";
 import { createWaitingWakesRegistry } from "./waitingWakes.ts";
 
@@ -40,12 +42,47 @@ export let announced: string[];
 export let tasksAnnounced: (readonly string[])[];
 /** Conversations whose receipts the orchestrator or the API said changed, in order. */
 export let receiptsAnnounced: string[];
+/** The Claude accounts whose usage was asked for, by name, in order. */
+export let accountReads: string[];
+let accountReadings: Map<string, AccountReading | undefined>;
+let accountAnswers: Map<string, () => Promise<AccountReading | undefined>>;
+
+/** What Claude Code says of an account whose five hours are used to `ratio`. */
+export const used = (ratio: number, resetsAt?: Date, more: readonly RuntimeUsageWindowDto[] = []): AccountReading => ({
+  readAt: now.getTime(),
+  usage: {
+    status: "available",
+    rate_limited: false,
+    windows: [{ id: "five_hour", label: "5 hours", used_ratio: ratio, ...(resetsAt === undefined ? {} : { resets_at: resetsAt.toISOString() }) }, ...more],
+  },
+});
+/** What was last read of an account, or that nothing was. Of one a test says nothing of, a tenth is used, read just now. */
+export const accountHas = (name: string, reading: AccountReading | undefined): void => void accountReadings.set(name, reading);
+/** What the next reads of an account say; undefined: they fail. */
+export const accountAnswersWith = (name: string, answer: () => Promise<AccountReading | undefined>): void => void accountAnswers.set(name, answer);
 
 /** Builds the orchestrator and the API in front of it, as the server wires them. */
 export function build(config: Partial<OrchestratorConfig> = {}): void {
   const waitingWakes = createWaitingWakesRegistry();
+  const accountUsage = createAccountUsages({
+    usage: {
+      claudeReading: (_runnerId, account = OWN_CLAUDE_ACCOUNT) => (accountReadings.has(account) ? accountReadings.get(account) : used(0.1)),
+      loadClaudeReading: async () => false,
+      readClaude: async (_runnerId, { name }) => {
+        accountReads.push(name);
+        const answer = await accountAnswers.get(name)?.();
+        if (answer !== undefined) accountReadings.set(name, answer);
+        return answer?.usage;
+      },
+    },
+    isRunnerOnline: () => connected,
+    onRead: () => orchestrator.taskChanged(),
+    now: () => now.getTime(),
+    wait: () => Promise.resolve(),
+  });
   orchestrator = createOrchestrator({
     db: database.db,
+    accountUsage,
     send: (_runnerId, frame) => {
       if (connected) sent.push(frame);
       return connected;
@@ -74,6 +111,7 @@ export function build(config: Partial<OrchestratorConfig> = {}): void {
       onReceiptsChanged: (conversationId) => receiptsAnnounced.push(conversationId),
       isRunnerOnline: () => connected,
       runnerPauses: orchestrator,
+      shownAccounts: () => orchestrator.claudeAccountsShown(),
       defaultTaskSlots: config.defaultTaskSlots,
       onRunnerChanged: () => orchestrator.taskChanged(),
     }),
@@ -117,6 +155,9 @@ export function useOrchestrator(): void {
     announced = [];
     tasksAnnounced = [];
     receiptsAnnounced = [];
+    accountReads = [];
+    accountReadings = new Map();
+    accountAnswers = new Map();
     connected = true;
     now = new Date("2026-12-05T12:00:00Z");
     build();
@@ -126,13 +167,14 @@ export function useOrchestrator(): void {
   });
 }
 
-/** `receivedThrough`: how far each Run's daemon got with what it was sent; left out, as a daemon that does not say. */
-export const ready = (activeRunIds: string[] = [], receivedThrough?: Record<string, number>) =>
+/** `receivedThrough`: how far each Run's daemon got with what it was sent; left out, as a daemon that does not say. `features`: what else it says it can do. */
+export const ready = (activeRunIds: string[] = [], receivedThrough?: Record<string, number>, features?: readonly string[]) =>
   orchestrator.handleFrame(workspace.runnerId, {
     type: "runner:ready",
     runner_version: "test",
     active_run_ids: activeRunIds,
     ...(receivedThrough === undefined ? {} : { received_through: receivedThrough }),
+    ...(features === undefined ? {} : { features }),
   });
 export const starts = () => sent.filter((frame): frame is RunStartFrame => frame.type === "run:start");
 export const deliveries = () => sent.filter((frame): frame is RunDeliverFrame => frame.type === "run:deliver");

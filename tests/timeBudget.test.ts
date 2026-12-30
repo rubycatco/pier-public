@@ -102,6 +102,7 @@ describe("the reporter that caps the time of the tests in CI (T-1603)", () => {
     const { failed, lines, summary } = await report(LONGER, ["new.test.ts", "README.md"]);
     expect(failed).toBe(true);
     expect(summary).toBe("The postgres tests take 115 s of 110 s together on an ordinary day; this machine took 2.00 times as long.\n\n");
+    expect(lines).toContain("The postgres files took 230.000 s before adjustment. The matching cap with 60 s of room is 175 s.");
     expect(lines.at(-1)).toMatch(
       /^::error title=The tests take too long::The postgres tests take 115 s together on an ordinary day, over their cap of 110 s\. Test files of this change take more than in the baseline: new\.test\.ts \+15 s\. Make them faster, or raise "cap" in tests\/timeBaseline\.json to 175 s, /,
     );

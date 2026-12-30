@@ -4,8 +4,8 @@
  * Reaching a limit is not a failure of the agent's: the turn is done again once the account may be used, it does
  * not count against the agent, and Pier never gives up on its messages for it. Every agent on the account waits:
  * no turn of theirs begins until the time the runtime said the limit resets, or, when it did not say, a wait of
- * Pier's own that doubles each time the limit is reached anew. A turn on the account that is given messages and
- * ends well shows that it can be used again, and ends the wait for all of them.
+ * Pier's own that doubles each time the limit is reached anew. A turn on the account that is given messages once the
+ * wait has run out, and ends well, shows that it can be used again, and ends the wait for all of them.
  *
  * In detail: a turn that fails as `quota` (a usage limit, until it resets) or `rate_limited` (brief throttling) counts
  * as no failure (failures.ts: `runs.retry_at` stays empty), and is kept to be done again (`runs.retry_through`).
@@ -14,9 +14,13 @@
  * 1 minute, doubled each time the same account is limited again, up to 60 minutes (`strikes`). While the account
  * waits, no Run is issued for an agent on it, idle Runs get no deliveries, and turns at work are sent no more messages
  * or notices (the daemon would start a new turn with them in a session gone idle); turns already running end as they
- * do. The row is deleted when a turn on the account that really advanced a delivery ends normally; the daemon reporting
- * the same turn end twice does not count. It is deleted too when the owner switches the machine's runtime to another
- * account (runtimeAccounts.ts); a turn whose session is still on the old one says so, and neither sets nor ends a wait. A Codex limit reset the machine's owner spends (runtimeUsage.ts), answered
+ * do. The row is deleted when a turn on the account that really advanced a delivery ends normally, or a review does; the
+ * daemon reporting the same turn end twice does not count. Only one let through once the wait had run out does (`limited_until`
+ * no later than when the server gave the turn its first delivery, or began the review): one at work since before the
+ * limit says nothing of it, and would make the next wait start from a minute again. The row is deleted too when the owner
+ * signs the machine's runtime in to another account by a code (runtimeLogins.ts); a turn whose session is still on the old
+ * one says so, and neither sets nor ends a wait. So it is when another account is found signed in where a Claude account
+ * was (claudeAccounts.ts). A Codex limit reset the machine's owner spends (runtimeUsage.ts), answered
  * by the runtime with `reset`, deletes only the `quota` wait that stood when the attempt was first sent: a conditional
  * delete on `since`, `limited_until` and `strikes`, whose retries reuse the first values. A wait reached anew or
  * extended since, and a short `rate_limited` wait, are kept; `already_redeemed` deletes nothing.
@@ -27,20 +31,27 @@
  * reported apart from the time Pier expects to try again, and phrase both as "new turns may start after this", since
  * slots may still be full.
  *
- * The account is what a Run's `credential_key` names. In Phase 1 Pier can tell accounts apart only by machine and
- * runtime: the agents of one runtime on a machine share its owner's login (§4.5, item 6).
+ * The account is what a Run's `credential_key` names: `<runner>/<runtime>` for the machine's own sign-in, which the
+ * agents of a runtime there share, and `<runner>/claude/<name>` for a Claude account beside it (claudeAccounts.ts).
  */
 
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lte, sql } from "drizzle-orm";
 
-import { formatMinute, type CredentialLimitDto } from "@pier/shared/protocol";
+import { formatMinute, type CredentialLimitDto, type RunTurnEndFrame } from "@pier/shared/protocol";
 
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, credentialLimits, runners, runs } from "../db/schema.ts";
 import { shortReason } from "./runLifecycle.ts";
 
-/** The account the Runs of `runtime` on a machine are admitted by. */
-export const credentialKeyOf = (runnerId: string, runtime: string): string => `${runnerId}/${runtime}`;
+/** The account the Runs of `runtime` on a machine are admitted by: the machine's own sign-in, or the one called `account`. */
+export const credentialKeyOf = (runnerId: string, runtime: string, account?: string): string =>
+  account === undefined ? `${runnerId}/${runtime}` : `${runnerId}/${runtime}/${account}`;
+
+/** What a key says after the machine: the runtime, and the account's name unless it is the machine's own sign-in. */
+function partsOf(key: string): { readonly runtime: string; readonly account?: string } {
+  const [, runtime = "", account] = key.split("/");
+  return account === undefined ? { runtime } : { runtime, account };
+}
 
 /** What Runs made before accounts were told apart say, or nothing at all. */
 const UNNAMED_CREDENTIAL = "default";
@@ -65,32 +76,44 @@ export interface ReachedLimit {
   /** When the runtime said the limit resets, as it said it. */
   readonly resetsAt?: string | undefined;
   readonly limitType?: string | undefined;
-  /** Reached in a session still on an account the machine has switched from (`account_switched`): no wait of the machine's. */
+  /** Reached in a session still on the account the machine was on before (`account_switched`): no wait of the machine's. */
   readonly accountSwitched?: boolean | undefined;
 }
+
+/** The limit a turn ended at, by its daemon's report of the end and the runtime's words as they may be shown; undefined when it was none. */
+export const reachedLimit = (end: RunTurnEndFrame, said: string | undefined): ReachedLimit | undefined =>
+  isLimitFailure(end.error_class)
+    ? { failure: end.error_class, reason: said ?? end.error_class, resetsAt: end.resets_at, limitType: end.limit_type, accountSwitched: end.account_switched === true }
+    : undefined;
 
 export interface Credential {
   readonly key: string;
   readonly runnerId: string;
   readonly runtime: string;
+  /** Its name, unless it is the machine's own sign-in. */
+  readonly account?: string;
 }
 
+/** Whether a stored key names no account: then the Run was on the machine's own sign-in. */
+export const namesNoAccount = (stored: string | null): stored is null => stored === null || stored === UNNAMED_CREDENTIAL;
+
+/** The account a key names. */
+export const credentialOf = (key: string, runnerId: string): Credential => ({ key, runnerId, ...partsOf(key) });
+
 /**
- * The account a Run was admitted by. One that names none, made before accounts were told apart, is on the
- * account of its agent's runtime on its machine.
+ * The account a Run was admitted by, and when the Run began. One that names none, made before accounts were told apart,
+ * is on the machine's own sign-in to its agent's runtime.
  */
-export async function credentialOfRun(tx: DbTx, runId: string): Promise<Credential | undefined> {
+export async function credentialOfRun(tx: DbTx, runId: string): Promise<(Credential & { readonly startedAt: Date }) | undefined> {
   const [run] = await tx
-    .select({ stored: runs.credentialKey, runnerId: runs.runnerId, runtime: actors.runtime })
+    .select({ stored: runs.credentialKey, startedAt: runs.startedAt, runnerId: runs.runnerId, runtime: actors.runtime })
     .from(runs)
     .innerJoin(actors, eq(actors.id, runs.agentId))
     .where(eq(runs.id, runId));
   if (run === undefined) return undefined;
-  const { stored, runnerId } = run;
-  const named = stored !== null && stored !== UNNAMED_CREDENTIAL;
-  const runtime = named ? stored.slice(stored.indexOf("/") + 1) : run.runtime;
-  if (runtime === null) return undefined;
-  return { key: named ? stored : credentialKeyOf(runnerId, runtime), runnerId, runtime };
+  const { stored, startedAt, runnerId, runtime } = run;
+  if (!namesNoAccount(stored)) return { ...credentialOf(stored, runnerId), startedAt };
+  return runtime === null ? undefined : { ...credentialOf(credentialKeyOf(runnerId, runtime), runnerId), startedAt };
 }
 
 /** The reset the runtime reported, when it is one to wait for: a time that parses and has not come yet. */
@@ -162,7 +185,15 @@ export async function recordLimit(
   return { fresh: true, until, resetReported: reset !== undefined, strikes };
 }
 
-/** A turn on the account was given messages and ended well: it can be used again, by every agent on it. */
+/**
+ * A turn or review let through at `admittedAt` ended well: the account can be used again, by every agent on it, if its
+ * wait had run out by then. One reached or extended since is kept: this says nothing of it.
+ */
+export async function endLimitRunOutBy(tx: DbTx, key: string, admittedAt: Date): Promise<void> {
+  await tx.delete(credentialLimits).where(and(eq(credentialLimits.credentialKey, key), lte(credentialLimits.limitedUntil, admittedAt)));
+}
+
+/** The machine is signed in to another account: whatever the one before waited for is over. */
 export async function clearLimit(tx: DbTx, key: string): Promise<boolean> {
   const cleared = await tx
     .delete(credentialLimits)
@@ -211,13 +242,19 @@ export async function clearQuotaWait(tx: DbTx, key: string, wait: QuotaWait): Pr
   return cleared.length > 0;
 }
 
-/** The accounts that wait now: no turn on them begins. */
-export async function limitedCredentials(db: DbPool | DbTx, now: Date): Promise<ReadonlySet<string>> {
+/** How long an account waits, and for what. */
+export interface AccountWait {
+  readonly failure: LimitFailure;
+  readonly until: Date;
+}
+
+/** The accounts that wait now, by their keys: no turn on them begins. */
+export async function limitedCredentials(db: DbPool | DbTx, now: Date): Promise<ReadonlyMap<string, AccountWait>> {
   const rows = await db
-    .select({ key: credentialLimits.credentialKey })
+    .select({ key: credentialLimits.credentialKey, failure: credentialLimits.failure, until: credentialLimits.limitedUntil })
     .from(credentialLimits)
     .where(gt(credentialLimits.limitedUntil, now));
-  return new Set(rows.map((row) => row.key));
+  return new Map(rows.map(({ key, failure, until }) => [key, { failure: failure === "rate_limited" ? "rate_limited" : "quota", until }]));
 }
 
 /** The accounts that wait now, as people are shown them; only those on `runnerIds` when given. */
@@ -229,6 +266,7 @@ export async function listLimits(
   if (options.runnerIds?.length === 0) return [];
   const rows = await db
     .select({
+      key: credentialLimits.credentialKey,
       runnerId: credentialLimits.runnerId,
       runnerName: runners.name,
       runtime: credentialLimits.runtime,
@@ -252,6 +290,7 @@ export async function listLimits(
     runner_id: row.runnerId,
     runner_name: row.runnerName,
     runtime: row.runtime,
+    account: partsOf(row.key).account,
     failure: row.failure === "rate_limited" ? "rate_limited" : "quota",
     limit_type: row.limitType,
     reason: row.reason,
@@ -262,20 +301,27 @@ export async function listLimits(
 }
 
 /** What the conversation of the turn that reached a limit anew is told. */
-export async function limitNotice(tx: DbTx, credential: Credential, limit: ReachedLimit, recorded: RecordedLimit): Promise<string> {
+export async function limitNotice(tx: DbTx, agentId: string, credential: Credential, limit: ReachedLimit, recorded: RecordedLimit): Promise<string> {
   const [runner] = await tx.select({ name: runners.name }).from(runners).where(eq(runners.id, credential.runnerId));
-  const { runtime } = credential;
-  const machine = runner?.name ?? "its machine";
-  const where = `${runtime} on ${machine}`;
+  const [agent] = await tx.select({ claudeAccounts: actors.claudeAccounts }).from(actors).where(eq(actors.id, agentId));
+  const { runtime, account } = credential;
+  const machine = runner?.name ?? "its computer";
+  const where = account === undefined ? `${runtime} on ${machine}` : `the ${runtime} account "${account}" on ${machine}`;
+  const agents = account === undefined ? `the ${runtime} agents on ${machine}` : "the agents on this account";
   const at = formatMinute(recorded.until.toISOString());
   const what =
     limit.failure === "rate_limited"
-      ? `${where} is rate limited for now (${shortReason(limit.reason)}).`
+      ? `${where.replace(/^the /, "The ")} is rate limited for now (${shortReason(limit.reason)}).`
       : `Reached the usage limit of ${where}${limit.limitType === undefined ? "" : ` (${limit.limitType})`}: ${shortReason(limit.reason)}.`;
   const when = recorded.resetReported
     ? `${runtime} reports that it resets at ${at}.`
     : limit.failure === "rate_limited"
       ? `Pier tries again after ${at}.`
       : `${runtime} did not say when it resets; Pier tries again after ${at}.`;
-  return `${what} ${when} Until then the ${runtime} agents on ${machine} start no turn; after that this turn is done again once a slot is free. Nothing is lost.`;
+  // With an order of its own the agent may go on sooner on another account; which, and whether, is not known yet.
+  const then =
+    credential.runtime === "claude" && agent != null && agent.claudeAccounts !== null
+      ? "Until then no turn begins on this account, and this turn is done again as soon as one of the agent's accounts can be used."
+      : `Until then ${agents} start no turn; after that this turn is done again once a slot is free.`;
+  return `${what} ${when} ${then} Nothing is lost.`;
 }

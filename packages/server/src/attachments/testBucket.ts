@@ -1,7 +1,8 @@
 /**
  * A bucket of its own for one test file, in the local S3 server
- * (deploy/docker-compose.yml, or the CI job's service). It never reads the
- * environment's AWS_* or BUCKET_NAME, so it cannot reach a real bucket.
+ * (deploy/docker-compose.yml, or the CI job's service). Of the environment it
+ * reads only the port, never AWS_* or BUCKET_NAME, so it cannot reach a real
+ * bucket.
  */
 
 import { randomUUID } from "node:crypto";
@@ -11,7 +12,8 @@ import { CreateBucketCommand, DeleteBucketCommand, DeleteObjectCommand, ListObje
 import { bucketStore, type BucketConfig } from "./store.ts";
 
 export const LOCAL_S3: Omit<BucketConfig, "bucket"> = {
-  endpoint: "http://127.0.0.1:54390",
+  // The CI job sets the port; unset, it is the one of deploy/docker-compose.yml.
+  endpoint: `http://127.0.0.1:${process.env.PIER_TEST_S3_PORT ?? "54390"}`,
   // The local server's own region: "auto" is Tigris's.
   region: "us-east-1",
   accessKeyId: "pier-test",

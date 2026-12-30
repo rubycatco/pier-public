@@ -78,7 +78,7 @@ export function DailyUsageChart({
             <span className={`ml-auto @max-3xl:hidden ${NOTE}`}>Active on {activeDayCount} of {count} days · Select a bar for details</span>
           </>
         ) : (
-          <p className={NOTE}>{activeDayCount === 0 ? "No Runs started in this period." : "No positive counts were reported for this metric."}</p>
+          <p className={NOTE}>{activeDayCount === 0 ? "No Runs in this period." : "No positive counts were reported for this metric."}</p>
         )}
       </div>
 

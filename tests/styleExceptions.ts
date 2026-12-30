@@ -149,7 +149,6 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
     "OUTLINE_BUTTON + gap-1", "OUTLINE_BUTTON + px-2", "QUIET_BUTTON + px-1", "QUIET_BUTTON + px-2.5",
   ],
   "ui/OfflineDraftShell.tsx": ["FIELD + p-3"],
-  "ui/RuntimeAccounts.tsx": ["OUTLINE_BUTTON + px-2", "OUTLINE_BUTTON + py-0.5"],
   "ui/Search.tsx": ["FIELD + pl-8", "FIELD + pr-8"],
   "ui/Settings.tsx": ["FIELD + tabular-nums"],
   "ui/Sidebar.tsx": ["MENU_ITEM + dark:text-white", "MENU_ITEM + font-medium", "MENU_ITEM + gap-0.5", "MENU_ITEM + text-ink-900"],

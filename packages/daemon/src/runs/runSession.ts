@@ -37,42 +37,18 @@ import {
   type InputOptions,
   type InputResult,
   type ModelUsage,
+  type OpenSessionOptions,
   type RunUsage,
   type RuntimeEvent,
   type RuntimeSession,
   type TurnOutcome,
 } from "../runtime/runtimeSession.ts";
+import { nextInItsQueue, RUNTIME_EXITED, type NextInItsQueue, type OpenSession } from "./openSession.ts";
 import type { Delivery, DeliveryResult, RunSessionOptions, SteerResult } from "./runSessionTypes.ts";
 import { placeHandOverStep, runtimeWentOn, TurnAccounts, type HandOverStep, type ReportedStep } from "./turnAccounts.ts";
 
-interface OpenSession {
-  readonly session: RuntimeSession;
-  /** No input has been accepted yet, and the conversation is new: the next input carries the memory index. */
-  awaitsFirstInput: boolean;
-  /** A turn began whose end has not been reported. */
-  turnOpen: boolean;
-  /**
-   * The session under whose id it is recorded what this conversation has seen of the agent's memory:
-   * the one it resumes until a turn of its own has begun. A runtime may give a resumed conversation a new id.
-   */
-  memorySeenAs: string;
-  exited: boolean;
-  /** The turn now running began with a note of Pier's own about the memory. */
-  maintenanceTurn: boolean;
-  /** Failure of a numbered queued or steered input dropped while another turn was open, reported once that turn ends. */
-  droppedOutcome: { readonly outcome: TurnOutcome; readonly endedAt: number } | undefined;
-  /** The generation of the sign-in it was opened on (loginGate.ts). */
-  readonly login: number;
-}
-
 /** How soon a session that was due to be stopped, but still had something unfinished, is looked at again. */
 export const IDLE_RECHECK_MS = 10 * 60 * 1_000;
-
-const RUNTIME_EXITED: TurnOutcome = {
-  kind: "failed",
-  failure: "runtime_exited",
-  reason: "The runtime's process ended before the turn did.",
-};
 
 /**
  * How long the end of a turn that may have left input for the next is held, to see whether the runtime begins a turn of
@@ -88,6 +64,8 @@ export class RunSession {
   #open: OpenSession | null = null;
   /** The conversation to resume when a session must be opened: the Run's own once it has one. */
   #resume: string | undefined;
+  /** The account `#resume` is on when that is another one: until a session of the Run's own has taken input. */
+  #resumeAccount: OpenSessionOptions["resumeAccount"];
   /** Whether a turn has been given `startNote`. */
   #startNoteGiven = false;
   /** The sessions `onSessionNamed` has been told of. */
@@ -114,6 +92,8 @@ export class RunSession {
   #idleTimer: NodeJS.Timeout | undefined;
   #tidyTimer: NodeJS.Timeout | undefined;
   #closed = false;
+  /** Set once the turn that was the last has ended: the runtime may still begin one from its own queue. */
+  #next: NextInItsQueue | undefined;
   /** Set while the machine drains for a new version: no turn of Pier's own, such as tidying memory, is begun. */
   #draining = false;
   #lastDeliveryAt = Date.now();
@@ -125,6 +105,7 @@ export class RunSession {
   constructor(options: RunSessionOptions) {
     this.#options = options;
     this.#resume = options.resume;
+    this.#resumeAccount = options.resumeAccount;
   }
 
   /**
@@ -151,7 +132,7 @@ export class RunSession {
    * one. A session that was opened and given nothing yet has no conversation of its own to show.
    */
   get conversationId(): string | undefined {
-    return this.#resume;
+    return this.#resumeAccount === undefined ? this.#resume : undefined;
   }
 
   /** The Run's token usage so far. */
@@ -235,8 +216,17 @@ export class RunSession {
       this.#held = [];
       clearTimeout(this.#idleTimer);
       clearTimeout(this.#tidyTimer);
+      await this.#next?.begunOrNone;
       await this.#disposeOpenSession();
     });
+  }
+
+  /** A turn that did not end well was the last (`endsWithFailedTurn`), at once also for what was asked for before this. */
+  #over(): void {
+    if (this.#options.endsWithFailedTurn !== true || this.#closed) return;
+    this.#closed = true;
+    if (this.#open !== null && !this.#open.exited) this.#next = nextInItsQueue();
+    this.close().catch((error: unknown) => console.error("Closing a session after its last turn failed.", error));
   }
 
   #inOrder<T>(work: () => Promise<T>): Promise<T> {
@@ -334,7 +324,8 @@ export class RunSession {
   /** Replays buffered runtime reports and accepted deliveries in chronological order. */
   #takeUp(steps: readonly TakenUp[]): void {
     for (const [index, each] of steps.entries()) {
-      if (each.kind === "began") this.#began(each.open, each.inputIds);
+      if (this.#closed) this.#next?.sees(each.kind);
+      else if (each.kind === "began") this.#began(each.open, each.inputIds);
       else if (each.kind === "dropped") this.#inputDropped(each);
       else if (each.kind === "exited") this.#exited(each.open);
       else if (each.kind === "took") {
@@ -422,6 +413,7 @@ export class RunSession {
     const above = await this.#above(open, delivery);
     const withAbove = this.#withAbove(above.text, text);
     const input = shown === undefined || shown.text === "" ? withAbove : `${shown.text}\n\n${withAbove}`;
+    if (this.#closed) return { accepted: false, code: "closed", reason: "The Run is over.", reopenMayHelp: false };
     if (handOver !== undefined) handOver.reached = true;
     const result = await this.#handOver(above.delivery, { open, toIdleSession: true }, (given) => open.session.prompt(input, given));
     if (result.accepted) {
@@ -430,6 +422,7 @@ export class RunSession {
       await memory?.markSeen(open.session.id, shown?.asOf);
       await this.#named(open.session.id);
       this.#resume = open.session.id;
+      this.#resumeAccount = undefined;
     }
     return result;
   }
@@ -498,6 +491,7 @@ export class RunSession {
     this.#releaseEnd({ wentOn: false });
     this.#accounts.lost(deliverySeq);
     this.#options.onEvent({ kind: "start_failed", code, reason, ...this.#spending() });
+    this.#over();
     return "refused";
   }
 
@@ -534,7 +528,8 @@ export class RunSession {
     let resumed = this.#resume !== undefined;
     const open = async (): Promise<RuntimeSession> => {
       try {
-        return await driver.open(resumed ? { ...base, resume: this.#resume as string } : base, onEvent);
+        const from = this.#resumeAccount === undefined ? {} : { resumeAccount: this.#resumeAccount };
+        return await driver.open(resumed ? { ...base, resume: this.#resume as string, ...from } : base, onEvent);
       } catch (error) {
         if (!(resumed && error instanceof ResumeTargetMissingError)) throw error;
         resumed = false;
@@ -622,6 +617,7 @@ export class RunSession {
 
   #onRuntimeEvent(open: OpenSession, event: RuntimeEvent): void {
     if (open !== this.#open) return;
+    if (this.#closed) return this.#next?.sees(event.kind);
     if (event.kind === "compaction_ended") return this.#sendHeld();
     if (event.kind === "input_read") return this.#accounts.read(event.inputId);
     const reported: Reported =
@@ -716,6 +712,7 @@ export class RunSession {
       ...(steered.length === 0 ? {} : { steered }),
       ...(steering.length === 0 ? {} : { steering }),
     });
+    if (outcome.kind !== "completed") this.#over();
   }
 
   #reportEnd(open: OpenSession, outcome: TurnOutcome, endedAt: number): void {

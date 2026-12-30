@@ -28,10 +28,14 @@ export const namesIn = async (page: Page): Promise<readonly string[] | undefined
 
 /** The page writes what changed at once when it is put away, and otherwise only after a while. */
 export const putAway = (page: Page): Promise<unknown> => page.evaluate(`window.dispatchEvent(new Event("pagehide"))`);
-/** Everything kept, as text, with what the page has to write by then. */
-export const textIn = async (page: Page): Promise<string> => {
+/**
+ * Everything kept, as text, with what the page has to write by then; or only the list named. The lists come from the
+ * server one by one and are written as they come: before the page is closed, wait for the one that is drawn next.
+ */
+export const textIn = async (page: Page, list?: string): Promise<string> => {
   await putAway(page);
-  return JSON.stringify(await keptIn(page));
+  const all = await keptIn(page);
+  return JSON.stringify(list === undefined ? all : (all?.find(({ name }) => name === list) ?? null));
 };
 
 /** Waits until this browser keeps the lists named, and knows how long the sign-in lasts, without which it draws none. */
@@ -68,7 +72,7 @@ export function requestsOf(page: Page): string[] {
   return asked;
 }
 
-/** Signs in and opens the page once more: only the server's answer to that says how long the sign-in lasts. */
+/** Reloads after signing in so even a session started through the form has an expiry from /api/me. */
 export async function signInAndReload(page: Page, signIn: (page: Page, token?: string) => Promise<void>, token?: string): Promise<void> {
   await signIn(page, token);
   await page.reload();

@@ -1,15 +1,9 @@
 /** The tab shows quiet, working or attention in increasing order of priority. */
 
+import catSvg from "@pier/design/cat.svg?raw";
 import { inboxAttention, type InboxResponse, type RunDto, type TaskDto } from "@pier/shared/protocol";
 
 export const STATIC_FAVICON_HREF = "/favicon.svg";
-
-/** The first dot in the Morse letter P (.--.) is the beacon. The path draws the other three symbols. */
-export const SMALL_CALLSIGN = {
-  tile: "M3 0H13V1H15V3H16V13H15V15H13V16H3V15H1V13H0V3H1V1H3Z",
-  path: "M7 3H14V5H13V6H12V7H7ZM4 9H9V13H2V11H3V10H4ZM11 9H13V10H14V12H13V13H11V12H10V10H11Z",
-  dot: "M3 3H5V4H6V6H5V7H3V6H2V4H3Z",
-};
 
 export type BeaconFaviconState = "quiet" | "working" | "attention";
 
@@ -19,12 +13,10 @@ export interface BeaconFaviconInput {
   readonly waitingOnMeTasks?: readonly Pick<TaskDto, "status" | "waiting_on" | "waiting_later_until">[] | undefined;
 }
 
-const TILE_FILL = "#482138";
-
 export const BEACON_FAVICON_COLORS: Readonly<Record<BeaconFaviconState, string>> = {
   quiet: "#8597a0",
-  working: "#ca9bff",
-  attention: "#ff7781",
+  working: "#a45cf0",
+  attention: "#e83c50",
 };
 
 /** Something waits on the reader, as the title counts it (T-1186); the Tasks waiting on them until the inbox loads. */
@@ -46,16 +38,24 @@ export function deriveBeaconFaviconState(input: BeaconFaviconInput): BeaconFavic
   return "quiet";
 }
 
-/** Keep the signal visible at 16px. Attention adds a one-pixel ring around the center dot. */
+/** In the empty corner beside the cat's left ear. The states differ in size and shape too, not only in color. */
 const BEACON_PATHS: Record<BeaconFaviconState, string> = {
-  quiet: "M3 4H5V6H3Z",
-  working: SMALL_CALLSIGN.dot,
-  attention: "M2 2H5V3H6V6H5V7H2V6H1V3H2ZM2 3H5V6H2ZM3 4H4V5H3Z",
+  quiet: "M1 1H3V3H1Z",
+  working: "M1 0H3V1H4V3H3V4H1V3H0V1H1Z",
+  attention: "M0 0H4V4H0Z",
 };
 
+/** The cat of the header with a dot, on no background: the same on a light and a dark tab strip (T-2433). */
+export function catWithDot(color: string, path: string): string {
+  return catSvg
+    .replace(/<style>.*?<\/style>/s, "")
+    .replace(/>\s+</g, "><")
+    .replace("</svg>", `<path fill="${color}" d="${path}"/></svg>`)
+    .trim();
+}
+
 export function buildBeaconFaviconSvg(state: BeaconFaviconState): string {
-  const { tile, path } = SMALL_CALLSIGN;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="${TILE_FILL}" d="${tile}"/><path fill="#ffece3" d="${path}"/><path fill-rule="evenodd" fill="${BEACON_FAVICON_COLORS[state]}" d="${BEACON_PATHS[state]}"/></svg>`;
+  return catWithDot(BEACON_FAVICON_COLORS[state], BEACON_PATHS[state]);
 }
 
 /** Encodes the dynamic beacon SVG as a CSP-safe `data:image/svg+xml` URL. */

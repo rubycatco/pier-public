@@ -21,9 +21,10 @@
  * `system/init` tools when it or the runtime changes (docs/DESIGN.md §4.5): start
  * `claude -p --output-format stream-json --verbose` with the daemon's arguments
  * and compare the `tools` of the first `system/init` line with and without
- * `--disallowed-tools`. Last checked with Claude Code 2.1.337: a session there has every
- * tool named here except `ArtifactCheck` and `SendFeedback`, which other
- * installations have reported, and loses each one it has.
+ * `--disallowed-tools`. Last checked with Claude Code 2.1.354: a session there loses
+ * each tool named here that it has. One check does not show them all, since sessions of the
+ * same version get different tools: that one had no `ArtifactCheck`, `DesignSync`, `SendFeedback`,
+ * `PublishPlugin` or `ShareOnboardingGuide`, and the last two first came when 2.1.346 had been in use for over two days.
  */
 
 const CLAUDE_DENIED_TOOLS: readonly string[] = [
@@ -42,6 +43,9 @@ const CLAUDE_DENIED_TOOLS: readonly string[] = [
   "ArtifactData",
   "ArtifactCheck",
   "DesignSync",
+  "PublishPlugin",
+  "SavePlugin",
+  "ShareOnboardingGuide",
   "SendFeedback",
   // Reaching a person or another session around Pier: these list and message the owner's other Claude Code
   // sessions on this machine and notify the owner's devices. An agent can no longer continue a sub-agent

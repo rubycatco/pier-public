@@ -34,7 +34,8 @@ import { atMost, conversationTarget, parseArgs } from "./arguments.ts";
 import { formatAudience, formatTask, formatTasks, formatTaskWorkspace, withNotWoken } from "./format.ts";
 import { taskReviewCommand } from "./panels.ts";
 import { unreadComments } from "./doc.ts";
-import { waitingOfferOf } from "./taskQuestions.ts";
+import { standardInput, textGiven } from "./standardInput.ts";
+import { waitingOfferOf, type OfferToken } from "./taskQuestions.ts";
 
 export const TASK_HELP = `Usage: pier task <command> [options]
 
@@ -270,14 +271,6 @@ function fromDocLines(body: CreateTaskBody, response: TaskResponse): string[] {
   ];
 }
 
-/** Everything on standard input, without the newlines a here-document or `echo` ends with. */
-async function standardInput(what: string): Promise<string> {
-  if (process.stdin.isTTY) throw new UsageError(`Give ${what} on standard input, such as from a file: < brief.md.`);
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString("utf8").replace(/\n+$/, "");
-}
-
 async function briefFrom(path: string): Promise<string> {
   let brief: string;
   if (path === "-") {
@@ -485,13 +478,18 @@ async function block(context: TaskContext, args: string[]): Promise<number> {
   if (values.on !== "approval" && (approving !== undefined || declining !== undefined)) {
     throw new UsageError("--approve-option and --decline-option go with --on approval. To offer answers, use --option.");
   }
-  const offer = waitingOfferOf(tokens);
+  const reason = await textGiven(values.reason, "the reason");
+  const offered: OfferToken[] = [];
+  for (const token of tokens) {
+    offered.push(token.kind === "option" && token.name === "detail" ? { ...token, value: await textGiven(token.value, "the detail") } : token);
+  }
+  const offer = waitingOfferOf(offered);
   const waitingOptions: TaskWaitingOption[] = [
     ...offer.options,
     ...(approving === undefined ? [] : [{ text: approving, decision: "approved" as const }]),
     ...(declining === undefined ? [] : [{ text: declining, decision: "declined" as const }]),
   ];
-  if (values.reason === undefined || values.reason.trim() === "") {
+  if (reason === undefined || reason.trim() === "") {
     throw new UsageError(
       values.on === "external"
         ? "Say with --reason what outside Pier you wait for."
@@ -506,7 +504,7 @@ async function block(context: TaskContext, args: string[]): Promise<number> {
   return change(context, path, {
     status: "waiting",
     waiting_on: values.on as NonNullable<UpdateTaskBody["waiting_on"]>,
-    waiting_note: values.reason,
+    waiting_note: reason,
     ...(values.for === undefined ? {} : { waiting_for: values.for }),
     ...(waitingOptions.length === 0 ? {} : { waiting_options: waitingOptions }),
     ...(offer.questions.length === 0 ? {} : { waiting_questions: offer.questions }),
@@ -517,7 +515,7 @@ async function block(context: TaskContext, args: string[]): Promise<number> {
 
 async function answer({ client, show }: TaskContext, args: string[]): Promise<number> {
   const { positionals } = parseArgs({ args, allowPositionals: true });
-  const text = positionals.slice(1).join(" ").trim();
+  const text = await textGiven(positionals.slice(1).join(" ").trim(), "the answer");
   if (text === "") throw new UsageError("Give the answer: pier task answer T-<n> \"...\".");
   // The question answered is the one this session has seen: in a Run, the daemon's proxy tells the server what that is.
   const { path, named } = await askNamed(client, positionals[0]);
@@ -545,7 +543,7 @@ const decide =
   (verb: "approve" | "decline") =>
   async ({ client, show }: TaskContext, args: string[]): Promise<number> => {
     const { positionals } = parseArgs({ args, allowPositionals: true });
-    const note = positionals.slice(1).join(" ").trim();
+    const note = await textGiven(positionals.slice(1).join(" ").trim(), "the note");
     const { path, named, does } = await askNamed(client, positionals[0]);
     if (does && verb === "approve") throw new UsageError(`Approving ${positionals[0]} has the server do what it asks: approve it on the Task's page, which shows the values.`);
     const body: TaskDecisionBody = { ...(note === "" ? {} : { note }), ...named };
@@ -554,9 +552,9 @@ const decide =
     return EXIT.done;
   };
 
-function done(context: TaskContext, args: string[]): Promise<number> {
+async function done(context: TaskContext, args: string[]): Promise<number> {
   const { positionals } = parseArgs({ args, allowPositionals: true });
-  const result = positionals.slice(1).join(" ").trim();
+  const result = await textGiven(positionals.slice(1).join(" ").trim(), "the result");
   return change(context, taskPath(positionals[0]), { status: "done", ...(result === "" ? {} : { result }) });
 }
 
@@ -564,7 +562,8 @@ async function reopen({ client, show }: TaskContext, args: string[]): Promise<nu
   const { positionals } = parseArgs({ args, allowPositionals: true });
   const path = taskPath(positionals[0]);
   const words = positionals.slice(1).join(" ").trim();
-  const body: ReopenTaskBody = { note: words === "" ? await standardInput("what is asked of the Task now") : words };
+  const asked = "what is asked of the Task now";
+  const body: ReopenTaskBody = { note: words === "" ? await standardInput(asked) : await textGiven(words, asked) };
   if (body.note.trim() === "") {
     throw new UsageError("Say what is asked of the Task now: pier task reopen <T-n> <what is asked...>. Its session starts from what you say.");
   }
@@ -586,7 +585,7 @@ async function reopen({ client, show }: TaskContext, args: string[]): Promise<nu
 const SAID_WITH_BLOCK: ReadonlySet<string | undefined> = new Set(["--waiting-on", "--waiting-for", "--note"]);
 const USE_BLOCK = 'To wait for someone, ask with pier task block T-<n> --on <answer|approval|external> --reason "...", and --for <@handle> for whom.';
 
-function update(context: TaskContext, args: string[]): Promise<number> {
+async function update(context: TaskContext, args: string[]): Promise<number> {
   const old = args.map((argument) => argument.split("=", 1)[0]).find((name) => SAID_WITH_BLOCK.has(name));
   if (old !== undefined) throw new UsageError(`pier task update has no ${old}. ${USE_BLOCK}`);
   const { values, positionals } = parseArgs({
@@ -614,7 +613,7 @@ function update(context: TaskContext, args: string[]): Promise<number> {
   };
   const body: UpdateTaskBody = {
     ...(values.status === undefined ? {} : { status: values.status as NonNullable<UpdateTaskBody["status"]> }),
-    ...(values.result === undefined ? {} : { result: values.result }),
+    ...(values.result === undefined ? {} : { result: await textGiven(values.result, "the result") }),
     ...(values.title === undefined ? {} : { title: values.title }),
     ...(assignee === undefined ? {} : { assignee }),
     ...(values.unassign ? { assignee: null } : {}),

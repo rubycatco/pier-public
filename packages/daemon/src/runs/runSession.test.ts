@@ -16,6 +16,7 @@ import {
   type RuntimeDriver,
   type RuntimeEvent,
   type SessionState,
+  type TurnOutcome,
 } from "../runtime/runtimeSession.ts";
 import { LoginGate } from "../runtime/loginGate.ts";
 import { heldTurns, scriptedDriver, type ScriptedTurn } from "../runtime/testing.ts";
@@ -1133,6 +1134,200 @@ describe("while the runtime compacts its context", () => {
   });
 });
 
+const FAILED = { kind: "failed", failure: "quota", reason: "Limit reached." } as const;
+
+/** The tenth message at work, and the eleventh held for the next turn while the runtime compacts. */
+async function tenthAtWork(options: Partial<RunSessionOptions> = { endsWithFailedTurn: true }) {
+  const runtime = fake();
+  const made = runSession(runtime.driver, options);
+  await made.session.deliver({ text: "the tenth", urgent: true, deliverySeq: 1 });
+  const [running] = runtime.sessions as [FakeSession];
+  running.state = "compacting";
+  expect(await made.session.deliver({ text: "the eleventh", urgent: true, deliverySeq: 2 })).toBe("held");
+  const ends = (outcome: TurnOutcome): void => {
+    running.state = "idle";
+    running.emit({ kind: "turn_ended", outcome });
+  };
+  /** Which of the messages began a turn, in any session. */
+  const begun = () => runtime.sessions.flatMap(({ prompts }) => prompts.map((prompt) => prompt.split("\n\n").at(-1)));
+  return { ...made, runtime, running, ends, begun };
+}
+/** Settles after all that was asked of the session before. */
+const askedOfAll = async ({ session }: Pick<Awaited<ReturnType<typeof tenthAtWork>>, "session">): Promise<void> => {
+  await session.deliver({ text: "the last", urgent: true });
+  await sleep(0);
+};
+
+describe("a Run whose first failed turn is its last (T-2322)", () => {
+  const LATE: Record<string, (run: Awaited<ReturnType<typeof tenthAtWork>>) => unknown> = {
+    nothing: () => undefined,
+    "the end of the compaction": ({ running }) => running.emit({ kind: "compaction_ended" }),
+    "a notice": ({ session }) => session.deliver({ text: "something is new", urgent: false }),
+    "the twelfth, on its way": ({ session }) => session.deliver({ text: "the twelfth", urgent: true, deliverySeq: 3 }),
+    "a steer": ({ session }) => session.steer("and this", "steer-1"),
+  };
+  const ENDS: readonly TurnOutcome[] = [FAILED, { kind: "aborted" }];
+  it.each(ENDS.flatMap((outcome) => Object.keys(LATE).map((late) => [outcome.kind, late, outcome] as const)))(
+    "begins no other after one that %s, whatever comes late: %s",
+    async (_kind, late, outcome) => {
+      const run = await tenthAtWork();
+      run.ends(outcome);
+      const answered = LATE[late]?.(run);
+      // What it had in its own queue: it is ended there.
+      run.running.emit({ kind: "turn_began" });
+      await answered;
+      await askedOfAll(run);
+
+      expect(run.begun()).toEqual(["the tenth"]);
+      expect(run.kinds).toEqual(["turn_began", "turn_ended"]);
+      // Nothing counts as done: the server gives both again.
+      expect(run.events).toMatchObject([{ outcome, deliveredThrough: 0 }]);
+      expect(run.running.disposed).toBe(true);
+      expect(await run.session.deliver({ text: "still there?", urgent: true })).toBe("closed");
+    },
+  );
+
+  /** The tenth failed while the eleventh was in the runtime's own queue. */
+  async function eleventhInItsQueue() {
+    const runtime = fake();
+    const made = runSession(runtime.driver, { endsWithFailedTurn: true });
+    await made.session.deliver({ text: "the tenth", urgent: true, deliverySeq: 1 });
+    const [running] = runtime.sessions as [FakeSession];
+    running.onDeliverNow = () => ({ accepted: true, landed: "queued" });
+    expect(await made.session.deliver({ text: "the eleventh", urgent: true, deliverySeq: 2 })).toBe("added_to_turn");
+    running.state = "idle";
+    running.emit({ kind: "turn_ended", outcome: FAILED });
+    return { ...made, running, eleventh: running.inputIds[1] ?? "" };
+  }
+
+  // Told to end between the two turns, Claude Code does the eleventh first (claudeHandover.cli.test.ts).
+  it("ends the runtime as it begins what is left in its own queue, not before, also when the Run is stopped meanwhile", async () => {
+    const { session, running, eleventh, kinds } = await eleventhInItsQueue();
+    const stopped = session.close();
+    await sleep(5);
+    expect(running.disposed).toBe(false);
+
+    running.emit({ kind: "turn_began", inputIds: [eleventh] });
+    await stopped;
+    expect(running.disposed).toBe(true);
+    running.emit({ kind: "turn_ended", outcome: { kind: "completed" }, inputIds: [eleventh] });
+    expect(kinds).toEqual(["turn_began", "turn_ended"]);
+  });
+
+  // Both reports come before the runtime has said where the eleventh went, and are taken up together after it.
+  it.each(["turn_began", "exited"] as const)("ends it at once when its %s came with the failure, while input was handed over", async (kind) => {
+    vi.useFakeTimers();
+    try {
+      const runtime = fake();
+      const { session, kinds } = runSession(runtime.driver, { endsWithFailedTurn: true });
+      await session.deliver({ text: "the tenth", urgent: true, deliverySeq: 1 });
+      const [running] = runtime.sessions as [FakeSession];
+      running.onDeliverNow = () => {
+        running.state = "idle";
+        running.emit({ kind: "turn_ended", outcome: FAILED });
+        running.emit(kind === "exited" ? { kind, code: 1 } : { kind });
+        return { accepted: true, landed: "queued" };
+      };
+      await session.deliver({ text: "the eleventh", urgent: true, deliverySeq: 2 });
+      // No timer is run: waiting for the next turn's time would never end here.
+      await session.close();
+      expect(running.disposed).toBe(true);
+      expect(kinds).toEqual(["turn_began", "turn_ended"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends a runtime that begins nothing more soon after, and does not wait for one that is gone", async () => {
+    vi.useFakeTimers();
+    try {
+      const idle = await eleventhInItsQueue();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(idle.running.disposed).toBe(true);
+      const gone = await eleventhInItsQueue();
+      gone.running.emit({ kind: "exited", code: 1 });
+      await gone.session.close();
+      expect(gone.kinds).toEqual(["turn_began", "turn_ended"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("begins no other after a turn that ended well when input it was given was dropped: the server ends the Run for that", async () => {
+    const run = await tenthAtWork();
+    run.running.state = "running";
+    run.running.onDeliverNow = () => ({ accepted: true, landed: "queued" });
+    run.running.emit({ kind: "compaction_ended" });
+    await vi.waitFor(() => expect(run.running.delivered).toHaveLength(1));
+    run.running.emit({ kind: "input_dropped", outcome: FAILED, inputId: run.running.inputIds[1] ?? "" });
+    run.ends({ kind: "completed" });
+    run.running.emit({ kind: "turn_began" });
+    await askedOfAll(run);
+    expect(run.begun()).toEqual(["the tenth"]);
+    expect(run.events.map((event) => (event.kind === "turn_ended" ? event.outcome.kind : event.kind))).toEqual(["completed", "failed"]);
+  });
+
+  it("begins none after one that could not begin", async () => {
+    const runtime = fake();
+    runtime.failOpenWhen(() => (runtime.sessions.length === 0 ? new RuntimeRefusedError("quota", "Limit reached.") : undefined));
+    const { session, kinds } = runSession(runtime.driver, { endsWithFailedTurn: true });
+    const [first, second] = [session.deliver({ text: "the tenth", urgent: true }), session.deliver({ text: "the eleventh", urgent: true })];
+    runtime.failOpenWhen(() => (kinds.length === 0 ? new RuntimeRefusedError("quota", "Limit reached.") : undefined));
+    expect([await first, await second]).toEqual(["refused", "closed"]);
+    expect([kinds, runtime.sessions]).toEqual([["start_failed"], []]);
+  });
+
+  it("does the eleventh when the tenth ends well, in the same session", async () => {
+    const run = await tenthAtWork();
+    run.ends({ kind: "completed" });
+    await vi.waitFor(() => expect(run.begun()).toEqual(["the tenth", "the eleventh"]));
+    run.ends({ kind: "completed" });
+    await run.until("turn_ended", 2);
+    expect(run.events.map((event) => (event.kind === "turn_ended" ? event.deliveredThrough : event.kind))).toEqual([1, 2]);
+    expect(run.runtime.sessions).toHaveLength(1);
+    expect(run.running.disposed).toBe(false);
+  });
+
+  it("is not so for other Runs: what was held goes on after a failed turn as before", async () => {
+    const run = await tenthAtWork({});
+    run.ends(FAILED);
+    await vi.waitFor(() => expect(run.begun()).toEqual(["the tenth", "the eleventh"]));
+  });
+});
+
+describe("a session of another account (T-2322)", () => {
+  const FROM = { name: "team-1", who: "bob" } as const;
+
+  it("is gone on with in a copy until the Run's own has taken input, and from then on by its own id", async () => {
+    const runtime = fake((_session, sessions) => (sessions.length === 1 ? REFUSED : ACCEPTED), { newIdOnResume: true });
+    const { session, until } = runSession(runtime.driver, { resume: "of-team-1", resumeAccount: FROM, endsWithFailedTurn: true });
+    expect(session.conversationId).toBeUndefined();
+    // The first copy takes nothing and holds nothing yet: the second is made of the original too.
+    expect(await session.deliver({ text: "go on", urgent: true })).toBe("started_turn");
+    const [, second] = runtime.sessions as [FakeSession, FakeSession];
+    expect(session.conversationId).toBe("conversation-2");
+    runtime.endTurn(second);
+    await until("turn_ended");
+
+    second.emit({ kind: "exited", code: 0 });
+    await session.deliver({ text: "and on", urgent: true });
+    expect(runtime.sessions.map(({ options }) => [options.resume, options.resumeAccount])).toEqual([
+      ["of-team-1", FROM],
+      ["of-team-1", FROM],
+      ["conversation-2", undefined],
+    ]);
+  });
+
+  it("is not replaced by a new one when it cannot be: the Run ends and says why", async () => {
+    const runtime = fake();
+    runtime.failOpenWhen(() => new RuntimeRefusedError("session_not_carried", "It is gone."));
+    const { session, events } = runSession(runtime.driver, { resume: "of-team-1", resumeAccount: FROM, endsWithFailedTurn: true });
+    expect(await session.deliver({ text: "go on", urgent: true })).toBe("refused");
+    expect(events).toMatchObject([{ kind: "start_failed", code: "session_not_carried", reason: "It is gone." }]);
+    expect(runtime.sessions).toEqual([]);
+  });
+});
+
 describe("what was held during a compaction and is refused when it is handed over", () => {
   const REFUSAL: InputResult = { accepted: false, code: "busy", reason: "not now", reopenMayHelp: false };
 
@@ -1262,7 +1457,7 @@ describe("a runtime that will not take the input", () => {
 
   it("is reported as failed at once when it cannot be opened at all", async () => {
     const runtime = fake();
-    runtime.failOpenWhen(() => new RuntimeUnavailableError("The codex runtime cannot start: it is not installed on this machine."));
+    runtime.failOpenWhen(() => new RuntimeUnavailableError("The codex runtime cannot start: it is not installed on this computer."));
     const { session, events } = runSession(runtime.driver);
 
     expect(await session.deliver({ text: "hello", urgent: true })).toBe("refused");
@@ -1271,7 +1466,7 @@ describe("a runtime that will not take the input", () => {
       {
         kind: "start_failed",
         code: "open_failed",
-        reason: "The codex runtime cannot start: it is not installed on this machine.",
+        reason: "The codex runtime cannot start: it is not installed on this computer.",
         usage: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
       },
     ]);

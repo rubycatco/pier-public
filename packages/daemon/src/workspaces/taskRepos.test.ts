@@ -19,7 +19,7 @@ describe("the repositories a Task's session may start in", () => {
     await writeFile(join(home, TASK_REPOS_FILE), JSON.stringify({ webapp: "/Users/me/space/webapp" }));
 
     expect(await approvedRepo(home, "webapp")).toEqual({ path: "/Users/me/space/webapp" });
-    expect(await approvedRepo(home, "pier")).toEqual({ refused: `this machine lists no repository named "pier" in ${join(home, TASK_REPOS_FILE)}` });
+    expect(await approvedRepo(home, "pier")).toEqual({ refused: `this computer lists no repository named "pier" in ${join(home, TASK_REPOS_FILE)}` });
     // Not a name the file lists, whatever objects in JavaScript have.
     expect(await approvedRepo(home, "constructor")).toHaveProperty("refused");
   });

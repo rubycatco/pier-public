@@ -9,12 +9,13 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversations, runners, runs } from "../db/schema.ts";
 import { docsBeingEdited } from "../docs/docChanges.ts";
 import { listLivePanelRuns } from "../panels/panelView.ts";
-import { listLimits } from "./credentialLimits.ts";
+import { credentialOf, listLimits, namesNoAccount } from "./credentialLimits.ts";
 import { lastSaidIn, toLastSaid } from "./lastSaid.ts";
 import { isLive } from "./liveRun.ts";
 import type { RunActivityReader } from "./runActivity.ts";
+import { ownSettings } from "./runnerConfig.ts";
 import { answersSideQuestionsSql, sideQuestionAvailability } from "./sideQuestions.ts";
-import type { WaitingWake, WaitingWakesReader } from "./waitingWakes.ts";
+import { causeShown, type WaitingWake, type WaitingWakesReader } from "./waitingWakes.ts";
 
 /** The caller's machine: its Run's runner; for the person Pier serves, every runner; for an agent's token outside a Run, none. */
 async function callersRunners(db: DbPool, actor: Actor): Promise<string[]> {
@@ -52,11 +53,12 @@ export async function listLiveRuns(
       runnerName: runners.name,
       runnerId: runs.runnerId,
       taskId: runs.taskId,
-      config: runners.config,
+      config: ownSettings,
       // Only the owner may ask one, so for anyone else the catalogues are not even opened.
       answers: isOwner(actor) ? answersSideQuestionsSql : sql<boolean>`false`,
       runtime: actors.runtime,
       status: runs.status,
+      credentialKey: runs.credentialKey,
       startedAt: runs.startedAt,
       conversationId: conversations.id,
       conversationKind: conversations.kind,
@@ -94,6 +96,7 @@ export async function listLiveRuns(
           runner_id: row.runnerId,
           runner_name: row.runnerName,
           runtime: row.runtime,
+          account: namesNoAccount(row.credentialKey) ? undefined : credentialOf(row.credentialKey, row.runnerId).account,
           for_task: row.taskId !== null,
           status: row.status,
           conversation: row.conversationVisible
@@ -200,9 +203,8 @@ async function listQueued(
           for_task: wake.taskId !== null,
           conversation:
             place?.visible === true ? { id: place.id, kind: place.kind, name: place.name, target: place.target } : null,
-          reason: cause.reason,
           since: wake.since.toISOString(),
-          until: cause.reason === "backoff" ? cause.until.toISOString() : null,
+          ...causeShown(cause),
           ...(cause.reason === "runner_paused" ? { paused_by: cause.by } : {}),
           held_by: heldBy,
         },

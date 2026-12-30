@@ -48,4 +48,4 @@ So at hop 3 your messages wake no agent, while a Task change still does. Any new
 
 `pier debug trace <conversation>:<n>` (such as `T-42:5`) shows whom a message woke and when, who waited and why, whom hops kept asleep, and how the Run's turns ended. Without a message it lists recent records, by `--agent @handle` or `--run <run id>`. Records expire after 7 days, so an empty trace does not rule out a wake.
 
-Wait reasons: `no_slot` (all slots busy), `busy` (the agent's one Run outside Tasks is busy elsewhere), `turn_in_flight`, `backoff` after a failure, `usage_limit`, `runner_offline`, `runner_paused` and `runtime_disabled`.
+Wait reasons: `no_slot` (all slots busy), `busy` (the agent's one Run outside Tasks is busy elsewhere), `turn_in_flight`, `backoff` after a failure, `usage_limit`, `account_unavailable` (none of the Claude accounts chosen for the agent can be used on its computer now, or Pier is reading how much is left; only the owner can change which they are), `runner_offline`, `runner_paused` and `runtime_disabled`.

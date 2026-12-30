@@ -17,7 +17,7 @@ import { currentBuild, type Build } from "./build.ts";
 import { startDaemon } from "./daemon.ts";
 import { login, readSavedRunner, savedRunnerPath } from "./link/login.ts";
 import { ORPHAN_LIMIT_MS } from "./runs/host/runProcess.ts";
-import { endRunProcesses } from "./runs/host/runProcesses.ts";
+import { endRunProcesses } from "./runs/host/endRunProcesses.ts";
 import type { ServiceManager } from "./service/serviceManager.ts";
 import { readService, removeServiceFiles, systemService, writeService } from "./service/services.ts";
 import { claimHome, runningDaemon } from "./service/pidFile.ts";

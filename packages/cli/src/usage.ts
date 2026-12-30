@@ -1,5 +1,5 @@
 /**
- * `pier usage`: the tokens every Run in the workspace used, by the day each started, as the Usage page shows them
+ * `pier usage`: the tokens every Run in the workspace used, by the day they were used, as the Usage page shows them
  * (`GET /api/usage`), for the owner and every agent (T-408): totals by runtime, agent, machine and model, and each
  * day by runtime. Not an account's limits: those are `pier runners --usage` (T-407).
  */
@@ -20,10 +20,11 @@ import { parseArgs } from "./arguments.ts";
 
 export const USAGE_HELP = `Usage: pier usage [--period 7d|14d|30d|90d] [--tz <time zone>]
 
-The tokens every Run in the workspace used, counted on the day each Run started: in all, by runtime, agent,
-machine and model, and each day by runtime. Costs are estimates at the API's list prices, whatever the account
-pays; a + marks a lower bound, where some Runs did not report a count or a model could not be priced. For how much
-of an account's limits is left and when they reset, see pier runners --usage.
+The tokens every Run in the workspace used, counted on the day they were used: in all, by runtime, agent, machine
+and model, and each day by runtime. A Run counts on each day it used tokens and once in the period total. Costs are
+estimates at the API's list prices, whatever the account pays; a + marks a lower bound, where some Runs did not report
+a count or a model could not be priced. For how much of an account's limits is left and when they reset, see
+pier runners --usage.
 
       --period <days>              7d, 14d (the default), 30d or 90d, today included
       --tz <time zone>             where a day starts, such as Asia/Shanghai (default: UTC)`;
@@ -120,7 +121,7 @@ export function formatWorkspaceUsage(usage: WorkspaceUsageResponse): string {
     if (series.length === 0) continue;
     rows.push([""], [title], ...series.map((one) => [`  ${nameOf(one)}`, ...summaryCells(one.summary)]));
   }
-  const lines = [`Tokens used by the workspace's Runs, by the day each started: ${first} to ${last} (${usage.period}, days in ${usage.time_zone}).`, "", ...columns(rows)];
+  const lines = [`Tokens used by the workspace's Runs, by the day they were used: ${first} to ${last} (${usage.period}, days in ${usage.time_zone}).`, "", ...columns(rows)];
   const runtimeNames = new Map(usage.by_runtime.map((series) => [series.key, nameOf(series)]));
   const days = usage.days.filter((day) => day.total.runs > 0);
   if (days.length > 0) {

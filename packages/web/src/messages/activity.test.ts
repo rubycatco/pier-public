@@ -73,6 +73,9 @@ function makeMessage(
 const releaseEvent = (seq: number) =>
   makeMessage(seq, "event", `is live at aaaaaa${seq}, with 1 new pull request. From Tasks here: T-3 (PR #${seq}).`, { by_server: true });
 
+const deploy = (seq: number, repo = "acme/shop", environment = "production") =>
+  makeMessage(seq, "event", `sees ${repo} live at ${String(seq).repeat(7)} (${environment}). From Tasks here: T-3 (PR #${seq}).`, { by_server: true });
+
 const seqs = (items: ReturnType<typeof buildTimelineItems>) => items.map((item) => (item.kind === "activity" ? item.entry.message.conv_seq : item.kind));
 
 describe("buildTimelineItems", () => {
@@ -400,6 +403,31 @@ describe("buildTimelineItems", () => {
     ]) {
       expect(seqs(buildTimelineItems([...pair, between, releaseEvent(4), releaseEvent(5)], options)))
         .toEqual(["activity_group", between.kind === "chat" ? "chat" : 3, "activity_group"]);
+    }
+  });
+
+  it("folds consecutive deployments of one repository in one environment, apart from any others and from Pier's own builds", () => {
+    const options = { channel: true, newFrom: undefined, myHandle: "ada", timeZone: "UTC", tasksByRef: new Map() };
+    const run = [deploy(1), deploy(2), deploy(3)];
+    expect(buildTimelineItems(run, options)).toMatchObject([{
+      kind: "activity_group", summary: "3 deploys", id: run[0]!.id,
+      entries: [1, 2, 3].map((seq) => ({ release: { repo: "acme/shop", environment: "production", version: String(seq).repeat(7) } })),
+    }]);
+    expect(seqs(buildTimelineItems(run, { ...options, channel: false }))).toEqual([1, 2, 3]);
+    for (const other of [deploy(4, "acme/blog"), deploy(4, "acme/shop", "staging"), releaseEvent(4)]) {
+      expect(seqs(buildTimelineItems([...run, other, deploy(5), deploy(6)], options))).toEqual(["activity_group", 4, "activity_group"]);
+    }
+    expect(buildTimelineItems(run, { ...options, newFrom: 3 })).toMatchObject([
+      { summary: "2 deploys", startsNew: false }, { kind: "activity", startsNew: true },
+    ]);
+    expect(seqs(buildTimelineItems(run, { ...options, readSeqAtOpen: 1 }))).toEqual([1, "activity_group"]);
+    // The day's record of merged pull requests has a thread of its own, so it keeps its place between two runs.
+    for (const between of [
+      makeMessage(4, "chat", "Which one?"),
+      makeMessage(4, "event", "acme/shop: pull requests merged or closed on 2026-12-28 (UTC).", { by_server: true }),
+    ]) {
+      expect(seqs(buildTimelineItems([...run, between, deploy(5), deploy(6)], options)))
+        .toEqual(["activity_group", between.kind === "chat" ? "chat" : 4, "activity_group"]);
     }
   });
 

@@ -23,10 +23,11 @@ import {
 import { killRunProcesses } from "../runs/processSweep.ts";
 import { sideQuestionEnvironmentChanges } from "../runs/runDirectory.ts";
 import { openTranscript } from "../runs/transcripts.ts";
+import { onClaudeAccount } from "../runtime/claudeAccounts.ts";
 import type { SignInGate } from "../runtime/loginGate.ts";
 import {
   isRuntimeKind,
-  RUNTIME_KINDS,
+  RUNTIME_LIST,
   type IsolatedPanelAnswer,
   type ModelUsage,
   type RunUsage,
@@ -35,7 +36,6 @@ import {
 } from "../runtime/runtimeSession.ts";
 
 const PANEL_ANSWER_KEPT_MS = 30 * 60_000;
-const RUNTIME_LIST = new Intl.ListFormat("en", { type: "conjunction" }).format(RUNTIME_KINDS);
 
 export interface PanelRunnerOptions {
   readonly pierHome: string;
@@ -194,6 +194,7 @@ export function createPanelRunner(options: PanelRunnerOptions): PanelRunner {
     }
 
     const panelDir = join(options.pierHome, "panels", frame.panel_run_id);
+    const account = frame.claude_account;
     const gate = options.loginOf?.(frame.runtime);
     let openedGeneration: number | undefined;
     const isAccountSwitched = (): boolean =>
@@ -221,13 +222,14 @@ export function createPanelRunner(options: PanelRunnerOptions): PanelRunner {
       await mkdir(panelDir, { recursive: true, mode: 0o700 });
       const openedTranscript = await openTranscript(options.pierHome, frame.panel_run_id).catch(() => undefined);
       transcript = openedTranscript;
-      const driver = await options.loadDriver(frame.runtime);
+      const loaded = await options.loadDriver(frame.runtime);
+      const driver = account === undefined ? loaded : onClaudeAccount(loaded, options.pierHome, account);
       if (driver.runIsolatedPanel === undefined) {
         sendAnswer({
           type: "panel:answer",
           panel_run_id: frame.panel_run_id,
           outcome: "unsupported",
-          reason: `The ${frame.runtime} driver on this machine does not support isolated headless panels.`,
+          reason: `The ${frame.runtime} driver on this computer does not support isolated headless panels.`,
           ended_at: endedIso(),
         });
         return;

@@ -48,13 +48,13 @@ describeWeb("What the browser keeps, and whose it is (T-2117)", () => {
   });
 
   it("deletes it on signing out, on a refused and on an expired sign-in, and when another person signs in", { timeout: 90_000 }, async ({ web }) => {
-    const { database, newContextOnDisk, server, signIn, workspace: { owner, channelName } } = web;
+    const { database, newContextOnDisk, server, signInThroughForm, workspace: { owner, channelName } } = web;
     const other = await database.db.transaction((tx) => createActor(tx, "human"));
     const context = await newContextOnDisk(DESK);
     try {
       const page = await context.newPage();
       const keep = async (token?: string): Promise<void> => {
-        await signInAndReload(page, signIn, token);
+        await signInAndReload(page, signInThroughForm, token);
         await page.goto(`${server.url}/#/c/${channelName}`);
         await kept(page, '["inbox"]');
       };

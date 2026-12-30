@@ -18,12 +18,23 @@ import { AT_WORK_RUN_STATUSES, OPEN_TASK_STATUSES, parseRef, type MessageDto, ty
 import type { DbPool } from "../db/client.ts";
 import { actors, messages, runs, tasks, type PendingDelivery } from "../db/schema.ts";
 import { markdownRefs } from "../refs/markdownRefs.ts";
+import type { ChoosingAgent } from "./accountChoice.ts";
 import { namedElsewhere } from "./namedElsewhere.ts";
+import type { AdmittedRun } from "./runLifecycle.ts";
+import { stillPicks } from "./stillStands.ts";
+
+/** What tells whether a Run may be told more. */
+export interface SteeredRun extends AdmittedRun, ChoosingAgent {
+  readonly runnerId: string;
+}
 
 export interface SteerDeps {
   readonly db: DbPool;
-  /** Whether the runner takes work, its daemon says `steer` (`STEER_FEATURE`), and the Run's runtime is not turned off there (T-1455). */
-  readonly steers: (runnerId: string, runtime: string | null) => boolean;
+  /**
+   * Whether the runner takes work, its daemon says `steer` (`STEER_FEATURE`), the Run's runtime is not turned off there
+   * (T-1455), and the Run is on the account its agent is to use now (claudeAccounts.ts).
+   */
+  readonly steers: (run: SteeredRun) => Promise<boolean>;
   readonly send: (runnerId: string, frame: ServerFrame) => boolean;
 }
 
@@ -50,7 +61,7 @@ async function steerInto({ db, steers, send }: SteerDeps, sent: MessageDto): Pro
   ];
   if (numbers.length === 0) return;
   const running = await db
-    .select({ runId: runs.id, runnerId: runs.runnerId, runtime: runs.runtime, agentId: actors.id, handle: actors.handle, workroomId: tasks.workroomConversationId, pending: runs.pendingDeliveries })
+    .select({ runId: runs.id, runnerId: runs.runnerId, runtime: runs.runtime, credentialKey: runs.credentialKey, startedAt: runs.startedAt, claudeAccounts: actors.claudeAccounts, model: actors.model, agentId: actors.id, handle: actors.handle, workroomId: tasks.workroomConversationId, pending: runs.pendingDeliveries })
     .from(tasks)
     .innerJoin(runs, and(eq(runs.taskId, tasks.id), eq(runs.agentId, tasks.assigneeId), eq(runs.targetConversationId, tasks.workroomConversationId)))
     .innerJoin(actors, eq(actors.id, runs.agentId))
@@ -59,7 +70,8 @@ async function steerInto({ db, steers, send }: SteerDeps, sent: MessageDto): Pro
   for (const run of running) {
     // A turn the runtime began itself, with nothing of Pier's in flight, is left alone: the next delivery lists it.
     const inFlight = run.pending[run.workroomId];
-    if (inFlight === undefined || !steers(run.runnerId, run.runtime)) continue;
+    // oxlint-disable-next-line no-await-in-loop -- as below.
+    if (inFlight === undefined || !(await steers(run))) continue;
     // oxlint-disable-next-line no-await-in-loop -- one Run after the other, each with its own lock.
     const steered = await steerOne(db, run, sent.id, inFlight);
     if (steered === undefined) continue;
@@ -80,7 +92,7 @@ const STEER_ATTEMPTS = 3;
  */
 async function steerOne(
   db: DbPool,
-  run: { readonly runId: string; readonly agentId: string; readonly handle: string; readonly workroomId: string },
+  run: Pick<SteeredRun, "claudeAccounts"> & { readonly runId: string; readonly agentId: string; readonly handle: string; readonly workroomId: string },
   sentId: string,
   inFlight: PendingDelivery,
 ): Promise<{ readonly steerId: string; readonly text: string } | undefined> {
@@ -94,7 +106,7 @@ async function steerOne(
     const recorded = await db.transaction(async (tx) => {
       const [now] = await tx.select({ status: runs.status, pending: runs.pendingDeliveries }).from(runs).where(eq(runs.id, run.runId)).for("update");
       const there = now?.pending[run.workroomId];
-      if (now === undefined || !atWork(now.status) || there === undefined) return "no";
+      if (now === undefined || !atWork(now.status) || there === undefined || !(await stillPicks(tx, run.agentId, run.claudeAccounts))) return "no";
       const ids = [...new Set(listed.ids)];
       const held = await tx.select({ id: messages.id }).from(messages).where(inArray(messages.id, ids)).orderBy(asc(messages.id)).for("key share");
       if (held.length !== ids.length) return "again";

@@ -2,7 +2,7 @@ import { expect } from "vitest";
 
 import type { TaskResponse, TasksResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTests } from "./web/harness.ts";
-import { A_CHANNEL, DESK, hold, kept, keptIn, PHONE, putAway, requestsOf, said, signInAndReload, textIn } from "./web/kept.ts";
+import { A_CHANNEL, DESK, hold, kept, PHONE, requestsOf, said, signInAndReload, textIn } from "./web/kept.ts";
 import { taskReportHelpers } from "./web/taskReports.ts";
 
 // The messages have fixed names, and some are not to be there yet: a second attempt needs a Pier without the first one's.
@@ -214,7 +214,7 @@ describeWeb("What the browser keeps to open at once (T-2117)", () => {
         const asked = requestsOf(page);
         const title = `Splice the mooring rope ${size === PHONE ? "fore" : "aft"}`;
         await api("PATCH", `/api/tasks/${task.ref}`, { title });
-        await expect.poll(async () => (await putAway(page), JSON.stringify((await keptIn(page))?.find(({ name }) => name === '["tasks","open"]')))).toContain(title);
+        await expect.poll(() => textIn(page, '["tasks","open"]')).toContain(title);
         expect(asked.filter((each) => each.startsWith("GET /api/tasks")).map(decodeURIComponent)).toEqual([`GET /api/tasks?status=all&ref=${task.ref}&limit=200`]);
         await page.close();
 
@@ -249,7 +249,7 @@ describeWeb("What the browser keeps to open at once (T-2117)", () => {
       await page.goto(`${server.url}/#/board`);
       const { conv_seq: seq } = await post(`#${channelName}`, "Look at the hull, please.");
       await update(await makeTask(seq, "Look at the hull"), { status: "done", result: "The hull is sound." });
-      await expect.poll(() => textIn(page), { timeout: 10_000 }).toContain("The hull is sound.");
+      await expect.poll(() => textIn(page, '["inbox","threads"]'), { timeout: 10_000 }).toContain("The hull is sound.");
       await page.close();
 
       const answer = await hold(context, "**/api/inbox?kind=thread*"), identity = await hold(context, "**/api/me");

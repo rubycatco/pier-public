@@ -111,8 +111,11 @@ const askOf = (workspace: Workspace) => (path: string, body?: unknown) =>
     headers: { authorization: `Bearer ${workspace.owner.token}`, "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-/** What a daemon says that switched Codex with magpie, as a server from before T-2300 asked it to. */
-const switchedCodex = () => [{ type: "runtime:account_result", request_id: randomUUID(), runtime: "codex", outcome: "switched" }, { keep: true, repeatAs: "switched" }] as const;
+/** What a daemon says that switched Codex to another account itself, as a server from before T-2300 asked it to. */
+const switchedCodex = () => {
+  const frame = { type: "runtime:account_result", request_id: randomUUID(), runtime: "codex", outcome: "switched", from: "ada@example.com", accounts: [{ id: "bob@example.com", email: "bob@example.com", active: true }] } as const;
+  return [frame, { keep: true, repeatAs: "switched" }] as const;
+};
 const runOf = async (id: string) => (await runsOf(database.db)).find((run) => run.id === id);
 
 it("has a turn's end settled once, however often it could not be stored, and answers nothing before; other machines work on", async () => {
@@ -222,6 +225,59 @@ it("takes the word of a switch that comes again for old, so that a reset confirm
   expect(after.received.filter(({ type }) => type === "runtime:limit_reset")).toEqual([]);
   expect(await (await spend(key, bob)).json()).toMatchObject({ outcome: "reset", settled: true });
   expect(after.received.filter(({ type }) => type === "runtime:limit_reset")).toMatchObject([{ idempotency_key: key }]);
+});
+
+it("tells a page from before T-2390 that accounts are no longer switched so, and asks the computer nothing, whatever its daemon can do", async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const workspace = await seed();
+  const ask = askOf(workspace);
+  const older = machineOf(workspace, [LIMIT_RESET_FEATURE, "runtime_accounts"]);
+  await vi.waitFor(() => expect(older.welcomes()).toBe(1), { timeout: 10_000 });
+  for (const asked of [ask("runtime-accounts/claude"), ask("runtime-accounts/claude/switch", { account: "bob@example.com" }), ask("runtime-accounts/codex")]) {
+    const refused = await asked;
+    expect([refused.status, await refused.json()]).toEqual([400, { error: { code: "INVALID_REQUEST", message: expect.stringContaining("Reload this page") } }]);
+  }
+  expect(older.received.filter(({ type }) => type.startsWith("runtime:"))).toEqual([]);
+});
+
+it("spends no reset confirmed on the account before once a daemon brings the word of a switch that the one before it left (T-2390)", async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const workspace = await seed();
+  const { url } = server;
+  const ask = askOf(workspace);
+  const codex = async () => (await (await ask("runtime-usage/codex")).json()) as RuntimeUsageResponse;
+  const spend = (idempotency_key: string, account_ref: string | undefined) => ask("runtime-usage/codex/limit-reset", { idempotency_key, account_ref });
+  const resets = ({ received }: ReturnType<typeof machineOf>) => received.filter(({ type }) => type === "runtime:limit_reset").length;
+  const before = machineOf(workspace);
+  before.codex.answers = false;
+  await vi.waitFor(() => expect(before.welcomes()).toBe(1), { timeout: 10_000 });
+  const { account_ref: ada } = await codex();
+  expect(ada).toEqual(expect.any(String));
+  const tried = randomUUID();
+  const cutOff = spend(tried, ada);
+  await vi.waitFor(() => expect(resets(before)).toBe(1), { timeout: 10_000 });
+  await before.link.close();
+  expect(await (await cutOff).json()).toMatchObject({ outcome: "unknown", settled: false });
+
+  // The server is gone as the switch ends: the word of it stays on disk, for as long as both are down.
+  await server.close();
+  const older = machineOf(workspace, []);
+  older.link.send(...switchedCodex());
+  await vi.waitFor(async () => expect(await older.kept()).toHaveLength(1), { timeout: 10_000 });
+  await older.link.close();
+  server = await serve(Number(new URL(url).port));
+
+  const updated = machineOf(workspace);
+  updated.codex.account = "bob@example.com";
+  await vi.waitFor(() => expect(updated.welcomes()).toBe(1), { timeout: 10_000 });
+  for (const key of [tried, randomUUID(), tried]) expect((await spend(key, ada)).status).toBe(409);
+  expect(resets(updated)).toBe(0);
+  const { account_ref: bob } = await codex();
+  expect(bob).not.toBe(ada);
+  expect(await (await spend(randomUUID(), bob)).json()).toMatchObject({ outcome: "reset", settled: true });
+  expect(resets(updated)).toBe(1);
 });
 
 it("spends no reset through a daemon that may have switched Codex and not said so yet, nor on that confirmation once it is updated (T-2300)", async () => {

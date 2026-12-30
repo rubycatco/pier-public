@@ -134,7 +134,7 @@ function compareTurns(expected, actual, saved, sessions) {
     else {
       const [found] = left.splice(at, 1);
       if (want.as !== undefined) saved[want.as] = found.turn;
-      const problem = judgeSession(want, found, sessions);
+      const problem = want.account === undefined || want.account === found.account ? judgeSession(want, found, sessions) : `uses the account ${found.account}, and not ${want.account}`;
       if (problem !== undefined) misjudged ??= `${describeTurn(found, names)}: ${problem}\n    its input: ${JSON.stringify(found.input)?.slice(0, 1_500)}`;
     }
   }
@@ -182,7 +182,8 @@ const givenKey = (agent, message) => `${agent} ${message}`;
 
 /**
  * Runs one scenario against the driver that `start` makes: something with `call`, `crash`, `stop` and `stderr`, as
- * DriverProcess has. Resolves to undefined when it passes, or to the step that failed and why.
+ * DriverProcess has. Resolves to undefined when it passes, to the step that failed and why, or to `leftOut` when it is
+ * about several accounts and the driver knows of one alone.
  */
 export async function runScenario(scenario, start) {
   const stateDir = mkdtempSync(join(tmpdir(), "wake-check-"));
@@ -199,8 +200,9 @@ export async function runScenario(scenario, start) {
     return response.turns;
   };
   try {
-    const setup = await driver.call({ op: "setup", people: scenario.people ?? ["alice"], agents: scenario.agents, channels: scenario.channels ?? {}, ...(scenario.slots === undefined ? {} : { slots: scenario.slots }) });
+    const setup = await driver.call({ op: "setup", people: scenario.people ?? ["alice"], agents: scenario.agents, channels: scenario.channels ?? {}, ...(scenario.slots === undefined ? {} : { slots: scenario.slots }), ...(scenario.accounts === undefined ? {} : { accounts: scenario.accounts }) });
     if (setup.ok !== true) throw new Error(`"setup" answered ${JSON.stringify(setup)}`);
+    if (setup.unsupported === true && scenario.accounts !== undefined) return { leftOut: true };
     for (const step of scenario.steps) {
       at += 1;
       if (step.crash === true) await driver.crash();
@@ -275,7 +277,13 @@ async function main(args) {
     .filter((scenario) => only === undefined || `${scenario.file} ${scenario.spec} ${scenario.name}`.includes(only));
 
   let failed = 0;
+  let leftOut = 0;
   function tell(scenario, failure) {
+    if (failure?.leftOut === true) {
+      leftOut += 1;
+      if (verbose) console.log(`-     ${scenario.name}`);
+      return;
+    }
     if (failure === undefined) {
       if (verbose) console.log(`ok    ${scenario.name}`);
       return;
@@ -295,7 +303,7 @@ async function main(args) {
       }
     }),
   );
-  console.log(`${scenarios.length - failed} of ${scenarios.length} scenarios pass`);
+  console.log(`${scenarios.length - leftOut - failed} of ${scenarios.length - leftOut} scenarios pass${leftOut === 0 ? "" : `, and ${leftOut} about several accounts were left out`}`);
   return failed === 0 ? 0 : 1;
 }
 

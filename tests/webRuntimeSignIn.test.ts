@@ -44,7 +44,7 @@ class Computer {
   lost: "asleep" | "restart" | undefined;
   /** How many reads of the sign-in fail from now on. */
   failing = 0;
-  /** Each request to begin a sign-in or cancel one, and each for the accounts magpie keeps. */
+  /** Each request to begin a sign-in or cancel one. */
   readonly asked: string[] = [];
   /** Each request to spend a limit reset, as it came. */
   readonly attempts: LimitResetBody[] = [];
@@ -93,10 +93,10 @@ class Computer {
       const mini = { name: "mini", online: true, accepts_work: true, runtimes: { [this.runtime]: this.offers } };
       await route.fulfill({ response, json: { ...json, runners: json.runners.map((runner) => ({ ...runner, ...mini })) } });
     });
-    await context.route((url) => /\/runtime-(usage|accounts|logins)\//.test(url.pathname), async (route) => {
+    await context.route((url) => /\/runtime-(usage|logins)\//.test(url.pathname), async (route) => {
       const method = route.request().method();
       const { pathname, search } = new URL(route.request().url());
-      const [, , , runner_id = "", what = "", runtime = "", id] = pathname.split("/");
+      const [, , , runner_id = "", what = "", , id] = pathname.split("/");
       const about = { runner_id, runtime: this.runtime };
       if (what === "runtime-usage" && method === "POST") {
         this.attempts.push(route.request().postDataJSON() as LimitResetBody);
@@ -109,10 +109,6 @@ class Computer {
         await this.#letGo(search === "" ? "usage" : "refresh");
         if (this.unread === "away") return route.fulfill({ status: 503, json: { error: { code: "RUNNER_UNAVAILABLE", message: "The computer is not connected." } } });
         return route.fulfill({ json });
-      }
-      if (what === "runtime-accounts") {
-        this.asked.push(`accounts ${runtime}`);
-        return route.fulfill({ json: { runner_id, runtime, outcome: "listed", accounts: [] } });
       }
       if (method === "GET" && this.failing > 0) {
         this.failing -= 1;
@@ -162,7 +158,6 @@ describeWeb("signing Codex in by a code", () => {
 
       await card.getByRole("button", { name: "How this works" }).click();
       await card.getByText(/^To sign in to another account, Codex on mini asks for a one-time code/).waitFor();
-      expect(await card.getByText(/magpie/).count()).toBe(0);
       expect(computer.asked).toEqual([]);
       await card.getByRole("button", { name: "Sign in", exact: true }).click();
 
@@ -216,9 +211,9 @@ describeWeb("signing Codex in by a code", () => {
       await card.getByText("27%").waitFor();
 
       // Refused before there was a code.
-      computer.next = () => ({ id: "refused", status: "failed", message: "It is not installed on this machine." });
+      computer.next = () => ({ id: "refused", status: "failed", message: "It is not installed on this computer." });
       await card.getByRole("button", { name: "Sign in to another account" }).click();
-      await card.getByText("It is not installed on this machine.").waitFor();
+      await card.getByText("It is not installed on this computer.").waitFor();
 
       computer.next = () => computer.waiting();
       await card.getByRole("button", { name: "Get a new code" }).click();
@@ -643,32 +638,12 @@ describeWeb("signing Codex in by a code", () => {
     }
   }, 60_000);
 
-  it("asks magpie for the accounts of Claude alone", async ({ web: { browser, server, signIn, workspace } }) => {
-    const context = await browser.newContext(PHONE);
-    const computer = new Computer();
-    computer.usage = on("ada@example.com", 0.27);
-    await computer.serve(context);
-    const page = await context.newPage();
-    try {
-      await signIn(page);
-      const card = await openCard(page, server.url, workspace.runnerId);
-      await card.getByText("27%").waitFor();
-      await page.getByRole("button", { name: "All accounts" }).click();
-      const dialog = page.getByRole("dialog", { name: "All accounts" });
-      await dialog.getByText("magpie keeps no Claude Code account on mini.").waitFor();
-      expect(await dialog.getByText(/Codex/).count()).toBe(0);
-      expect(computer.asked).toEqual(["accounts claude"]);
-    } finally {
-      await context.close();
-    }
-  }, 60_000);
-
   it("signs in a Grok Build that was signed in nowhere, with one press", async ({ web: { browser, server, signIn, workspace } }) => {
     const context = await browser.newContext(PHONE);
     const computer = new Computer("grok");
     // As its daemon says it: no work is given to it, and the card is there all the same.
-    computer.offers = { status: "unavailable", reason: "It is not logged in on this machine.", signed_out: true };
-    computer.usage = { status: "reauth_required", reason: "Log in to grok again on this machine (not authenticated)." };
+    computer.offers = { status: "unavailable", reason: "It is not logged in on this computer.", signed_out: true };
+    computer.usage = { status: "reauth_required", reason: "Log in to grok again on this computer (not authenticated)." };
     computer.link = "https://accounts.x.ai/oauth2/device?user_code=WXYZ-10001";
     computer.note = undefined;
     await computer.serve(context);
@@ -676,7 +651,7 @@ describeWeb("signing Codex in by a code", () => {
     try {
       await signIn(page);
       const card = await openCard(page, server.url, workspace.runnerId, "Grok Build");
-      await card.getByText("Log in to grok again on this machine (not authenticated).").waitFor();
+      await card.getByText("Log in to grok again on this computer (not authenticated).").waitFor();
 
       // There are no accounts to choose from, so nothing stands between the button and the code.
       await card.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -704,7 +679,6 @@ describeWeb("signing Codex in by a code", () => {
       await card.getByText("bob@example.com", { exact: true }).waitFor();
       await card.getByRole("button", { name: "Close" }).click();
       await card.getByRole("button", { name: "Sign in to another account" }).waitFor();
-      expect(await card.getByRole("button", { name: "Switch account" }).count()).toBe(0);
       expect(computer.asked).toEqual(["POST", "DELETE login-1", "POST"]);
     } finally {
       await context.close();
@@ -715,7 +689,7 @@ describeWeb("signing Codex in by a code", () => {
     const context = await browser.newContext(PHONE);
     const computer = new Computer("grok");
     // Signed out in a terminal since: its daemon says so, and the server has the usage of three hours ago.
-    computer.offers = { status: "unavailable", reason: "It is not logged in on this machine.", signed_out: true };
+    computer.offers = { status: "unavailable", reason: "It is not logged in on this computer.", signed_out: true };
     computer.usage = onGrok("previous@example.com", 0.62);
     computer.readAt = new Date(Date.now() - 3 * 3_600_000).toISOString();
     computer.note = undefined;
@@ -734,12 +708,12 @@ describeWeb("signing Codex in by a code", () => {
       expect(await step.getByText(/in place of/).count()).toBe(0);
 
       // A refresh says that the usage shown is old, and asks for the sign-in only once none is under way.
-      computer.refreshFailed = { status: "reauth_required", reason: "Log in to grok again on this machine." };
+      computer.refreshFailed = { status: "reauth_required", reason: "Log in to grok again on this computer." };
       await card.getByRole("button", { name: "Refresh" }).click();
       await card.getByText(/^The last refresh \(.*\) read nothing new\.$/).waitFor();
       expect(await card.getByText(/Log in to grok again/).count()).toBe(0);
       await step.getByRole("button", { name: "Cancel" }).click();
-      await card.getByText(/read nothing new: Log in to grok again on this machine\.$/).waitFor();
+      await card.getByText(/read nothing new: Log in to grok again on this computer\.$/).waitFor();
 
       // Signed in, the new account's usage comes before the daemon's next list, which still says that there is none.
       await card.getByRole("button", { name: "Sign in with a code" }).click();

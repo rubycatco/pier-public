@@ -15,7 +15,7 @@ import {
 
 let database: Database;
 beforeAll(async () => {
-  database = await createPgliteDatabase();
+  database = await createPgliteDatabase({ fromEmpty: true });
 });
 afterAll(async () => {
   await database.close();

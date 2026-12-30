@@ -78,7 +78,7 @@ it("logs an early disconnect once with no status and suppresses ticks at or belo
   }
 });
 
-it("writes a slow refusal once, as a refusal with its duration, and a passer-by's refusal only when slow", async () => {
+it("writes a refusal only when it was slow, as a slow request with its status and code", async () => {
   let now = 0;
   vi.spyOn(performance, "now").mockImplementation(() => now);
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -96,13 +96,14 @@ it("writes a slow refusal once, as a refusal with its duration, and a passer-by'
   const post = (ms: number, authorization?: string) =>
     fetch(`${base}?ms=${ms}`, { method: "POST", headers: authorization ? { authorization } : {} }).then((r) => r.text());
   try {
+    await post(5, "Bearer secret");
     await post(25, "Bearer secret");
     await post(5);
     await post(25);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
-  const line = { event: "rejected", commit: null, method: "POST", route: "/things/:id", status: 409, code: "UNSEEN_MESSAGES", duration_ms: 25, ...noQueries, checkout_ms: 0 };
+  const line = { event: "slow_request", commit: null, method: "POST", route: "/things/:id", status: 409, code: "UNSEEN_MESSAGES", duration_ms: 25, ...noQueries, checkout_ms: 0 };
   expect(log.mock.calls.map(([text]) => JSON.parse(text))).toEqual([{ ...line, caller: "agent" }, { ...line, caller: "none" }]);
 });
 

@@ -1,8 +1,9 @@
 import {
   percentUsed, readAgo, span, usageLevel, usageRuntimes,
-  type CachedRuntimeUsageDto, type ChangelogResponse, type RunnerDto, type RuntimeUsageWindowDto,
+  type CachedRuntimeUsageDto, type ChangelogResponse, type ClaudeAccountProblem, type RunnerDto, type RuntimeUsageWindowDto,
 } from "@pier/shared/protocol";
 import { runtimeName } from "../agents/agentDetails.ts";
+import { accountInLimits, accountName, CLAUDE, readableAccounts } from "../agents/claudeAccounts.ts";
 import type { ComputerRuntimeSlotGroup } from "../runs/slots.ts";
 
 /** The same evidence as the CLI needs. Two different hashes alone say nothing about order. */
@@ -53,6 +54,44 @@ export const QUOTA_STALE_MS = 3_600_000;
 
 const compact = (text: string) => text.replace(/ min\b/g, "m").replace(/ ([dh])\b/g, "$1");
 
+/** What an account has left, as last read. */
+export interface AccountReading {
+  /** What to call the account, where the computer has several for the runtime. */
+  readonly account?: string | undefined;
+  readonly quota: ReturnType<typeof weeklyQuota>;
+  /** Why it has no `quota`. */
+  readonly gap: string | undefined;
+  readonly failed: boolean;
+  readonly age: string | undefined;
+  readonly stale: boolean;
+}
+
+export const CANNOT_READ: Readonly<Record<ClaudeAccountProblem, string>> = { signed_out: "Signed out", overridden: "Another sign-in comes first", unknown: "Not confirmed" };
+
+function reading(record: CachedRuntimeUsageDto | undefined, nowMs: number, account?: string): AccountReading {
+  const readMs = record ? nowMs - Date.parse(record.read_at) : 0;
+  return {
+    account,
+    quota: weeklyQuota(record, nowMs),
+    gap: quotaGap(record, nowMs),
+    failed: record?.refresh_failed === true,
+    age: record && compact(readAgo(record.read_at, new Date(nowMs))),
+    stale: readMs >= QUOTA_STALE_MS,
+  };
+}
+
+/** One for each account of the runtime: more than one only for Claude, on a computer signed in to several. */
+function readingsOf(runner: RunnerDto, runtime: string, installed: boolean, usage: readonly CachedRuntimeUsageDto[], nowMs: number): AccountReading[] {
+  const recordOf = (account?: string) => usage.find((item) => item.runner_id === runner.id && item.runtime === runtime && item.account === account);
+  const accounts = runtime === CLAUDE && !runner.disabled_runtimes?.includes(CLAUDE) ? readableAccounts(runner) : [];
+  if (accounts.length === 0) return installed ? [reading(recordOf(), nowMs)] : [];
+  return accounts.map(({ name, problem }) =>
+    problem === undefined
+      ? reading(recordOf(accountInLimits(name)), nowMs, accountName(name))
+      : { account: accountName(name), quota: undefined, gap: CANNOT_READ[problem], failed: false, age: undefined, stale: false },
+  );
+}
+
 /** All busy, queued or limited runtimes stay in view, even without an account-wide weekly window. */
 export function comparisonRows(
   runner: RunnerDto,
@@ -61,15 +100,13 @@ export function comparisonRows(
   nowMs: number,
 ) {
   const installed = usageRuntimes(runner);
-  const keys = new Set([...installed, ...(groups ?? []).flatMap(({ runtime }) => runtime ? [runtime] : [])]);
+  const withAccounts = readableAccounts(runner).length > 0 && !runner.disabled_runtimes?.includes(CLAUDE) ? [CLAUDE] : [];
+  const keys = new Set([...installed, ...withAccounts, ...(groups ?? []).flatMap(({ runtime }) => runtime ? [runtime] : [])]);
   const rows = Array.from(keys, (runtime) => {
     const group = groups?.find((entry) => entry.runtime === runtime);
-    const available = installed.includes(runtime);
-    const record = available ? usage.find((item) => item.runner_id === runner.id && item.runtime === runtime) : undefined;
-    const quota = weeklyQuota(record, nowMs);
-    const readMs = record ? nowMs - Date.parse(record.read_at) : 0;
+    const readings = readingsOf(runner, runtime, installed.includes(runtime), usage, nowMs);
     const counts = group?.counts;
-    const showSlots = groups !== undefined && ((runner.accepts_work && available) || Boolean(counts?.atWorkTotal));
+    const showSlots = groups !== undefined && ((runner.accepts_work && readings.length > 0) || Boolean(counts?.atWorkTotal));
     const used = counts?.atWorkTasks ?? 0;
     const cap = runner.task_slots;
     const primary = runtime === "claude" || runtime === "codex";
@@ -77,12 +114,8 @@ export function comparisonRows(
       runtime,
       label: runtime === "claude" ? "Claude" : runtimeName(runtime),
       primary,
-      important: primary || Boolean(quota || group?.atWork.length || group?.queued.length || group?.limit),
-      quota,
-      gap: available ? quotaGap(record, nowMs) : undefined,
-      failed: record?.refresh_failed,
-      age: record && compact(readAgo(record.read_at, new Date(nowMs))),
-      stale: readMs >= QUOTA_STALE_MS,
+      important: primary || readings.some(({ quota }) => quota) || Boolean(group?.atWork.length || group?.queued.length || group?.limits.length),
+      readings,
       slots: showSlots ? {
         used, cap,
         ratio: cap ? Math.min(used / cap, 1) : 0,
@@ -96,8 +129,13 @@ export function comparisonRows(
 
 const resetsIn = (reset: string) => (reset === "—" ? undefined : `Resets in ${reset}`);
 
+/** The key of a mark about a weekly quota. */
+export const quotaKey = (runtime: string, account: string | undefined): string => `quota-${runtime}${account === undefined ? "" : `/${account}`}`;
+
 export interface ComputerAttention {
   readonly key: string;
+  /** The runtime whose quota it is about. */
+  readonly runtime?: string | undefined;
   readonly text: string;
   /** `amber` when agents are held back or something runs low, `neutral` for an update to make. */
   readonly tone: "amber" | "neutral";
@@ -116,17 +154,20 @@ export function computerAttention({
   daemonChanges,
 }: {
   readonly online: boolean;
-  readonly rows: readonly Pick<ReturnType<typeof comparisonRows>[number], "runtime" | "label" | "quota">[];
+  readonly rows: readonly { readonly runtime: string; readonly label: string; readonly readings: readonly Pick<AccountReading, "account" | "quota">[] }[];
   readonly machine: readonly { readonly kind: "memory" | "disk"; readonly low: boolean; readonly usedRatio: number; readonly title: string }[];
   readonly daemonChanges: number;
 }): ComputerAttention[] {
   if (!online) return [];
   const items: ComputerAttention[] = [];
-  for (const { runtime, label, quota } of rows) {
-    if (quota?.level === "full") items.push({ key: `quota-${runtime}`, text: `${label} weekly quota used up`, tone: "amber", title: resetsIn(quota.reset) });
+  const quotas = rows.flatMap(({ runtime, label, readings }) =>
+    readings.flatMap(({ account, quota }) => (quota === undefined ? [] : [{ key: quotaKey(runtime, account), runtime, name: account === undefined ? label : `${label} (${account})`, quota }])),
+  );
+  for (const { key, runtime, name, quota } of quotas) {
+    if (quota.level === "full") items.push({ key, runtime, text: `${name} weekly quota used up`, tone: "amber", title: resetsIn(quota.reset) });
   }
-  for (const { runtime, label, quota } of rows) {
-    if (quota?.level === "high") items.push({ key: `quota-${runtime}`, text: `${label} ${quota.remaining} left this week`, tone: "amber", title: resetsIn(quota.reset) });
+  for (const { key, runtime, name, quota } of quotas) {
+    if (quota.level === "high") items.push({ key, runtime, text: `${name} ${quota.remaining} left this week`, tone: "amber", title: resetsIn(quota.reset) });
   }
   for (const item of machine) {
     if (!item.low) continue;

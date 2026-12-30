@@ -6,6 +6,7 @@
  * machine's owner spend a Codex limit reset (`runtime:limit_reset`).
  */
 
+import type { ClaudeAccountRef } from "./claudeAccounts.ts";
 import type { CredentialLimitDto } from "./index.ts";
 import type { RunnerDto } from "./manage.ts";
 
@@ -18,6 +19,10 @@ export const RUNTIME_USAGE_LIMITS = {
   resets: 20,
   reason: 500,
 } as const;
+
+/** A daemon's reasons that name no account, which the server knows again to log why one could not be read. */
+export const USAGE_LATE = "It did not report its usage in time.";
+export const ACCOUNT_NOT_SAID = "Claude Code did not say which account it is signed in to.";
 
 /** What a usage window is tied to: the whole account, one model, or a group of models, by the runtime's names. */
 export type RuntimeUsageScopeDto =
@@ -95,8 +100,8 @@ export type LimitResetOutcome = (typeof LIMIT_RESET_OUTCOMES)[number];
 export const REDEEMABLE_RUNTIMES: readonly string[] = ["codex"];
 
 /**
- * A daemon that says this in `runner:ready` may be asked to spend a limit reset: it switches none of those runtimes to
- * another account by magpie. One from before T-2300 may just have, for the server before this one, and its word of that
+ * A daemon that says this in `runner:ready` may be asked to spend a limit reset: it never switched any of those runtimes
+ * to another account itself. One from before T-2300 may just have, for the server before this one, and its word of that
  * can still be on its way when a reset confirmed on the account before would reach it.
  */
 export const LIMIT_RESET_FEATURE = "limit_reset";
@@ -108,6 +113,8 @@ export interface RuntimeUsageRequestFrame {
   readonly type: "runtime:usage_request";
   readonly request_id: string;
   readonly runtime: string;
+  /** The Claude account to read (T-2321, only to a `claude_accounts` daemon); absent for the computer's own sign-in. */
+  readonly claude_account?: ClaudeAccountRef | undefined;
 }
 
 /**
@@ -141,12 +148,29 @@ export interface RuntimeLimitResetResultFrame {
   readonly reason?: string | undefined;
 }
 
+/**
+ * How a switch to another account ended that a server from before T-2390 had asked for, by daemons that made them. Only
+ * what `runs/earlierSwitches.ts` needs of it is read here.
+ */
+export interface RuntimeAccountResultFrame {
+  readonly type: "runtime:account_result";
+  readonly request_id: string;
+  readonly runtime: string;
+  /** `switched`, or `unknown` where it may have been; of the others, none changed anything. */
+  readonly outcome: string;
+}
+
 // --- HTTP ---
 
-/** `GET /api/runners/:id/runtime-usage/:runtime`; `?refresh=true` reads again unless the last read is very recent. */
+/**
+ * `GET /api/runners/:id/runtime-usage/:runtime`; `?refresh=true` reads again unless the last read is very recent, and
+ * `?account=<name>` reads one of the computer's other Claude accounts. An admin agent is not told whose account it is.
+ */
 export interface RuntimeUsageResponse {
   readonly runner_id: string;
   readonly runtime: string;
+  /** The Claude account asked for with `?account=` (claudeAccounts.ts); absent for the computer's own sign-in. */
+  readonly account?: string | undefined;
   /** What the runtime reported when it was last read; it may be old, and is read again only when someone asks. */
   readonly usage: RuntimeUsageDto;
   /** When the runtime was read. */

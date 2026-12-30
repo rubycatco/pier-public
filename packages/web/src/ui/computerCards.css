@@ -294,6 +294,43 @@
   color: var(--warning);
 }
 
+/* Several accounts of one runtime: a line for each with what is left of its week, under each other, and its agents below. */
+.card-accounts {
+  display: grid;
+  flex-basis: 100%;
+  min-width: 0;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.card-agents + .card-accounts {
+  margin-top: 8px;
+}
+
+.card-accounts > li {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 8px;
+}
+
+.card-account-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.card-accounts .card-quota {
+  margin-left: 0;
+}
+
+.card-accounts > li > :is(.card-agents, .card-note) {
+  grid-column: 1 / -1;
+}
+
+.card-agents > .card-note {
+  align-self: center;
+}
+
 .quota-age {
   display: inline-flex;
   align-items: center;
@@ -412,7 +449,7 @@
   }
 
   .card-runtime .card-line,
-  .card-runtime .card-quota {
+  .card-runtime-info > .card-quota {
     flex-basis: 100%;
   }
 

@@ -1,9 +1,9 @@
-import { appendFile, mkdtemp, readFile, rm, stat, truncate, utimes, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { RUN_LOG_LIMITS, type RunLogEntry } from "@pier/shared/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { rememberTranscripts, type TranscriptMemory } from "./transcriptPlaces.ts";
 import { openTranscript, pruneTranscripts, readTranscript } from "./transcripts.ts";
@@ -200,5 +200,23 @@ describe("a Run's transcript", () => {
 
     expect((await readTranscript(home, OLD, undefined)).total).toBe(0);
     expect((await readTranscript(home, RUN, undefined)).total).toBe(1);
+  });
+
+  it("is deleted also when others cannot be, which is said once (T-2376)", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const directory = join(home, "transcripts");
+    await mkdir(directory, { recursive: true });
+    // `rm` refuses a directory: two of them among the files, so that some file comes after a refusal in any order.
+    const names = Array.from({ length: 8 }, (_, i) => `5e000000-0000-4000-8000-00000000001${i}.jsonl`);
+    for (const [i, name] of names.entries()) {
+      await (i === 2 || i === 5 ? mkdir(join(directory, name)) : writeFile(join(directory, name), ""));
+      await utimes(join(directory, name), daysAgo(31), daysAgo(31));
+    }
+
+    await pruneTranscripts(home);
+
+    expect((await readdir(directory)).toSorted()).toEqual([names[2], names[5]]);
+    expect(said).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Deleting 2 old transcripts failed"), expect.any(Error));
+    said.mockRestore();
   });
 });

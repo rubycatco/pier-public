@@ -1,24 +1,19 @@
 /**
- * Listing a machine's accounts of a runtime and switching it to another (T-649), `/api/runners/:id/runtime-accounts/:runtime`
- * and below. Only the owner may; runs/runtimeAccounts.ts checks, and asks the machine's daemon.
+ * Pier listed the accounts that the tool magpie kept for a runtime, and switched between them, under
+ * `/api/runners/:id/runtime-accounts/:runtime` until T-2390. A page from before that still offers it, and shows this
+ * refusal. This can go once no such page is open any more.
  */
 
 import type { Hono } from "hono";
 
-import { parseWith, runtimeAccountSwitchBodySchema } from "@pier/shared/core";
+import { InvalidRequestError } from "../errors.ts";
+import type { Env } from "./requestHelpers.ts";
 
-import { RunnerUnavailableError } from "../errors.ts";
-import type { RuntimeAccounts } from "../runs/runtimeAccounts.ts";
-import { jsonBody, valid, type Env } from "./requestHelpers.ts";
+const refuse = (): never => {
+  throw new InvalidRequestError("Pier no longer lists accounts or switches between them with magpie. Reload this page: Account limits says how to use another account.");
+};
 
-export function serveRuntimeAccounts(app: Hono<Env>, accounts: RuntimeAccounts | undefined): void {
-  const served = (): RuntimeAccounts => {
-    if (accounts === undefined) throw new RunnerUnavailableError("This server switches no accounts.");
-    return accounts;
-  };
-  app.get("/api/runners/:id/runtime-accounts/:runtime", async (c) => c.json(await served().list(c.var.actor, c.req.param("id"), c.req.param("runtime"))));
-  app.post("/api/runners/:id/runtime-accounts/:runtime/switch", async (c) => {
-    const body = valid(parseWith(runtimeAccountSwitchBodySchema, await jsonBody(c.req)));
-    return c.json(await served().switchTo(c.var.actor, c.req.param("id"), c.req.param("runtime"), body));
-  });
+export function refuseRuntimeAccounts(app: Hono<Env>): void {
+  app.get("/api/runners/:id/runtime-accounts/:runtime", refuse);
+  app.post("/api/runners/:id/runtime-accounts/:runtime/switch", refuse);
 }

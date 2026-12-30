@@ -869,7 +869,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
 
       // Workspace usage page requests and renders the selected time zone.
       await settingsPage.goto(`${server.url}/#/manage/usage`, { waitUntil: "networkidle" });
-      await settingsPage.getByText("Runs count on the day they started in").waitFor();
+      await settingsPage.getByText("Tokens count on the day they were used").waitFor();
       expect(requestedUsageTzs).toContain("Asia/Shanghai");
       expect(await settingsPage.locator("code", { hasText: "Asia/Shanghai" }).first().isVisible()).toBe(true);
 
@@ -1034,88 +1034,6 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await reload.click();
       await page.getByRole("button", { name: "Reading…" }).waitFor();
       await page.getByRole("button", { name: "Reload" }).waitFor();
-    } finally {
-      await context.close();
-    }
-  }, 60_000);
-
-  it("lets the owner switch a computer's Claude account from its card, and reads the new account after (T-649)", async ({ web: { browser, server, signIn } }) => {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
-    const page = await context.newPage();
-    const accounts = [
-      { id: "ada@example.com", email: "ada@example.com", plan: "ultra", active: true },
-      { id: "ada@keel.example · Keel", email: "ada@keel.example", organization: "Keel", plan: "team", active: false },
-      { id: "bob@keel.example · Keel", email: "bob@keel.example", organization: "Keel", active: false, lapsed: true },
-    ];
-    const asked: string[] = [];
-    let switched = false;
-    await page.route((url) => url.pathname === "/api/runners", async (route) => {
-      const response = await route.fetch();
-      const json = (await response.json()) as { runners: Record<string, unknown>[] };
-      await route.fulfill({
-        response,
-        json: { ...json, runners: json.runners.map((runner) => ({ ...runner, online: true, accepts_work: true, runtimes: { claude: { status: "ok", models: [] } } })) },
-      });
-    });
-    await page.route((url) => url.pathname.includes("/runtime-usage/"), async (route) => {
-      const parts = new URL(route.request().url()).pathname.split("/");
-      await route.fulfill({
-        json: {
-          runner_id: parts[3],
-          runtime: "claude",
-          read_at: new Date().toISOString(),
-          can_redeem: false,
-          usage: { status: "available", account: switched ? "ada@keel.example" : "ada@example.com", rate_limited: false, windows: [{ label: "Current week", used_ratio: switched ? 0.17 : 0.27 }] },
-        },
-      });
-    });
-    await page.route((url) => url.pathname.includes("/runtime-accounts/"), async (route) => {
-      const request = route.request();
-      asked.push(`${request.method()} ${new URL(request.url()).pathname.split("/").slice(4).join("/")} ${request.postData() ?? ""}`.trim());
-      const parts = new URL(request.url()).pathname.split("/");
-      if (request.method() === "POST") switched = true;
-      await route.fulfill({
-        json: switched
-          ? { runner_id: parts[3], runtime: "claude", outcome: "switched", accounts: accounts.map((each) => ({ ...each, active: each.email === "ada@keel.example" })), message: "Claude Code is signed in to this account now." }
-          : { runner_id: parts[3], runtime: "claude", outcome: "listed", accounts },
-      });
-    });
-
-    try {
-      await signIn(page);
-      await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
-      await page.locator("section#manage-computers").getByRole("button", { name: "Account limits on workstation-local" }).click();
-      const card = page.locator("[data-side-pane]").getByRole("article", { name: "Claude Code usage" });
-      await card.getByText("27%").waitFor();
-      // Nothing is asked of the computer until the owner asks.
-      expect(asked).toEqual([]);
-      // What it depends on and does is folded away, and shown when asked for without asking the computer (T-709).
-      const howItWorks = card.getByRole("button", { name: "How this works" });
-      expect(await howItWorks.getAttribute("aria-expanded")).toBe("false");
-      await howItWorks.click();
-      expect(await card.getByRole("link", { name: "magpie" }).getAttribute("href")).toBe("https://github.com/yetone/magpie");
-      expect(await card.getByRole("link", { name: "Setup guide" }).getAttribute("href")).toMatch(/docs\/running-agents\.md#switching-accounts-with-magpie$/);
-      await card.getByText("magpie accounts switch claude <account>").waitFor();
-      await howItWorks.click();
-      await expect.poll(() => card.getByRole("link", { name: "Setup guide" }).count()).toBe(0);
-      expect(asked).toEqual([]);
-
-      await card.getByRole("button", { name: "Switch account" }).click();
-      const list = card.getByRole("region", { name: "Claude Code accounts" });
-      await list.getByText("ada@keel.example · Keel").waitFor();
-      expect(asked).toEqual(["GET runtime-accounts/claude"]);
-      // The account in use and one whose sign-in lapsed offer no switch.
-      await expect.poll(() => list.getByRole("button", { name: "Use" }).count()).toBe(1);
-      await list.getByText("Sign-in lapsed").waitFor();
-
-      await list.getByRole("button", { name: "Use" }).click();
-      await list.getByText(/Every Claude Code agent on this computer starts its next session on it/).waitFor();
-      await list.getByRole("button", { name: "Switch", exact: true }).click();
-      await list.getByText("Claude Code is signed in to this account now.").waitFor();
-      expect(asked.at(-1)).toBe('POST runtime-accounts/claude/switch {"account":"ada@keel.example · Keel"}');
-      // What was read of the old account is not shown again: the card reads the new one.
-      await card.getByText("17%").waitFor();
-      await card.getByText("ada@keel.example", { exact: true }).waitFor();
     } finally {
       await context.close();
     }

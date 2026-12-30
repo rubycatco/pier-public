@@ -99,7 +99,7 @@ describe("pier usage (T-408)", () => {
     const { shown, context } = server(USAGE);
     await usageCommand(context, []);
     const text = shown[0] ?? "";
-    expect(text).toContain("by the day each started: 2026-12-10 to 2026-12-11 (7d, days in UTC).");
+    expect(text).toContain("by the day they were used: 2026-12-10 to 2026-12-11 (7d, days in UTC).");
     expect(text).toContain(
       [
         "                   Runs   input  cache read  output     cost",

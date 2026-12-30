@@ -133,8 +133,8 @@ describe("a Task's worktree", () => {
     await writeFile(join(root, "a-file"), "");
 
     await expect(ensure("T-42", plain)).rejects.toThrow(new WorkspaceError(`${plain} is not in a git repository, so no worktree can be made of it.`));
-    await expect(ensure("T-42", join(root, "missing"))).rejects.toThrow(/is not a directory on this machine/);
-    await expect(ensure("T-42", join(root, "a-file"))).rejects.toThrow(/is not a directory on this machine/);
+    await expect(ensure("T-42", join(root, "missing"))).rejects.toThrow(/is not a directory on this computer/);
+    await expect(ensure("T-42", join(root, "a-file"))).rejects.toThrow(/is not a directory on this computer/);
     await expect(ensure("T-42", plain)).rejects.toBeInstanceOf(WorkspaceError);
   });
 

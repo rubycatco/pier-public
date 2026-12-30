@@ -31,7 +31,7 @@ describe("the computer map", () => {
       ["Claude", ["keel"]], ["Codex", ["bob", "nell"]], ["Pi", ["ada"]],
     ]);
     expect(mini?.runtimes[1]?.agents).toEqual([{ handle: "bob", atWork: 2, waiting: null }, { handle: "nell", atWork: 0, waiting: null }]);
-    expect(mini?.runtimes[2]?.agents[0]?.waiting).toBe("Machine offline");
+    expect(mini?.runtimes[2]?.agents[0]?.waiting).toBe("Computer offline");
     expect([mini?.assignedCount, mini?.atWork, pro?.assignedCount, pro?.atWork]).toEqual([4, 2, 1, 0]);
     expect(map.unplaced).toEqual([]);
   });
@@ -72,14 +72,14 @@ describe("the computer map", () => {
 describe("the map's marks", () => {
   const limit = { runtime: "codex", failure: "rate_limited", until: "2026-12-14T15:00:00Z" } as CredentialLimitDto;
   const items = [
-    { key: "quota-claude", text: "Claude weekly quota used up", tone: "amber" as const },
-    { key: "quota-pi", text: "Pi 12% left this week", tone: "amber" as const },
+    { key: "quota-claude", runtime: "claude", text: "Claude weekly quota used up", tone: "amber" as const },
+    { key: "quota-pi", runtime: "pi", text: "Pi 12% left this week", tone: "amber" as const },
     { key: "disk", text: "Disk 93% full", tone: "amber" as const },
     { key: "daemon", text: "Daemon out of date", tone: "neutral" as const },
   ];
   const rows = [
-    { runtime: "claude", quota: { remaining: "0%", level: "full" as const, reset: "2h", resetAt: undefined } },
-    { runtime: "pi", quota: { remaining: "12%", level: "high" as const, reset: "—", resetAt: undefined } },
+    { runtime: "claude", readings: [{ quota: { remaining: "0%", level: "full" as const, reset: "2h", resetAt: undefined } }] },
+    { runtime: "pi", readings: [{ quota: { remaining: "12%", level: "high" as const, reset: "—", resetAt: undefined } }] },
   ];
   const place = (online: boolean, drawn: (string | null)[]) => placeAttention({
     online, items, rows, drawn, formatWhen: () => "15:00",
@@ -102,6 +102,18 @@ describe("the map's marks", () => {
       "Claude weekly quota used up", "Disk 93% full", "Daemon out of date", "Over lowered cap", "Codex rate limited until 15:00",
     ]);
     expect([...runtimes.keys()]).toEqual(["pi"]);
+  });
+
+  it("says which account a quota or a limit is of, where a runtime has several (T-2323)", () => {
+    const high = { remaining: "8%", level: "high" as const, reset: "2h", resetAt: undefined };
+    const several = (drawn: (string | null)[]) => placeAttention({
+      online: true, drawn, formatWhen: () => "15:00",
+      items: [{ key: "quota-claude/team", runtime: "claude", text: "Claude (team) 8% left this week", tone: "amber" }],
+      rows: [{ runtime: "claude", readings: [{ account: "Own sign-in", quota: undefined }, { account: "team", quota: high }] }],
+      slots: { overCap: false, limits: [{ runtime: "claude", runtimeLabel: "Claude Code", limit: { ...limit, runtime: "claude", failure: "quota" }, account: "team" }] },
+    });
+    expect(several(["claude"]).runtimes.get("claude")?.map((mark) => mark.text)).toEqual(["team: 8% left this week", "team: usage limit until 15:00"]);
+    expect(several([]).computer.map((mark) => mark.text)).toEqual(["Claude (team) 8% left this week", "Claude Code (team) usage limit until 15:00"]);
   });
 
   it("leaves out an offline computer's quota readings, as the list does", () => {

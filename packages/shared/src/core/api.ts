@@ -22,6 +22,7 @@ import {
   UUID_PATTERN,
 } from "../protocol/index.ts";
 
+import { claudeAccountRefSchema } from "./claudeAccounts.ts";
 import { docFolder } from "./docs.ts";
 
 export const actorKindSchema = z.enum(ACTOR_KINDS);
@@ -126,7 +127,7 @@ export const sideQuestionBodySchema = z.strictObject({ question: z.string().trim
 export const sideQuestionQuerySchema = z.strictObject({ wait: z.coerce.number().int().min(0).max(SIDE_QUESTION_MAX_WAIT_SECONDS).optional() });
 
 /** `GET /api/runners/:id/runtime-usage/:runtime`. */
-export const runtimeUsageQuerySchema = z.strictObject({ refresh: z.enum(["true", "false"]).optional() });
+export const runtimeUsageQuerySchema = z.strictObject({ refresh: z.enum(["true", "false"]).optional(), account: claudeAccountRefSchema.shape.name.optional() });
 
 export const limitResetBodySchema: z.ZodType<LimitResetBody> = z.strictObject({
   idempotency_key: z.uuid("Name the attempt with a UUID: a new one for each attempt, the same one to retry it."),

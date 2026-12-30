@@ -49,6 +49,7 @@ export function describeAgentHealth({
   atWorkCount = 0,
   queuedCount = 0,
   runner,
+  accountsHeld,
   nowMs = Date.now(),
 }: {
   readonly agent: {
@@ -59,6 +60,8 @@ export function describeAgentHealth({
   readonly atWorkCount?: number | undefined;
   readonly queuedCount?: number | undefined;
   readonly runner?: Pick<RunnerDto, "name" | "online" | "connected_at" | "speaks" | "pause" | "accepts_work"> | undefined;
+  /** Why none of its Claude accounts can be used, in a word or two (`heldLabel`); known to the owner only. */
+  readonly accountsHeld?: string | undefined;
   readonly nowMs?: number | undefined;
 }): AgentHealthSummary {
   let activeUsageLimit: CredentialLimitDto | null = null;
@@ -127,6 +130,9 @@ export function describeAgentHealth({
   } else if (runnerState === "incompatible" || runnerState === "draining") {
     label = "Computer unavailable";
     tone = "amber";
+  } else if (accountsHeld !== undefined) {
+    label = accountsHeld;
+    tone = "amber";
   } else if (queuedCount > 0) {
     label = queuedCount === 1 ? "1 waiting" : `${queuedCount} waiting`;
     tone = "amber";
@@ -177,7 +183,8 @@ export const runtimeCaveat = (runtime: string): string | undefined => RUNTIME_CA
  */
 export function limitNote(limit: CredentialLimitDto, at: (iso: string) => string): string {
   const name = runtimeName(limit.runtime);
-  const where = `${name} on ${limit.runner_name}`;
+  const where = `${name} on ${limit.runner_name}${limit.account === undefined ? "" : `, account ${limit.account},`}`;
+  const agents = limit.account === undefined ? "Its agents there" : "The agents on this account";
   const when = at(limit.until);
   const what =
     limit.failure === "rate_limited"
@@ -185,7 +192,7 @@ export function limitNote(limit: CredentialLimitDto, at: (iso: string) => string
       : limit.reset_reported
         ? `${where} reached a usage limit${limit.limit_type === null ? "" : ` (${limit.limit_type})`}; ${name} reports that it resets at ${when}.`
         : `${where} reached a usage limit${limit.limit_type === null ? "" : ` (${limit.limit_type})`}; ${name} did not say when it resets, and Pier tries again after ${when}.`;
-  return `${what} Its agents there may start turns again from then on; what they have to do waits, and nothing is lost.`;
+  return `${what} ${agents} may start turns again from then on; what they have to do waits, and nothing is lost.`;
 }
 
 /** How a Run stands, in a word. A `fenced` Run was cut off: its Task went to someone else or was closed, or the server refused it. */

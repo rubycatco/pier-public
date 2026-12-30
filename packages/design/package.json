@@ -8,6 +8,7 @@
     "./bits": "./src/bits.tsx",
     "./brand": "./src/brand.tsx",
     "./brand.css": "./src/brand.css",
+    "./cat.svg": "./src/cat.svg",
     "./charts": "./src/charts.tsx",
     "./controls.css": "./src/controls.css",
     "./icons": "./src/icons.ts",

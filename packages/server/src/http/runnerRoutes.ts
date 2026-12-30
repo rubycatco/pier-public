@@ -52,7 +52,8 @@ export function serveRunners(
     const runnerId = c.req.param("id").toLowerCase();
     if (!isUuid(runnerId)) throw new RunnerNotFoundError("No such computer.");
     const save = () => updateRunner(db, c.var.actor, runnerId, changes, liveness);
-    const updated = changes.runtime_change && runnerPauses ? await runnerPauses.changeRuntimeInOrder(save) : await save();
+    // The dispatcher keeps to both, and learns of them in order with its passes.
+    const updated = (changes.runtime_change || changes.claude_default_account !== undefined) && runnerPauses ? await runnerPauses.changeRuntimeInOrder(save) : await save();
     onRunnerChanged?.();
     return c.json(updated);
   });
@@ -66,9 +67,9 @@ export function serveRunners(
   });
   // How much of its account's limits each runtime on a computer has used, and spending a Codex limit reset (runs/runtimeUsage.ts).
   app.get("/api/runners/:id/runtime-usage/:runtime", async (c) => {
-    const { refresh } = valid(parseWith(runtimeUsageQuerySchema, c.req.query()));
+    const { refresh, account } = valid(parseWith(runtimeUsageQuerySchema, c.req.query()));
     if (runtimeUsage === undefined) throw new RunnerUnavailableError("This server reads no runtime usage.");
-    return c.json(await runtimeUsage.read(c.var.actor, c.req.param("id"), c.req.param("runtime"), { refresh: refresh === "true" }));
+    return c.json(await runtimeUsage.read(c.var.actor, c.req.param("id"), c.req.param("runtime"), { refresh: refresh === "true", account }));
   });
   app.post("/api/runners/:id/runtime-usage/:runtime/limit-reset", async (c) => {
     const body = valid(parseWith(limitResetBodySchema, await jsonBody(c.req)));

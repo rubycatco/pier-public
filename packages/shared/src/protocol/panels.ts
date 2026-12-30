@@ -4,6 +4,7 @@
  * the cards of the retired `pier discuss` (T-1397) and `pier consult` (T-1554, consult.ts) still read.
  */
 
+import type { ClaudeAccountRef } from "./claudeAccounts.ts";
 import type { ConsultSessionDto, ConsultSubjectDto } from "./consult.ts";
 import type { ConversationDto } from "./conversations.ts";
 import type { ModelUsageDto, TokenUsage } from "./daemonFrames.ts";
@@ -331,6 +332,8 @@ export interface PanelStartFrame {
   /** JSON schema the answer must match. */
   readonly output_schema: Readonly<Record<string, unknown>>;
   readonly timeout_ms: number;
+  /** The Claude account chosen for it, as in `run:start`. */
+  readonly claude_account?: ClaudeAccountRef | undefined;
 }
 
 export interface PanelStopFrame {

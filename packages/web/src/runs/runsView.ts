@@ -21,8 +21,9 @@ import {
 } from "@pier/shared/protocol";
 
 import { lasted, limitNote, runtimeName } from "../agents/agentDetails.ts";
+import { accountName } from "../agents/claudeAccounts.ts";
 import { livePanelHeading } from "../panels/livePanels.ts";
-import { busyTargetForWake, describeRunActivity, QUIET_MINUTES, STALE_MINUTES, WAKE_WAIT_LABEL } from "./activity.ts";
+import { busyTargetForWake, describeRunActivity, awaitsUsageCheck, QUIET_MINUTES, STALE_MINUTES, WAKE_WAIT_LABEL, wakeWaitLabel } from "./activity.ts";
 
 export type BackgroundProcessItem = BackgroundProcessesResponse["processes"][number];
 
@@ -34,6 +35,8 @@ export function isHardBlockedWakeReason(reason: WakeWaitReason): boolean {
 export interface RunsLimitView {
   readonly key: string;
   readonly limit: CredentialLimitDto;
+  /** What it is of: the runtime, and its account where that is not plain. */
+  readonly name: string;
   /** Single-line summary distinguishing runtime-reported reset times from Pier's retry estimate. */
   readonly headline: string;
   readonly fullNote: string;
@@ -94,6 +97,7 @@ export interface RunsLiveItemView {
   readonly taskTitle: string | null;
   readonly activity: RunsItemActivityView | null;
   readonly canManage: boolean;
+  /** With the Claude account it is on, where the server names one. */
   readonly runtimeLabel: string | null;
   readonly shortId: string;
 }
@@ -167,7 +171,7 @@ const isActiveLimit = (limit: Pick<CredentialLimitDto, "until">, nowMs: number):
  */
 export function summarizeLimitHeadline(limit: CredentialLimitDto, formatAt: (iso: string) => string): string {
   const name = runtimeName(limit.runtime);
-  const where = `${name} on ${limit.runner_name}`;
+  const where = `${name} on ${limit.runner_name}${limit.account === undefined ? "" : ` (${limit.account})`}`;
   const when = formatAt(limit.until);
   const recovery = limit.reset_reported ? `resets at ${when}` : `Pier tries again after ${when}`;
   if (limit.failure === "rate_limited") {
@@ -178,13 +182,14 @@ export function summarizeLimitHeadline(limit: CredentialLimitDto, formatAt: (iso
 }
 
 function findMatchingLimit(
-  wake: Pick<QueuedWakeDto, "runner_id" | "runner_name" | "runtime">,
+  wake: Pick<QueuedWakeDto, "runner_id" | "runner_name" | "runtime" | "account">,
   limits: readonly CredentialLimitDto[],
 ): CredentialLimitDto | undefined {
   if (wake.runtime === null) return undefined;
   return limits.find(
     (limit) =>
       limit.runtime === wake.runtime &&
+      limit.account === wake.account &&
       (wake.runner_id !== null
         ? limit.runner_id === wake.runner_id
         : wake.runner_name !== null && limit.runner_name === wake.runner_name),
@@ -198,15 +203,17 @@ function describeQueuedWakeReason(
   formatAt: (iso: string) => string,
 ): string {
   if (wake.reason === "usage_limit") {
+    const account = wake.account === undefined ? "its account" : `its Claude account "${wake.account}"`;
     const matched = findMatchingLimit(wake, activeLimits);
-    if (matched !== undefined) {
+    // Told of another time, it waits for more than that limit.
+    if (matched !== undefined && (wake.until === null || Date.parse(wake.until) === Date.parse(matched.until))) {
       const when = formatAt(matched.until);
       const recovery = matched.reset_reported ? `resets at ${when}` : `Pier tries again after ${when}`;
       if (matched.failure === "rate_limited") {
-        return `its account is rate limited; ${recovery}`;
+        return `${account} is rate limited; ${recovery}`;
       }
       const suffix = matched.limit_type === null ? "" : ` (${matched.limit_type})`;
-      return `its account waits for a usage limit${suffix}; ${recovery}`;
+      return `${account} waits for a usage limit${suffix}; ${recovery}`;
     }
   }
   return formatWakeWait(wake, heldBy, formatAt);
@@ -232,7 +239,7 @@ export function resolveWakeHolders(wake: Pick<QueuedWakeDto, "held_by">, runs: r
  * `formatWakeWait` word-for-word so callers can either render plain text or link each holder's target.
  */
 export function slotWaitLead(wake: Pick<QueuedWakeDto, "reason" | "runner_name">): string {
-  const machine = wake.runner_name ?? "its machine";
+  const machine = wake.runner_name ?? "its computer";
   return wake.reason === "no_task_slot"
     ? `no slot for Tasks is free on ${machine}`
     : `no slot is free on ${machine}`;
@@ -328,7 +335,7 @@ function toLiveItemView(
     taskTitle: taskTitleFor(run.conversation),
     activity: describeAtWorkRunActivity(run, nowMs),
     canManage,
-    runtimeLabel: run.runtime === null ? null : runtimeName(run.runtime),
+    runtimeLabel: run.runtime === null ? null : `${runtimeName(run.runtime)}${run.account === undefined ? "" : ` (${run.account})`}`,
     shortId: run.id.slice(0, 8),
   };
 }
@@ -372,11 +379,15 @@ export function buildRunsPageModel({
 
   const limits: RunsLimitView[] = activeLimits.map((limit) => {
     const trimmedReason = limit.reason.trim();
+    // The computer's own sign-in is named only beside another account of the computer.
+    const beside = activeLimits.some((other) => other.runner_id === limit.runner_id && other.runtime === limit.runtime && other.account !== limit.account);
+    const named = beside ? { ...limit, account: accountName(limit.account) } : limit;
     return {
-      key: `${limit.runner_id}/${limit.runtime}`,
+      key: `${limit.runner_id}/${limit.runtime}/${limit.account ?? ""}`,
       limit,
-      headline: summarizeLimitHeadline(limit, formatAt),
-      fullNote: limitNote(limit, formatAt),
+      name: `${runtimeName(limit.runtime)}${named.account === undefined ? "" : ` (${named.account})`}`,
+      headline: summarizeLimitHeadline(named, formatAt),
+      fullNote: limitNote(named, formatAt),
       rawReason: trimmedReason === "" ? null : trimmedReason,
     };
   });
@@ -414,7 +425,7 @@ export function buildRunsPageModel({
   const slotWakes: RunsQueuedItemView[] = [];
 
   sortedQueued.forEach((wake, index) => {
-    const hardBlocked = isHardBlockedWakeReason(wake.reason);
+    const hardBlocked = isHardBlockedWakeReason(wake.reason) && !awaitsUsageCheck(wake);
     const holders = resolveWakeHolders(wake, rawRuns);
     const heldBy: HeldBy[] = holders.map((holder) => ({
       agent_handle: holder.agentHandle,
@@ -424,7 +435,7 @@ export function buildRunsPageModel({
       key: `${wake.agent_handle}/${wake.reason}/${wake.conversation?.id ?? `${wake.since}-${index}`}`,
       wake,
       hardBlocked,
-      chipLabel: Object.hasOwn(WAKE_WAIT_LABEL, wake.reason) ? WAKE_WAIT_LABEL[wake.reason] : "Unknown reason",
+      chipLabel: Object.hasOwn(WAKE_WAIT_LABEL, wake.reason) ? wakeWaitLabel(wake) : "Unknown reason",
       chipTone: hardBlocked ? "amber" : "neutral",
       taskTitle: taskTitleFor(wake.conversation),
       waitingFor: lasted(wake.since, null, nowDate),

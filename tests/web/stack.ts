@@ -11,6 +11,7 @@ import { createPgliteDatabase, seedWorkspace, type WorkspaceNames } from "../../
 import type { EmailSender } from "../../packages/server/src/email/sender.ts";
 import type { RuntimeRelease } from "../../packages/server/src/release.ts";
 import { startServer } from "../../packages/server/src/server.ts";
+import type { LoginResponse } from "../../packages/shared/src/protocol/index.ts";
 
 export type WebApi = <T>(method: string, path: string, body?: unknown, token?: string) => Promise<T>;
 
@@ -67,7 +68,30 @@ export async function startWebStack(options: WebStackOptions) {
     return (await response.json()) as T;
   };
 
+  /** Open a new page with both halves of a real sign-in. A reload must never restore a key the page cleared. */
   async function signIn(page: Page, token = workspace.owner.token) {
+    const response = await page.request.post(`${server.url}/auth/login`, {
+      headers: { origin: server.url },
+      data: { token },
+    });
+    if (!response.ok()) throw new Error(`POST /auth/login failed (${response.status()})`);
+    const { session_key } = (await response.json()) as LoginResponse;
+    if (!session_key) throw new Error("POST /auth/login returned no session key");
+    const script = await page.addInitScript(`
+      if (window === window.top && location.origin === ${JSON.stringify(server.url)}) {
+        localStorage.setItem("pier.sessionKey", ${JSON.stringify(session_key)});
+      }
+    `);
+    try {
+      await page.goto(server.url, { waitUntil: "domcontentloaded" });
+    } finally {
+      await script.dispose();
+    }
+    await page.waitForSelector('main header:visible, nav[aria-label="Conversations"]:visible');
+  }
+
+  /** Use the form when the test observes the sign-in page or the transition from one account to another. */
+  async function signInThroughForm(page: Page, token = workspace.owner.token) {
     await page.goto(server.url, { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: /API token/i }).click();
     await page.fill("input#token", token);
@@ -86,6 +110,7 @@ export async function startWebStack(options: WebStackOptions) {
     browser,
     api,
     signIn,
+    signInThroughForm,
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }

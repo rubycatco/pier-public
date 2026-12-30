@@ -14,7 +14,7 @@ import { isRootOfConversation, root, targetFor, visibleTo } from "../conversatio
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, runners, runs } from "../db/schema.ts";
 import { AgentNotFoundError } from "../errors.ts";
-import { listLimits } from "../runs/credentialLimits.ts";
+import { limitsOfAgents } from "../runs/claudeAccounts.ts";
 import { actorNamed } from "./handles.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -53,6 +53,7 @@ export async function getAgentDetails(db: DbPool, actor: Actor, handle: string, 
       model: actors.model,
       effort: actors.effort,
       runnerId: actors.defaultRunnerId,
+      claudeAccounts: actors.claudeAccounts,
       runnerName: runners.name,
       createdAt: actors.createdAt,
       archivedAt: actors.archivedAt,
@@ -63,7 +64,7 @@ export async function getAgentDetails(db: DbPool, actor: Actor, handle: string, 
   if (agent === undefined) throw new AgentNotFoundError(handle);
 
   const { runtime, runnerId } = agent;
-  const [lastDay, lastWeek, allTime, latest, limits] = await Promise.all([
+  const [lastDay, lastWeek, allTime, latest, limitOf] = await Promise.all([
     usageSince(db, agent.id, new Date(now.getTime() - DAY_MS)),
     usageSince(db, agent.id, new Date(now.getTime() - 7 * DAY_MS)),
     usageSince(db, agent.id),
@@ -91,7 +92,7 @@ export async function getAgentDetails(db: DbPool, actor: Actor, handle: string, 
       .where(eq(runs.agentId, agent.id))
       .orderBy(desc(runs.startedAt), desc(runs.id))
       .limit(AGENT_RUNS_LISTED),
-    runnerId === null || runtime === null ? [] : listLimits(db, now, { runnerIds: [runnerId] }),
+    limitsOfAgents(db, now, runnerId === null || runtime === null ? [] : [runnerId]),
   ]);
 
   return {
@@ -107,7 +108,7 @@ export async function getAgentDetails(db: DbPool, actor: Actor, handle: string, 
       effort: agent.effort,
       runner_name: agent.runnerName,
       created_at: agent.createdAt.toISOString(),
-      usage_limit: limits.find((limit) => limit.runtime === runtime) ?? null,
+      usage_limit: limitOf(agent),
       archived_at: agent.archivedAt?.toISOString() ?? null,
     },
     usage: { last_24_hours: lastDay, last_7_days: lastWeek, all_time: allTime },

@@ -27,7 +27,7 @@ You need no more than these. (Pier also keeps the program running between the tu
 | **ended well** | the agent program says that it is finished | dealt with |
 | **failed** | the program says so or breaks off, or nothing was heard of the turn for too long | given again, after a wait (WAKING 7) |
 | **was lost** | the machine or the runner went down, and the turn with it | given again at once |
-| **ran out** | the account that pays for the model has reached its limit | given again when the limit is over |
+| **ran out** | the account that pays for the model has reached its limit | given again as soon as the agent has an account to go on with: another of its order, or this one when the limit is over |
 | **was stopped** | the owner stopped it (5) | dealt with |
 
 "Its calls" are those it was really given (3) and that are still its own, neither withdrawn nor passed on to someone else (WAKING 6). When a Task has gone from `ada` to `bo`, stopping `ada`'s turn takes nothing away from `bo`.
@@ -38,7 +38,14 @@ You need no more than these. (Pier also keeps the program running between the tu
 
 **What counts as a failure.** Only what may be the turn's own fault counts toward giving up (WAKING 7): that it failed, or that nothing was heard of it for too long. A message that makes the program hang every time would otherwise be tried forever. A turn that was lost or ran out does not count. Otherwise one restart of a machine, or one evening without usage left, gives up on everything that was going on.
 
-**Running out** concerns the account, not the turn. No turn that would use the account SHOULD begin until the limit is over or, when nobody can say when that is, until a wait is over that grows each time. People are told, once.
+**Running out** concerns the account, not the turn. No turn that would use the account SHOULD begin until the limit is over or, when nobody can say when that is, until a wait is over that grows each time. People are told, once. A turn that ends well says that the limit is over only if it began after that wait: one that began before knows nothing of the limit.
+
+A machine MAY have several accounts for the same agent program. Then the owner, and nobody else, chooses which ones an agent uses, and in what order. Until they do, it is the machine's own, whoever is signed in to it.
+
+- A turn uses one account from its beginning to its end, and the server records which.
+- Each turn begins on the first account in the order that can be used and has something left. That is looked for from the first again each time, and only when a turn begins.
+- The limit of one account holds up the agents that have no other, and nobody else.
+- A turn with no account that can be used waits, and people can see for what (4). It MUST NOT use any other account of the machine: someone else may be paying for it. The owner chooses an account together with whoever is signed in to it. When that is somebody else later, it is another account, whatever it is called, and cannot be used until the owner chooses it.
 
 ## 3. When something goes away
 
@@ -65,7 +72,7 @@ If your agent program cannot tell you what it took, hold messages for the next t
 
 ## 4. When the machine is full
 
-Agent programs share a machine and an account, so a machine SHOULD run only so many turns at once. When it is full, turns wait. Nothing is lost by that and nothing else changes.
+Agent programs share a machine, and often an account, so a machine SHOULD run only so many turns at once. When it is full, turns wait. Nothing is lost by that and nothing else changes.
 
 - The setting is how many turns of agents in their own Tasks may be under way at once on a machine. In all there may be **one more**. So however many Tasks there are, a person can reach an agent. (Pier's choice; the checks expect it.)
 - When a place is free, each seat says which turn it would begin (WAKING 7). Of those that may have the place, the one whose oldest call has waited longest gets it.
@@ -89,6 +96,7 @@ A person has to be able to stop an agent at work, without looking for a process 
 - Two conversations MAY share a session only if the same people and agents can see both. So each **direct conversation** has sessions of its own, and so has a workroom that not everybody sees, also when the agent is only asked there. The system MUST NOT carry what was said in private to where others are. (What the agent writes into its memory is another matter, 9.)
 - How the rest is divided is yours to decide. In Pier every conversation has its own.
 - No session ever has two turns at once.
+- A session belongs to the account it was begun on. When the agent uses another one now, or somebody else has signed in there, its next turn begins a new session, also when the agent is back on an account it had before: the old session has not seen what happened since. Between two accounts of the agent's order the new session MAY begin with a copy of all that was said in the last one, and is then given what a session that goes on is given (7). It MUST have an id of its own, and the old id MUST NOT be used to go on on the other account. What was said may still name it. Without a copy it is a new session like any other. That none could be made is no failure.
 - **When the session is gone**, and that is certain before the agent program has taken the input, the runner begins a new one in the same turn, with all that a new session is given (7). This is no failure. When it is not certain, the program may have begun to work, and the turn has failed.
 
 ## 7. What a turn is given
@@ -106,7 +114,7 @@ A person has to be able to stop an agent at work, without looking for a process 
 - Each message comes with who wrote it, when, in which conversation, and how to refer to it.
 - Of what is too long, a part is shown, with the command that shows the rest. The agent has seen only the part it was shown (CONVERSATIONS 4).
 - For a Task: its title, its state, what it waits for, its result or why it was canceled, and the last decision **with the words of the request it was made on** and the note. "Approved" alone does not say what was approved, and it holds for that request only.
-- It has seen nothing of what earlier sessions of the agent saw, and MUST NOT be told that it has.
+- It has seen nothing of what earlier sessions of the agent saw, but for what was copied into it (6), and MUST NOT be told that it has.
 
 **One that goes on has to hear what changed meanwhile, also when that called on nobody.** The owner cancels the Task, and an hour later asks in the workroom how it went. The question wakes the agent. If it is given only that, it goes on with a Task that is canceled.
 
@@ -181,4 +189,4 @@ Nothing about memory makes a turn fail. When it cannot be stored just now, what 
 - Whether an agent is asked to tidy its memory when nobody waits for it. Pier does so once a week, when something has changed, and when the main file has outgrown what is shown.
 - Which model an agent uses, and with which settings.
 
-Not here: keeping servers and long commands running after a turn, how the working copies of a repository (8) are made and cleared away, accounts and switching between them, moving an agent to another machine.
+Not here: keeping servers and long commands running after a turn, how the working copies of a repository (8) are made and cleared away, how an account is signed in to, moving an agent to another machine.

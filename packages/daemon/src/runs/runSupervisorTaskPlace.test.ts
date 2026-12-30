@@ -11,6 +11,8 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SESSION_NOT_CARRIED } from "@pier/shared/protocol";
+
 import { heldTurns } from "../runtime/testing.ts";
 import { fileMemory } from "../memory/agentMemory.ts";
 import { pierVersions } from "../release/pierVersions.ts";
@@ -23,6 +25,7 @@ import type { RunEvent, RunSpec } from "./runSupervisor.ts";
 
 const RUN_ID = "5e000000-0000-4000-8000-0000000000c1";
 const NEXT_RUN_ID = "5e000000-0000-4000-8000-0000000000c2";
+const THIRD_RUN_ID = "5e000000-0000-4000-8000-0000000000c3";
 const FENCED = { status: 409, body: { error: { code: "LEASE_FENCED", message: "This Run is no longer live." } } };
 
 const onThisPlatform = describe.runIf(process.platform === "linux" || process.platform === "darwin");
@@ -208,6 +211,14 @@ onThisPlatform("a Task's session with a repo label", () => {
     expect(turn.options.cwd).toBe(agentDir);
     expect(turn.options.resume).toBeUndefined();
     expect(turn.input).toContain(`This is a new session of T-42: the one before worked in ${worktree()}, and cannot go on elsewhere`);
+
+    // Not so when it is another account's: what a new one is told is the server's to put together (T-2322).
+    again.runtime.finishTurn();
+    await again.until("turn_ended");
+    await again.supervising.start(spec({ runId: THIRD_RUN_ID, resume: event.sessionId, resumeAccount: { name: "team-1", who: "bob" }, account: { name: "team-2", who: "alice" } }));
+    expect(await again.supervising.deliver(THIRD_RUN_ID, { text: "go on", urgent: true })).toBe("refused");
+    expect(again.events.filter(({ runId }) => runId === THIRD_RUN_ID)[0]?.event).toMatchObject({ kind: "start_failed", code: SESSION_NOT_CARRIED });
+    expect(again.runtime.turns).toHaveLength(1);
   });
 
   it("is stopped, with nothing left behind, when the server ends the Run while its worktree is recorded", async () => {
@@ -237,7 +248,7 @@ onThisPlatform("a Task's session with a repo label", () => {
 
     expect(turn.options.cwd).toBe(agentDir);
     expect(turn.options.additionalDirectories).toBeUndefined();
-    expect(turn.input).toContain(`The Task's label repo=webapp was not used, because this machine lists no repository named "webapp"`);
+    expect(turn.input).toContain(`The Task's label repo=webapp was not used, because this computer lists no repository named "webapp"`);
     expect(asked).toEqual([]);
     expect(await exists(join(home, "worktrees"))).toBe(false);
   });

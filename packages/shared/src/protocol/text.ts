@@ -15,6 +15,7 @@
  * report facts about files, such as `bytes` in `<memory-index>`.
  */
 
+import { claudeAccountCalled, claudeAccountUnavailable } from "./claudeAccounts.ts";
 import type { CredentialLimitDto, MessageDto, QueuedWakeDto } from "./index.ts";
 
 /**
@@ -158,12 +159,13 @@ export function lengthWithinTokens(text: string, tokenLimit: number): number {
  * reset the runtime reported or Pier's own guess, and that it is the earliest: a full machine may start them later.
  */
 export function formatCredentialLimit(limit: CredentialLimitDto, at: (iso: string) => string): string {
-  const where = `${limit.runtime} on ${limit.runner_name}`;
+  const where = `${limit.runtime} on ${limit.runner_name}${limit.account === undefined ? "" : `, account "${limit.account}"`}`;
+  const agents = limit.account === undefined ? "its agents there" : "the agents on this account";
   const when = at(limit.until);
-  if (limit.failure === "rate_limited") return `${where}: rate limited for now. Its agents there may start turns again after ${when}.`;
+  if (limit.failure === "rate_limited") return `${where}: rate limited for now. ${limit.account === undefined ? "Its agents there" : "The agents on this account"} may start turns again after ${when}.`;
   const what = `${where}: usage limit reached${limit.limit_type === null ? "" : ` (${limit.limit_type})`}.`;
   return limit.reset_reported
-    ? `${what} ${limit.runtime} reports that it resets at ${when}; its agents there may start turns again after that.`
+    ? `${what} ${limit.runtime} reports that it resets at ${when}; ${agents} may start turns again after that.`
     : `${what} ${limit.runtime} did not say when it resets; Pier tries again after ${when}.`;
 }
 
@@ -173,12 +175,14 @@ export interface HeldBy {
   readonly target: string | null;
 }
 
+const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
+
 /**
  * Why something that needs an agent has no Run yet, in a phrase: `no slot for Tasks is free (at work: @max in T-9)`.
  * `heldBy` are the Runs of `held_by` that the caller was shown; times as `at` writes them.
  */
 export function formatWakeWait(
-  wake: Pick<QueuedWakeDto, "reason" | "until" | "runner_name" | "paused_by">,
+  wake: Pick<QueuedWakeDto, "reason" | "until" | "runner_name" | "paused_by" | "account" | "account_obstacle">,
   heldBy: readonly HeldBy[],
   at: (iso: string) => string,
 ): string {
@@ -186,23 +190,29 @@ export function formatWakeWait(
   const holding = atWork === "" ? "" : ` (at work: ${atWork})`;
   switch (wake.reason) {
     case "no_runner":
-      return "the agent has no runtime or machine set, so it cannot be woken";
+      return "the agent has no runtime or computer set, so it cannot be woken";
     case "runner_offline":
-      return `${wake.runner_name === null ? "its machine" : `the machine ${wake.runner_name}`} is not connected`;
+      return `${wake.runner_name === null ? "its computer" : `the computer ${wake.runner_name}`} is not connected`;
     case "runtime_disabled":
-      return `the owner turned off its runtime on ${wake.runner_name ?? "its machine"}`;
+      return `the owner turned off its runtime on ${wake.runner_name ?? "its computer"}`;
     case "runner_paused":
-      return `${wake.runner_name === null ? "its machine" : `the machine ${wake.runner_name}`} is paused${
+      return `${wake.runner_name === null ? "its computer" : `the computer ${wake.runner_name}`} is paused${
         wake.paused_by === "upgrade" ? " while its daemon is upgraded" : wake.paused_by === "owner" ? " by an owner" : ""
       } and takes no new work until the pause is lifted`;
     case "backoff":
       return `its last Run here failed; it is tried again${wake.until === null ? " later" : ` at ${at(wake.until)}`}`;
     case "usage_limit":
-      return "its account waits for a usage limit";
+      return `${wake.account === undefined ? "its account" : `its Claude account "${wake.account}"`} waits for a usage limit${wake.until === null ? "" : ` until ${at(wake.until)}`}`;
+    case "account_unavailable":
+      // Without a time it is still to be read, or being read now: which of the two is not told.
+      if (wake.account !== undefined && wake.account_obstacle === "usage_unread" && wake.until === null) return `Pier needs to check how much usage ${lowerFirst(claudeAccountCalled(wake.account))} has left`;
+      return wake.account === undefined || wake.account_obstacle === undefined
+        ? "the account chosen for it cannot be used on its machine"
+        : `${claudeAccountUnavailable(wake.account, wake.account_obstacle)}${wake.until === null ? "" : `, and is asked again at ${at(wake.until)}`}; only accounts chosen for the agent are used`;
     case "no_slot":
-      return `no slot is free on ${wake.runner_name ?? "its machine"}${holding}`;
+      return `no slot is free on ${wake.runner_name ?? "its computer"}${holding}`;
     case "no_task_slot":
-      return `no slot for Tasks is free on ${wake.runner_name ?? "its machine"}${holding}`;
+      return `no slot for Tasks is free on ${wake.runner_name ?? "its computer"}${holding}`;
     case "busy": {
       const where = heldBy[0]?.target;
       return `its Run is at work ${where === undefined || where === null ? "elsewhere" : `in ${where}`} and comes here when that turn ends`;

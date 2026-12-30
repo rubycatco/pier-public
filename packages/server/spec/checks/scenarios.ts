@@ -26,6 +26,8 @@ export interface Scenario {
   readonly channels: Readonly<Record<string, readonly string[]>>;
   /** How many turns of agents in their own Tasks the machine runs at once. As many as there are when left out. */
   readonly slots?: number;
+  /** The accounts the machine has for the agent program, its own first. One, of which nothing is said, when left out. */
+  readonly accounts?: readonly string[];
   readonly steps: readonly Step[];
 }
 

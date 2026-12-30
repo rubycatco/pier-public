@@ -3,7 +3,7 @@
  * the page shares with `pier runners --usage` is in `@pier/shared/protocol` (T-407).
  */
 
-import type { LimitResetBody } from "@pier/shared/protocol";
+import { percentUsed, upcoming, type LimitResetBody, type RuntimeUsageWindowDto } from "@pier/shared/protocol";
 
 export {
   balanceText,
@@ -16,6 +16,33 @@ export {
   usageLevel,
   usageRuntimes,
 } from "@pier/shared/protocol";
+
+/** A window's name where it has little room: `Session`, `Week`, `Week (Fable)`. */
+export const shortWindow = (label: string): string =>
+  label.replace(/^Current (\w)/, (_, first: string) => first.toUpperCase()).replace(/ \(all models\)$/, "");
+
+/** What an account may spend over its plan. It holds nobody up, so it is told in words and not as one more limit. */
+const isExtra = ({ id, label }: RuntimeUsageWindowDto): boolean => id === "extra_usage" || label === "Extra usage";
+
+export const planWindows = (windows: readonly RuntimeUsageWindowDto[]): readonly RuntimeUsageWindowDto[] => windows.filter((window) => !isExtra(window));
+
+/** `Resets: session Dec 29 at 02:02 AM, week Jan 3 at 07:50 AM`: each time once, for the first of the windows that share it. */
+function resets(windows: readonly RuntimeUsageWindowDto[], now: Date, at: (iso: string) => string): string | undefined {
+  const seen = new Set<string>();
+  const times = windows.flatMap(({ label, resets_at }) => {
+    const when = upcoming(resets_at, now);
+    // The runtime's own times for one reset can differ by less than a second.
+    const minute = when?.toISOString().slice(0, 16);
+    if (when === undefined || seen.has(minute!)) return [];
+    seen.add(minute!);
+    return [`${shortWindow(label).toLowerCase()} ${at(when.toISOString())}`];
+  });
+  return times.length === 0 ? undefined : `Resets: ${times.join(", ")}`;
+}
+
+/** What is said under the windows of one of several accounts, line by line. */
+export const underWindows = (windows: readonly RuntimeUsageWindowDto[], now: Date, at: (iso: string) => string): readonly string[] =>
+  [resets(planWindows(windows), now, at), ...windows.filter(isExtra).map(({ label, used_ratio }) => `${label}: ${percentUsed(used_ratio)} used`)].filter((line) => line !== undefined);
 
 /** An attempt to spend a reset, as it is sent: each time it is tried again too, whatever the card shows by then. */
 export interface ResetAttempt {

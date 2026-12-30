@@ -54,7 +54,7 @@ import type { DbPool } from "../db/client.ts";
 import { actors, runners, runs, sideQuestions } from "../db/schema.ts";
 import { ForbiddenError, InvalidRequestError, RunNotFoundError, RunnerUnavailableError, SideQuestionNotFoundError, SideQuestionUnavailableError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
-import { disabledRuntimesOf } from "./runnerConfig.ts";
+import { disabledRuntimesOf, ownSettings } from "./runnerConfig.ts";
 import { isLive } from "./liveRun.ts";
 
 /** How long past the machine's own time limit a question may stay pending before the server gives up on it. */
@@ -76,18 +76,22 @@ export interface SideQuestionRun {
 const ANSWERS = { status: "ok", side_question: true } as const satisfies Partial<RuntimeCatalogDto>;
 
 /**
- * Whether the catalogue of the agent's runtime says it answers side questions, with `runners` and `actors` in scope.
+ * Whether the catalogue of the agent's runtime says it answers side questions, with `runs`, `runners` and `actors` in
+ * scope: for a Run on one of the machine's other Claude accounts, that account's, whatever the machine's own sign-in is.
  * Worked out in the database: a machine's catalogues hold every model of every runtime, and reading them once for each
  * live Run was over half of all the server read from its database (T-1721).
  */
-export const answersSideQuestionsSql = sql<boolean>`coalesce((${runners.runtimeModels} -> ${actors.runtime}) @> ${JSON.stringify(ANSWERS)}::jsonb, false)`;
+const runsAccount = sql`split_part(${runs.credentialKey}, '/', 3)`;
+export const answersSideQuestionsSql = sql<boolean>`coalesce((CASE WHEN ${runsAccount} <> ''
+  THEN ${runners.config} -> 'claude_accounts' -> 'accounts' -> ${runsAccount} -> 'catalog'
+  ELSE ${runners.runtimeModels} -> ${actors.runtime} END) @> ${JSON.stringify(ANSWERS)}::jsonb, false)`;
 
 /**
  * Whether `actor` can ask the Run's agent a side question now. Only the person Pier serves, as for its transcript:
  * each question is paid from the account of the Run's machine, so never an agent.
  */
 const TURNED_OFF = "The owner turned off this runtime on the Run’s computer.";
-const PAUSED = "The machine the Run is on takes no work now, such as while its daemon changes version. Ask once it does.";
+const PAUSED = "The Run's computer takes no work now, such as while its daemon changes version. Ask once it does.";
 const no = (reason: string, allowed = true): SideQuestionAvailability => ({ available: false, allowed, reason });
 
 /** Why `actor` may not ask a side question, or undefined when it may. */
@@ -103,11 +107,11 @@ export function sideQuestionAvailability(actor: Actor, run: SideQuestionRun): Si
   if (!run.answers) {
     return no(
       run.runtime === "claude"
-        ? "The Run's machine has not said it can answer side questions: that needs Claude Code 2.1.326 or later, and a daemon as new as this server."
+        ? "The Run's computer has not said it can answer side questions: that needs Claude Code 2.1.326 or later, and a daemon as new as this server."
         : `Only Claude can answer side questions so far, and this Run uses ${run.runtime ?? "no known runtime"}.`,
     );
   }
-  if (!run.runnerOnline) return no("The machine the Run is on is not connected.");
+  if (!run.runnerOnline) return no("The Run's computer is offline.");
   if (run.runnerHeld === true) return no(PAUSED);
   return { available: true };
 }
@@ -147,10 +151,10 @@ const failedReason = (row: Pick<Row, "status" | "failure">): string =>
 const GONE_REASON = `Answers are kept for ${SIDE_ANSWER_KEPT_MS / 60_000} minutes, and not across a restart of the server.`;
 
 const FAILED_REASON: Readonly<Record<string, string>> = {
-  not_running: "The Run is not running on its machine any more.",
+  not_running: "The Run is not running on its computer any more.",
   no_conversation: "The Run has not begun its conversation yet.",
   unsupported: "The Run's runtime cannot answer side questions.",
-  busy: "The Run, or its machine, was already answering another side question.",
+  busy: "The Run, or its computer, was already answering another side question.",
   timed_out: "The agent took too long to answer.",
   failed: "The runtime could not answer.",
 };
@@ -254,7 +258,7 @@ export function createSideQuestions({
         .where(and(eq(sideQuestions.status, "pending"), lt(sideQuestions.askedAt, new Date(now() - giveUpAfterMs))))
         .returning({ id: sideQuestions.id });
       for (const { id } of givenUp) {
-        keep(id, { reason: "The Run's machine did not answer in time." });
+        keep(id, { reason: "The Run's computer did not answer in time." });
         notify(id);
       }
     } catch (error) {
@@ -358,7 +362,7 @@ export function createSideQuestions({
           status: runs.status,
           agentId: runs.agentId,
           runnerId: runs.runnerId,
-          config: runners.config,
+          config: ownSettings,
           answers: answersSideQuestionsSql,
           runtime: actors.runtime,
           model: actors.model,
@@ -393,7 +397,7 @@ export function createSideQuestions({
       }
       if (!send(run.runnerId, { type: "run:side_question", request_id: id, run_id: run.id, question })) {
         await end(id, "failed", "not_running");
-        throw new RunnerUnavailableError("The machine the Run is on is not connected. Nothing was asked or spent.");
+        throw new RunnerUnavailableError("The Run's computer is offline. Nothing was asked or spent.");
       }
       return dto(row!);
     },
@@ -454,7 +458,7 @@ export function createSideQuestions({
         .where(and(eq(sideQuestions.runnerId, runnerId), eq(sideQuestions.status, "pending")))
         .returning({ id: sideQuestions.id });
       for (const { id } of ended) {
-        keep(id, { reason: "The machine the Run is on disconnected before it answered." });
+        keep(id, { reason: "The Run's computer disconnected before it answered." });
         notify(id);
       }
     },

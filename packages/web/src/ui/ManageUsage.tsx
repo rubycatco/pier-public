@@ -312,7 +312,7 @@ export function ManageUsage({ filters }: ManageUsageProps) {
 
             <p className={NOTE}>
               {metric === "uncached" && "Only reported cache reads are excluded. "}
-              {estimateNote(data.estimate)} Runs count on the day they started in{" "}
+              {estimateNote(data.estimate)} Tokens count on the day they were used. A Run counts on each day it used tokens and once in the period total. Days are in{" "}
               <code className="font-mono">{data.time_zone}</code>.
             </p>
           </div>
@@ -335,7 +335,7 @@ function DimensionBreakdown({
   readonly selectedSeriesKey: string | null;
   onToggleSeries(key: string): void;
 }) {
-  if (rows.length === 0) return <p className={`${PANEL} p-4 ${NOTE}`}>No Runs started in this range.</p>;
+  if (rows.length === 0) return <p className={`${PANEL} p-4 ${NOTE}`}>No Runs in this range.</p>;
   return (
     <div className={`${PANEL} min-w-0 overflow-hidden`}>
       <div aria-hidden="true" className={`${ROW} bg-ink-50 py-2 px-4 @max-3xl:hidden dark:bg-ink-900 ${NOTE}`}>

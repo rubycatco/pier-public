@@ -6,11 +6,12 @@
  * `orchestrator.ts`'s job.
  */
 
-import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql, type AnyColumn } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, like, lte, ne, not, or, sql, type AnyColumn } from "drizzle-orm";
 
 import {
   ACTIVE_RUN_STATUSES,
   type ChannelGuideSnapshot,
+  type ClaudeAccountRef,
   type DeliveredMessages,
   type ModelUsageDto,
   type RunStatus,
@@ -42,6 +43,7 @@ export function addPending(earlier: PendingDelivery | undefined, next: PendingDe
   const guides = [...(earlier.guides ?? []), ...(next.guides ?? [])];
   const named = [...(earlier.named ?? []), ...(next.named ?? [])];
   const untaken = [...(earlier.untaken ?? []), ...(next.untaken ?? [])];
+  const admitted = [...(earlier.admitted ?? []), ...(next.admitted ?? [])];
   return {
     delivered: Math.max(earlier.delivered, next.delivered),
     ...(read === undefined ? {} : { read }),
@@ -50,6 +52,7 @@ export function addPending(earlier: PendingDelivery | undefined, next: PendingDe
     ...(guides.length === 0 ? {} : { guides }),
     ...(named.length === 0 ? {} : { named }),
     ...(untaken.length === 0 ? {} : { untaken }),
+    ...(admitted.length === 0 ? {} : { admitted }),
   };
 }
 
@@ -99,14 +102,18 @@ const onlyTaken = (pending: PendingDeliveries): PendingDeliveries =>
 /**
  * What a delivery gives a turn, with the messages it shows in full under its `delivery_seq`. A message left out
  * for its length, or only counted, is not among them: whoever it was meant for has not got it. With the guide it
- * came with, up to its version's event (`guideThrough`), or none (null), which the daemon shows a turn too.
+ * came with, up to its version's event (`guideThrough`), or none (null), which the daemon shows a turn too. `admitted`
+ * is when it was let through (`PendingDelivery.admitted`).
  */
-export function pendingOf(delivery: {
-  readonly pending: PendingDelivery;
-  readonly seen: readonly DeliveredMessages[];
-  readonly guide?: ChannelGuideSnapshot | null;
-  readonly guideThrough?: number | null;
-}): PendingDelivery {
+export function pendingOf(
+  delivery: {
+    readonly pending: PendingDelivery;
+    readonly seen: readonly DeliveredMessages[];
+    readonly guide?: ChannelGuideSnapshot | null;
+    readonly guideThrough?: number | null;
+  },
+  admitted?: Date,
+): PendingDelivery {
   const at = deliverySeqOf(delivery.pending);
   const shown = delivery.seen.flatMap((place) => place.messages.map((message) => ({ id: message.id, delivery: at })));
   const { guide, guideThrough } = delivery;
@@ -115,7 +122,15 @@ export function pendingOf(delivery: {
     ...delivery.pending,
     ...(shown.length === 0 ? {} : { shown }),
     ...(guide === undefined ? {} : { guides: [{ delivery: at, doc }] }),
+    ...(admitted === undefined ? {} : { admitted: [{ delivery: at, at: admitted.toISOString() }] }),
   };
+}
+
+/** When the first of the deliveries was let through; undefined when one of them does not say. */
+export function admittedAt(pending: PendingDeliveries): Date | undefined {
+  const firsts = Object.values(pending).map(({ admitted = [] }) => Math.min(...admitted.map(({ at }) => Date.parse(at))));
+  const first = Math.min(...firsts);
+  return firsts.every(Number.isFinite) && Number.isFinite(first) ? new Date(first) : undefined;
 }
 
 /** The ids of the messages the deliveries showed in full. */
@@ -166,9 +181,16 @@ export function splitPending(
       const steer = steerOf(listing);
       return steer === undefined || steerLeft(steer);
     });
-    const { named: _named, untaken = [], ...rest } = delivery;
+    const { named: _named, untaken = [], admitted = [], ...rest } = delivery;
+    // The turn a later delivery began was let through with that one, not with what the turn before was given.
+    const [before, after] = [admitted.filter((each) => each.delivery <= through), admitted.filter((each) => each.delivery > through)];
     if (deliverySeqOf(delivery) > through)
-      toCome[conversationId] = later[conversationId] = { ...rest, ...withNamed(goesOn), ...withUntaken(untaken.filter((each) => each.delivery > through)) };
+      toCome[conversationId] = later[conversationId] = {
+        ...rest,
+        ...withNamed(goesOn),
+        ...withUntaken(untaken.filter((each) => each.delivery > through)),
+        ...(after.length === 0 ? {} : { admitted: after }),
+      };
     else if (goesOn.some((listing) => steerOf(listing) !== undefined)) toCome[conversationId] = { delivered: delivery.delivered, named: goesOn.filter((listing) => steerOf(listing) !== undefined) };
     const steeredHere = listed.filter((listing) => steered.includes(steerOf(listing) ?? ""));
     const delivered = Math.min(delivery.delivered, through);
@@ -186,6 +208,7 @@ export function splitPending(
       ...(announced.length === 0 ? {} : { announced }),
       ...(guides.length === 0 ? {} : { guides }),
       ...(named.length === 0 ? {} : { named }),
+      ...(before.length === 0 ? {} : { admitted: before }),
     };
   }
   return { given, toCome, later };
@@ -497,6 +520,8 @@ export interface SessionFacts {
   readonly runtimeSessionId: string;
   readonly lastContextTokens: number | null;
   readonly lastTurnEndedAt: Date | null;
+  /** The account it is on, when it is another than the one that is to go on with it (T-2322). */
+  readonly from?: ClaudeAccountRef | undefined;
 }
 
 /**
@@ -542,6 +567,12 @@ const formatGap = (ms: number): string => {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, "0")}m`;
 };
 
+/** By which account a Run was admitted (credentialLimits.ts), and when it began. */
+export interface AdmittedRun {
+  readonly credentialKey: string | null;
+  readonly startedAt: Date;
+}
+
 /**
  * The runtime session that may be continued when the agent is woken in this conversation, as its last Run left it, for
  * `resumeDecision` to weigh: the one its last Run there had, on the same machine and runtime. Sessions are kept per
@@ -552,7 +583,12 @@ const formatGap = (ms: number): string => {
  * that goes on with a session has it from the start: this one had begun anew, and left the older one behind. A session of another runtime, from before the agent
  * was switched, means nothing to this one; nor does one of a Run from before Runs kept their runtime. Nor is one
  * resumed that a Run of another runtime followed there, on any machine: switched away and back, the agent would miss
- * what that runtime handled, for only a new session is given the thread so far.
+ * what that runtime handled, for only a new session is given the thread so far. So too with accounts (claudeAccounts.ts):
+ * the last Run there must have been `on` the account this one is to use, on the sign-in there now, or its session is
+ * another's that may be brought here (`sourceOf`, T-2322): then `from` says whose. An older one of that account is not
+ * looked for behind another's, and one account is never given the id of a session of another as its own. A Run that was to
+ * bring one and never named its own (`neverCarried`) left none behind: the one it was to bring still counts. A later one
+ * on another machine was on another account if either has a name: only the machine's own sign-in goes without.
  */
 export async function lastSessionOf(
   db: DbPool,
@@ -560,18 +596,23 @@ export async function lastSessionOf(
   where: { readonly conversationId: string; readonly taskId: string | null },
   runnerId: string,
   runtime: string,
+  on: (run: AdmittedRun) => boolean = () => true,
+  sourceOf: (run: AdmittedRun) => ClaudeAccountRef | undefined = () => undefined,
 ): Promise<SessionFacts | undefined> {
   const here = and(
     eq(runs.agentId, agentId),
     eq(runs.targetConversationId, where.conversationId),
     where.taskId === null ? isNull(runs.taskId) : eq(runs.taskId, where.taskId),
+    not(neverCarried),
   );
   const [last] = await db
     .select({
       runtimeSessionId: runs.runtimeSessionId,
       lastContextTokens: runs.lastContextTokens,
       lastTurnEndedAt: runs.lastTurnEndedAt,
+      startedAt: runs.startedAt,
       endedAt: runs.endedAt,
+      credentialKey: runs.credentialKey,
     })
     .from(runs)
     .where(
@@ -585,14 +626,32 @@ export async function lastSessionOf(
     .orderBy(desc(runs.endedAt))
     .limit(1);
   if (last?.runtimeSessionId == null || last.endedAt === null) return undefined;
+  const from = on(last) ? undefined : sourceOf(last);
+  if (from === undefined && !on(last)) return undefined;
+  // A key with a third part names an account (`credentialKeyOf`). Later ones of this runtime were all on other machines.
+  const named = last.credentialKey?.split("/")[2] !== undefined;
   const [followed] = await db
     .select({ id: runs.id })
     .from(runs)
-    .where(and(here, ne(runs.runtime, runtime), gt(runs.endedAt, last.endedAt)))
+    .where(and(here, gt(runs.endedAt, last.endedAt), named ? undefined : or(ne(runs.runtime, runtime), like(runs.credentialKey, "%/%/%"))))
     .limit(1);
   if (followed !== undefined) return undefined;
   const { endedAt, runtimeSessionId, lastContextTokens, lastTurnEndedAt } = last;
-  return { endedAt, runtimeSessionId, lastContextTokens, lastTurnEndedAt };
+  return { endedAt, runtimeSessionId, lastContextTokens, lastTurnEndedAt, ...(from === undefined ? {} : { from }) };
+}
+
+/**
+ * A Run that was to go on on its account with a session of another, and has not named the one it went on in: only such a
+ * Run says `resumed` and no session, for the id of the other account's is never written down as this one's.
+ */
+const neverCarried = sql`(${runs.sessionStart} IS NOT DISTINCT FROM 'resumed' AND ${runs.runtimeSessionId} IS NULL)`;
+
+/** Said of a turn whose session could not be brought to the account it was to go on on: why is for the server's log, with where it was. */
+export const NOT_CARRIED = "its conversation could not be brought to the account it goes on on";
+
+/** Its session could not be brought to its account, and nothing ran: the next Run there begins anew, told what it has to be told. */
+export async function beganAnewInstead(tx: DbTx, runId: string): Promise<void> {
+  await tx.update(runs).set({ sessionStart: "fresh" }).where(and(eq(runs.id, runId), neverCarried));
 }
 
 const MAX_REASON_LENGTH = 200;

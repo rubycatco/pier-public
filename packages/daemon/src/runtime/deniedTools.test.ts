@@ -10,6 +10,7 @@ describe("the tools Pier turns off", () => {
       expect(denied).toContain(tool);
     }
     for (const tool of ["Artifact", "ArtifactComments", "ArtifactData", "ArtifactCheck", "DesignSync", "SendFeedback"]) expect(denied).toContain(tool);
+    for (const tool of ["PublishPlugin", "SavePlugin", "ShareOnboardingGuide"]) expect(denied).toContain(tool);
     for (const tool of ["SendMessage", "ListAgents", "PushNotification", "EnterWorktree", "ExitWorktree"]) expect(denied).toContain(tool);
     expect(new Set(denied).size).toBe(denied.length);
   });

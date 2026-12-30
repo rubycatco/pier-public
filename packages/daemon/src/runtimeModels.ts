@@ -6,7 +6,7 @@
 
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { RUNTIME_CATALOG_LIMITS, type RunnerModelsFrame, type RuntimeCatalogDto } from "@pier/shared/protocol";
+import { RUNTIME_CATALOG_LIMITS, type ClaudeAccountsReport, type RunnerModelsFrame, type RuntimeCatalogDto } from "@pier/shared/protocol";
 
 import { RUNTIME_KINDS, type RuntimeDriver, type RuntimeKind } from "./runtime/runtimeSession.ts";
 
@@ -14,7 +14,7 @@ import { RUNTIME_KINDS, type RuntimeDriver, type RuntimeKind } from "./runtime/r
 export const RUNTIME_MODELS_INTERVAL_MS = 30 * 60_000;
 
 /** How long one runtime may take to list its models before it is reported as unable to. */
-const LIST_MODELS_TIMEOUT_MS = 60_000;
+export const LIST_MODELS_TIMEOUT_MS = 60_000;
 
 /**
  * Efforts a runtime lists that Pier does not offer. Codex's `persistent` (GPT-6.3 Astra's Persistent mode) keeps
@@ -105,6 +105,7 @@ export function runtimeModelsLister(
   loadDriver: (kind: RuntimeKind) => Promise<RuntimeDriver>,
   cwd: string,
   timeoutMs = LIST_MODELS_TIMEOUT_MS,
+  accounts?: () => Promise<ClaudeAccountsReport>,
 ): () => Promise<RunnerModelsFrame> {
   const lastOk = new Map<RuntimeKind, RuntimeCatalogDto>();
 
@@ -131,8 +132,8 @@ export function runtimeModelsLister(
   }
 
   return async () => {
-    const listed = await Promise.all(RUNTIME_KINDS.map(async (kind) => [kind, await listOne(kind)] as const));
-    return { type: "runner:models", runtimes: Object.fromEntries(listed) };
+    const [listed, claudeAccounts] = await Promise.all([Promise.all(RUNTIME_KINDS.map(async (kind) => [kind, await listOne(kind)] as const)), accounts?.()]);
+    return { type: "runner:models", runtimes: Object.fromEntries(listed), ...(claudeAccounts === undefined ? {} : { claude_accounts: claudeAccounts }) };
   };
 }
 

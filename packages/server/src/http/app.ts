@@ -18,13 +18,13 @@ import type { RunnerLiveness } from "../admin.ts";
 import { attachmentFiles, serveAttachments } from "../attachments/attachments.ts";
 import { diskStore, type FileStore } from "../attachments/store.ts";
 import type { BackgroundRegistry } from "../background/backgroundRegistry.ts";
+import type { ShownAccounts } from "../runs/accountChoice.ts";
 import type { RunActivityReader } from "../runs/runActivity.ts";
 import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
 import type { RunLogs } from "../runs/runLogs.ts";
 import type { TaskPrs } from "../tasks/taskPrs.ts";
 import type { SideQuestions } from "../runs/sideQuestions.ts";
 import type { Panels } from "../panels/service.ts";
-import type { RuntimeAccounts } from "../runs/runtimeAccounts.ts";
 import type { RuntimeLogins } from "../runs/runtimeLogins.ts";
 import type { RuntimeUsage } from "../runs/runtimeUsage.ts";
 import { claimPairing, PAIRING_MINUTES, startPairing } from "../auth/runnerPairing.ts";
@@ -51,7 +51,7 @@ import { serveAgents } from "./agentRoutes.ts";
 import { apiV1 } from "./apiV1.ts";
 import { serveChannels } from "./channelRoutes.ts";
 import { serveThreadDeletion } from "./threadRoutes.ts";
-import { serveRuntimeAccounts } from "./runtimeAccountRoutes.ts";
+import { refuseRuntimeAccounts } from "./runtimeAccountRoutes.ts";
 import { serveRuntimeLogins } from "./runtimeLoginRoutes.ts";
 import { serveAgentMcp } from "./agentMcpRoutes.ts";
 import { serveConversationUsage } from "./conversationUsageRoutes.ts";
@@ -132,7 +132,6 @@ export interface AppDependencies {
   readonly panels?: Panels;
   /** The runtimes' account usage, asked of the computers' daemons. Without it there is none to read. */
   readonly runtimeUsage?: RuntimeUsage;
-  readonly runtimeAccounts?: RuntimeAccounts;
   readonly runtimeLogins?: RuntimeLogins;
   /** Ephemeral one-line summaries of what live Runs are doing right now. */
   readonly runActivity?: RunActivityReader;
@@ -142,6 +141,8 @@ export interface AppDependencies {
   readonly isRunnerOnline?: (runnerId: string) => boolean;
   /** Pausing runners, and whether each is given work (the orchestrator). Without it none is paused, and none is given work. */
   readonly runnerPauses?: RunnerPauses;
+  /** How the Claude accounts set for agents stand now (the orchestrator). Without it they are listed as they were chosen. */
+  readonly shownAccounts?: (() => Promise<ShownAccounts>) | undefined;
   /** Fallback `task_slots` when `runners.config.task_slots` is unset; defaults to `DEFAULT_TASK_SLOTS`. */
   readonly defaultTaskSlots?: number | undefined;
   /** Called after an owner changes a runner's settings, such as `task_slots`, so queued work can start at once. */
@@ -200,12 +201,12 @@ export function createApp({
   sideQuestions,
   panels,
   runtimeUsage,
-  runtimeAccounts,
   runtimeLogins,
   runActivity,
   waitingWakes,
   isRunnerOnline,
   runnerPauses,
+  shownAccounts,
   defaultTaskSlots,
   onRunnerChanged,
   wakeLimits = DEFAULT_WAKE_LIMITS,
@@ -279,6 +280,7 @@ export function createApp({
   const liveness: RunnerLiveness = {
     isOnline: isRunnerOnline ?? (() => false),
     defaultIdleStopMinutes: (id) => runnerPauses?.defaultIdleStopMinutes(id),
+    knowsClaudeAccounts: (runnerId) => runnerPauses?.knowsClaudeAccounts(runnerId) ?? false,
     acceptsWork: (runnerId) => runnerPauses?.acceptsWork(runnerId) ?? false,
     drainOf: (runnerId) => runnerPauses?.drainOf(runnerId),
     resetsInFlight: (runnerId) => runtimeUsage?.resetsInFlight(runnerId) ?? 0,
@@ -323,7 +325,7 @@ export function createApp({
   });
   serveInbox(app, { db, wakeDepthLimit: wakeLimits.depthLimit });
   serveRunners(app, { db, liveness, runtimeUsage, runnerPauses, onRunnerChanged });
-  serveAgents(app, { db, now, onActorsChanged, onRunEnded });
+  serveAgents(app, { db, now, shownAccounts, onActorsChanged, onRunEnded });
   serveChannels(app, { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onMembershipChanged, onDocChanged, onRunEnded });
   const fileStore = attachmentStore ?? (attachmentsRoot === undefined ? undefined : diskStore(attachmentsRoot));
   const files = fileStore === undefined ? undefined : attachmentFiles(db, fileStore);
@@ -341,7 +343,7 @@ export function createApp({
   serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, onMembershipChanged, onRunsChanged, notWokenBy, wakeDepthLimit: wakeLimits.depthLimit });
   serveTasks(app, { db, now, liveReleases, runActivity, waitingWakes, taskPrs, runnerPauses, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy });
   serveRequests(app, { db, now, onMessageSent, onActorsChanged, onRunEnded, onRunsChanged });
-  serveRuntimeAccounts(app, runtimeAccounts);
+  refuseRuntimeAccounts(app);
   serveRuntimeLogins(app, runtimeLogins);
   serveSaved(app, { db });
   serveLater(app, { db, onLaterChanged });

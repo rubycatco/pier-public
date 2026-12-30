@@ -39,7 +39,7 @@ const drawn = (portrait: Locator) =>
 
 describeWeb("Fixed portraits", () => {
   it("fetches the drawings for whoever is signed in, not for the sign-in form, and again after a failure (T-1744)", async ({
-    web: { browser, server, signIn },
+    web: { browser, server, signInThroughForm },
   }) => {
     const context = await browser.newContext({ serviceWorkers: "block" });
     try {
@@ -54,7 +54,7 @@ describeWeb("Fixed portraits", () => {
       await page.getByRole("button", { name: /^Sign in$/i }).waitFor();
       expect(asked).toEqual([]);
 
-      await signIn(page);
+      await signInThroughForm(page);
       const portrait = page.locator("[data-portrait]:visible").first();
       await portrait.waitFor();
       await expect.poll(() => asked.length).toBe(1);

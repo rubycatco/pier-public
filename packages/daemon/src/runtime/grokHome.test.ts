@@ -112,7 +112,7 @@ const listedBy = (status: AuthStatus) => {
 
 describe("the models of a Grok", () => {
   it("are none while it is signed in nowhere, though Grok lists some, so that the computer is given no work for it", async () => {
-    expect(await listedBy({ kind: "logged_out", source: "grok models" })).toEqual({ status: "unavailable", reason: "It is not logged in on this machine.", signed_out: true });
+    expect(await listedBy({ kind: "logged_out", source: "grok models" })).toEqual({ status: "unavailable", reason: "It is not logged in on this computer.", signed_out: true });
   });
 
   it("are Grok's own when it is signed in, or does not say, as with an API key", async () => {

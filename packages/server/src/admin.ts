@@ -39,7 +39,8 @@ import { actors, conversationMembers, conversations, runners, runs, sideQuestion
 import { ForbiddenError, InvalidRequestError, RunnerNotFoundError } from "./errors.ts";
 import { withdrawAttention } from "./obligations/settle.ts";
 import type { RuntimeUsage } from "./runs/runtimeUsage.ts";
-import { listLimits } from "./runs/credentialLimits.ts";
+import type { ShownAccounts } from "./runs/accountChoice.ts";
+import { claudeAccountsDto, limitsOfAgents } from "./runs/claudeAccounts.ts";
 import { withActiveTarget } from "./runs/activeTarget.ts";
 import { disabledRuntimesOf, idleStopOfConfig, runnerAgents, runnerSettings, taskSlotsOfConfig } from "./runs/runnerConfig.ts";
 import { endRun, type EndedRun } from "./runs/runLifecycle.ts";
@@ -605,6 +606,7 @@ export async function channelMembers(
       description: actors.description,
       runtime: actors.runtime,
       runnerId: actors.defaultRunnerId,
+      claudeAccounts: actors.claudeAccounts,
     })
     .from(conversationMembers)
     .innerJoin(actors, eq(actors.id, conversationMembers.actorId))
@@ -619,16 +621,16 @@ export async function channelMembers(
     }
   }
   const runnerIds = [...new Set(members.flatMap((member) => (member.kind === "agent" && member.runnerId !== null ? [member.runnerId] : [])))];
-  const limits = await listLimits(db, now, { runnerIds });
+  const limitOf = await limitsOfAgents(db, now, runnerIds);
   return {
-    members: members.map(({ id: _id, watchFromSeq, description, runtime, runnerId, ...member }) =>
+    members: members.map(({ id: _id, watchFromSeq, description, runtime, runnerId, claudeAccounts, ...member }) =>
       member.kind === "agent"
         ? {
             ...member,
             watching: watchFromSeq !== null,
             description,
             runtime,
-            usage_limit: limits.find((limit) => limit.runner_id === runnerId && limit.runtime === runtime) ?? null,
+            usage_limit: limitOf({ runnerId, runtime, claudeAccounts }),
           }
         : member,
     ),
@@ -698,8 +700,8 @@ export async function setAgentRole(tx: DbTx, caller: Actor, options: { readonly 
   if (updated.length === 0) throw new InvalidRequestError(`No agent is called @${bare(options.handle)}.`);
 }
 
-/** Every agent, with what it runs, where, its role, and the channels it is in. */
-export async function listManagedAgents(db: DbPool, caller: Actor): Promise<ManagedAgentsResponse> {
+/** Every agent, with what it runs, where, its role, and the channels it is in. `accounts`: how the Claude ones set for it stand. */
+export async function listManagedAgents(db: DbPool, caller: Actor, accounts: ShownAccounts = async (_runnerId, { claudeAccounts }) => claudeAccounts): Promise<ManagedAgentsResponse> {
   requireOwner(caller);
   const rows = await db
     .select({
@@ -712,6 +714,7 @@ export async function listManagedAgents(db: DbPool, caller: Actor): Promise<Mana
       role: actors.role,
       runnerId: actors.defaultRunnerId,
       runnerName: runners.name,
+      claudeAccounts: actors.claudeAccounts,
       archivedAt: actors.archivedAt,
       portrait: actors.avatarSeed,
     })
@@ -726,18 +729,19 @@ export async function listManagedAgents(db: DbPool, caller: Actor): Promise<Mana
     .where(and(inArray(conversations.kind, ["channel", "private"]), isNull(conversations.archivedAt)))
     .orderBy(asc(conversations.name));
   return {
-    agents: rows.map((row) => ({
+    agents: await Promise.all(rows.map(async ({ claudeAccounts, ...row }) => ({
       handle: row.handle,
       runtime: row.runtime,
       model: row.model,
       effort: row.effort,
       runner_name: row.runnerName,
       runner_id: row.runnerId,
+      ...(claudeAccounts === null ? {} : { claude_accounts: await accounts(row.runnerId, { ...row, claudeAccounts }) }),
       role: isAdminAgent(row) ? "admin" : "member",
       channels: memberships.filter((m) => m.actorId === row.id && m.name !== null).map((m) => m.name ?? ""),
       archived_at: row.archivedAt?.toISOString() ?? null,
       ...(row.portrait === null ? {} : { avatar_seed: row.portrait }),
-    })),
+    }))),
   };
 }
 
@@ -745,6 +749,8 @@ export async function listManagedAgents(db: DbPool, caller: Actor): Promise<Mana
 export interface RunnerLiveness {
   isOnline(runnerId: string): boolean;
   defaultIdleStopMinutes?(runnerId: string): number | undefined;
+  /** Its daemon can be told which Claude account to use (runs/claudeAccounts.ts). */
+  knowsClaudeAccounts?(runnerId: string): boolean;
   acceptsWork(runnerId: string): boolean;
   /** While it is paused, which Runs its daemon last said keep it from coming to rest (`runner:drain`). */
   drainOf?(runnerId: string): { readonly pauseId: string; readonly busy: NonNullable<RunnerDto["drain"]>["busy"]; readonly quiet: boolean; readonly reportedAt: Date } | undefined;
@@ -777,7 +783,7 @@ function drainDto(row: RunnerRow, liveness: RunnerLiveness): Pick<RunnerDto, "dr
   return { drain: { busy: drain.busy, quiet: drain.quiet, reported_at: drain.reportedAt.toISOString() } };
 }
 
-function runnerDto(row: RunnerRow, agents: readonly string[], liveness: RunnerLiveness): RunnerDto {
+function runnerDto(row: RunnerRow, agents: readonly string[], liveness: RunnerLiveness, forOwner: boolean): RunnerDto {
   return {
     id: row.id,
     name: row.name,
@@ -786,6 +792,7 @@ function runnerDto(row: RunnerRow, agents: readonly string[], liveness: RunnerLi
     created_at: row.createdAt.toISOString(),
     agents,
     runtimes: row.runtimes,
+    claude_accounts: claudeAccountsDto(row.config, forOwner, liveness.knowsClaudeAccounts?.(row.id) === true),
     disabled_runtimes: disabledRuntimesOf(row.config),
     version: row.version,
     build_sha: row.buildSha,
@@ -811,7 +818,7 @@ export async function listRunners(db: DbPool, caller: Actor, liveness: RunnerLiv
   return {
     runners: rows.map((row) => {
       const handles = agents.filter((agent) => agent.runnerId === row.id).map((agent) => agent.handle);
-      return runnerDto(row, handles, liveness);
+      return runnerDto(row, handles, liveness, isOwner(caller));
     }),
     ...(usage && { usage: await usage.cached(caller) }),
   };
@@ -838,11 +845,7 @@ export async function describeRunner(db: DbPool, runnerId: string, liveness: Run
     .from(sideQuestions)
     .where(and(eq(sideQuestions.runnerId, runnerId), eq(sideQuestions.status, "pending")));
   return {
-    runner: runnerDto(
-      row,
-      agents.map((agent) => agent.handle),
-      liveness,
-    ),
+    runner: runnerDto(row, agents.map((agent) => agent.handle), liveness, false),
     server_protocols: RUNNER_PROTOCOLS,
     in_flight: { side_questions: asked?.pending ?? 0, limit_resets: liveness.resetsInFlight(runnerId) },
     runs: live.map(withActiveTarget).map((run) => ({
@@ -864,9 +867,9 @@ export async function updateRunner(
   liveness: RunnerLiveness,
 ): Promise<RunnerResponse> {
   requireOwner(caller);
-  const { name, task_slots, idle_stop_minutes, runtime_change } = options;
-  const settings = task_slots !== undefined || idle_stop_minutes !== undefined || runtime_change !== undefined;
-  if (name === undefined && !settings) throw new InvalidRequestError("Give a name, task_slots, idle_stop_minutes or runtime_change.");
+  const { name, runtime_change, ...others } = options;
+  const settings = runtime_change !== undefined || Object.values(others).some((value) => value !== undefined);
+  if (name === undefined && !settings) throw new InvalidRequestError("Give a name, task_slots, idle_stop_minutes, runtime_change or claude_default_account.");
   return db.transaction(async (tx) => {
     if (name !== undefined) {
       const [current] = await tx.select({ name: runners.name }).from(runners).where(eq(runners.id, runnerId));
@@ -883,7 +886,7 @@ export async function updateRunner(
       .where(eq(runners.id, runnerId))
       .returning(runnerColumns);
     if (updated === undefined) throw new RunnerNotFoundError("No such computer.");
-    return { runner: runnerDto(updated, await runnerAgents(tx, runnerId, runtime_change), liveness) };
+    return { runner: runnerDto(updated, await runnerAgents(tx, runnerId, runtime_change), liveness, true) };
   });
 }
 

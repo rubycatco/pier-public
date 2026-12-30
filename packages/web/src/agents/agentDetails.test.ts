@@ -83,6 +83,12 @@ describe("an account waiting for a limit", () => {
     );
   });
 
+  it("names the Claude account that waits, whose agents alone wait with it (T-2323)", () => {
+    expect(limitNote({ ...limit, account: "team" }, at)).toBe(
+      "Claude Code on mini, account team, reached a usage limit (five_hour); Claude Code reports that it resets at <14:00>. The agents on this account may start turns again from then on; what they have to do waits, and nothing is lost.",
+    );
+  });
+
   it("calls a rate limit one for now", () => {
     expect(limitNote({ ...limit, runtime: "codex", failure: "rate_limited", limit_type: null, reset_reported: false }, at)).toBe(
       `Codex on mini is rate limited for now. Pier tries again after <14:00>. ${LATER}`,
@@ -179,6 +185,13 @@ describe("describeAgentHealth", () => {
         nowMs,
       }),
     ).toMatchObject({ label: "Rate limited", tone: "amber" });
+  });
+
+  it("says that no account can be used after what is wrong with the computer, and before what waits for it (T-2323)", () => {
+    const accountsHeld = "Account unavailable";
+    expect(describeAgentHealth({ agent: baseAgent, queuedCount: 2, runner: onlineRunner, accountsHeld, nowMs })).toMatchObject({ label: "Account unavailable", tone: "amber" });
+    expect(describeAgentHealth({ agent: baseAgent, runner: { ...onlineRunner, online: false }, accountsHeld, nowMs }).label).toBe("Computer offline");
+    expect(describeAgentHealth({ agent: baseAgent, atWorkCount: 1, runner: onlineRunner, accountsHeld, nowMs }).label).toBe("Working");
   });
 
   it("reports offline computers and queued wakes when idle", () => {

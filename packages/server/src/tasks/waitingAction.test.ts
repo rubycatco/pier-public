@@ -42,6 +42,7 @@ const runnerPauses: RunnerPauses = {
   changeRuntimeInOrder: (work) => work(),
   drainOf: () => undefined,
   defaultIdleStopMinutes: () => undefined,
+  knowsClaudeAccounts: () => false,
   async changePauseInOrder(work) {
     queued += 1;
     const { value, pause } = await work();

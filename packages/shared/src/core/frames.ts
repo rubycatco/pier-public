@@ -8,7 +8,6 @@ import {
   MODEL_USAGE_LIMIT,
   MACHINE_DEVICES,
   MACHINE_DISK_PATH_LIMIT,
-  RUNTIME_CATALOG_LIMITS,
   MAX_RUN_ACTIVITY_LENGTH,
   RUN_LOG_LIMITS,
   SIDE_QUESTION_FAILURES,
@@ -31,8 +30,8 @@ import {
   backgroundEnded, backgroundOutputRequestSchema, backgroundOutputSchema, backgroundProcesses, backgroundSnapshotSchema,
   backgroundWakeAnswerSchema, backgroundWakeRequestSchema, backgroundWakesSchema, backgroundWakesTakenSchema,
 } from "./background.ts";
+import { claudeAccountRefSchema, claudeAccountsReportSchema, runtimeCatalogSchema } from "./claudeAccounts.ts";
 import { contextInputPartsSchema, runContextFrameSchema, runContextRequestSchema, runMcpFrameSchema, runMcpRequestSchema } from "./runContext.ts";
-import { runtimeAccountRequestSchema, runtimeAccountResultSchema } from "./runtimeAccounts.ts";
 import { runtimeLoginRequestSchema, runtimeLoginSchema } from "./runtimeLogins.ts";
 import { idleStopMinutes, absolutePath } from "./fields.ts";
 import {
@@ -339,7 +338,7 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
     quiet: z.boolean(),
   }),
   z.object({ type: z.literal("runtime:usage"), request_id: requestId, runtime: runtimeName, usage: runtimeUsageSchema }),
-  runtimeAccountResultSchema,
+  z.object({ type: z.literal("runtime:account_result"), request_id: requestId, runtime: runtimeName, outcome: z.string().max(40) }),
   runtimeLoginSchema,
   z.object({
     type: z.literal("runtime:limit_reset_result"),
@@ -370,27 +369,9 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
     type: z.literal("runner:models"),
     runtimes: z.record(
       z.string().min(1).max(40),
-      z.discriminatedUnion("status", [
-        z.object({
-          status: z.literal("ok"),
-          models: z
-            .array(
-              z.object({
-                id: z.string().min(1).max(RUNTIME_CATALOG_LIMITS.id),
-                display_name: z.string().max(RUNTIME_CATALOG_LIMITS.id).optional(),
-                effort_levels: z.array(z.string().min(1).max(RUNTIME_CATALOG_LIMITS.effort)).max(RUNTIME_CATALOG_LIMITS.effortLevels).optional(),
-                default_effort: z.string().min(1).max(RUNTIME_CATALOG_LIMITS.effort).optional(),
-                default: z.boolean().optional(),
-              }),
-            )
-            .max(RUNTIME_CATALOG_LIMITS.models),
-          side_question: z.boolean().optional(),
-          isolated_panel: z.boolean().optional(),
-          isolated_panel_reason: z.string().max(RUNTIME_CATALOG_LIMITS.reason).optional(),
-        }),
-        z.object({ status: z.literal("unavailable"), reason: z.string().max(RUNTIME_CATALOG_LIMITS.reason), signed_out: z.literal(true).optional() }),
-      ]),
+      runtimeCatalogSchema,
     ),
+    claude_accounts: claudeAccountsReportSchema,
   }),
 ]);
 
@@ -410,8 +391,7 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("runner:welcome"), live_run_ids: z.array(runId), live_panel_run_ids: z.array(runId).optional(), pause: runnerPauseSchema.optional(), idle_report_ms: z.number().int().min(1).optional() }),
   z.object({ type: z.literal("runner:paused"), pause: runnerPauseSchema }),
   z.object({ type: z.literal("runner:resumed") }),
-  z.object({ type: z.literal("runtime:usage_request"), request_id: requestId, runtime: runtimeName }),
-  runtimeAccountRequestSchema,
+  z.object({ type: z.literal("runtime:usage_request"), request_id: requestId, runtime: runtimeName, claude_account: claudeAccountRefSchema.optional() }),
   runtimeLoginRequestSchema,
   z.object({
     type: z.literal("runtime:limit_reset"),
@@ -432,6 +412,8 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
     resume: z.string().min(1).optional(),
     task_ref: taskRefText.optional(),
     repo: z.string().min(1).max(MAX_TASK_LABEL_VALUE_LENGTH).optional(),
+    claude_account: claudeAccountRefSchema.optional(),
+    resume_account: claudeAccountRefSchema.optional(),
   }),
   z.object({
     type: z.literal("run:deliver"),
@@ -461,7 +443,7 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
       .nullish(),
     fresh_session: z.literal(true).optional(),
   }),
-  z.object({ type: z.literal("run:stop"), run_id: runId, reason: z.enum(["requested", "ended"]) }),
+  z.object({ type: z.literal("run:stop"), run_id: runId, reason: z.enum(["requested", "ended"]), when_quiet: z.literal(true).optional() }),
   z.object({ type: z.literal("workspace:settle"), task_ref: taskRefText, repo_path: absolutePath, path: absolutePath }),
   z.object({
     type: z.literal("task:prs_request"),

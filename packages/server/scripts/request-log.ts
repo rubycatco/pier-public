@@ -1,4 +1,4 @@
-// The weekly count of refused and failed requests, from the server's own log lines (src/slowOperations.ts).
+// The weekly count of failed requests (5xx), from the server's own log lines (src/slowOperations.ts).
 //
 //   node packages/server/scripts/request-log.ts --app <fly app> [--since <ISO>] [--until <ISO>]
 //   fly logs -a <fly app> --no-tail --json | node packages/server/scripts/request-log.ts --input -
@@ -17,9 +17,9 @@ export interface Entry {
   readonly message: string;
 }
 
-/** A refused or failed request's line, as the server writes it. */
-export interface RequestLine {
-  readonly event: "rejected" | "failed";
+/** A failed request's line, as the server writes it. */
+export interface FailedLine {
+  readonly event: "failed";
   readonly commit: string | null;
   readonly method: string;
   readonly route: string;
@@ -31,12 +31,6 @@ export interface RequestLine {
   readonly error?: string;
   readonly duration_ms: number;
 }
-
-/**
- * Refusals that are the system working as designed: the caller is told what to read or do, and the next try succeeds.
- * Every other 4xx is the caller hitting a wall. Kept here, not in the log line, so it changes without a deploy.
- */
-export const EXPECTED_GATES: readonly string[] = ["UNSEEN_MESSAGES", "UNREAD_COMMENTS", "PR_NOT_MERGED"];
 
 /** `fly logs --json` prints one indented JSON object after another; the logs API gives `{ data: [{ attributes }] }` pages. */
 export function parseEntries(text: string): Entry[] {
@@ -73,16 +67,16 @@ function entriesOf(value: unknown): Entry[] {
   return [{ timestamp: record.timestamp, message: record.message }];
 }
 
-/** The server's refusal and failure lines among the entries; any other line (slow ones, older formats) is not one. */
-export function requestLines(entries: readonly Entry[]): RequestLine[] {
-  const lines: RequestLine[] = [];
+/** The server's failure lines among the entries; any other line (slow ones, older formats) is not one. */
+export function failedLines(entries: readonly Entry[]): FailedLine[] {
+  const lines: FailedLine[] = [];
   for (const { message } of entries) {
     const at = message.indexOf('{"event":"');
     if (at < 0) continue;
     try {
-      const line = JSON.parse(message.slice(at)) as Partial<RequestLine>;
-      if ((line.event === "rejected" || line.event === "failed") && typeof line.route === "string" && typeof line.status === "number") {
-        lines.push(line as RequestLine);
+      const line = JSON.parse(message.slice(at)) as Partial<FailedLine>;
+      if (line.event === "failed" && typeof line.route === "string" && typeof line.status === "number") {
+        lines.push(line as FailedLine);
       }
     } catch {
       // Not one of the server's lines.
@@ -117,7 +111,7 @@ const count = <T>(items: readonly T[], key: (item: T) => string): Array<readonly
 const table = (header: string, rows: ReadonlyArray<readonly [string, number]>, limit = 20): string[] =>
   rows.length === 0 ? ["(none)"] : [`| ${header} | count |`, "|---|---:|", ...rows.slice(0, limit).map(([key, n]) => `| ${key} | ${n} |`)];
 
-const routeCode = (line: RequestLine) => `${line.method} ${line.route} · ${line.code ?? `HTTP ${line.status}`}`;
+const routeCode = (line: FailedLine) => `${line.method} ${line.route} · ${line.code ?? `HTTP ${line.status}`}`;
 
 /** The weekly report in Markdown. */
 export function report(entries: readonly Entry[], window: Window, gapHours = 2): string {
@@ -125,50 +119,23 @@ export function report(entries: readonly Entry[], window: Window, gapHours = 2):
     const t = Date.parse(entry.timestamp);
     return t >= +window.since && t < +window.until;
   });
-  const lines = requestLines(inWindow);
-  const refused = lines.filter((line) => line.event === "rejected");
-  const agents = refused.filter((line) => line.caller === "agent");
-  const gate = (line: RequestLine) => line.code !== null && EXPECTED_GATES.includes(line.code);
-  const walls = agents.filter((line) => !gate(line));
-  const failed = lines.filter((line) => line.event === "failed");
+  const failed = failedLines(inWindow);
   const gaps = uncovered(inWindow, window, gapHours);
   const times = inWindow.map((entry) => entry.timestamp).toSorted();
   return [
-    `# Refused and failed requests, ${window.since.toISOString()} – ${window.until.toISOString()}`,
+    `# Failed requests (5xx), ${window.since.toISOString()} – ${window.until.toISOString()}`,
     "",
     `Log entries read: ${inWindow.length} (first ${times[0] ?? "-"}, last ${times.at(-1) ?? "-"}).`,
     gaps.length === 0
       ? `No stretch over ${gapHours} h without any log entry.`
       : `No log entry at all for over ${gapHours} h (quiet, or not kept; nothing is known of them): ${gaps.map(([a, b]) => `${a} – ${b}`).join("; ")}.`,
-    `Refused: ${refused.length} (agent ${agents.length}: expected gates ${agents.length - walls.length}, walls ${walls.length}). Failed (5xx): ${failed.length}.`,
+    `Failed: ${failed.length}.`,
     "",
-    `## Agents hitting walls, by code`,
-    ...table("code", count(walls, (line) => line.code ?? `HTTP ${line.status}`)),
-    "",
-    `## Agents hitting walls, by route and code (top 20)`,
-    ...table("route · code", count(walls, routeCode)),
-    "",
-    `## Agents at expected gates (${EXPECTED_GATES.join(", ")})`,
-    ...table("route · code", count(agents.filter(gate), routeCode)),
-    "",
-    `## People refused, by route and code (top 20)`,
-    ...table("route · code", count(refused.filter((line) => line.caller === "person"), routeCode)),
-    "",
-    `## All refusals by caller`,
-    ...table("caller", count(refused, (line) => line.caller)),
-    "",
-    `## Failures, by route, code and SQLSTATE`,
+    `## By route, code and SQLSTATE (top 20)`,
     ...table("route · code · sqlstate", count(failed, (line) => `${routeCode(line)} · ${line.sqlstate ?? "-"}${line.constraint ? ` (${line.constraint})` : ""}`)),
     "",
-    `## By deployed commit (refused / failed)`,
-    ...(() => {
-      const commits = count(lines, (line) => line.commit ?? "unknown");
-      if (commits.length === 0) return ["(none)"];
-      return ["| commit | refused | failed |", "|---|---:|---:|", ...commits.map(([commit]) => {
-        const of = lines.filter((line) => (line.commit ?? "unknown") === commit);
-        return `| ${commit} | ${of.filter((line) => line.event === "rejected").length} | ${of.filter((line) => line.event === "failed").length} |`;
-      })];
-    })(),
+    `## By deployed commit`,
+    ...table("commit", count(failed, (line) => line.commit ?? "unknown"), Infinity),
     "",
   ].join("\n");
 }

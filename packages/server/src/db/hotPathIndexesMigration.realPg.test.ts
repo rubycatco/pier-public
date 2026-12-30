@@ -27,7 +27,7 @@ let database: Database;
 let workspace: Workspace;
 
 beforeAll(async () => {
-  server = await createRealPgDatabase();
+  server = await createRealPgDatabase({ fromEmpty: true });
   database = server.connect({ maxConnections: 4 });
   workspace = await database.db.transaction(seedWorkspace);
 });

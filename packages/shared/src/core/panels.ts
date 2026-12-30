@@ -16,6 +16,7 @@ import {
   type TaskReviewRequestBody,
 } from "../protocol/index.ts";
 
+import { claudeAccountRefSchema } from "./claudeAccounts.ts";
 import { absolutePath } from "./fields.ts";
 
 export const taskReviewRequestBodySchema: z.ZodType<TaskReviewRequestBody> = z
@@ -189,6 +190,7 @@ export const panelStartFrameSchema = z.object({
   prompt: z.string().min(1).max(PANEL_LIMITS.promptLength),
   output_schema: z.record(z.string(), z.unknown()),
   timeout_ms: z.number().int().min(1_000).max(600_000),
+  claude_account: claudeAccountRefSchema.optional(),
 });
 
 export const panelStopFrameSchema = z.object({

@@ -24,10 +24,10 @@ import {
   useActors,
   useAgent,
   useNow,
-  useRefreshWhenLimitsEnd,
   useRuns,
   useSession,
 } from "./session.ts";
+import { useRefreshWhenLimitsEnd } from "./useRefreshWhenBack.ts";
 import { RefStub } from "./RefStub.tsx";
 
 function copyHandleToClipboard(handle: string): void {

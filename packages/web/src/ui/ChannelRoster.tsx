@@ -37,10 +37,10 @@ import {
   useChannelMembers,
   useDocs,
   useNow,
-  useRefreshWhenLimitsEnd,
   useRuns,
   useSession,
 } from "./session.ts";
+import { useRefreshWhenLimitsEnd } from "./useRefreshWhenBack.ts";
 
 /** Invalidates every cached query affected by a channel's membership, watching, or guide change. */
 async function invalidateChannelQueries(refreshAfterMutation: Session["refreshAfterMutation"], channelName?: string): Promise<void> {

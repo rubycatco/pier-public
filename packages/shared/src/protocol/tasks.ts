@@ -3,6 +3,7 @@
  * workroom conversation (docs/DESIGN.md §4.2).
  */
 
+import type { ClaudeAccountObstacle } from "./claudeAccounts.ts";
 import type { ActorKind, ApiErrorResponse, ConversationDto, WakeWaitReason } from "./index.ts";
 import type { TaskDocChangeDto } from "./docs.ts";
 import type { TaskActivePanelDto } from "./panels.ts";
@@ -248,8 +249,10 @@ export interface TaskQueuedWakeDto {
   readonly reason: WakeWaitReason;
   /** When the oldest message that needs the agent there was sent. */
   readonly since: string;
-  /** For `backoff`: when the agent is tried again. */
+  /** The next three as in `QueuedWakeDto`. Before T-2322 only `backoff` had `until`. */
   readonly until: string | null;
+  readonly account?: string | undefined;
+  readonly account_obstacle?: ClaudeAccountObstacle | undefined;
 }
 
 /**

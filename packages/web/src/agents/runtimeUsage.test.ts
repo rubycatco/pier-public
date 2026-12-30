@@ -7,12 +7,15 @@ import {
   heldResets,
   keepPendingReset,
   pendingReset,
+  planWindows,
   percentUsed,
   randomUuid,
   readAgo,
   resetBody,
   resetCount,
   resetNote,
+  shortWindow,
+  underWindows,
   upcoming,
   usageLevel,
   usageRuntimes,
@@ -20,6 +23,26 @@ import {
 
 const NOW = new Date("2026-12-07T10:00:00.000Z");
 const at = (iso: string): string => `at ${iso.slice(11, 16)}`;
+
+describe("the windows of one of several accounts", () => {
+  const windows = [
+    { label: "Current session", used_ratio: 0.12, resets_at: "2026-12-07T14:00:00.000Z" },
+    { label: "Current week (all models)", used_ratio: 0.57, resets_at: "2026-12-09T04:00:00.120Z" },
+    { label: "Current week (Fable)", used_ratio: 0.13, resets_at: "2026-12-09T04:00:00.480Z" },
+    { id: "extra_usage", label: "Extra usage", used_ratio: 0.832 },
+  ];
+
+  it("have short names, and leave out what holds nobody up", () => {
+    expect(planWindows(windows).map(({ label }) => shortWindow(label))).toEqual(["Session", "Week", "Week (Fable)"]);
+    expect(shortWindow("Codex · 1 week")).toBe("Codex · 1 week");
+  });
+
+  it("say each reset once, then what was spent over the plan", () => {
+    expect(underWindows(windows, NOW, at)).toEqual(["Resets: session at 14:00, week at 04:00", "Extra usage: 83% used"]);
+    // A reset that has passed says nothing of the next one.
+    expect(underWindows([{ ...windows[0]!, resets_at: "2026-12-07T09:00:00.000Z" }], NOW, at)).toEqual([]);
+  });
+});
 
 describe("a computer's runtime usage", () => {
   afterEach(() => vi.unstubAllGlobals());

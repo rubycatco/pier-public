@@ -12,14 +12,14 @@ import type {
   BackgroundEndedDto, BackgroundOutputFrame, BackgroundOutputRequestFrame, BackgroundProcessDto, BackgroundSnapshotFrame, BackgroundStopFrame,
   BackgroundWakeAnswerFrame, BackgroundWakeRequestFrame, BackgroundWakesFrame, BackgroundWakesTakenFrame,
 } from "./background.ts";
+import type { ClaudeAccountRef, ClaudeAccountsReport } from "./claudeAccounts.ts";
 import type { TaskMergedPrDto, TaskPullRequestDto } from "./tasks.ts";
 import type { PanelAnswerFrame, PanelEventFrame, PanelStartFrame, PanelStopFrame, TaskReviewMaterialFrame, TaskReviewMaterialRequestFrame } from "./panels.ts";
 import type { ReleaseWatchFrame, ReleaseWatchRequestFrame } from "./releaseWatch.ts";
 import type { RepoPullsFrame, RepoPullsRequestFrame } from "./repoPulls.ts";
 import type { PrFeedbackDto } from "./prFeedback.ts";
-import type { RuntimeAccountRequestFrame, RuntimeAccountResultFrame } from "./runtimeAccounts.ts";
 import type { RuntimeLoginFrame, RuntimeLoginRequestFrame } from "./runtimeLogins.ts";
-import type { RuntimeLimitResetFrame, RuntimeLimitResetResultFrame, RuntimeUsageFrame, RuntimeUsageRequestFrame } from "./runtimeUsage.ts";
+import type { RuntimeAccountResultFrame, RuntimeLimitResetFrame, RuntimeLimitResetResultFrame, RuntimeUsageFrame, RuntimeUsageRequestFrame } from "./runtimeUsage.ts";
 import type { ContextInputPart, RunContextPartsDto, RunContextReading, RunMcpReading } from "./usage.ts";
 
 export const DAEMON_CONNECT_PATH = "/daemon/connect";
@@ -207,6 +207,16 @@ export interface RunStartFrame {
    * daemon knows a repository by that name (`TASK_REPOS_FILE`). Absent when the Task has no such label.
    */
   readonly repo?: string | undefined;
+  /**
+   * The Claude account chosen for the Run (T-2321, only to a `claude_accounts` daemon): every session of the Run is opened
+   * on it, or not at all (`CLAUDE_ACCOUNT_CHANGED`). Absent when none was chosen: whatever the computer is signed in to.
+   */
+  readonly claude_account?: ClaudeAccountRef | undefined;
+  /**
+   * The account the `resume` session is on, when that is another than `claude_account` (T-2322, only to a `claude_handover`
+   * daemon): the Run goes on in a copy of it, under a new id, or ends with `SESSION_NOT_CARRIED`.
+   */
+  readonly resume_account?: ClaudeAccountRef | undefined;
 }
 
 export interface RunDeliverFrame {
@@ -265,6 +275,11 @@ export interface RunStopFrame {
   readonly run_id: string;
   /** `ended`: the server has already ended the Run, and nothing more from it will be accepted. */
   readonly reason: "requested" | "ended";
+  /**
+   * With `requested`, only to a `claude_accounts` daemon: once the Run is at rest, with nothing given to it left to do.
+   * It begins no turn of Pier's own meanwhile. Sent again after a reconnection, it asks the same.
+   */
+  readonly when_quiet?: true | undefined;
 }
 
 /**
@@ -389,7 +404,6 @@ export type ServerFrame =
   | PanelStopFrame
   | RuntimeUsageRequestFrame
   | RuntimeLimitResetFrame
-  | RuntimeAccountRequestFrame
   | RuntimeLoginRequestFrame
   | RunSideQuestionFrame
   | RunnerWelcomeFrame
@@ -553,7 +567,7 @@ export interface RunTurnEndFrame {
    * report repeated after a reconnection still dates the turn to its real end.
    */
   readonly ended_at?: string | undefined;
-  /** Its session was opened before the sign-in changed, or may have (runtimeAccounts.ts, runtimeLogins.ts): its limit or success is that account's. */
+  /** Its session was opened before the sign-in changed, or may have (runtimeLogins.ts): its limit or success is that account's. */
   readonly account_switched?: true | undefined;
   /** The `steer_id`s this end settles: a turn that ended well ran them. */
   readonly steered?: readonly string[] | undefined;
@@ -759,7 +773,10 @@ export type RuntimeCatalogDto =
 /** The models each runtime on the machine offers, sent once the daemon has asked them. */
 export interface RunnerModelsFrame {
   readonly type: "runner:models";
+  /** `runtimes.claude` is the computer's own sign-in alone, whatever other accounts there are. */
   readonly runtimes: Readonly<Record<string, RuntimeCatalogDto>>;
+  /** From a `claude_accounts` daemon. */
+  readonly claude_accounts?: ClaudeAccountsReport | undefined;
 }
 
 /**

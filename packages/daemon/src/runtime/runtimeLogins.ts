@@ -268,7 +268,7 @@ export async function createRuntimeLogins({
       }
       await gate.switch(async (moved) => {
         moved();
-        // The Runs' processes know before the server hears, as with a switch (runtimeAccounts.ts).
+        // The Runs' processes know before the server hears, so that a turn that ends after says so (T-1138).
         await gate.told();
         onEnded(runtime);
         current.delete(runtime);

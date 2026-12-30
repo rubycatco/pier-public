@@ -9,7 +9,7 @@ import { createRealPgDatabase, type RealPgDatabase } from "./testing.ts";
 
 let server: RealPgDatabase;
 beforeAll(async () => {
-  server = await createRealPgDatabase();
+  server = await createRealPgDatabase({ fromEmpty: true });
 });
 afterAll(async () => {
   await server.drop();

@@ -234,7 +234,7 @@ describeWeb("Local drafts when a sign-in ends", () => {
       await page.reload({ waitUntil: "domcontentloaded" });
       await requested.promise;
       await sibling.evaluate('localStorage.removeItem("pier.sessionKey")');
-      await signIn(sibling, other.token);
+      await web.signInThroughForm(sibling, other.token);
       const next = await sibling.evaluate('localStorage.getItem("pier.sessionKey")');
       await sibling.evaluate(`localStorage.setItem("pier.docCommentDrafts.${other.id}", "new text")`);
       const answer = page.waitForResponse(response => response.url().endsWith("/api/me") && response.status() === 401);

@@ -11,6 +11,9 @@
  * the timer, and sending null removes the key. A daemon reports its own `default_idle_stop_minutes` on each
  * `runner:ready`, and only a daemon that reports it gets the override on `run:start`; older daemons use their local
  * defaults. Existing Runs keep their timers (packages/daemon/src/runs/runSupervisor.ts).
+ *
+ * `claude_default_account` is the Claude account of agents that have none of their own, checked when it is set against
+ * those the daemon reports (claudeAccounts.ts, which keeps that report beside it).
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { AT_WORK_RUN_STATUSES, DEFAULT_TASK_SLOTS, MAX_IDLE_STOP_MINUTES, type UpdateRunnerBody } from "@pier/shared/protocol";
@@ -18,6 +21,10 @@ import { AT_WORK_RUN_STATUSES, DEFAULT_TASK_SLOTS, MAX_IDLE_STOP_MINUTES, type U
 import { InvalidRequestError, RunnerNotFoundError } from "../errors.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, runners, runs } from "../db/schema.ts";
+import { checkAccountOn } from "./claudeAccounts.ts";
+
+/** What the owner set, without what the daemon reported of its Claude accounts (claudeAccounts.ts): their lists of models are too much to read for each Run. */
+export const ownSettings = sql<Record<string, unknown>>`${runners.config} - 'claude_accounts'`;
 
 /** Machine policy is independent of the catalog. Reconnecting and reporting models never reset it. */
 export function disabledRuntimesOf(config: Readonly<Record<string, unknown>> | undefined): string[] {
@@ -27,7 +34,7 @@ export function disabledRuntimesOf(config: Readonly<Record<string, unknown>> | u
 
 /** Serialize changes to independent switches and preserve all other settings, including unknown ones. */
 export async function runnerSettings(tx: DbTx, runnerId: string, options: UpdateRunnerBody) {
-  const { task_slots, idle_stop_minutes, runtime_change: change } = options;
+  const { task_slots, idle_stop_minutes, runtime_change: change, claude_default_account: account } = options;
   const base = idle_stop_minutes === null ? sql`${runners.config} - 'idle_stop_minutes'` : runners.config;
   let disabled: string[] | undefined;
   if (change !== undefined) {
@@ -36,7 +43,8 @@ export async function runnerSettings(tx: DbTx, runnerId: string, options: Update
     disabled = disabledRuntimesOf(row.config).filter((runtime) => runtime !== change.runtime);
     if (!change.enabled) disabled.push(change.runtime);
   }
-  const patch = JSON.stringify({ task_slots, idle_stop_minutes: idle_stop_minutes ?? undefined, disabled_runtimes: disabled });
+  if (account != null) await checkAccountOn(tx, runnerId, account);
+  const patch = JSON.stringify({ task_slots, idle_stop_minutes: idle_stop_minutes ?? undefined, disabled_runtimes: disabled, claude_default_account: account });
   return sql`(${base}) || ${patch}::jsonb`;
 }
 
@@ -124,7 +132,7 @@ function atWorkByMachine(db: DbPool) {
   return db
     .select({
       runnerId: runners.id,
-      config: runners.config,
+      config: ownSettings,
       runtime: actors.runtime,
       all: sql<number>`count(${runs.id})::int`,
       forTasks: sql<number>`count(${runs.taskId})::int`,

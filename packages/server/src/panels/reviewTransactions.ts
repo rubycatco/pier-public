@@ -26,7 +26,6 @@ import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import {
-  actors,
   conversations,
   docs,
   docVersions,
@@ -59,7 +58,7 @@ import {
   REVIEW_SYSTEM_PROMPT,
 } from "./materials.ts";
 import { loadPanelDto, requireTaskReviewInitiator } from "./panelView.ts";
-import { selectHeterogeneousReviewSlot, type RunnerEnvironment } from "./runnerSelection.ts";
+import { holdReviewAssignee, selectHeterogeneousReviewSlot, type RunnerEnvironment } from "./runnerSelection.ts";
 import { loadTaskContext } from "./taskContext.ts";
 
 export interface PreparedCodeMaterial {
@@ -169,11 +168,8 @@ export async function createManualReviewInTx(
       throw new TaskConflictError(`${ref} already has a review panel running.`);
     }
 
-    const [assignee] =
-      task.assigneeId === null
-        ? []
-        : await tx.select({ runtime: actors.runtime }).from(actors).where(eq(actors.id, task.assigneeId));
-    const slot = await selectHeterogeneousReviewSlot(tx, runnerEnv, assignee?.runtime ?? null, currentNow);
+    const assignee = task.assigneeId === null ? undefined : await holdReviewAssignee(tx, task.assigneeId);
+    const slot = await selectHeterogeneousReviewSlot(tx, runnerEnv, assignee, currentNow);
     const guide = await loadChannelGuideForPanel(tx, input.actor.id, task.workroomId);
     const { text: briefText, refs: quoted } = await loadTaskContext(tx, task);
 
@@ -372,6 +368,7 @@ export async function createManualReviewInTx(
         ordinal: 0,
         runtime: slot.runtime,
         model: slot.defaultModel,
+        credentialKey: slot.credentialKey,
         priceVersion: CURRENT_PRICE_VERSION,
         status: "running",
         startedAt: currentNow,
@@ -391,6 +388,7 @@ export async function createManualReviewInTx(
             kind: "review",
             runtime: slot.runtime,
             ...(slot.defaultModel === null ? {} : { model: slot.defaultModel }),
+            ...(slot.account === undefined ? {} : { claude_account: slot.account }),
             system_prompt: REVIEW_SYSTEM_PROMPT,
             prompt,
             output_schema: REVIEW_OUTPUT_JSON_SCHEMA,
@@ -456,10 +454,7 @@ export async function createAutoPrReviewInTx(
       return undefined;
     }
 
-    const [assignee] = await tx
-      .select({ id: actors.id, kind: actors.kind, runtime: actors.runtime, archivedAt: actors.archivedAt })
-      .from(actors)
-      .where(eq(actors.id, task.assigneeId));
+    const assignee = await holdReviewAssignee(tx, task.assigneeId);
     if (assignee?.kind !== "agent" || assignee.archivedAt !== null) return undefined;
 
     const [lastRun] = await tx
@@ -508,7 +503,7 @@ export async function createAutoPrReviewInTx(
       .limit(1);
     if (already !== undefined) return undefined;
 
-    const slot = await selectHeterogeneousReviewSlot(tx, runnerEnv, assignee.runtime, currentNow);
+    const slot = await selectHeterogeneousReviewSlot(tx, runnerEnv, assignee, currentNow);
     const ref = taskRef(task.number);
     const guide = await loadChannelGuideForPanel(tx, assignee.id, task.workroomId);
     const { text: briefText, refs: quoted } = await loadTaskContext(tx, task);
@@ -585,6 +580,7 @@ export async function createAutoPrReviewInTx(
         ordinal: 0,
         runtime: slot.runtime,
         model: slot.defaultModel,
+        credentialKey: slot.credentialKey,
         priceVersion: CURRENT_PRICE_VERSION,
         status: "running",
         startedAt: currentNow,
@@ -603,6 +599,7 @@ export async function createAutoPrReviewInTx(
             kind: "review",
             runtime: slot.runtime,
             ...(slot.defaultModel === null ? {} : { model: slot.defaultModel }),
+            ...(slot.account === undefined ? {} : { claude_account: slot.account }),
             system_prompt: REVIEW_SYSTEM_PROMPT,
             prompt,
             output_schema: REVIEW_OUTPUT_JSON_SCHEMA,

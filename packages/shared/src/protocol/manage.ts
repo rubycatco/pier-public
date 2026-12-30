@@ -5,6 +5,7 @@
  */
 
 import type { AgentPortrait } from "./avatar.ts";
+import type { AgentClaudeAccountDto, ClaudeAccountRef, RunnerClaudeAccountsDto } from "./claudeAccounts.ts";
 import type { DrainBusyKind, MachineDevice, MachineDiskDto, MachineMemoryDto, RunnerPauseDto, RuntimeCatalogDto } from "./daemonFrames.ts";
 import type { RuntimeUsageWindowDto } from "./runtimeUsage.ts";
 import type { CredentialLimitDto } from "./index.ts";
@@ -98,6 +99,8 @@ export interface RunnerDto {
   readonly disabled_runtimes?: readonly string[];
   /** What each runtime on it offered when its daemon last asked; null when it never has. */
   readonly runtimes: Readonly<Record<string, RuntimeCatalogDto>> | null;
+  /** The Claude accounts on it; absent when no daemon that knows of them has connected, and from older servers. */
+  readonly claude_accounts?: RunnerClaudeAccountsDto | undefined;
   /** The version its daemon said it is when it last connected; null when it never has. */
   readonly version: string | null;
   /** The commit that daemon was built from; null when it did not say. */
@@ -141,6 +144,8 @@ export interface RunnerDto {
 export interface CachedRuntimeUsageDto {
   readonly runner_id: string;
   readonly runtime: string;
+  /** One of the computer's other Claude accounts, by name; absent for its own sign-in, whose rows come first. */
+  readonly account?: string | undefined;
   readonly read_at: string;
   readonly windows: readonly RuntimeUsageWindowDto[];
   /** The latest refresh failed and these windows are from an earlier read. */
@@ -155,7 +160,8 @@ export interface RunnersResponse {
 }
 
 /**
- * `PATCH /api/runners/:id`, owners only: changes this computer's name, Task slots, idle timer or use of one runtime.
+ * `PATCH /api/runners/:id`, owners only: changes this computer's name, Task slots, idle timer, use of one runtime or
+ * default Claude account.
  * At least one is given. The name follows the rules it had when paired, and no other computer may have it.
  */
 export interface UpdateRunnerBody {
@@ -168,6 +174,11 @@ export interface UpdateRunnerBody {
   readonly task_slots?: number | undefined;
   /** Whole minutes. Zero disables the timer and null restores the machine's default. */
   readonly idle_stop_minutes?: number | null | undefined;
+  /**
+   * The Claude account for agents that have none of their own: one its daemon reports signed in now, by name and
+   * `who`. Null for the computer's own sign-in, as before there were accounts.
+   */
+  readonly claude_default_account?: ClaudeAccountRef | null | undefined;
 }
 
 /** `PATCH /api/runners/:id`. */
@@ -186,6 +197,8 @@ export interface ManagedAgentDto {
   readonly runner_name: string | null;
   /** The computer it works on, by id: what stays the same when that computer is renamed (T-162). */
   readonly runner_id: string | null;
+  /** The Claude accounts set for it before its computer's default: each turn begins on the first that can be used. Absent for none. */
+  readonly claude_accounts?: readonly AgentClaudeAccountDto[] | undefined;
   /** Channels it is in, by name. */
   readonly channels: readonly string[];
   /** `admin`: it also manages the channels it can see (create, rename, members, guide, watching). Absent from an older server. */
@@ -230,6 +243,13 @@ export interface UpdateAgentBody {
   readonly model?: string | null | undefined;
   readonly effort?: string | null | undefined;
   readonly runner?: string | undefined;
+  /**
+   * The Claude accounts it uses, in order and each once, as its computer reports them signed in now; an empty list leaves
+   * it to the computer's default. Each turn begins on the first with included usage left, and none on an account that is not
+   * among them. For an agent of another runtime they pay for the Claude reviews of its Tasks. A turn at work finishes on the
+   * account it began with.
+   */
+  readonly claude_accounts?: readonly ClaudeAccountRef[] | undefined;
   readonly role?: AgentRole | undefined;
   /** What the agent is for, as `PUT /api/agents/:handle/description` takes it, saved in the same transaction. */
   readonly description?: string | null | undefined;

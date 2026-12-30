@@ -218,7 +218,10 @@ export interface WorkspaceUsageDayDto {
   readonly by_computer: readonly WorkspaceUsageDaySliceDto[];
 }
 
-/** `GET /api/usage`: the owner and all agents can read the current usage period. */
+/**
+ * `GET /api/usage`: the owner and all agents can read the current usage period. Tokens count on the day they were used,
+ * by the same rule as `RecapTokens`: a turn whole on the day it ended.
+ */
 export interface WorkspaceUsageResponse {
   readonly period: WorkspaceUsagePeriod;
   /** Validated IANA time zone used to bucket calendar days (`UTC` when none was requested). */
@@ -228,7 +231,11 @@ export interface WorkspaceUsageResponse {
   /** Exclusive upper bound (`00:00` of tomorrow in `time_zone`, as an ISO UTC instant). */
   readonly until: string;
   readonly estimate: AgentUsageResponse["estimate"];
-  /** Every Run across the workspace that started within `[since, until)`. */
+  /**
+   * What every Run across the workspace used within `[since, until)`. A Run counts in `runs` on each day it used tokens
+   * and once in the period total and its series, so the days' `runs` can add up to more. One that used none counts on
+   * the day it started.
+   */
   readonly total: UsageSummaryDto;
   /** Every calendar day in the window (`7`, `14`, `30`, or `90` entries), oldest first, 0-Run days included. */
   readonly days: readonly WorkspaceUsageDayDto[];

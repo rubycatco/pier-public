@@ -50,9 +50,9 @@ export interface DayFigures {
   readonly asks: Compared;
   /** How long a request made today waited on average, until answered, asked again, or now. */
   readonly waitMs: Compared;
-  /** The estimated cost of the Runs started today, in US dollars at API list prices. */
+  /** The estimated cost of the tokens used today, in US dollars at API list prices. */
   readonly usd: Compared;
-  /** Their tokens. */
+  /** Those tokens. */
   readonly tokens: Compared;
   /** Some usage is unpriced or priced at the lowest rate, so `usd.today` is a lower bound. */
   readonly costPartial: boolean;

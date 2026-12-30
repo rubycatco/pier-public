@@ -28,6 +28,7 @@ import { ApiError, UsageError, type Client } from "./api.ts";
 import { parseArgs } from "./arguments.ts";
 import { formatTask, withNotWoken } from "./format.ts";
 import { formatRunnersUsage, readRunnersUsage } from "./runtimeUsage.ts";
+import { textGiven } from "./standardInput.ts";
 import { withReplaced } from "./task.ts";
 
 interface ManageContext {
@@ -99,7 +100,8 @@ export async function agentsCommand(context: ManageContext, args: string[]): Pro
   }
   if (verb === "describe") {
     const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: { clear: { type: "boolean" } } });
-    const [handle, text, ...more] = positionals;
+    const [handle, words, ...more] = positionals;
+    const text = await textGiven(words, "what the agent is for");
     const usage = 'Name the agent and what it is for: pier agents describe @handle "<text>", or --clear to clear it.';
     if (handle === undefined || more.length > 0) throw new UsageError(usage);
     // Blank text is refused, not taken as clearing: a "$(cat file)" that read nothing would otherwise wipe it.
@@ -146,7 +148,8 @@ export async function agentsCommand(context: ManageContext, args: string[]): Pro
       ...(values.runner === undefined ? {} : { runner: values.runner }),
       ...(values.channel === undefined ? {} : { channels: values.channel.map((channel) => channel.replace(/^#/, "")) }),
     };
-    return values.in === undefined ? ask(context, values.task, values.reason, action) : askInMessage(context, values.in, values.reason, action);
+    const reason = await textGiven(values.reason, "the reason");
+    return values.in === undefined ? ask(context, values.task, reason, action) : askInMessage(context, values.in, reason, action);
   }
   if (verb === "set") {
     const { values, positionals } = parseArgs({
@@ -158,7 +161,7 @@ export async function agentsCommand(context: ManageContext, args: string[]): Pro
     const [handle, ...more] = positionals;
     if (handle === undefined || more.length > 0) throw new UsageError(usage);
     if (values.model === undefined && values.effort === undefined && values.runner === undefined && values.handle === undefined) throw new UsageError(usage);
-    return ask(context, values.task, values.reason, {
+    return ask(context, values.task, await textGiven(values.reason, "the reason"), {
       kind: "update_agent",
       handle: handle.replace(/^@/, ""),
       ...(values.model === undefined ? {} : { model: orDefault(values.model) }),
@@ -220,10 +223,11 @@ export async function runnersCommand(context: ManageContext, args: string[]): Pr
     });
     const [runner, ...more] = positionals;
     if (runner === undefined || more.length > 0) throw new UsageError(`Name the machine and the Task to ask in: pier runners ${verb} <name> --task T-<n>.`);
+    const reason = await textGiven(values.reason, "the reason");
     if (verb === "pause") {
-      return ask(context, values.task, undefined, { kind: "pause_runner", runner, ...(values.reason === undefined ? {} : { reason: values.reason }) });
+      return ask(context, values.task, undefined, { kind: "pause_runner", runner, ...(reason === undefined ? {} : { reason }) });
     }
-    return ask(context, values.task, values.reason, { kind: "resume_runner", runner });
+    return ask(context, values.task, reason, { kind: "resume_runner", runner });
   }
   if (verb === "rename") {
     const { positionals } = parseArgs({ args: rest, allowPositionals: true, options: {} });

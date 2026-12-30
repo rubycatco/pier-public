@@ -21,4 +21,14 @@ describe("Saving an agent's settings", () => {
     expect(agentChange(opened, { ...opened, effort: null }, runner)).toEqual({ if_runtime: "claude", effort: null });
     expect(agentChange(opened, { ...opened, runtime: "codex", model: null }, runner)).toEqual({ runtime: "codex", model: null, effort: "high" });
   });
+
+  it("sends the Claude accounts only when they or whose they are changed, and none for the computer's default (T-2323)", () => {
+    const team = { name: "team", who: "t1" };
+    const set = { ...opened, accounts: [team] };
+    // Another person is signed in to the folder by now: saving something else does not choose them.
+    expect(agentChange(set, { ...set, description: "New.", accounts: [{ ...team }] }, runner)).toEqual({ description: "New." });
+    expect(agentChange(set, { ...set, accounts: [{ ...team, who: "x9" }] }, runner)).toEqual({ claude_accounts: [{ name: "team", who: "x9" }] });
+    expect(agentChange(set, { ...set, accounts: [] }, runner)).toEqual({ claude_accounts: [] });
+    expect(agentChange(opened, set, runner)).toEqual({ claude_accounts: [team] });
+  });
 });

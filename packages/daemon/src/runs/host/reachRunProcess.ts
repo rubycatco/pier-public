@@ -8,6 +8,8 @@ import { processRecordPath } from "./runProcess.ts";
 
 /** How long a connection may take to say hello. */
 const HELLO_WITHIN_MS = 5_000;
+/** From when on a hello is worth a line in the log: the process may have been swapped out (T-2376). */
+const SLOW_HELLO_MS = 1_000;
 
 /** A Run's process that answered its hello. `listen` hears what it said next, from the first word after the hello. */
 export interface Reached {
@@ -15,6 +17,8 @@ export interface Reached {
   readonly hello: Extract<FromProcess, { type: "hello" }>;
   listen(onMessage: (message: FromProcess) => void): void;
 }
+
+export const isRunId = (id: string): boolean => /^[0-9a-f-]{36}$/i.test(id);
 
 export async function readRecord(pierHome: string, runId: string): Promise<RunProcessRecord | undefined> {
   try {
@@ -30,6 +34,7 @@ export async function readRecord(pierHome: string, runId: string): Promise<RunPr
  */
 export const reachRunProcess = (record: RunProcessRecord, version: string): Promise<Reached | { refused: string }> =>
   new Promise((resolve) => {
+    const began = Date.now();
     const socket = connect(record.port, "127.0.0.1");
     socket.setNoDelay(true);
     let answered = false;
@@ -39,6 +44,8 @@ export const reachRunProcess = (record: RunProcessRecord, version: string): Prom
       if (answered) return;
       answered = true;
       clearTimeout(timer);
+      const took = Date.now() - began;
+      if (took >= SLOW_HELLO_MS && !("refused" in result)) console.info(`Run ${record.run_id}: its process took ${(took / 1_000).toFixed(1)} s to answer.`);
       if ("refused" in result) socket.destroy();
       resolve(result);
     };

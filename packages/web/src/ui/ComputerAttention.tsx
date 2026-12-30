@@ -35,11 +35,11 @@ export function AttentionChips({
         </li>
       ))}
       {slots.overCap && <li className={`${CHIP} ${TONE.amber}`}>Over lowered cap</li>}
-      {slots.limits.map(({ runtime, runtimeLabel, limit }) => (
-        <li key={runtime ?? "__none__"} className={`${CHIP} gap-1 ${TONE.amber}`} title={limitNote(limit, (iso) => formatTime(iso))}>
+      {slots.limits.map(({ runtime, runtimeLabel, limit, account }) => (
+        <li key={`${runtime ?? "__none__"}/${account ?? ""}`} className={`${CHIP} gap-1 ${TONE.amber}`} title={limitNote(limit, (iso) => formatTime(iso))}>
           <RuntimeIcon runtime={limit.runtime} className="size-3.5" />
           <span>
-            {runtimeLabel} {limit.failure === "rate_limited" ? "rate limited" : "usage limit"} until {formatTime(limit.until)}
+            {runtimeLabel}{account === undefined ? "" : ` (${account})`} {limit.failure === "rate_limited" ? "rate limited" : "usage limit"} until {formatTime(limit.until)}
           </span>
         </li>
       ))}

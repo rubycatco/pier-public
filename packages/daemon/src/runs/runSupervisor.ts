@@ -24,6 +24,7 @@ import { join } from "node:path";
 
 import { parseWith, taskWorkspaceRequestSchema } from "@pier/shared/core";
 import {
+  SESSION_NOT_CARRIED,
   SIDE_QUESTION_LIMITS,
   type SideQuestionFailure,
   LOCAL_BACKGROUND_PATHS,
@@ -34,6 +35,7 @@ import {
   type BackgroundAnswer,
   type BackgroundProcessDto,
   type BuildVersion,
+  type ClaudeAccountRef,
   memoryRepositoryPath,
   type ApiErrorCode,
   type ApiErrorResponse,
@@ -48,6 +50,7 @@ import type { DaemonRelease, PierVersions } from "../release/pierVersions.ts";
 import { releasesForRun, sessionReleases } from "../release/sessionReleases.ts";
 import { gitMemory, type AgentMemory } from "../memory/agentMemory.ts";
 import { json, startRunProxy, type LocalRequest, type ProxyAnswer } from "../proxy/runProxy.ts";
+import { onClaudeAccount } from "../runtime/claudeAccounts.ts";
 import type { SignInGate } from "../runtime/loginGate.ts";
 import { loadRuntimeDriver } from "../runtime/oarAdapter.ts";
 import { taskStartPlace, type MadeWorkspace, type StartPlace } from "../workspaces/taskStartPlace.ts";
@@ -58,7 +61,7 @@ import {
   type EnsuredWorktree,
 } from "../workspaces/taskWorktree.ts";
 
-import type { ModelUsage, RunUsage, RuntimeDriver, RuntimeKind } from "../runtime/runtimeSession.ts";
+import { RuntimeRefusedError, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "../runtime/runtimeSession.ts";
 import type { DebugLogUse } from "./debugLog.ts";
 import { answerDebugReport } from "./debugReport.ts";
 import { killRunProcesses } from "./processSweep.ts";
@@ -179,6 +182,10 @@ export interface RunSpec {
   readonly taskRef?: string;
   /** The Task's `repo` label: the repository a new session of the Task starts in, when this machine lists it. */
   readonly repo?: string;
+  /** The Claude account chosen for it (`RunStartFrame.claude_account`): it runs on that one or not at all. */
+  readonly account?: ClaudeAccountRef;
+  /** The account the `resume` session is on, when it is another (`RunStartFrame.resume_account`). */
+  readonly resumeAccount?: ClaudeAccountRef;
 }
 
 export interface RunSupervisor {
@@ -468,7 +475,8 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
     const { runId } = spec;
     const idleLimitMs = spec.idleLimitMs ?? options.idleLimitMs ?? IDLE_LIMIT_MS;
     if (runs.has(runId)) throw new Error(`Run ${runId} is already running here.`);
-    const driver = await loadDriver(spec.runtime);
+    const loaded = await loadDriver(spec.runtime);
+    let driver = spec.account === undefined ? loaded : onClaudeAccount(loaded, pierHome, spec.account);
     const directory = await prepareRunDirectory({ pierHome, runId, cliEntry: options.cliEntry });
     const runToken = proxy.registerRun(runId);
     let start: StartPlace;
@@ -481,11 +489,17 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
       await rm(directory, { recursive: true, force: true });
       throw error;
     }
+    if (spec.resumeAccount !== undefined && (start.resume === undefined || spec.account === undefined)) {
+      // Not begun anew here: what a new session is told of the conversation so far is the server's to put together (T-2322).
+      const why = start.resume === undefined ? "The session cannot go on where it worked, so it was not brought to this account." : "The server named no account to bring the session to.";
+      driver = { ...driver, open: () => Promise.reject(new RuntimeRefusedError(SESSION_NOT_CARRIED, why)) };
+    }
     const transcript = await openTranscript(pierHome, runId);
     let supervised: SupervisedRun | undefined;
     const login = options.loginOf?.(spec.runtime);
     const session = new RunSession({
       // Each session the Run opens starts its runtime in the Run's sandbox, where there is one.
+      ...(spec.account === undefined ? {} : { endsWithFailedTurn: true }),
       driver: options.signalSandbox === true ? { ...driver, open: (opening, report) => driver.open({ ...opening, signalSandbox: { directory, pierHome } }, report) } : driver,
       ...(login === undefined ? {} : { login }),
       onLog: (entry) => transcript.append(entry),
@@ -521,6 +535,7 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
       ...(spec.model === undefined ? {} : { model: spec.model }),
       ...(spec.effort === undefined ? {} : { effort: spec.effort }),
       ...(start.resume === undefined ? {} : { resume: start.resume }),
+      ...(spec.resumeAccount === undefined ? {} : { resumeAccount: spec.resumeAccount }),
       ...(idleLimitMs === 0 ? {} : { idleLimitMs }),
       onEvent(event) {
         if (event.kind === "idle_limit") return stopInBackground(runId, "idle");
@@ -552,7 +567,7 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
   const sideQuestionsCalledOff = new AbortController();
   const askSideQuestion = async (runId: string, question: string, timeoutMs: number): Promise<SideQuestionResult> => {
     const run = runs.get(runId);
-    if (run === undefined || run.stopping !== undefined) return { outcome: "not_running", reason: "The Run is not running on this machine.", usage: null };
+    if (run === undefined || run.stopping !== undefined) return { outcome: "not_running", reason: "The Run is not running on this computer.", usage: null };
     if (run.driver.sideQuestion === undefined) {
       return { outcome: "unsupported", reason: "The Run's runtime cannot answer side questions.", usage: null };
     }
@@ -560,7 +575,7 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
     if (sessionId === undefined) return { outcome: "no_conversation", reason: "The Run has not begun its conversation yet.", usage: null };
     if (askedRuns.has(runId)) return { outcome: "busy", reason: "The Run is already answering a side question.", usage: null };
     if (askedRuns.size >= SIDE_QUESTIONS_AT_ONCE) {
-      return { outcome: "busy", reason: `This machine is already answering ${SIDE_QUESTIONS_AT_ONCE} side questions.`, usage: null };
+      return { outcome: "busy", reason: `This computer is already answering ${SIDE_QUESTIONS_AT_ONCE} side questions.`, usage: null };
     }
     askedRuns.add(runId);
     try {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { DEV_DATABASE_URL, localTestServerUrl } from "./testing.ts";
+import { checkDatabaseIsolation } from "./databaseIsolation.ts";
+import { createPgliteDatabase, DEV_DATABASE_URL, localTestServerUrl } from "./testing.ts";
 
 describe("localTestServerUrl", () => {
   it.each([
@@ -49,3 +50,14 @@ describe("localTestServerUrl", () => {
     expect(message).not.toContain("db.example.com");
   });
 });
+
+it("keeps each PGlite database's schema, rows and sequences to itself", async () => {
+  for (let copy = 0; copy < 2; copy++) {
+    const database = await createPgliteDatabase();
+    try {
+      await checkDatabaseIsolation(database.db);
+    } finally {
+      await database.close();
+    }
+  }
+}, 30_000);

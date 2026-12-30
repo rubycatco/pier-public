@@ -13,7 +13,8 @@
  * When it changes, browsers are told to refresh runs, and which Tasks (T-2118).
  */
 
-import type { RunnerPauseDto } from "@pier/shared/protocol";
+import type { ClaudeAccountObstacle, QueuedWakeDto, RunnerPauseDto } from "@pier/shared/protocol";
+import type { Delivery } from "./composeDelivery.ts";
 import type { PendingDeliveries } from "./runLifecycle.ts";
 import type { Wait } from "./wakeTraces.ts";
 import type { Need } from "./wake.ts";
@@ -29,8 +30,10 @@ export type WaitCause =
   | { readonly reason: "backoff"; readonly until: Date }
   /** The owner turned off this runtime on the machine. */
   | { readonly reason: "runtime_disabled"; readonly runnerId: string; readonly runtime: string }
-  /** The account of its runtime on its machine waits for a limit. */
-  | { readonly reason: "usage_limit"; readonly runnerId: string; readonly runtime: string }
+  /** The account of its runtime on its machine waits for a limit; of several in its order (accountOrder.ts), the one that can be used first, at `until`. */
+  | { readonly reason: "usage_limit"; readonly runnerId: string; readonly runtime: string; readonly account?: string | undefined; readonly until?: Date | undefined }
+  /** The Claude account chosen for it cannot be used on its machine (claudeAccounts.ts), by its name there; looked at again at `until`, if that is known. */
+  | { readonly reason: "account_unavailable"; readonly runnerId: string; readonly runtime: string; readonly account: string; readonly obstacle: ClaudeAccountObstacle; readonly until?: Date | undefined }
   /** As many Runs as the machine allows for the runtime are at work; for a Task, as many as allowed for Tasks. */
   | { readonly reason: "no_slot" | "no_task_slot"; readonly runnerId: string; readonly runtime: string }
   /** The agent's one Run outside its Tasks is at work in another conversation. */
@@ -45,11 +48,19 @@ export interface WaitingWake {
   readonly cause: WaitCause;
 }
 
-/** What a wait cause says besides its reason, for the record: `runner_id`, `runtime`, `until`, `run_id`. */
+/** What people are shown of a wait cause, in the list of Runs and on a Task. */
+export const causeShown = (cause: WaitCause): Pick<QueuedWakeDto, "reason" | "until" | "account" | "account_obstacle"> => ({
+  reason: cause.reason,
+  until: "until" in cause ? (cause.until?.toISOString() ?? null) : null,
+  ...("account" in cause && cause.account !== undefined ? { account: cause.account } : {}),
+  ...(cause.reason === "account_unavailable" ? { account_obstacle: cause.obstacle } : {}),
+});
+
+/** What a wait cause says besides its reason, for the record: `runner_id`, `runtime`, `until`, `run_id`, `account`. */
 export function detailOf(cause: WaitCause): Record<string, unknown> {
   const { reason: _reason, ...rest } = cause;
   return Object.fromEntries(
-    Object.entries(rest).map(([key, value]) => [key.replaceAll(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`), value instanceof Date ? value.toISOString() : value]),
+    Object.entries(rest).filter(([, value]) => value !== undefined).map(([key, value]) => [key.replaceAll(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`), value instanceof Date ? value.toISOString() : value]),
   );
 }
 
@@ -76,6 +87,12 @@ export function sourcesOf(need: Need, run: DeliveredRun | undefined, handed: Rea
   const unread = need.causes.filter((cause) => cause.convSeq > given).flatMap(({ id, carries }) => (carries === undefined ? [id] : [id, carries]));
   const failedRun = need.retry?.runId;
   return failedRun === undefined ? unread : [...new Set([...(handed.get(failedRun) ?? []), ...unread])];
+}
+
+/** The messages a delivery answers: what caused it, and for a turn done again, what the failed turn was handed. */
+export function answeredBy(need: Need, delivery: Pick<Delivery, "causes">, handed: ReadonlyMap<string, readonly string[]>): string[] {
+  const failedRun = need.retry?.runId;
+  return [...new Set([...(failedRun === undefined ? [] : (handed.get(failedRun) ?? [])), ...delivery.causes])];
 }
 
 /**

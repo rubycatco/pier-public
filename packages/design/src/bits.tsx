@@ -427,6 +427,7 @@ export const MESSAGE_ROW = {
   receipt: `${INLINE_QUIET_BUTTON} -mx-1.5 -my-px`,
   branches: "message-branches @container/branches mt-1.5",
   line: "release-line flex items-center gap-3",
+  lineWithMenu: "release-line flex items-center gap-6",
   fold: `${MESSAGE_FOLD} min-h-5 w-fit px-1 text-[11px] text-ink-500 hover:text-ink-900 pointer-coarse:-my-2 pointer-coarse:min-h-9 dark:text-ink-400 dark:hover:text-ink-50`,
   detail: "grid min-h-6 min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 rounded-md px-1 py-0.5 text-xs hover:bg-ink-50 focus-visible:outline-focus pointer-coarse:min-h-11 @md:grid-cols-[auto_minmax(0,1fr)_fit-content(35%)] dark:hover:bg-ink-800",
   branchFold: `${MESSAGE_FOLD} min-h-[25px] w-full px-1.5 text-xs text-ink-600 hover:bg-ink-50 aria-expanded:text-ink-900 pointer-coarse:min-h-[37px] dark:text-ink-300 dark:hover:bg-ink-800 dark:aria-expanded:text-ink-50`,

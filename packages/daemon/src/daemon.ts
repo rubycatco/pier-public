@@ -9,7 +9,6 @@
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 
 import {
   CACHE_COUNTS,
@@ -17,8 +16,6 @@ import {
   RUNTIME_USAGE_TIMING,
   type ModelUsageDto,
   type RuntimeLimitResetFrame,
-  type RuntimeUsageDto,
-  type RuntimeUsageRequestFrame,
   type RunActivityReport,
   type RunDeliverFrame,
   type RunEventFrame,
@@ -32,8 +29,9 @@ import {
   RUNNER_PROTOCOLS, SIDE_ANSWER_KEPT_MS,
   type RunStartFrame, type ServerFrame,
   STEERS_PER_END,
-  TASK_PR_WATCH_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, RUNTIME_LOGIN_FEATURE,
+  TASK_PR_WATCH_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_LOGIN_FEATURE,
   LIMIT_RESET_FEATURE, PANEL_RUN_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, TASK_PRS_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE,
+  CLAUDE_ACCOUNT_CHANGED, CLAUDE_ACCOUNTS_FEATURE, CLAUDE_HANDOVER_FEATURE,
   type TaskPrsRequestFrame, type TaskPrWatchRequestFrame, type TaskReviewMaterialRequestFrame,
   type TokenUsage, type WorkspaceSettleFrame,
 } from "@pier/shared/protocol";
@@ -45,12 +43,13 @@ import { connectToServer, leftToSend, type ServerLinkOptions } from "./link/serv
 import { timeLogLines } from "./logTimes.ts";
 import { createPanelRunner } from "./panels/panelRunner.ts";
 import { loadRuntimeDriver } from "./runtime/oarAdapter.ts";
-import { loginGates } from "./runtime/loginGate.ts";
-import { createRuntimeAccounts, type Exec } from "./runtime/runtimeAccounts.ts";
+import { loginGates, type LoginGate } from "./runtime/loginGate.ts";
 import { createRuntimeLogins, loginReportName } from "./runtime/runtimeLogins.ts";
-import { reportRuntimeModels, RUNTIME_MODELS_INTERVAL_MS, runtimeModelsLister } from "./runtimeModels.ts";
+import { followClaudeAccounts } from "./runtime/claudeAccounts.ts";
+import { fitted, LIST_MODELS_TIMEOUT_MS, reportRuntimeModels, RUNTIME_MODELS_INTERVAL_MS, runtimeModelsLister } from "./runtimeModels.ts";
+import { createUsageReads } from "./usageReads.ts";
 import { checkSandboxOnce } from "./runtime/sandboxCheck.ts";
-import { isRuntimeKind, RUNTIME_KINDS, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "./runtime/runtimeSession.ts";
+import { isRuntimeKind, RUNTIME_LIST, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "./runtime/runtimeSession.ts";
 import { pierVersions } from "./release/pierVersions.ts";
 import { DebugLog } from "./runs/debugLog.ts";
 import { IDLE_LIMIT_MS, type RunEvent, type RunSupervisorOptions, type StopReason } from "./runs/runSupervisor.ts";
@@ -60,9 +59,10 @@ import { contextOfRuns } from "./runs/contextParts.ts";
 import { createMcpReader } from "./runs/mcpCalls.ts";
 import { rememberPerFile } from "./runs/perFile.ts";
 import { rememberTranscripts } from "./runs/transcriptPlaces.ts";
-import { readTranscript } from "./runs/transcripts.ts";
+import { pruneTranscripts, readTranscript } from "./runs/transcripts.ts";
 import { createMachineReader, type MachineReading } from "./machine/machineReading.ts";
 import { DRAIN_STATUS_EVERY_MS, drainReport, removeDrainStatus, writeDrainStatus, type DrainReported } from "./service/drainStatus.ts";
+import { stepTimes } from "./stepTimes.ts";
 import { followMainCheckouts } from "./workspaces/mainCheckouts.ts";
 import { watchPullRequests } from "./workspaces/prWatch.ts";
 import { answerReleaseWatch } from "./workspaces/releaseWatch.ts";
@@ -88,8 +88,6 @@ export interface DaemonOptions {
   readonly buildSha?: string | undefined;
   /** How a runtime is loaded. Tests and the smoke check pass a scripted one. */
   readonly loadDriver?: (kind: RuntimeKind) => Promise<RuntimeDriver>;
-  /** How magpie and `claude auth status` are run to list and switch a runtime's accounts. Tests pass a scripted one. */
-  readonly accountsExec?: Exec;
   /** How an agent's memory is kept. Default: under git, exchanged with the server. */
   readonly openMemory?: RunSupervisorOptions["openMemory"];
   /** How long a session rests before it may be asked to tidy its agent's memory or shorten MEMORY.md. Default 10 seconds. */
@@ -116,6 +114,8 @@ export interface DaemonOptions {
   readonly machineReportMs?: number;
   /** How often the runtimes are asked again what they offer while connected. Default `RUNTIME_MODELS_INTERVAL_MS`. */
   readonly runtimeModelsMs?: number;
+  /** How often the folders of the Claude accounts are looked at. Default `CLAUDE_ACCOUNTS_LOOK_MS`. */
+  readonly claudeAccountsLookMs?: number;
 }
 
 export interface Daemon {
@@ -162,7 +162,6 @@ const wireUsageByModel = (parts: readonly ModelUsage[] | undefined): { by_model?
 
 const wireModel = (model: string | undefined): { model?: string } => (model === undefined || model === "" ? {} : { model: model.slice(0, 200) });
 
-const RUNTIME_LIST = new Intl.ListFormat("en", { type: "conjunction" }).format(RUNTIME_KINDS);
 
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const heartbeatMs = options.runHeartbeatMs ?? 20_000;
@@ -224,6 +223,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
 
   let linked = false;
   const wakeReports = createWakeReports({ connected: () => linked && link.connected, send: (frame) => link.send(frame), owed: () => background.owed(), taken: (ids) => background.taken(ids) });
+  const steps = stepTimes();
   // A change is sent as it happens; a connection that missed one gets the whole list with runner:ready.
   const background = await startBackgroundProcesses({
     pierHome: options.pierHome,
@@ -235,6 +235,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     grantWake: (runId) => wakeReports.grant(runId),
     ...(options.killGraceMs === undefined ? {} : { graceMs: options.killGraceMs }),
   });
+  steps.done("background processes");
 
   const debugLog = new DebugLog();
   const versions = pierVersions({
@@ -242,30 +243,31 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     runnerToken: options.runnerToken,
     daemon: { version: options.version, sha: options.buildSha },
   });
-  // The sign-ins of the runtimes, which a switch to another of the owner's accounts changes (runtimeAccounts.ts).
-  const accounts = createRuntimeAccounts({ gates: loginGates(), ...(options.accountsExec === undefined ? {} : { exec: options.accountsExec }) });
+  const gates = loginGates();
+  const gateOf = (runtime: string): LoginGate | undefined => gates.get(runtime);
   // Signing a runtime in by a code, also what became of one an earlier daemon left (runtimeLogins.ts).
   const outboxPath = join(options.pierHome, "outbox.json");
   const leftReports = leftToSend(outboxPath, options.runnerToken);
   const logins = await createRuntimeLogins({
     pierHome: options.pierHome, runner: runnerDigest(options.runnerToken),
-    gateOf: accounts.gateOf, settled: (runtime) => resetsByRuntime.get(runtime) ?? Promise.resolve(),
+    gateOf, settled: (runtime) => resetsByRuntime.get(runtime) ?? Promise.resolve(),
     signIn: async (runtime) => (isRuntimeKind(runtime) ? (await loadDriver(runtime)).signIn : undefined),
     reported: (loginId) => leftReports.has(loginReportName(loginId)),
     send: (frame, ended) => link.send(frame, ended ? { keep: true, repeatAs: loginReportName(frame.login_id) } : undefined),
     kept: () => link.flushed(),
     finishing: (work) => counted("accounts", work),
     onEnded(runtime) {
-      if (isRuntimeKind(runtime)) usageReads.delete(runtime);
+      usageReads.forget(runtime);
       runtimeModels.again();
     },
   });
+  steps.done("sign-ins");
   // Before the link exists, a Run taken over from an earlier daemon may report: held until there is one to send by.
   const early: [string, RunEvent][] = [];
   const linkMade = Promise.withResolvers<void>();
   const supervisor = await startRunProcesses({
     background,
-    loginOf: accounts.gateOf, loginUnsettled: logins.unsettled,
+    loginOf: gateOf, loginUnsettled: logins.unsettled,
     version: options.version,
     buildSha: options.buildSha,
     debugLog,
@@ -285,18 +287,26 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     ...(options.memoryTidyIntervalMs === undefined ? {} : { memoryTidyIntervalMs: options.memoryTidyIntervalMs }),
     ...(options.idleLimitMs === undefined ? {} : { idleLimitMs: options.idleLimitMs }),
   });
+  steps.done(`${supervisor.activity().length} Runs taken over`);
   // Before the server can give a Run taken over more to do: one still on an account signed out since must know.
   await logins.tookOver();
+  steps.done("Runs told of sign-ins");
+  console.info(`The start took ${steps.all()}.`);
+  // Nothing waits for it: a first look at thousands of files can take a busy disk half a minute (T-2376).
+  void pruneTranscripts(options.pierHome);
   /** The main checkouts Runs here may not change, moved on to their remote's default branch (T-1258). */
   const mainCheckouts = followMainCheckouts({ pierHome: options.pierHome });
   // Only where Runs have processes of their own, which are what is put in a sandbox: not in tests.
   const sandboxCheck = options.runProcess?.processEntry === undefined ? undefined : checkSandboxOnce({ pierHome: options.pierHome, onOpen: () => debugLog.recordSandboxOpen() });
 
   const panels = createPanelRunner({
-    pierHome: options.pierHome, loginOf: accounts.gateOf,
+    pierHome: options.pierHome, loginOf: gateOf,
     loadDriver,
     wireUsage,
-    send: (frame, sendOptions) => link.send(frame, sendOptions),
+    send(frame, sendOptions) {
+      if (frame.type === "panel:answer" && frame.error_class === CLAUDE_ACCOUNT_CHANGED) runtimeModels.again();
+      link.send(frame, sendOptions);
+    },
     connected: () => linked && link.connected,
     activityThrottleMs,
     ...(options.killGraceMs === undefined ? {} : { killGraceMs: options.killGraceMs }),
@@ -342,7 +352,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         background: background.list(),
         background_ended: background.ended(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
-        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, RUNTIME_LOGIN_FEATURE, LIMIT_RESET_FEATURE, PANEL_RUN_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE],
+        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_LOGIN_FEATURE, LIMIT_RESET_FEATURE, PANEL_RUN_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE, CLAUDE_ACCOUNTS_FEATURE, CLAUDE_HANDOVER_FEATURE],
         protocols: RUNNER_PROTOCOLS,
         ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
       };
@@ -420,8 +430,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   }
 
   /** What each runtime here offers: asked on each connection and every `runtimeModelsMs` (`runtimeModels.ts`). */
+  const claudeAccounts = followClaudeAccounts({ pierHome: options.pierHome, loadDriver, fitted, listTimeoutMs: LIST_MODELS_TIMEOUT_MS, changed: () => runtimeModels.again(), lookMs: options.claudeAccountsLookMs });
   const runtimeModels = reportRuntimeModels({
-    list: runtimeModelsLister(loadDriver, options.pierHome),
+    list: runtimeModelsLister(loadDriver, options.pierHome, LIST_MODELS_TIMEOUT_MS, claudeAccounts.report),
     connected: () => linked && link.connected,
     send: (frame) => link.send(frame),
     everyMs: options.runtimeModelsMs ?? RUNTIME_MODELS_INTERVAL_MS,
@@ -489,6 +500,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       }
       case "start_failed": {
         debugLog.record(runId, event.code);
+        if (event.code === CLAUDE_ACCOUNT_CHANGED) runtimeModels.again();
         const state = reportedRuns.get(runId);
         clearThrottle(state);
         if (state !== undefined) state.reportedSummary = null;
@@ -586,6 +598,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         ...(frame.resume === undefined ? {} : { resume: frame.resume }),
         ...(frame.task_ref === undefined ? {} : { taskRef: frame.task_ref }),
         ...(frame.repo === undefined ? {} : { repo: frame.repo }),
+        ...(frame.claude_account === undefined ? {} : { account: frame.claude_account }),
+        ...(frame.resume_account === undefined ? {} : { resumeAccount: frame.resume_account }),
       });
     } catch (error) {
       refuse("start_failed", error instanceof Error ? error.message : String(error));
@@ -703,40 +717,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     );
   }
 
-  /** One read of a runtime's account usage, by a process of the runtime's started now. */
-  async function usageNow(kind: RuntimeKind): Promise<RuntimeUsageDto> {
-    const timeoutMs = RUNTIME_USAGE_TIMING.readTimeoutMs;
-    try {
-      const driver = await loadDriver(kind);
-      if (driver.accountUsage === undefined) return { status: "unsupported", reason: "It cannot report its usage." };
-      // The adapter bounds the read itself; this is for one that hangs regardless.
-      const late = sleep(timeoutMs + 5_000, { status: "unavailable", reason: "It did not report its usage in time." } as const, { ref: false });
-      return await Promise.race([driver.accountUsage({ timeoutMs }), late]);
-    } catch (error) {
-      return { status: "unavailable", reason: (error instanceof Error ? error.message : String(error)).slice(0, 500) };
-    }
-  }
-
-  /** Answers every request that came while a runtime's usage was being read with the same read: the page may ask more than once. */
-  const usageReads = new Map<RuntimeKind, Promise<RuntimeUsageDto>>();
-  function readUsage(kind: RuntimeKind): Promise<RuntimeUsageDto> {
-    let read = usageReads.get(kind);
-    if (read === undefined) {
-      const started: Promise<RuntimeUsageDto> = usageNow(kind).finally(() => {
-        if (usageReads.get(kind) === started) usageReads.delete(kind);
-      });
-      read = started;
-      usageReads.set(kind, read);
-    }
-    return read;
-  }
-
-  async function sendUsage(frame: RuntimeUsageRequestFrame): Promise<void> {
-    const usage: RuntimeUsageDto = isRuntimeKind(frame.runtime)
-      ? await readUsage(frame.runtime)
-      : { status: "unavailable", reason: `This daemon runs ${RUNTIME_LIST}, not "${frame.runtime}".`.slice(0, 500) };
-    link.send({ type: "runtime:usage", request_id: frame.request_id, runtime: frame.runtime, usage });
-  }
+  const usageReads = createUsageReads({ pierHome: options.pierHome, loadDriver, send: (frame) => link.send(frame) });
 
   /** Resets of one runtime are spent one at a time. */
   const resetsByRuntime = new Map<string, Promise<void>>();
@@ -762,7 +743,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         timeoutMs: RUNTIME_USAGE_TIMING.resetTimeoutMs,
       });
       // A read under way began before the reset: the next request reads anew.
-      if (isRuntimeKind(frame.runtime)) usageReads.delete(frame.runtime);
+      usageReads.forget(frame.runtime);
       link.send(
         {
           type: "runtime:limit_reset_result",
@@ -890,7 +871,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         inRunOrder(frame.run_id, () => deliver(frame), "delivery_failed");
         break;
       case "run:stop":
-        stopInRunOrder(frame.run_id, frame.reason === "ended" ? "fenced" : "requested");
+        if (frame.when_quiet === true) inRunOrder(frame.run_id, async () => supervisor.retire(frame.run_id), "stop_failed");
+        else stopInRunOrder(frame.run_id, frame.reason === "ended" ? "fenced" : "requested");
         break;
       case "workspace:settle":
         counted("settles", () => settle(frame)).catch((error: unknown) => {
@@ -931,23 +913,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         void counted("sideQuestions", () => answerSideQuestion(frame));
         break;
       case "runtime:usage_request":
-        void sendUsage(frame);
+        void usageReads.answer(frame);
         break;
       case "runtime:limit_reset":
         spendReset(frame);
-        break;
-      case "runtime:account_request":
-        // Kept and sent again like a turn's end: a switch may have been made, and the server must learn so. An upgrade
-        // waits for it, so the daemon is not stopped between the switch and its answer.
-        counted("accounts", () =>
-          accounts.answer(frame, (result) => {
-            // A read under way may be of the account it was on: the next request reads anew.
-            if ((result.outcome === "switched" || result.outcome === "unknown") && isRuntimeKind(frame.runtime)) usageReads.delete(frame.runtime);
-            link.send(result, { keep: true, repeatAs: `account_result ${frame.request_id}` });
-          }),
-        ).catch((error: unknown) => {
-          console.error(`Answering account request ${frame.request_id} failed.`, error);
-        });
         break;
       case "runtime:login_request":
         void logins.request(frame);
@@ -1008,6 +977,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         clearInterval(heartbeat);
         clearInterval(machineReport);
         runtimeModels.close();
+        claudeAccounts.close();
         wakeReports.close();
         if (drain !== undefined) clearInterval(drain.timer);
         drain = undefined;

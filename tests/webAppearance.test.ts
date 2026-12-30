@@ -121,13 +121,13 @@ describeWeb("Device appearance", () => {
   }, 45_000);
 
   it("loads the wide harbor only for sign-in, and paints the words into the harbor of an empty Decisions page", async ({
-    web: { browser, server, signIn, workspace },
+    web: { browser, server, signInThroughForm, workspace },
   }) => {
     const context = await browser.newContext({ colorScheme: "light", serviceWorkers: "block" });
     try {
       const login = await context.newPage();
       const scene = login.waitForRequest(/\/assets\/dusk-wide-/);
-      await signIn(login);
+      await signInThroughForm(login);
       expect((await scene).url()).toContain("dusk-wide-light");
 
       const page = await context.newPage();

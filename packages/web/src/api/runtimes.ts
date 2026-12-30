@@ -1,22 +1,22 @@
-/** What the page asks of the runtimes on a computer: their usage, the accounts they may be on, and signing one in. */
+/** What the page asks of the runtimes on a computer: their usage, limit resets and sign-ins. */
 
 import {
   LIMIT_RESET_SERVER_WAIT_MS,
-  RUNTIME_ACCOUNT_TIMING,
   RUNTIME_LOGIN_TIMING,
+  RUNTIME_USAGE_TIMING,
   type LimitResetBody,
   type LimitResetResponse,
-  type RuntimeAccountsResponse,
   type RuntimeLoginResponse,
   type RuntimeUsageResponse,
 } from "@pier/shared/protocol";
 
 export interface RuntimesApi {
-  /** A runtime's account usage on a computer; `refresh` reads it again unless the last read is very recent. */
-  runtimeUsage(runnerId: string, runtime: string, refresh: boolean): Promise<RuntimeUsageResponse>;
+  /**
+   * A runtime's account usage on a computer; `refresh` reads it again unless the last read is very recent. `account`
+   * names one of its other Claude accounts.
+   */
+  runtimeUsage(runnerId: string, runtime: string, refresh: boolean, account?: string): Promise<RuntimeUsageResponse>;
   spendLimitReset(runnerId: string, runtime: string, body: LimitResetBody): Promise<LimitResetResponse>;
-  runtimeAccounts(runnerId: string, runtime: string): Promise<RuntimeAccountsResponse>;
-  switchRuntimeAccount(runnerId: string, runtime: string, account: string): Promise<RuntimeAccountsResponse>;
   /** The sign-in by a code that waits there, or the last that ended (protocol/runtimeLogins.ts). */
   runtimeLogin(runnerId: string, runtime: string): Promise<RuntimeLoginResponse>;
   /** Starts one, or joins the one that waits, and answers once there is a code or a reason why not. */
@@ -32,12 +32,12 @@ const at = (runnerId: string, what: string, runtime: string): string =>
 
 export function runtimesApi(call: Call): RuntimesApi {
   return {
-    runtimeUsage: (runnerId, runtime, refresh) => call("GET", `${at(runnerId, "runtime-usage", runtime)}${refresh ? "?refresh=true" : ""}`),
+    runtimeUsage: (runnerId, runtime, refresh, account) => {
+      const query = new URLSearchParams({ ...(refresh ? { refresh: "true" } : {}), ...(account === undefined ? {} : { account }) }).toString();
+      return call("GET", `${at(runnerId, "runtime-usage", runtime)}${query === "" ? "" : `?${query}`}`, undefined, RUNTIME_USAGE_TIMING);
+    },
     spendLimitReset: (runnerId, runtime, body) =>
       call("POST", `${at(runnerId, "runtime-usage", runtime)}/limit-reset`, body, { serverWaitMs: LIMIT_RESET_SERVER_WAIT_MS }),
-    runtimeAccounts: (runnerId, runtime) => call("GET", at(runnerId, "runtime-accounts", runtime), undefined, RUNTIME_ACCOUNT_TIMING),
-    switchRuntimeAccount: (runnerId, runtime, account) =>
-      call("POST", `${at(runnerId, "runtime-accounts", runtime)}/switch`, { account }, RUNTIME_ACCOUNT_TIMING),
     runtimeLogin: (runnerId, runtime) => call("GET", at(runnerId, "runtime-logins", runtime)),
     startRuntimeLogin: (runnerId, runtime) =>
       call("POST", at(runnerId, "runtime-logins", runtime), undefined, { serverWaitMs: RUNTIME_LOGIN_TIMING.codeWaitMs }),

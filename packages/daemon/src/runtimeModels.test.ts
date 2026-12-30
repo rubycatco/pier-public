@@ -10,8 +10,8 @@ import { reportRuntimeModels, runtimeModelsLister } from "./runtimeModels.ts";
 
 const GOOD: RuntimeCatalogDto = { status: "ok", models: [{ id: "opus", default: true }], side_question: true };
 const NEWER: RuntimeCatalogDto = { status: "ok", models: [{ id: "opus", default: true }, { id: "fable" }], side_question: true };
-const SIGNED_OUT: RuntimeCatalogDto = { status: "unavailable", reason: "It is not logged in on this machine.", signed_out: true };
-const MISSING: RuntimeCatalogDto = { status: "unavailable", reason: "It is not installed on this machine." };
+const SIGNED_OUT: RuntimeCatalogDto = { status: "unavailable", reason: "It is not logged in on this computer.", signed_out: true };
+const MISSING: RuntimeCatalogDto = { status: "unavailable", reason: "It is not installed on this computer." };
 const NEVER: Promise<RuntimeCatalogDto> = new Promise(() => {});
 
 /** A lister whose claude answers each listing with the next of `answers` (a catalog, an error to throw, or `NEVER`). */

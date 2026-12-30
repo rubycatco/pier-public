@@ -15,10 +15,10 @@ import {
   useManagedAgents,
   useManagedChannels,
   useNow,
-  useRefreshWhenLimitsEnd,
   useRunners,
   useRuns,
 } from "./session.ts";
+import { useRefreshWhenAccountsReturn, useRefreshWhenLimitsEnd } from "./useRefreshWhenBack.ts";
 import { Agents } from "./ManageAgents.tsx";
 import { Channels } from "./ManageChannels.tsx";
 import { ComputerPane } from "./ComputerPane.tsx";
@@ -37,6 +37,7 @@ function useManagement(section: ManageSection | undefined) {
   const queuedWakes = runsQuery.data?.queued ?? [];
   const limits = runsQuery.data?.limits ?? [];
   useRefreshWhenLimitsEnd(limits);
+  useRefreshWhenAccountsReturn(agentsQuery.data?.agents ?? []);
   const nowMs = useNow(true);
   const [agentFilter, setAgentFilter] = useState<AgentListFilter>(DEFAULT_AGENT_LIST_FILTER);
   const [agentFilterOpen, setAgentFilterOpen] = useState(false);

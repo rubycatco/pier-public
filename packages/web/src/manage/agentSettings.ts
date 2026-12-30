@@ -1,5 +1,6 @@
-import type { AgentRole, AgentRuntime, ManagedAgentDto, RunnerDto, UpdateAgentBody } from "@pier/shared/protocol";
+import type { AgentRole, AgentRuntime, ClaudeAccountRef, ManagedAgentDto, RunnerDto, UpdateAgentBody } from "@pier/shared/protocol";
 
+import { sameOrder } from "../agents/claudeAccounts.ts";
 import { descriptionChange } from "./agentDescription.ts";
 
 interface AgentSettings {
@@ -9,6 +10,8 @@ interface AgentSettings {
   readonly role: AgentRole;
   readonly runnerId: string;
   readonly description: string;
+  /** The Claude accounts set for it, in order; none for its computer's default. */
+  readonly accounts: readonly ClaudeAccountRef[];
 }
 
 export function agentSettings(agent: ManagedAgentDto, description: string | null): AgentSettings {
@@ -19,6 +22,7 @@ export function agentSettings(agent: ManagedAgentDto, description: string | null
     role: agent.role ?? "member",
     runnerId: agent.runner_id ?? "",
     description: description ?? "",
+    accounts: agent.claude_accounts ?? [],
   };
 }
 
@@ -28,7 +32,7 @@ export function agentChange(
   edited: Omit<AgentSettings, "runnerId">,
   runner: Pick<RunnerDto, "id" | "name"> | undefined,
 ): UpdateAgentBody {
-  const { runtime, model, effort, role, description } = edited;
+  const { runtime, model, effort, role, description, accounts } = edited;
   const switching = runtime !== "" && runtime !== opened.runtime;
   const tuning = model !== opened.model || effort !== opened.effort;
   return {
@@ -37,6 +41,8 @@ export function agentChange(
     ...(switching || model !== opened.model ? { model } : {}),
     ...(switching || effort !== opened.effort ? { effort } : {}),
     ...(runner !== undefined && runner.id !== opened.runnerId ? { runner: runner.name } : {}),
+    // Only when the owner chose others: neither another edit nor a move to another computer changes whose accounts it uses.
+    ...(sameOrder(opened.accounts, accounts) ? {} : { claude_accounts: accounts }),
     ...(role === opened.role ? {} : { role }),
     ...descriptionChange(opened.description, description),
   };

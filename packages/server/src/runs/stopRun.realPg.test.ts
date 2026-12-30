@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { MessageDto, RunDeliverFrame, ServerFrame, TokenUsage } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { obligations, runs } from "../db/schema.ts";
+import { actors, obligations, runs } from "../db/schema.ts";
 import { createRealPgDatabase, emptyDatabase, runsOf, seedWorkspace, type RealPgDatabase, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
@@ -120,9 +120,9 @@ describe("a turn stopped by a person", () => {
         .orderBy(obligations.causeSeq)
     ).map((row) => row.id);
 
+  const waiting = async (): Promise<number> => ((await database.db.execute(WAITERS)) as { readonly rows: readonly unknown[] }).rows.length;
   /** Does both while the Run's row is held, so that they take it in this order. */
   async function inThisOrder(one: () => Promise<unknown>, other: () => Promise<unknown>): Promise<void> {
-    const waiting = async (): Promise<number> => ((await database.db.execute(WAITERS)) as { readonly rows: readonly unknown[] }).rows.length;
     let both: Promise<unknown>[] = [];
     await database.db.transaction(async (tx) => {
       await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, runId)).for("update");
@@ -269,6 +269,21 @@ describe("a turn stopped by a person", () => {
     now = new Date(now.getTime() + 3_600_000);
     expect(await handedSince(before)).toBeUndefined();
     expect(await owed()).toEqual([]);
+  });
+
+  it("is handed more only once a change that ends it and then changes its agent is through: neither waits for the other", async () => {
+    await atWork();
+    const before = deliveries().length;
+    let sending: Promise<unknown> | undefined;
+    // As archiving the agent, moving it and changing its runtime lock (agentArchive.ts): the Run, then the agent.
+    await database.db.transaction(async (tx) => {
+      await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, runId)).for("update");
+      sending = api.send(world.owner, dm, { content: "Look at the backups", force: true }).then(() => orchestrator.reconcile());
+      await expect.poll(waiting).toBe(1);
+      await tx.update(actors).set({ model: "claude-sonnet-5-6" }).where(eq(actors.id, world.agentId));
+    });
+    await sending;
+    expect(deliveries().slice(before).map((each) => each.run_id)).toEqual([runId]);
   });
 
   describe("as its runtime takes what was handed into it", () => {

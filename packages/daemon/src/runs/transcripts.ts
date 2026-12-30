@@ -3,7 +3,7 @@
  * one `RunLogEntry` per line, in order (docs/DESIGN.md §8, item 11). They outlive
  * their Run, whose own directory goes when it stops, and are sent to the server
  * only when someone asks (`run:logs_request`); they are never uploaded otherwise.
- * One not written for `TRANSCRIPT_DAYS` (30) is deleted when a daemon starts.
+ * One not written for `TRANSCRIPT_DAYS` (30) is deleted once a daemon has started.
  *
  * An entry is an input (mid-turn deliveries included), a text, readable
  * reasoning, a tool call (one entry at its end: name, input, output, success,
@@ -120,12 +120,14 @@ async function entriesIn(file: string, start: number, end: number): Promise<RunL
   }
 }
 
-/** Deletes the transcripts last written more than `TRANSCRIPT_DAYS` ago. */
+/** Deletes the transcripts last written more than `TRANSCRIPT_DAYS` ago. One that cannot be is left for the next time, and said. */
 export async function pruneTranscripts(pierHome: string, now = Date.now()): Promise<void> {
   const names = await readdir(directoryOf(pierHome)).catch(() => []);
+  const failed: unknown[] = [];
   for (const name of names) {
     const file = join(directoryOf(pierHome), name);
     const { mtimeMs } = await stat(file).catch(() => ({ mtimeMs: now }));
-    if (now - mtimeMs > TRANSCRIPT_DAYS * 24 * 60 * 60 * 1_000) await rm(file, { force: true });
+    if (now - mtimeMs > TRANSCRIPT_DAYS * 24 * 60 * 60 * 1_000) await rm(file, { force: true }).catch((error: unknown) => failed.push(error));
   }
+  if (failed.length > 0) console.error(`Deleting ${failed.length} old transcripts failed; the next daemon tries again. The first:`, failed[0]);
 }

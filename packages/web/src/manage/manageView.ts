@@ -20,8 +20,9 @@ import {
 } from "@pier/shared/protocol";
 
 import { runtimeName } from "../agents/agentDetails.ts";
+import { agentAccounts, CLAUDE, heldLabel, heldWithoutLimit, limitHolding, waitsForUsage, type HeldAccounts } from "../agents/claudeAccounts.ts";
 import { formatChannelAttentionCounts, type ChannelWithAttention } from "../channels/channelDetails.ts";
-import { WAKE_WAIT_LABEL } from "../runs/activity.ts";
+import { awaitsUsageCheck, wakeWaitLabel } from "../runs/activity.ts";
 import type { ComputerRuntimeSlotGroup } from "../runs/slots.ts";
 
 type ManageTone = "emerald" | "amber" | "neutral";
@@ -157,6 +158,8 @@ interface ComputerLimitAlert {
   readonly runtime: string | null;
   readonly runtimeLabel: string;
   readonly limit: CredentialLimitDto;
+  /** Which account it is, where the runtime has several there. */
+  readonly account?: string | undefined;
 }
 
 interface ComputerSlotSummary {
@@ -184,9 +187,7 @@ export function summarizeComputerSlotGroups(
     if (group.counts !== null && (group.counts.overTaskLimit || group.counts.overTotalLimit)) {
       overCap = true;
     }
-    if (group.limit !== null) {
-      limits.push({ runtime: group.runtime, runtimeLabel: group.label, limit: group.limit });
-    }
+    for (const { limit, account } of group.limits) limits.push({ runtime: group.runtime, runtimeLabel: group.label, limit, account });
   }
 
   return { atWorkCount, queuedCount, overCap, limits };
@@ -211,7 +212,7 @@ export function buildAgentsSectionSummary(views: readonly ManagedAgentView[]): A
     if (view.queued.length > 0) waitingCount += 1;
     if (view.needsAttention) {
       attentionCount += 1;
-      const isLimited = view.usageLimit !== null || view.queued.some((wake) => wake.reason === "usage_limit");
+      const isLimited = view.usageLimit !== null || (view.accountsHeld !== null && waitsForUsage(view.accountsHeld)) || view.queued.some((wake) => wake.reason === "usage_limit");
       if (isLimited) limitedCount += 1;
     }
   }
@@ -314,7 +315,10 @@ export interface ManagedAgentView {
   readonly working: ManagedAgentWorkingSummary | null;
   readonly queued: readonly ManagedAgentQueuedSummary[];
   readonly idleCount: number;
+  /** The limit it waits for, as its runtime reported it, while no account it may use can be used. */
   readonly usageLimit: CredentialLimitDto | null;
+  /** Its Claude accounts, while none can be used and no such limit says why (`accountProblem`). */
+  readonly accountsHeld: HeldAccounts | null;
   readonly configIssue: string | null;
   readonly isActive: boolean;
   readonly needsAttention: boolean;
@@ -384,27 +388,30 @@ export function buildManagedAgentViews({
     const idleCount = agentRuns.length - activeRuns.length;
     const working = summarizeAgentWorking(activeRuns);
 
-    const agentQueued = queued
-      .filter((wake) => wake.agent_handle === agent.handle)
+    const agentWakes = queued.filter((wake) => wake.agent_handle === agent.handle);
+    const agentQueued = agentWakes
       .toSorted((a, b) => Date.parse(a.since) - Date.parse(b.since))
       .map(
         (wake): ManagedAgentQueuedSummary => ({
           reason: wake.reason,
-          label: WAKE_WAIT_LABEL[wake.reason],
+          label: wakeWaitLabel(wake),
           forTask: wake.for_task,
           conversation: wake.conversation,
           until: wake.until,
         }),
       );
 
+    const accounts = agent.runtime === CLAUDE && runner !== undefined ? agentAccounts(agent.claude_accounts, runner, activeLimits, nowMs) : undefined;
     const usageLimit =
-      agent.runtime === null || agent.runner_name === null
-        ? null
+      accounts !== undefined
+        ? limitHolding(accounts)
         : (activeLimits.find(
             (limit) =>
               limit.runtime === agent.runtime &&
+              limit.account === undefined &&
               (agent.runner_id != null ? limit.runner_id === agent.runner_id : limit.runner_name === agent.runner_name),
           ) ?? null);
+    const accountsHeld = (accounts && heldWithoutLimit(accounts)) ?? null;
 
     let runnerStateNote: ManagedAgentView["runnerStateNote"] = null;
     if (runner !== undefined) {
@@ -424,16 +431,17 @@ export function buildManagedAgentViews({
     }
 
     const isActive = working !== null || agentQueued.length > 0;
-    const hasHardWakeBlock = agentQueued.some(
+    const hasHardWakeBlock = agentWakes.some(
       (wake) =>
         wake.reason === "no_runner" ||
         wake.reason === "runner_offline" ||
         wake.reason === "runner_paused" ||
         wake.reason === "runtime_disabled" ||
         wake.reason === "backoff" ||
-        wake.reason === "usage_limit",
+        wake.reason === "usage_limit" ||
+        (wake.reason === "account_unavailable" && !awaitsUsageCheck(wake)),
     );
-    const needsAttention = configIssue !== null || usageLimit !== null || hasHardWakeBlock;
+    const needsAttention = configIssue !== null || usageLimit !== null || accountsHeld !== null || hasHardWakeBlock;
 
     return {
       agent,
@@ -449,6 +457,7 @@ export function buildManagedAgentViews({
       queued: agentQueued,
       idleCount,
       usageLimit,
+      accountsHeld,
       configIssue,
       isActive,
       needsAttention,
@@ -511,6 +520,7 @@ function matchesAgentSearch(view: ManagedAgentView, tokens: readonly string[]): 
     view.working?.label,
     ...view.queued.map((wake) => wake.label),
     view.configIssue,
+    view.accountsHeld === null ? null : heldLabel(view.accountsHeld),
     view.usageLimit === null ? null : view.usageLimit.failure === "rate_limited" ? "rate limited" : "usage limit",
   ]);
 }

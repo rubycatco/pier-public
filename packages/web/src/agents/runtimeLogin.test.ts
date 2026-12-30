@@ -146,11 +146,11 @@ describe("the account in use", () => {
 });
 
 describe("the runtimes with a card", () => {
-  const out = { status: "unavailable", reason: "It is not logged in on this machine.", signed_out: true } as const;
+  const out = { status: "unavailable", reason: "It is not logged in on this computer.", signed_out: true } as const;
   const ok = { status: "ok", models: [] } as const;
 
   it("take the daemon's word for one signed in nowhere, not that it is unavailable", () => {
-    expect([out, ok, { status: "unavailable", reason: "It is not installed on this machine." } as const, undefined].map(listedSignedOut)).toEqual([true, false, false, false]);
+    expect([out, ok, { status: "unavailable", reason: "It is not installed on this computer." } as const, undefined].map(listedSignedOut)).toEqual([true, false, false, false]);
   });
 
   it("are those signed in, and one signed in nowhere that Pier signs in by a code", () => {
@@ -158,7 +158,7 @@ describe("the runtimes with a card", () => {
   });
 
   it("are not one that is not installed, or that the owner turned off", () => {
-    expect(usageCards({ runtimes: { grok: { status: "unavailable", reason: "It is not installed on this machine." } } })).toEqual([]);
+    expect(usageCards({ runtimes: { grok: { status: "unavailable", reason: "It is not installed on this computer." } } })).toEqual([]);
     expect(usageCards({ runtimes: { grok: out, codex: ok }, disabled_runtimes: ["grok", "codex"] })).toEqual([]);
     expect(usageCards({ runtimes: null })).toEqual([]);
   });

@@ -3,10 +3,9 @@
  * bucketed by calendar day in a chosen IANA time zone and broken down by model, agent, runtime, and computer.
  *
  * Uses the exact same per-Run counting and pricing rules as `agentUsage.ts` (`countsOfRun`, `costOf`,
- * `sumTokens`, `sumCosts`), attributing each Run to the calendar day it started.
+ * `sumSplitTokens`, `sumCosts`). Tokens count on the calendar day they were used, by the rule Day recap shares
+ * (`spentByDay.ts`). A Run counts on each day it used tokens and once in the period total.
  */
-
-import { and, eq, gte, isNotNull, lt } from "drizzle-orm";
 
 import {
   WORKSPACE_USAGE_PERIODS,
@@ -23,20 +22,20 @@ import {
 import { requireOwnerOrAgent } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
-import { actors, panelRuns, runners, runs, type ModelTokens } from "../db/schema.ts";
+import type { ModelTokens } from "../db/schema.ts";
 import { InvalidRequestError } from "../errors.ts";
 import {
   costOf,
   countsOfModel,
-  countsOfRun,
   less,
   NO_COUNTS,
   spentNothing,
   sumCosts,
-  sumTokens,
+  sumSplitTokens,
   type Counts,
 } from "./cost.ts";
 import { CURRENT_PRICE_VERSION, normalizeModel } from "./prices.ts";
+import { spentByDay } from "./spentByDay.ts";
 
 const PERIOD_DAYS: Readonly<Record<WorkspaceUsagePeriod, number>> = {
   "7d": 7,
@@ -183,8 +182,12 @@ export function startOfDayInZone(dateKey: string, formatter: Intl.DateTimeFormat
   return new Date(highSec * 1_000);
 }
 
+/** What a Run spent on one day, or one model's share of it. */
 interface Contribution {
-  readonly countsList: readonly Counts[];
+  readonly runId: string;
+  readonly counts: Counts;
+  /** What it is made up of, as far as the runtime told it apart. */
+  readonly parts: readonly Counts[];
   readonly cost: UsageCost;
 }
 
@@ -199,6 +202,8 @@ interface SeriesMeta {
   readonly runner_name: string | null;
 }
 
+const NO_SERIES = { model: null, agent_handle: null, agent_display_name: null, agent_avatar_seed: null, runtime: null, runner_name: null } as const;
+
 function addCounts(a: Counts, b: Counts): Counts {
   return {
     input: a.input + b.input,
@@ -210,8 +215,8 @@ function addCounts(a: Counts, b: Counts): Counts {
 
 function summaryOf(items: readonly Contribution[]): UsageSummaryDto {
   return {
-    runs: items.length,
-    tokens: sumTokens(items.flatMap((item) => item.countsList)),
+    runs: new Set(items.map((item) => item.runId)).size,
+    tokens: sumSplitTokens(items),
     cost: sumCosts(items.map((item) => item.cost)),
   };
 }
@@ -228,8 +233,9 @@ function compareSummaries(aKey: string, a: UsageSummaryDto, bKey: string, b: Usa
   return aKey.localeCompare(bKey);
 }
 
-/** Splits one Run's spending across normalized models, plus `no_model` for any unattributed or sub-agent share. */
+/** Splits what one Run spent on a day across normalized models, plus `no_model` for any unattributed or sub-agent share. */
 function modelSlicesOfRun(
+  runId: string,
   counts: Counts,
   byModel: readonly ModelTokens[],
   priceVersion: string | null,
@@ -256,7 +262,9 @@ function modelSlicesOfRun(
         key: NO_MODEL_KEY,
         model: null,
         contribution: {
-          countsList: [counts],
+          runId,
+          counts,
+          parts: [counts],
           cost: spentNothing(counts) ? { usd: 0, status: "complete" } : { usd: null, status: "unknown" },
         },
       },
@@ -271,7 +279,9 @@ function modelSlicesOfRun(
       key: `model:${model}`,
       model,
       contribution: {
-        countsList: parts,
+        runId,
+        counts: totalCounts,
+        parts,
         cost: sumCosts(costs),
       },
     });
@@ -282,7 +292,7 @@ function modelSlicesOfRun(
     slices.push({
       key: NO_MODEL_KEY,
       model: null,
-      contribution: { countsList: [remainder], cost: { usd: null, status: "unknown" } },
+      contribution: { runId, counts: remainder, parts: [remainder], cost: { usd: null, status: "unknown" } },
     });
   }
 
@@ -338,7 +348,6 @@ class DimensionAccumulator {
   }
 }
 
-/** Today counts the lifetime of every Run that started in the window, including idle time. */
 interface UsageQuery {
   readonly period?: string | undefined;
   readonly tz?: string | undefined;
@@ -378,62 +387,9 @@ async function readWorkspaceUsage(
 
   const todayKey = wallPartsInZone(now, formatter).dateKey;
   const dateKeys = Array.from({ length: dayCount }, (_, index) => shiftDateKey(todayKey, index - (dayCount - 1)));
-  const firstDayKey = dateKeys[0]!;
-  const tomorrowKey = shiftDateKey(todayKey, 1);
-  const since = startOfDayInZone(firstDayKey, formatter);
-  const until = startOfDayInZone(tomorrowKey, formatter);
-
-  const found = await db
-    .select({
-      id: runs.id,
-      startedAt: runs.startedAt,
-      agentHandle: actors.handle,
-      agentDisplayName: actors.displayName,
-      agentAvatarSeed: actors.avatarSeed,
-      runnerId: runners.id,
-      runnerName: runners.name,
-      runtime: runs.runtime,
-      model: runs.model,
-      priceVersion: runs.priceVersion,
-      inputTokens: runs.inputTokens,
-      inputNewTokens: runs.inputNewTokens,
-      cacheReadTokens: runs.cacheReadTokens,
-      cacheWriteTokens: runs.cacheWriteTokens,
-      outputTokens: runs.outputTokens,
-      usageByModel: runs.usageByModel,
-    })
-    .from(runs)
-    .innerJoin(actors, eq(actors.id, runs.agentId))
-    .innerJoin(runners, eq(runners.id, runs.runnerId))
-    .where(and(gte(runs.startedAt, since), lt(runs.startedAt, until)))
-    .orderBy(runs.startedAt, runs.id);
-
-  const foundPanels = await db
-    .select({
-      id: panelRuns.id,
-      startedAt: panelRuns.startedAt,
-      runnerId: panelRuns.runnerId,
-      runnerName: runners.name,
-      runtime: panelRuns.runtime,
-      model: panelRuns.model,
-      priceVersion: panelRuns.priceVersion,
-      inputTokens: panelRuns.inputTokens,
-      inputNewTokens: panelRuns.inputNewTokens,
-      cacheReadTokens: panelRuns.cacheReadTokens,
-      cacheWriteTokens: panelRuns.cacheWriteTokens,
-      outputTokens: panelRuns.outputTokens,
-      usageByModel: panelRuns.usageByModel,
-    })
-    .from(panelRuns)
-    .leftJoin(runners, eq(runners.id, panelRuns.runnerId))
-    .where(
-      and(
-        gte(panelRuns.startedAt, since),
-        lt(panelRuns.startedAt, until),
-        isNotNull(panelRuns.inputNewTokens),
-      ),
-    )
-    .orderBy(panelRuns.startedAt, panelRuns.id);
+  const dayStarts = dateKeys.map((date) => startOfDayInZone(date, formatter));
+  const since = dayStarts[0]!;
+  const until = startOfDayInZone(shiftDateKey(todayKey, 1), formatter);
 
   const allContributions: Contribution[] = [];
   const dayContributions = new Map<string, Contribution[]>(dateKeys.map((date) => [date, []]));
@@ -442,177 +398,47 @@ async function readWorkspaceUsage(
   const runtimes = new DimensionAccumulator();
   const computers = new DimensionAccumulator();
 
-  for (const row of found) {
-    const rawDateKey = wallPartsInZone(row.startedAt, formatter).dateKey;
-    const dateKey = dayContributions.has(rawDateKey)
-      ? rawDateKey
-      : rawDateKey < firstDayKey
-        ? firstDayKey
-        : todayKey;
-    const agentKey = `agent:${row.agentHandle}`;
-    const counts = countsOfRun(row);
-    const byModel = row.usageByModel ?? [];
-    const cost = costOf({ counts, byModel }, row.priceVersion);
-    const modelSlices = modelSlicesOfRun(counts, byModel, row.priceVersion);
-    const wholeRun: Contribution = {
-      countsList: modelSlices.flatMap((slice) => slice.contribution.countsList),
-      cost,
+  for (const run of await spentByDay(db, { days: dayStarts, end: until, now })) {
+    const { agent } = run;
+    const runtimeId = run.runtime !== null && run.runtime.trim() !== "" ? run.runtime.trim().toLowerCase() : null;
+    const agentMeta: SeriesMeta = {
+      ...NO_SERIES,
+      key: agent === null ? HEADLESS_PANELS_SERIES_KEY : `agent:${agent.handle}`,
+      dimension: "agent",
+      agent_handle: agent?.handle ?? null,
+      agent_display_name: agent === null ? "Headless panels" : agent.displayName,
+      agent_avatar_seed: agent?.avatarSeed ?? null,
+    };
+    const runtimeMeta: SeriesMeta = {
+      ...NO_SERIES,
+      key: runtimeId === null ? NO_RUNTIME_KEY : `runtime:${runtimeId}`,
+      dimension: "runtime",
+      runtime: runtimeId,
+    };
+    const computerMeta: SeriesMeta = {
+      ...NO_SERIES,
+      key: run.runnerId === null ? NO_COMPUTER_KEY : `computer:${run.runnerId}`,
+      dimension: "computer",
+      runner_name: run.runnerName,
     };
 
-    allContributions.push(wholeRun);
-    dayContributions.get(dateKey)?.push(wholeRun);
-
-    agents.add(
-      dateKey,
-      {
-        key: agentKey,
-        dimension: "agent",
-        model: null,
-        agent_handle: row.agentHandle,
-        agent_display_name: row.agentDisplayName,
-        agent_avatar_seed: row.agentAvatarSeed,
-        runtime: null,
-        runner_name: null,
-      },
-      wholeRun,
-    );
-
-    const runtimeId = row.runtime !== null && row.runtime.trim() !== "" ? row.runtime.trim().toLowerCase() : null;
-    runtimes.add(
-      dateKey,
-      {
-        key: runtimeId === null ? NO_RUNTIME_KEY : `runtime:${runtimeId}`,
-        dimension: "runtime",
-        model: null,
-        agent_handle: null,
-        agent_display_name: null,
-        agent_avatar_seed: null,
-        runtime: runtimeId,
-        runner_name: null,
-      },
-      wholeRun,
-    );
-
-    computers.add(
-      dateKey,
-      {
-        key: `computer:${row.runnerId}`,
-        dimension: "computer",
-        model: null,
-        agent_handle: null,
-        agent_display_name: null,
-        agent_avatar_seed: null,
-        runtime: null,
-        runner_name: row.runnerName,
-      },
-      wholeRun,
-    );
-
-    for (const slice of modelSlices) {
-      models.add(
-        dateKey,
-        {
-          key: slice.key,
-          dimension: "model",
-          model: slice.model,
-          agent_handle: null,
-          agent_display_name: null,
-          agent_avatar_seed: null,
-          runtime: null,
-          runner_name: null,
-        },
-        slice.contribution,
-      );
-    }
-  }
-
-  for (const row of foundPanels) {
-    if (row.inputNewTokens === null) continue;
-    const rawDateKey = wallPartsInZone(row.startedAt, formatter).dateKey;
-    const dateKey = dayContributions.has(rawDateKey)
-      ? rawDateKey
-      : rawDateKey < firstDayKey
-        ? firstDayKey
-        : todayKey;
-    const counts = countsOfRun({
-      inputTokens: row.inputTokens,
-      inputNewTokens: row.inputNewTokens,
-      cacheReadTokens: row.cacheReadTokens,
-      cacheWriteTokens: row.cacheWriteTokens,
-      outputTokens: row.outputTokens ?? 0,
-    });
-    const byModel = row.usageByModel ?? [];
-    const cost = costOf({ counts, byModel }, row.priceVersion);
-    const modelSlices = modelSlicesOfRun(counts, byModel, row.priceVersion);
-    const wholeRun: Contribution = {
-      countsList: modelSlices.flatMap((slice) => slice.contribution.countsList),
-      cost,
-    };
-
-    allContributions.push(wholeRun);
-    dayContributions.get(dateKey)?.push(wholeRun);
-
-    agents.add(
-      dateKey,
-      {
-        key: HEADLESS_PANELS_SERIES_KEY,
-        dimension: "agent",
-        model: null,
-        agent_handle: null,
-        agent_display_name: "Headless panels",
-        agent_avatar_seed: null,
-        runtime: null,
-        runner_name: null,
-      },
-      wholeRun,
-    );
-
-    const runtimeId = row.runtime.trim() !== "" ? row.runtime.trim().toLowerCase() : null;
-    runtimes.add(
-      dateKey,
-      {
-        key: runtimeId === null ? NO_RUNTIME_KEY : `runtime:${runtimeId}`,
-        dimension: "runtime",
-        model: null,
-        agent_handle: null,
-        agent_display_name: null,
-        agent_avatar_seed: null,
-        runtime: runtimeId,
-        runner_name: null,
-      },
-      wholeRun,
-    );
-
-    computers.add(
-      dateKey,
-      {
-        key: row.runnerId === null ? NO_COMPUTER_KEY : `computer:${row.runnerId}`,
-        dimension: "computer",
-        model: null,
-        agent_handle: null,
-        agent_display_name: null,
-        agent_avatar_seed: null,
-        runtime: null,
-        runner_name: row.runnerName ?? null,
-      },
-      wholeRun,
-    );
-
-    for (const slice of modelSlices) {
-      models.add(
-        dateKey,
-        {
-          key: slice.key,
-          dimension: "model",
-          model: slice.model,
-          agent_handle: null,
-          agent_display_name: null,
-          agent_avatar_seed: null,
-          runtime: null,
-          runner_name: null,
-        },
-        slice.contribution,
-      );
+    for (const { day, spent } of run.parts) {
+      const dateKey = dateKeys[day]!;
+      const modelSlices = modelSlicesOfRun(run.id, spent.counts, spent.byModel, run.priceVersion);
+      const whole: Contribution = {
+        runId: run.id,
+        counts: spent.counts,
+        parts: modelSlices.flatMap((slice) => slice.contribution.parts),
+        cost: costOf(spent, run.priceVersion),
+      };
+      allContributions.push(whole);
+      dayContributions.get(dateKey)?.push(whole);
+      agents.add(dateKey, agentMeta, whole);
+      runtimes.add(dateKey, runtimeMeta, whole);
+      computers.add(dateKey, computerMeta, whole);
+      for (const slice of modelSlices) {
+        models.add(dateKey, { ...NO_SERIES, key: slice.key, dimension: "model", model: slice.model }, slice.contribution);
+      }
     }
   }
 

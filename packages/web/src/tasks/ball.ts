@@ -7,7 +7,7 @@ import type { BallOn, BallState } from "@pier/shared/protocol";
 
 import { asksOf } from "./asks.ts";
 import type { TaskCard } from "./board.ts";
-import { WAKE_WAIT_LABEL } from "../runs/activity.ts";
+import { wakeWaitLabel } from "../runs/activity.ts";
 import { backAt, commandLabel, elapsed, returnLabel, waitAge } from "./liveLabels.ts";
 import { splitWaitingPrompt } from "./waitingPrompt.ts";
 
@@ -109,7 +109,7 @@ function told(card: TaskCard, { now, activity, zone }: BallOptions): Told {
     }
     case "queue": {
       const queued = card.queued;
-      return { next: "Start when it can", who: queued?.agent_handle ?? task.assignee, waitingOn: queued === undefined || queued.reason === "busy" ? "its other work" : WAKE_WAIT_LABEL[queued.reason] };
+      return { next: "Start when it can", who: queued?.agent_handle ?? task.assignee, waitingOn: queued === undefined || queued.reason === "busy" ? "its other work" : wakeWaitLabel(queued) };
     }
     case "pr": {
       const prs = task.watched_prs ?? [];

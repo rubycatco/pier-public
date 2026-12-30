@@ -25,7 +25,7 @@ import { AGENT_RUNTIMES, type DaemonFrame } from "@pier/shared/protocol";
 
 import { fakeServer } from "../../daemon/src/link/testing.ts";
 import { readActiveRunIds } from "../../daemon/src/runs/activeRuns.ts";
-import { endRunProcesses } from "../../daemon/src/runs/host/runProcesses.ts";
+import { endRunProcesses } from "../../daemon/src/runs/host/endRunProcesses.ts";
 import { findRunProcesses } from "../../daemon/src/runs/processSweep.ts";
 import { PI_PACKAGES_MINIMUM } from "../../daemon/src/runtime/piPackages.ts";
 

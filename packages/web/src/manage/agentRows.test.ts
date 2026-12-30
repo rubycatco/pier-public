@@ -50,14 +50,14 @@ describe("an agent's waits", () => {
     const t1 = conversation("c1", "T-1");
     const t5 = conversation("c5", "T-5");
     const groups = groupQueuedWaits([
-      wait("Machine offline", t1),
+      wait("Computer offline", t1),
       wait("Usage limit", t5),
-      wait("Machine offline", t5),
-      wait("Machine offline", t1),
-      wait("Machine offline", null),
+      wait("Computer offline", t5),
+      wait("Computer offline", t1),
+      wait("Computer offline", null),
     ]);
     expect(groups.map((g) => [g.label, g.conversations.map((c) => c.target)])).toEqual([
-      ["Machine offline", ["T-1", "T-5"]],
+      ["Computer offline", ["T-1", "T-5"]],
       ["Usage limit", ["T-5"]],
     ]);
   });

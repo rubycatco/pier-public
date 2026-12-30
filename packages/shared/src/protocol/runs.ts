@@ -2,6 +2,7 @@
 
 import type { ActorDto } from "./actors.ts";
 import type { ConversationBackgroundDto } from "./background.ts";
+import type { ClaudeAccountObstacle } from "./claudeAccounts.ts";
 import type { ConversationDto } from "./conversations.ts";
 import type { RunLogEntry, RunnerPauseDto, TokenUsage } from "./daemonFrames.ts";
 import type { DocBeingEditedDto } from "./docs.ts";
@@ -16,6 +17,8 @@ export interface RunDto {
   readonly runner_name: string;
   /** The harness that runs the agent, such as `claude` or `codex`; null when none is set. */
   readonly runtime: string | null;
+  /** The name of the Claude account it is on; absent for the computer's own sign-in, and from older servers. */
+  readonly account?: string | undefined;
   /** True when the Run works on a Task (`runs.task_id IS NOT NULL`), without naming the Task when hidden. */
   readonly for_task: boolean;
   readonly status: ActiveRunStatus;
@@ -105,6 +108,8 @@ export interface CredentialLimitDto {
   readonly runner_id: string;
   readonly runner_name: string;
   readonly runtime: string;
+  /** What the account is called where the runtime has several there (claudeAccounts.ts); absent for the computer's own sign-in. */
+  readonly account?: string | undefined;
   /** `quota`: a usage limit, until it resets. `rate_limited`: short throttling. */
   readonly failure: "quota" | "rate_limited";
   /** The runtime's own name for the limit, such as `five_hour`, where it said. */
@@ -125,12 +130,13 @@ export interface CredentialLimitDto {
  * - `runtime_disabled`: the owner turned off the agent's runtime on its computer.
  * - `runner_paused`: its machine is connected but paused (`paused_by`), and is given no new work until it is resumed.
  * - `backoff`: its last Run in the conversation failed; it is tried again at `until`.
- * - `usage_limit`: the account of its runtime on its machine waits for a limit (see `limits`).
+ * - `usage_limit`: the account it uses waits for a limit (see `limits`), which `account` names as there.
+ * - `account_unavailable`: the Claude account chosen for it (`account`) cannot be used on its machine, by `account_obstacle`.
  * - `no_slot`: as many Runs as the machine allows for the runtime are at work (`held_by`).
  * - `no_task_slot`: as many Runs of Tasks as the machine allows are at work (`held_by`); the last slot is kept for what is not a Task.
  * - `busy`: the agent's one Run outside its Tasks is at work in another conversation (`held_by`).
  */
-export const WAKE_WAIT_REASONS = ["no_runner", "runner_offline", "runner_paused", "runtime_disabled", "backoff", "usage_limit", "no_slot", "no_task_slot", "busy"] as const;
+export const WAKE_WAIT_REASONS = ["no_runner", "runner_offline", "runner_paused", "runtime_disabled", "backoff", "usage_limit", "account_unavailable", "no_slot", "no_task_slot", "busy"] as const;
 export type WakeWaitReason = (typeof WAKE_WAIT_REASONS)[number];
 
 /** Something that needs an agent and got no Run in the server's last pass. */
@@ -149,8 +155,14 @@ export interface QueuedWakeDto {
   readonly reason: WakeWaitReason;
   /** When the oldest message that needs the agent there was sent. */
   readonly since: string;
-  /** For `backoff`: when the agent is tried again. */
+  /**
+   * For `backoff`: when the agent is tried again. For `usage_limit` and `account_unavailable` of an agent with Claude accounts
+   * of its own: when `account`, the one that can be used soonest, may be used or is looked at again, if that is known.
+   */
   readonly until: string | null;
+  /** For `usage_limit` and `account_unavailable`: the account's name, absent for the computer's own sign-in with `usage_limit`. */
+  readonly account?: string | undefined;
+  readonly account_obstacle?: ClaudeAccountObstacle | undefined;
   /** For `runner_paused`: who paused the machine. Absent from a server older than it, and for other reasons. */
   readonly paused_by?: RunnerPauseDto["by"] | undefined;
   /** Ids of the Runs at work that it waits for, oldest first: for `no_slot` and `no_task_slot` those holding the slots, for `busy` the agent's Run. */

@@ -1,7 +1,7 @@
 import { AGENT_RUNTIMES, isRunAtWork, type ManagedAgentDto, type QueuedWakeDto, type RunDto, type RunnerDto } from "@pier/shared/protocol";
 import { runtimeName } from "../agents/agentDetails.ts";
-import { WAKE_WAIT_LABEL } from "../runs/activity.ts";
-import type { ComputerAttention, comparisonRows } from "./computerSummary.ts";
+import { wakeWaitLabel, type WaitsFor } from "../runs/activity.ts";
+import { quotaKey, type AccountReading, type ComputerAttention } from "./computerSummary.ts";
 import type { summarizeComputerSlotGroups } from "./manageView.ts";
 
 /** One agent on the map: how many of its Runs are at work there, and what a conversation waiting for it there waits for. */
@@ -77,7 +77,7 @@ export function buildComputerMap({
   readonly runners: readonly RunnerDto[];
   readonly agents: readonly Assignment[];
   readonly runs: readonly Pick<RunDto, "agent_handle" | "runner_id" | "runtime" | "status">[] | undefined;
-  readonly queued: readonly Pick<QueuedWakeDto, "agent_handle" | "runner_id" | "reason">[];
+  readonly queued: readonly (WaitsFor & Pick<QueuedWakeDto, "agent_handle" | "runner_id">)[];
 }): ComputerMap {
   const live = agents.filter((agent) => agent.archived_at == null);
   const placedHandles = new Set<string>();
@@ -86,7 +86,7 @@ export function buildComputerMap({
     (runs ?? []).filter((run) => run.runner_id === runnerId && run.agent_handle === handle && isRunAtWork(run.status)).length;
   const waitingOn = (runnerId: string | null, handle: string) => {
     const wake = queued.find((one) => one.agent_handle === handle && (one.runner_id === runnerId || one.runner_id === null));
-    return wake === undefined ? null : WAKE_WAIT_LABEL[wake.reason];
+    return wake === undefined ? null : wakeWaitLabel(wake);
   };
 
   const computers = runners.map((runner): MapComputer => {
@@ -119,6 +119,9 @@ export function buildComputerMap({
   return { computers, unplaced };
 }
 
+/** `team: 12% left this week`, where the runtime has several accounts there. */
+const named = (account: string | undefined, text: string): string => (account === undefined ? text : `${account}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`);
+
 /**
  * The marks of the computer list (T-707), each put on the node it is about: a weekly quota or an account limit
  * on its runtime, memory, disk, the daemon and a lowered cap on the computer. Runtime marks drop the runtime's name,
@@ -134,31 +137,34 @@ export function placeAttention({
 }: {
   readonly online: boolean;
   readonly items: readonly ComputerAttention[];
-  readonly rows: readonly Pick<ReturnType<typeof comparisonRows>[number], "runtime" | "quota">[];
+  readonly rows: readonly { readonly runtime: string; readonly readings: readonly Pick<AccountReading, "account" | "quota">[] }[];
   readonly slots: Pick<ReturnType<typeof summarizeComputerSlotGroups>, "overCap" | "limits">;
   /** The runtimes drawn under this computer. */
   readonly drawn: readonly (string | null)[];
   formatWhen(iso: string): string;
 }): { readonly computer: readonly ComputerAttention[]; readonly runtimes: ReadonlyMap<string | null, readonly ComputerAttention[]> } {
   const onNode = (runtime: string | null) => drawn.includes(runtime);
-  const computer = items.filter((item) => !item.key.startsWith("quota-") || !onNode(item.key.slice("quota-".length)));
+  const computer = items.filter((item) => item.runtime === undefined || !onNode(item.runtime));
   const runtimes = new Map<string | null, ComputerAttention[]>();
   const add = (runtime: string | null, item: ComputerAttention) => runtimes.set(runtime, [...(runtimes.get(runtime) ?? []), item]);
   if (online) {
-    for (const { runtime, quota } of rows) {
+    for (const { runtime, readings } of rows) {
       if (!onNode(runtime)) continue;
-      const title = quota === undefined || quota.reset === "—" ? undefined : `Resets in ${quota.reset}`;
-      if (quota?.level === "full") add(runtime, { key: `quota-${runtime}`, text: "Weekly quota used up", tone: "amber", title });
-      else if (quota?.level === "high") add(runtime, { key: `quota-${runtime}`, text: `${quota.remaining} left this week`, tone: "amber", title });
+      for (const { account, quota } of readings) {
+        const key = quotaKey(runtime, account);
+        const title = quota === undefined || quota.reset === "—" ? undefined : `Resets in ${quota.reset}`;
+        if (quota?.level === "full") add(runtime, { key, text: named(account, "Weekly quota used up"), tone: "amber", title });
+        else if (quota?.level === "high") add(runtime, { key, text: named(account, `${quota.remaining} left this week`), tone: "amber", title });
+      }
     }
   }
   if (slots.overCap) computer.push({ key: "over-cap", text: "Over lowered cap", tone: "amber" });
-  for (const { runtime, runtimeLabel: label, limit } of slots.limits) {
+  for (const { runtime, runtimeLabel: label, limit, account } of slots.limits) {
     const kind = limit.failure === "rate_limited" ? "rate limited" : "usage limit";
     const until = `until ${formatWhen(limit.until)}`;
-    const key = `limit-${runtime ?? ""}`;
-    if (onNode(runtime)) add(runtime, { key, text: `${kind === "rate limited" ? "Rate limited" : "Usage limit"} ${until}`, tone: "amber" });
-    else computer.push({ key, text: `${label} ${kind} ${until}`, tone: "amber" });
+    const key = `limit-${runtime ?? ""}${account === undefined ? "" : `/${account}`}`;
+    if (onNode(runtime)) add(runtime, { key, text: named(account, `${kind === "rate limited" ? "Rate limited" : "Usage limit"} ${until}`), tone: "amber" });
+    else computer.push({ key, text: `${label}${account === undefined ? "" : ` (${account})`} ${kind} ${until}`, tone: "amber" });
   }
   return { computer, runtimes };
 }

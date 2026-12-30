@@ -23,19 +23,23 @@
  * owns all Runs.
  */
 
-import { and, asc, eq, gte, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { isDeepStrictEqual } from "node:util";
+
+import { and, eq, gte, inArray, isNull, notInArray, sql } from "drizzle-orm";
 
 import {
   ACTIVE_RUN_STATUSES,
   AT_WORK_RUN_STATUSES,
+  CLAUDE_ACCOUNTS_FEATURE,
+  CLAUDE_HANDOVER_FEATURE,
   DEFAULT_TASK_SLOTS,
   formatDuration,
   IDLE_REPORT_MS,
   isRunAtWork,
   RUN_LEASE_MS,
   type ActiveRunStatus,
+  type ClaudeAccountsReport,
   type MessageDto,
-  type RunDeliverFrame,
   type RunEventFrame,
   type RunnerDrainingFrame,
   type RunnerDrainFrame,
@@ -55,6 +59,7 @@ import {
   STEER_FEATURE,
   PANEL_RUN_FEATURE,
   TASK_REPO_LABEL,
+  SESSION_NOT_CARRIED,
 } from "@pier/shared/protocol";
 
 import { operations, timeTick } from "../slowOperations.ts";
@@ -62,27 +67,29 @@ import { isRootOfConversation, root, targetFor, visibleTo } from "../conversatio
 import { isFollowedByChoice } from "../conversations/readState.ts";
 import type { DaemonConnection } from "../daemon/daemonHub.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
-import { lockChannelArchiveShared } from "../db/locks.ts";
 import { runnerKeyOf } from "../actors/handles.ts";
-import { actors, conversations, messages, panelRuns, readStates, runners, runs, tasks, type SessionStart } from "../db/schema.ts";
+import { actors, conversations, messages, panelRuns, readStates, runners, runs, type SessionStart } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { markReadMessages, markReceived, type ReceiptChanges } from "../messages/receipts.ts";
-import { carriedBy, composeDelivery, type Delivery } from "./composeDelivery.ts";
+import { composeDelivery } from "./composeDelivery.ts";
 import { disabledRuntimesOf, slotCounter } from "./runnerConfig.ts";
 import { createRunActivityRegistry, type RunActivityRegistry } from "./runActivity.ts";
 import { liftPause, pauseColumns, pauseOf, protocolsOf, setPause, speaksWith, type LiftOutcome, type PauseChange, type PauseOutcome, type PauseToLift } from "./runnerPause.ts";
-import { createWaitingWakesRegistry, detailOf, sourcesOf, waitingFor, waitsFor, type WaitCause, type WaitingWake, type WaitingWakesRegistry } from "./waitingWakes.ts";
+import { answeredBy, createWaitingWakesRegistry, detailOf, sourcesOf, waitingFor, waitsFor, type WaitCause, type WaitingWake, type WaitingWakesRegistry } from "./waitingWakes.ts";
 import { forgetSettled } from "../obligations/owed.ts";
 import { recallUnanswered } from "../obligations/recall.ts";
 import { switchFinisher } from "../obligations/switch.ts";
 import { createTraceRecorder, forgetOldTraces, sourcesHandedTo, type TraceEntry, type Wait } from "./wakeTraces.ts";
+import { createAccountChoice, type ChoosingAgent, type ShownAccounts } from "./accountChoice.ts";
+import { NO_ACCOUNT_USAGE, type AccountUsages } from "./accountUsage.ts";
+import { accountOfRun, createClaudeAccounts, isOnAccount, type WantedAccount } from "./claudeAccounts.ts";
 import {
   clearLimit,
   credentialKeyOf,
-  credentialOfRun,
-  isLimitFailure,
+  endLimitRunOutBy,
   limitedCredentials,
   limitNotice,
+  reachedLimit,
   recordLimit,
   type LimitPolicy,
   type ReachedLimit,
@@ -90,6 +97,8 @@ import {
 import {
   acknowledgeDeliveries,
   addPending,
+  admittedAt,
+  beganAnewInstead,
   advancesDeliveries,
   deliverySeqOf,
   DEFAULT_FRESH_SESSION_POLICY,
@@ -97,6 +106,7 @@ import {
   handedInto,
   keepForRetry,
   lastSessionOf,
+  NOT_CARRIED,
   lastDeliverySeq,
   recordContext,
   pendingOf,
@@ -106,6 +116,7 @@ import {
   splitPending,
   takenInto,
   tooLargeForEveryWakes,
+  type AdmittedRun,
   type EndedRun,
   type FreshSessionPolicy,
   type PendingDeliveries,
@@ -128,7 +139,8 @@ import {
 } from "./wake.ts";
 import { agentsWokenBy } from "./notWoken.ts";
 import { withActiveTarget } from "./activeTarget.ts";
-import { letSteerGo, steerNamed } from "./namedSteer.ts";
+import { letSteerGo, steerNamed, type SteeredRun } from "./namedSteer.ts";
+import { channelRootOf, deliveryFrame, stillCarried, stillOpen, stillPicks, taskAsItStands } from "./stillStands.ts";
 
 export interface OrchestratorConfig extends FailurePolicy, LimitPolicy {
   /** A Run that nothing is heard of for this long is ended as failed. */
@@ -186,6 +198,8 @@ export interface OrchestratorOptions {
   readonly onReceiptsChanged?: (conversationId: string) => void;
   /** Something new was recorded of what messages led to (wakeTraces.ts). */
   readonly onTraced?: () => void;
+  /** What the Claude accounts in an agent's order have used. Without it none is used. */
+  readonly accountUsage?: AccountUsages;
 }
 
 /** What the daemon says again on its next connection unless a `runner:welcome` answered it: a welcome must mean it was recorded. */
@@ -238,8 +252,16 @@ export interface Orchestrator {
   runtimeEnabled(runnerId: string, runtime: string): boolean;
   /** While the runner is paused, which Runs its daemon last said keep it from coming to rest; undefined when it has not said. */
   drainOf(runnerId: string): RunnerDrain | undefined;
-  /** The runner's runtime was switched to another account (runtimeAccounts.ts): its old account's waits end, in order with its frames. */
+  /** The runner's runtime was signed in to another account (runtimeLogins.ts): its old account's waits end, in order with its frames. */
   accountSwitched(runnerId: string, runtime: string): Promise<void>;
+  /**
+   * A daemon said which Claude accounts are on its computer, in order with its frames (claudeAccounts.ts). Resolves to
+   * the names whose sign-in is new, another or gone: what else is kept of those is to be dropped.
+   */
+  claudeAccountsReported(runnerId: string, report: ClaudeAccountsReport): Promise<readonly string[]>;
+  /** Whether the runner's daemon, as now connected, can be told which Claude account to use. */
+  knowsClaudeAccounts(runnerId: string): boolean;
+  claudeAccountsShown(): Promise<ShownAccounts>;
   /** Only daemons that report a default can apply the owner's idle limit. */
   defaultIdleStopMinutes(runnerId: string): number | undefined;
   /** A message was stored. Running agents that should know are told; a pass follows. */
@@ -256,7 +278,7 @@ export interface Orchestrator {
   stop(): Promise<void>;
 }
 
-interface LiveRun {
+interface LiveRun extends AdmittedRun {
   readonly id: string;
   readonly agentId: string;
   readonly taskId: string | null;
@@ -268,11 +290,9 @@ interface LiveRun {
   readonly lastContextTokens: number | null;
 }
 
-interface Agent {
+interface Agent extends ChoosingAgent {
   readonly id: string;
   readonly handle: string;
-  readonly runtime: string | null;
-  readonly model: string | null;
   readonly effort: string | null;
   readonly defaultRunnerId: string | null;
 }
@@ -294,46 +314,6 @@ const wait = (cause: WaitCause): Served => ({ kind: "wait", cause });
 /** How often questions left unanswered are looked for. */
 const RECALL_EVERY_MS = 30_000;
 
-/** The messages a delivery answers: what caused it, and for a turn done again, what the failed turn was handed. */
-function answeredBy(need: Need, delivery: Delivery, handed: ReadonlyMap<string, readonly string[]>): string[] {
-  const failedRun = need.retry?.runId;
-  return [...new Set([...(failedRun === undefined ? [] : (handed.get(failedRun) ?? [])), ...delivery.causes])];
-}
-
-/**
- * Returns the governing channel id when `conversationId` is a channel, private channel, or thread under one.
- * Docs and Task workrooms stay operational when their Home channel is archived, so they are intentionally excluded.
- * Also undefined for a thread deleted since it was weighed: `stillCarried` then finds it gone.
- */
-async function channelRootOf(executor: DbPool | DbTx, conversationId: string): Promise<string | undefined> {
-  const [row] = await executor
-    .select({ id: root.id, kind: conversations.kind, rootKind: root.kind })
-    .from(conversations)
-    .innerJoin(root, isRootOfConversation)
-    .where(eq(conversations.id, conversationId));
-  return row !== undefined &&
-    (row.kind === "channel" || row.kind === "private" || row.kind === "thread") &&
-    (row.rootKind === "channel" || row.rootKind === "private")
-    ? row.id
-    : undefined;
-}
-
-/**
- * Whether the conversation, and every message whose words `delivery` carries or that caused it, are still there, held
- * so until the transaction ends. The owner may have deleted a thread since the delivery was put together
- * (conversations/threadDelete.ts), taking its messages and the words of the one it was under: then this pass hands
- * nothing over, and the next one puts together what is there. Taken last, after every other lock, as the deletion
- * takes these rows last (its L6), and compared by id, not number: the message a thread was under keeps its number.
- */
-async function stillCarried(tx: DbTx, conversationId: string, delivery: Delivery): Promise<boolean> {
-  const [conversation] = await tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.id, conversationId)).for("key share");
-  if (conversation === undefined) return false;
-  const ids = carriedBy(delivery);
-  if (ids.length === 0) return true;
-  const held = await tx.select({ id: messages.id }).from(messages).where(inArray(messages.id, ids)).orderBy(asc(messages.id)).for("key share");
-  return held.length === ids.length;
-}
-
 export function createOrchestrator({
   db,
   send,
@@ -348,6 +328,7 @@ export function createOrchestrator({
   waitingWakes = createWaitingWakesRegistry(),
   onReceiptsChanged,
   onTraced,
+  accountUsage = NO_ACCOUNT_USAGE,
 }: OrchestratorOptions): Orchestrator {
   const config: OrchestratorConfig = { ...DEFAULT_ORCHESTRATOR_CONFIG, ...overrides };
   const traces = createTraceRecorder({ db, now: () => config.now(), onRecorded: onTraced });
@@ -361,9 +342,11 @@ export function createOrchestrator({
    * Runners whose daemon has said `runner:ready` on its current connection: whether it said it is shutting down
    * (`runner:draining`), whether it speaks a protocol version of the server's, and its pause (runnerPause.ts).
    */
-  // `drain`: its daemon's last `runner:drain` for the pause it is under now, on this connection (T-737).
-  type ReadyRunner = { disabled: readonly string[]; draining: boolean; speaks: boolean; idleDefault: number | undefined; freshSession: boolean; steers: boolean; pause: RunnerPauseDto | undefined; pauseKnown: boolean; drain?: RunnerDrain | undefined };
+  // `drain`: its daemon's last `runner:drain` for the pause it is under now, on this connection (T-737). `leaving`: the
+  // Runs it was told to end once at rest, being on an account no longer wanted (`heldByAccount`).
+  type ReadyRunner = { disabled: readonly string[]; draining: boolean; speaks: boolean; idleDefault: number | undefined; freshSession: boolean; steers: boolean; pause: RunnerPauseDto | undefined; pauseKnown: boolean; drain?: RunnerDrain | undefined; knowsAccounts: boolean; carries: boolean; leaving: Set<string> };
   const readyRunners = new Map<string, ReadyRunner>();
+  const claudeAccounts = createClaudeAccounts(db);
   let queue: Promise<unknown> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
   let passWaiting = false;
@@ -427,8 +410,20 @@ export function createOrchestrator({
   };
   const acceptsRuns = (runnerId: string): boolean => notTakingWork(runnerId) === undefined;
   /** Whether a turn of `runtime` on the runner may be steered into (T-1462): as a notice may reach it, by a daemon that says `steer`. */
-  const steersInto = (runnerId: string, runtime: string | null): boolean =>
-    acceptsRuns(runnerId) && readyRunners.get(runnerId)?.steers === true && (runtime === null || runtimeEnabled(runnerId, runtime));
+  const steersInto = async (run: SteeredRun): Promise<boolean> =>
+    acceptsRuns(run.runnerId) && readyRunners.get(run.runnerId)?.steers === true && (run.runtime === null || (runtimeEnabled(run.runnerId, run.runtime) && (await accountChoice.keeps(run))));
+
+  const limitsNow = () => limitedCredentials(db, config.now());
+  const accountChoice = createAccountChoice({
+    accountsOn: claudeAccounts.on,
+    offered: claudeAccounts.offered,
+    usages: accountUsage,
+    daemonKnows: (runnerId) => readyRunners.get(runnerId)?.knowsAccounts,
+    carriesSessions: (runnerId) => readyRunners.get(runnerId)?.carries === true,
+    takesWork: (runnerId) => acceptsRuns(runnerId) && runtimeEnabled(runnerId, "claude"),
+    limitsNow,
+    now: () => config.now(),
+  });
 
   /**
    * Sends on the connection the runner said it was `ready` on, and on no later one, where the daemon has said how things
@@ -476,12 +471,13 @@ export function createOrchestrator({
         model: actors.model,
         effort: actors.effort,
         defaultRunnerId: actors.defaultRunnerId,
+        claudeAccounts: actors.claudeAccounts,
       })
       .from(actors)
       .where(inArray(actors.id, agentIds));
     const liveRuns = await selectLiveRuns(inArray(runs.agentId, agentIds));
     const slots = slotCounter(db, config.defaultTaskSlots);
-    const limited = await limitedCredentials(db, config.now());
+    const limited = await limitsNow();
     const waiting: WaitingWake[] = [];
     const waits: Wait[] = [];
 
@@ -505,14 +501,15 @@ export function createOrchestrator({
       const run = liveRuns.find((candidate) => candidate.agentId === agent.id && candidate.taskId === oldest.taskId);
       // An account waiting for a limit begins no turn: what its agents have to do stays here until it may be used.
       const runnerId = run?.runnerId ?? agent.defaultRunnerId;
-      if (agent.runtime !== null && runnerId !== null && limited.has(credentialKeyOf(runnerId, agent.runtime))) {
-        const cause: WaitCause = { reason: "usage_limit", runnerId, runtime: agent.runtime };
+      const account = await accountChoice.of(runnerId, agent, limited, run !== undefined && isRunAtWork(run.status) ? run : undefined);
+      if (agent.runtime !== null && runnerId !== null && account?.limited !== undefined) {
+        const cause: WaitCause = { reason: "usage_limit", runnerId, runtime: agent.runtime, ...(account.account === undefined ? {} : { account: account.account }), until: account.limited.until };
         waiting.push(...waitingFor(wanted, cause));
         waits.push(...waitsFor(wanted, run, handed, cause.reason, detailOf(cause)));
         continue;
       }
       try {
-        const served = await serve(agent, wanted, run, slots);
+        const served = await serve(agent, wanted, run, slots, account);
         if (served?.kind === "wait") {
           waiting.push(...waitingFor(wanted, served.cause));
           waits.push(...waitsFor(wanted, run, handed, served.cause.reason, detailOf(served.cause)));
@@ -589,20 +586,23 @@ export function createOrchestrator({
     wanted: readonly Need[],
     run: LiveRun | undefined,
     slots: ReturnType<typeof slotCounter>,
+    account: WantedAccount | undefined,
   ): Promise<Served> {
     const computer = run?.runnerId ?? agent.defaultRunnerId;
     if (computer !== null && agent.runtime !== null && readyRunners.get(computer)?.disabled.includes(agent.runtime)) {
       return wait({ reason: "runtime_disabled", runnerId: computer, runtime: agent.runtime });
     }
     const oldest = wanted[0] as Need;
-    if (run === undefined) return startRun(agent, oldest, slots);
+    const held = computer === null || agent.runtime === null || account === undefined ? undefined : heldByAccount(computer, agent.runtime, account, run);
+    if (held !== undefined) return wait(held);
+    if (run === undefined) return startRun(agent, oldest, slots, account);
 
     const here = wanted.find((need) => need.conversationId === run.targetConversationId);
     if (run.status === "idle") {
       if (here !== undefined) return deliverInto(run, agent, here, slots);
       // Its process is waiting in another conversation. That session ends; this one gets its own.
       await stopRun(run.id, "stopped", { reason: "other_conversation", for: oldest });
-      return startRun(agent, oldest, slots);
+      return startRun(agent, oldest, slots, account);
     }
     // At work. What a person says in its conversation reaches the turn in flight;
     // what agents say waits for the turn to end. Other conversations wait for their own Run.
@@ -612,9 +612,31 @@ export function createOrchestrator({
     return notTaking === undefined ? undefined : wait(notTaking);
   }
 
-  async function startRun(agent: Agent, need: Need, slots: ReturnType<typeof slotCounter>): Promise<Served> {
+  /**
+   * What keeps the agent waiting by the account it is to use: the account cannot be used now, or its live Run is on
+   * another, or on an earlier sign-in to the same. That Run is given nothing more, not even what waits for its turn to
+   * end. Its daemon ends it once it has nothing left to do, and the next Run is on the account wanted.
+   */
+  function heldByAccount(runnerId: string, runtime: string, account: WantedAccount, run: LiveRun | undefined): WaitCause | undefined {
+    const { unavailable: obstacle, ref, until } = account;
+    const leaves = run !== undefined && !isOnAccount(account, run) ? run : undefined;
+    if (obstacle === undefined && leaves === undefined) return undefined;
+    const notTaking = notTakingWork(runnerId);
+    if (notTaking !== undefined) return notTaking;
+    if (obstacle !== undefined) return { reason: "account_unavailable", runnerId, runtime, account: ref?.name ?? "", obstacle, until };
+    if (leaves === undefined) return undefined;
+    const ready = readyRunners.get(runnerId);
+    // An older daemon would stop the Run at once; it has none on another account.
+    if (ready?.knowsAccounts === true && !ready.leaving.has(leaves.id)) {
+      ready.leaving.add(leaves.id);
+      sendWhileReady(runnerId, ready, { type: "run:stop", run_id: leaves.id, reason: "requested", when_quiet: true });
+    }
+    return { reason: "busy", runId: leaves.id };
+  }
+
+  async function startRun(agent: Agent, need: Need, slots: ReturnType<typeof slotCounter>, account: WantedAccount | undefined): Promise<Served> {
     const { runtime, defaultRunnerId: runnerId } = agent;
-    if (runtime === null || runnerId === null) return wait({ reason: "no_runner" });
+    if (runtime === null || runnerId === null || account === undefined) return wait({ reason: "no_runner" });
     const notTaking = notTakingWork(runnerId);
     if (notTaking !== undefined) return wait(notTaking);
     const ready = readyRunners.get(runnerId);
@@ -627,7 +649,7 @@ export function createOrchestrator({
     const task = need.taskId === null ? undefined : await taskAsItStands(db, need.taskId);
     if (need.taskId !== null && task === undefined) return;
     // Weighed before the delivery: a session that starts afresh is shown what it cannot remember.
-    const last = await lastSessionOf(db, agent.id, need, runnerId, runtime);
+    const last = await lastSessionOf(db, agent.id, need, runnerId, runtime, (run) => isOnAccount(account, run), await accountChoice.sourceOf(runnerId, agent));
     const { leave, givenUp } = await pastFailures(db, agent.id, need.conversationId, last);
     const deliveryFor = (sessionStart: SessionStart) =>
       composeDelivery(db, agent, need.conversationId, { wakeDepthLimit: config.wakeDepthLimit, firstOfRun: true, sessionStart, retry: need.retry, givenUp });
@@ -642,27 +664,20 @@ export function createOrchestrator({
     }
     if (delivery === undefined) return;
     const { resume, sessionStart, why } = decision;
+    // On another account it goes on in a copy with an id of its own: the one it is copied from is never written down as this Run's.
+    const from = resume === undefined ? undefined : last?.from;
     const channelRootId = need.taskId === null ? await channelRootOf(db, need.conversationId) : undefined;
     const run = await db.transaction(async (tx) => {
-      // L0 shared with `archiveChannel` (exclusive): if the channel or thread's parent channel was archived
-      // concurrently, wait for its commit and decline to start a Run; otherwise `archiveChannel` waits and fences it.
-      if (channelRootId !== undefined) {
-        await lockChannelArchiveShared(tx, channelRootId);
-        const [open] = await tx
-          .select({ archivedAt: conversations.archivedAt })
-          .from(conversations)
-          .where(eq(conversations.id, channelRootId));
-        if (open === undefined || open.archivedAt !== null) return null;
-      }
-      // Shared with any other Run starting for this agent, exclusive of `agent move` and a switch of runtime (admin.ts):
-      // one made since the agent was read sends this Run to the next pass, on the new runner or runtime, with the
+      if (!(await stillOpen(tx, channelRootId))) return null;
+      // Shared with any other Run starting for this agent, exclusive of `agent move` and a switch of runtime or account (admin.ts):
+      // one made since the agent was read sends this Run to the next pass, on the new runner, runtime or account, with the
       // session found anew; one made later waits and finds this Run.
       const [stillHere] = await tx
-        .select({ runnerId: actors.defaultRunnerId, runtime: actors.runtime, archivedAt: actors.archivedAt, handle: actors.handle, formerHandles: actors.formerHandles })
+        .select({ runnerId: actors.defaultRunnerId, runtime: actors.runtime, claudeAccounts: actors.claudeAccounts, archivedAt: actors.archivedAt, handle: actors.handle, formerHandles: actors.formerHandles })
         .from(actors)
         .where(eq(actors.id, agent.id))
         .for("share");
-      if (stillHere?.runnerId !== runnerId || stillHere.runtime !== runtime) return null;
+      if (stillHere?.runnerId !== runnerId || stillHere.runtime !== runtime || !isDeepStrictEqual(stillHere.claudeAccounts, agent.claudeAccounts)) return null;
       // Archived since the need was found (actors/agentArchive.ts): it starts no Run.
       if (stillHere.archivedAt !== null) return null;
       if (task !== undefined) {
@@ -705,7 +720,7 @@ export function createOrchestrator({
           taskId: need.taskId,
           targetConversationId: need.conversationId,
           runnerId,
-          credentialKey: credentialKeyOf(runnerId, runtime),
+          credentialKey: account.key,
           // What its cost is worked out with, whatever the agent is set to later (usage/prices.ts).
           runtime,
           priceVersion: CURRENT_PRICE_VERSION,
@@ -713,13 +728,13 @@ export function createOrchestrator({
           leaseExpiresAt: leaseFrom(now),
           lastEventAt: now,
           startedAt: now,
-          pendingDeliveries: { [need.conversationId]: pendingOf(delivery) },
+          pendingDeliveries: { [need.conversationId]: pendingOf(delivery, now) },
           turnFrom: delivery.from,
           wakeDepth: delivery.wakeDepth,
           sessionStart,
           // The session it continues, until its runtime names its own: should this Run end before its first turn
           // does, the next one weighs this session, unknown as of now, and not an older Run's account of it.
-          ...(resume === undefined ? {} : { runtimeSessionId: resume }),
+          ...(resume === undefined || from !== undefined ? {} : { runtimeSessionId: resume }),
         })
         .returning({ id: runs.id });
       if (created === undefined) throw new Error("Creating a Run returned no row");
@@ -742,6 +757,8 @@ export function createOrchestrator({
       ...(agent.model === null ? {} : { model: agent.model }),
       ...(agent.effort === null ? {} : { effort: agent.effort }),
       ...(resume === undefined ? {} : { resume }),
+      ...(account.ref === undefined ? {} : { claude_account: account.ref }),
+      ...(from === undefined ? {} : { resume_account: from }),
       ...(task === undefined ? {} : { task_ref: taskRef(task.taskNumber) }),
       ...(task?.labels[TASK_REPO_LABEL] === undefined ? {} : { repo: task.labels[TASK_REPO_LABEL] }),
     };
@@ -757,6 +774,8 @@ export function createOrchestrator({
         detail: {
           runner_id: runnerId,
           resumed: resume !== undefined,
+          ...(account.ref === undefined ? {} : { account: account.ref.name }),
+          ...(from === undefined ? {} : { from_account: from.name }),
           from_human: delivery.fromHuman,
           wake_depth: delivery.wakeDepth,
           ...(task === undefined ? {} : { task_ref: taskRef(task.taskNumber) }),
@@ -820,23 +839,17 @@ export function createOrchestrator({
     const now = config.now();
     const channelRootId = run.taskId === null ? await channelRootOf(db, conversationId) : undefined;
     const updated = await db.transaction(async (tx) => {
-      if (channelRootId !== undefined) {
-        await lockChannelArchiveShared(tx, channelRootId);
-        const [open] = await tx
-          .select({ archivedAt: conversations.archivedAt })
-          .from(conversations)
-          .where(eq(conversations.id, channelRootId));
-        if (open === undefined || open.archivedAt !== null) return [];
-      }
+      if (!(await stillOpen(tx, channelRootId))) return [];
       // The Run's row before what the delivery carries, in the order a thread's deletion locks them (T-1493).
       const [stillLive] = await tx.select({ pending: runs.pendingDeliveries }).from(runs).where(and(eq(runs.id, run.id), eq(runs.status, run.status))).for("update");
       if (stillLive === undefined) return [];
+      if (!(await stillPicks(tx, agent.id, agent.claudeAccounts))) return [];
       const earlier = stillLive.pending[conversationId]; // As it stands under the lock: a steer may be new in it (namedSteer.ts).
       if (!(await stillCarried(tx, conversationId, delivery))) return [];
       return tx
         .update(runs)
         .set({
-          pendingDeliveries: { ...stillLive.pending, [conversationId]: addPending(earlier, startsTurn ? pendingOf(delivery) : handedInto(pendingOf(delivery), delivery.from)) },
+          pendingDeliveries: { ...stillLive.pending, [conversationId]: addPending(earlier, startsTurn ? pendingOf(delivery, now) : handedInto(pendingOf(delivery, now), delivery.from)) },
           wakeDepth: delivery.wakeDepth,
           leaseExpiresAt: leaseFrom(now),
           ...(startsTurn ? { status: "running" as const } : {}),
@@ -956,7 +969,7 @@ export function createOrchestrator({
    * it was told.
    */
   async function accountLimited(tx: DbTx, run: EndedRun, limit: ReachedLimit, now: Date): Promise<boolean> {
-    const credential = limit.accountSwitched === true ? undefined : await credentialOfRun(tx, run.id);
+    const credential = limit.accountSwitched === true ? undefined : await accountOfRun(tx, run.id);
     if (credential === undefined) return false;
     const recorded = await recordLimit(tx, credential, limit, config, now);
     if (!recorded.fresh || (recorded.strikes > 1 && !recorded.resetReported)) return false;
@@ -964,7 +977,7 @@ export function createOrchestrator({
       conversationId: run.targetConversationId,
       senderId: run.agentId,
       kind: "event",
-      content: await limitNotice(tx, credential, limit, recorded),
+      content: await limitNotice(tx, run.agentId, credential, limit, recorded),
       // As the notice of a failed Run: the owner should see it, and no agent must have read it before posting.
       countsUnread: true,
       breaksFreshness: false,
@@ -1018,6 +1031,8 @@ export function createOrchestrator({
         status: sql<ActiveRunStatus>`${runs.status}`,
         pending: runs.pendingDeliveries,
         lastContextTokens: runs.lastContextTokens,
+        credentialKey: runs.credentialKey,
+        startedAt: runs.startedAt,
       })
       .from(runs)
       .where(and(where, inArray(runs.status, ACTIVE_RUN_STATUSES)))
@@ -1044,7 +1059,7 @@ export function createOrchestrator({
     // takes nothing, not even what is sent outside the queue.
     const freshSession = features?.includes(FRESH_SESSION_FEATURE) === true;
     const steers = features?.includes(STEER_FEATURE) === true;
-    const ready = { disabled: [] as readonly string[], idleDefault, draining: false, speaks: speaksWith(protocolsOf(protocols)), freshSession, steers, pause: undefined as RunnerPauseDto | undefined, pauseKnown: false };
+    const ready: ReadyRunner = { disabled: [], idleDefault, draining: false, speaks: speaksWith(protocolsOf(protocols)), freshSession, steers, knowsAccounts: features?.includes(CLAUDE_ACCOUNTS_FEATURE) === true, carries: features?.includes(CLAUDE_HANDOVER_FEATURE) === true, leaving: new Set(), pause: undefined, pauseKnown: false };
     readyRunners.set(runnerId, ready);
     const [row] = await db
       .update(runners)
@@ -1187,10 +1202,10 @@ export function createOrchestrator({
         // that failed was shown: that turn's record went with its Run.
         await markReadMessages(tx, run.agentId, shownIn(given), receipts);
         // A turn that was given something shows that its account may be used: every agent on it may start turns again.
-        // Not on a repeated report of the turn's end, which may come after the account reached a limit anew.
+        // Not on a repeated report of the turn's end, nor by a turn at work since before the account's wait ran out.
         if (advances && frame.account_switched !== true) {
-          const credential = await credentialOfRun(tx, frame.run_id);
-          if (credential !== undefined) await clearLimit(tx, credential.key);
+          const credential = await accountOfRun(tx, frame.run_id);
+          if (credential !== undefined) await endLimitRunOutBy(tx, credential.key, admittedAt(given) ?? credential.startedAt);
         }
         await tx
           .update(runs)
@@ -1215,18 +1230,17 @@ export function createOrchestrator({
     for (const conversationId of receipts) onReceiptsChanged?.(conversationId);
     if (wasLive && !ok) {
       // A turn that did not end well ends its Run: what it was given is tried again by a new one, after a wait.
-      const why = [frame.error_class, frame.reason].filter((part) => part !== undefined && part !== "").join(": ");
-      const limit = isLimitFailure(frame.error_class)
-        ? {
-            failure: frame.error_class,
-            reason: frame.reason === undefined || frame.reason === "" ? frame.error_class : frame.reason,
-            resetsAt: frame.resets_at,
-            limitType: frame.limit_type,
-            accountSwitched: frame.account_switched === true,
-          }
-        : undefined;
+      const said = frame.reason === undefined || frame.reason === "" ? undefined : await claudeAccounts.withoutDetails(runnerId, frame.reason);
+      const limit = reachedLimit(frame, said);
+      // Nothing ran: the turn is done again at once, in a new session that is told what this one was to know.
+      const notCarried = frame.error_class === SESSION_NOT_CARRIED;
+      if (notCarried) {
+        console.info(`Run ${frame.run_id} begins anew on its account: ${frame.reason}`);
+        await db.transaction((tx) => beganAnewInstead(tx, frame.run_id));
+      }
+      const why = notCarried ? NOT_CARRIED : [frame.error_class, said].filter((part) => part !== undefined && part !== "").join(": ");
       await failRun(frame.run_id, why === "" ? `the turn ended ${frame.outcome}` : why, {
-        countsAsFailure: true,
+        countsAsFailure: !notCarried,
         ...(limit === undefined ? {} : { limit }),
         code: frame.error_class ?? `turn_${frame.outcome}`,
         by: "runtime",
@@ -1365,20 +1379,25 @@ export function createOrchestrator({
         runnerId: runs.runnerId,
         targetConversationId: runs.targetConversationId,
         runtime: actors.runtime,
+        model: actors.model,
+        credentialKey: runs.credentialKey,
+        startedAt: runs.startedAt,
+        claudeAccounts: actors.claudeAccounts,
       })
       .from(runs)
       .innerJoin(actors, eq(actors.id, runs.agentId))
       // A Run for a Task attends to its Task; what is new elsewhere is for the agent's other Run.
       .where(and(inArray(runs.status, AT_WORK_RUN_STATUSES), isNull(runs.taskId), sql`${runs.agentId} <> ${sent.sender_id}`));
     if (atWork.length === 0) return;
-    const limited = await limitedCredentials(db, config.now());
+    const limited = await limitsNow();
     const calledOn = new Set((await agentsWokenBy(db, sent.id)).map((agent) => agent.id));
     const notices: TraceEntry[] = [];
 
     for (const run of atWork) {
       if (!acceptsRuns(run.runnerId) || (run.runtime !== null && !runtimeEnabled(run.runnerId, run.runtime))) continue;
-      // A notice can begin a turn when the daemon finds the runtime at rest; an account waiting for a limit begins none.
-      if (run.runtime !== null && limited.has(credentialKeyOf(run.runnerId, run.runtime))) continue;
+      // A notice can begin a turn when the daemon finds the runtime at rest; an account waiting for a limit begins none, nor
+      // does a Run on one its agent is no longer to use.
+      if (run.runtime !== null && !(await accountChoice.keeps(run, limited))) continue;
       const [place] = await db
         .select({
           kind: conversations.kind,
@@ -1408,7 +1427,7 @@ export function createOrchestrator({
 
       // A person asking for this agent is worth interrupting for; anything else can wait for the agent to look.
       const urgent = wakesNow && message.senderKind === "human";
-      const told = send(run.runnerId, {
+      const notice: ServerFrame = {
         type: "run:deliver",
         run_id: run.id,
         mode: "notice",
@@ -1417,8 +1436,9 @@ export function createOrchestrator({
           mentioned ? ", mentioning you" : ""
         }: pier read '${place.target}' --unread${urgent ? " (answer it now, or leave it: Pier wakes you there for it after this turn)" : ""}`,
         seen: [],
-      });
-      if (told) {
+      };
+      // Sent while the choice of account is held: one saved since the agent was read leaves this Run out.
+      if (await db.transaction(async (tx) => (await stillPicks(tx, run.agentId, run.claudeAccounts)) && send(run.runnerId, notice))) {
         notices.push({
           step: "inbox_notice",
           agentId: run.agentId,
@@ -1576,6 +1596,8 @@ export function createOrchestrator({
         const result = await work();
         const ready = readyRunners.get(result.runner.id);
         if (ready) ready.disabled = result.runner.disabled_runtimes ?? [];
+        claudeAccounts.readAgain(result.runner.id);
+        requestPassInBackground();
         return result;
       });
     },
@@ -1588,6 +1610,18 @@ export function createOrchestrator({
         requestPassInBackground();
       });
     },
+    claudeAccountsReported(runnerId, report) {
+      return inOrder(async () => {
+        const outcome = await claudeAccounts.reported(runnerId, report, config.now());
+        if (outcome?.changed === true) {
+          onRunsChanged?.();
+          requestPassInBackground();
+        }
+        return outcome?.replaced ?? [];
+      });
+    },
+    knowsClaudeAccounts: (id) => readyRunners.get(id)?.knowsAccounts === true,
+    claudeAccountsShown: accountChoice.shown,
     defaultIdleStopMinutes: (id) => readyRunners.get(id)?.idleDefault,
 
     messageSent(message) {
@@ -1634,36 +1668,4 @@ export function createOrchestrator({
       await queue;
     },
   };
-}
-
-function deliveryFrame(runId: string, delivery: Delivery, { freshSession = false } = {}): RunDeliverFrame {
-  return {
-    type: "run:deliver",
-    run_id: runId,
-    mode: "inline",
-    // The messages themselves: never to be dropped in favour of an earlier notice.
-    urgent: true,
-    text: delivery.text,
-    seen: delivery.seen,
-    delivery_seq: deliverySeqOf(delivery.pending),
-    guide: delivery.guide,
-    ...(freshSession ? { fresh_session: true as const } : {}),
-  };
-}
-
-/** What a Run for the Task depends on: whose it is and how far it is. Locked as `updateTask` locks it, when asked to. */
-async function taskAsItStands(executor: DbPool | DbTx, taskId: string, { lock = false } = {}) {
-  const query = executor
-    .select({
-      id: tasks.id,
-      taskNumber: tasks.taskNumber,
-      status: tasks.status,
-      assigneeId: tasks.assigneeId,
-      updatedAt: tasks.updatedAt,
-      labels: tasks.labels,
-    })
-    .from(tasks)
-    .where(eq(tasks.id, taskId));
-  const [task] = await (lock ? query.for("no key update") : query);
-  return task;
 }

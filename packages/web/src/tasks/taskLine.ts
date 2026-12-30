@@ -5,7 +5,7 @@
 
 import { SOMEDAY, summarizeThreadTopic, type TaskDto, type WakeDto, type WakeWaitReason } from "@pier/shared/protocol";
 
-import { doingBriefly, doingNow, type ShownTaskActivity } from "../runs/activity.ts";
+import { doingBriefly, doingNow, awaitsUsageCheck, type ShownTaskActivity, type WaitsFor } from "../runs/activity.ts";
 import { asksOf } from "./asks.ts";
 import type { Ball } from "./ball.ts";
 import type { TaskCard } from "./board.ts";
@@ -67,11 +67,16 @@ export interface TaskLineOptions {
 const QUEUE_TONE: Partial<Record<WakeWaitReason, LineTone>> = {
   backoff: "failed",
   no_runner: "failed",
+  account_unavailable: "failed",
   runner_offline: "quiet",
   runner_paused: "quiet",
   runtime_disabled: "quiet",
   usage_limit: "quiet",
 };
+
+/** An account whose usage could not be read is asked again by itself; one still to be read is no trouble at all. */
+const queueTone = (wake: WaitsFor | undefined): LineTone =>
+  wake === undefined || awaitsUsageCheck(wake) ? "plain" : wake.account_obstacle === "usage_unread" ? "quiet" : (QUEUE_TONE[wake.reason] ?? "plain");
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -131,7 +136,7 @@ function waiting(card: TaskCard, ball: Ball, now: number): Cells {
       return { who: ball.who, status: `Needs ${ball.waitingOn}`, tone: "plain", since, sinceTitle };
     case "queue": {
       const held = elapsed(card.queued?.since, now) ?? "";
-      return { who: ball.who, status: ball.waitingOn, tone: QUEUE_TONE[card.queued?.reason ?? "busy"] ?? "plain", since: held, sinceTitle: held && `Waiting for ${held}` };
+      return { who: ball.who, status: ball.waitingOn, tone: queueTone(card.queued), since: held, sinceTitle: held && `Waiting for ${held}` };
     }
     case "agent":
     case "person": {

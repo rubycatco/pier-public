@@ -18,12 +18,19 @@ import { fileMemory } from "./memory/agentMemory.ts";
 import { runnerDigest } from "./link/runnerDigest.ts";
 import type { RuntimeDriver, SignInAnswer } from "./runtime/runtimeSession.ts";
 import { pierSystemPrompt } from "./runs/systemPrompt.ts";
+import { pruneTranscripts } from "./runs/transcripts.ts";
 import { heldTurns, scriptedDriver } from "./runtime/testing.ts";
 import { endRunsInThisProcess } from "./runs/host/launchRunProcess.ts";
 import { findRunProcesses } from "./runs/processSweep.ts";
 import { readDrainStatus, type DrainStatus } from "./service/drainStatus.ts";
 import { ensureTaskWorktree } from "./workspaces/taskWorktree.ts";
 import { GIT_ENV, git, makeRepository } from "./workspaces/testing.ts";
+
+/** The real clean-up of old transcripts, unless a test says that it takes long. */
+vi.mock("./runs/transcripts.ts", async (original) => {
+  const real = await original<typeof import("./runs/transcripts.ts")>();
+  return { ...real, pruneTranscripts: vi.fn(real.pruneTranscripts) };
+});
 
 // Ids no other test file uses: stopping a Run kills every process on the machine that carries its id.
 const RUN_ID = "5e000000-0000-4000-8000-0000000000c1";
@@ -725,8 +732,8 @@ onThisPlatform("after a lost connection", () => {
     await untilSent("runner:ready", 2);
 
     expect(sentOf("runner:ready")).toEqual([
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], active_panel_run_ids: [], received_through: {}, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_accounts", "runtime_login", "limit_reset", "panel_run", "release_watch", "repo_pulls"], protocols: [1] },
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], active_panel_run_ids: [], received_through: { [RUN_ID]: 0 }, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_accounts", "runtime_login", "limit_reset", "panel_run", "release_watch", "repo_pulls"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], active_panel_run_ids: [], received_through: {}, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_login", "limit_reset", "panel_run", "release_watch", "repo_pulls", "claude_accounts", "claude_handover"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], active_panel_run_ids: [], received_through: { [RUN_ID]: 0 }, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_login", "limit_reset", "panel_run", "release_watch", "repo_pulls", "claude_accounts", "claude_handover"], protocols: [1] },
     ]);
     expect(running.connected).toBe(true);
   });
@@ -1073,7 +1080,7 @@ onThisPlatform("a closed Task's worktree", () => {
 
 const SOL = { status: "ok", models: [{ id: "gpt-6.2-sol", effort_levels: ["low", "high"], default: true }] } as const;
 const ASTRA = { status: "ok", models: [{ id: "gpt-6.3-astra", effort_levels: ["low", "ultra"] }, ...SOL.models] } as const;
-const SIGNED_OUT = { status: "unavailable", reason: "It is not logged in on this machine.", signed_out: true } as const;
+const SIGNED_OUT = { status: "unavailable", reason: "It is not logged in on this computer.", signed_out: true } as const;
 const codexOf = (frame: DaemonFrame | undefined) => (frame?.type === "runner:models" ? frame.runtimes.codex : undefined);
 const modelsOn = (connection: number) => (server.connections[connection]?.frames ?? []).filter((frame) => frame.type === "runner:models");
 
@@ -1118,6 +1125,7 @@ onThisPlatform("what the runtimes here offer", () => {
           "minimax-code": { status: "unavailable", reason: "It cannot list its models." },
           grok: { status: "unavailable", reason: "It cannot list its models." },
         },
+        claude_accounts: { directory: join(home, "runtimes", "claude"), accounts: [] },
       },
     ]);
 
@@ -1162,6 +1170,21 @@ onThisPlatform("what the runtimes here offer", () => {
     // The old connection's list is not the new one's first: the new one is sent what was asked for it.
     expect(modelsOn(0)).toEqual([]);
     expect(modelsOn(1).map(codexOf)).toEqual([ASTRA]);
+  });
+});
+
+describe("the start of a daemon", () => {
+  it("does not wait for old transcripts to be deleted, nor does its end (T-2376)", async () => {
+    vi.mocked(pruneTranscripts).mockReturnValueOnce(new Promise<void>(() => undefined));
+    const started = await daemon(scriptedDriver(() => undefined));
+    expect(pruneTranscripts).toHaveBeenCalledWith(home);
+    await started.close();
+  });
+
+  it("says in the log how long each step took (T-2376)", async () => {
+    const said = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    await daemon(scriptedDriver(() => undefined));
+    expect(said.mock.calls.flat().join("\n")).toMatch(/The start took \d+\.\d s \(background processes \d+\.\d s, sign-ins \d+\.\d s, 0 Runs taken over \d+\.\d s, Runs told of sign-ins \d+\.\d s\)\./);
   });
 });
 
@@ -1212,9 +1235,9 @@ describe("what a runtime offers, as the daemon sends it", () => {
   });
 
   it("tells one that only needs a sign-in from one that is not there, and the server keeps that", () => {
-    const frame = { type: "runner:models", runtimes: { grok: fitted(SIGNED_OUT), kimi: fitted({ status: "unavailable", reason: "It is not installed on this machine." }) } };
+    const frame = { type: "runner:models", runtimes: { grok: fitted(SIGNED_OUT), kimi: fitted({ status: "unavailable", reason: "It is not installed on this computer." }) } };
 
-    expect(frame.runtimes).toEqual({ grok: SIGNED_OUT, kimi: { status: "unavailable", reason: "It is not installed on this machine." } });
+    expect(frame.runtimes).toEqual({ grok: SIGNED_OUT, kimi: { status: "unavailable", reason: "It is not installed on this computer." } });
     expect(parseWith(daemonFrameSchema, frame)).toEqual({ ok: true, value: frame });
   });
 
@@ -1316,7 +1339,7 @@ onThisPlatform("a side question the server asks", () => {
     await untilSent("run:side_answer");
 
     expect(sentOf("run:side_answer")).toEqual([
-      { type: "run:side_answer", request_id: "q-2", outcome: "not_running", reason: "The Run is not running on this machine." },
+      { type: "run:side_answer", request_id: "q-2", outcome: "not_running", reason: "The Run is not running on this computer." },
     ]);
     expect(parseWith(daemonFrameSchema, sentOf("run:side_answer")[0]).ok).toBe(true);
   });
@@ -1626,63 +1649,6 @@ onThisPlatform("a daemon whose runner is paused", () => {
     await untilStanding((status) => status !== undefined);
     await running.close();
     expect(await readDrainStatus(home)).toBeUndefined();
-  });
-});
-
-onThisPlatform("a switch of Claude's account, when the server asks for the owner (T-649)", () => {
-  const LISTED = JSON.stringify([
-    { agent: "claude", user: "ada@example.com", active: true },
-    { agent: "claude", user: "bob@example.com", active: false },
-  ]);
-  const accountsExec: DaemonOptions["accountsExec"] = async (_file, args) => ({
-    code: 0,
-    stdout: args[0] === "auth" ? JSON.stringify({ loggedIn: true, email: "bob@example.com" }) : args[1] === "switch" ? "✓" : LISTED,
-    stderr: "",
-    timedOut: false,
-    missing: false,
-  });
-
-  it("answers before the turn of a session opened on the old account ends, which says so; the answer is sent again after a lost connection", async () => {
-    const runtime = heldTurns();
-    await daemon(runtime.driver, { accountsExec });
-    expect(sentOf("runner:ready")[0]?.features).toContain("runtime_accounts");
-    start();
-    deliver("work on this");
-    await runtime.untilTurn(1);
-
-    server.send({ type: "runtime:account_request", request_id: "a-1", runtime: "claude", switch_to: "bob@example.com" });
-    await untilSent("runtime:account_result");
-    expect(sentOf("runtime:account_result")).toMatchObject([{ request_id: "a-1", outcome: "switched", from: "ada@example.com" }]);
-
-    runtime.finishTurn();
-    await untilSent("run:turn_end");
-    expect(sentOf("run:turn_end")).toMatchObject([{ run_id: RUN_ID, outcome: "ok", account_switched: true }]);
-    const order = server.frames().map((frame) => frame.type).filter((type) => type === "runtime:account_result" || type === "run:turn_end");
-    expect(order).toEqual(["runtime:account_result", "run:turn_end"]);
-
-    server.drop();
-    await untilSent("runner:ready", 2);
-    expect(server.connections[1]?.frames.map((frame) => frame.type)).toContain("runtime:account_result");
-  });
-
-  it("is not quiet for an upgrade while it switches, so it is not stopped before it has said how the switch went", async () => {
-    let switched: (() => void) | undefined;
-    const held: DaemonOptions["accountsExec"] = async (file, args, timeoutMs) => {
-      if (args[1] === "switch") await new Promise<void>((resolve) => (switched = resolve));
-      return accountsExec(file, args, timeoutMs);
-    };
-    const running = await daemon(heldTurns().driver, { accountsExec: held });
-    server.send({ type: "runner:paused", pause: PAUSE });
-    await untilStanding((status) => status?.quiet === true);
-
-    server.send({ type: "runtime:account_request", request_id: "a-2", runtime: "claude", switch_to: "bob@example.com" });
-    expect(await untilStanding((status) => status?.quiet === false)).toMatchObject({ in_flight: { accounts: 1 } });
-    expect(running.quiet()).toBe(false);
-
-    switched?.();
-    await untilSent("runtime:account_result");
-    expect(await untilStanding((status) => status?.quiet === true)).toMatchObject({ in_flight: { accounts: 0 } });
-    expect(sentOf("runtime:account_result")).toMatchObject([{ request_id: "a-2", outcome: "switched" }]);
   });
 });
 

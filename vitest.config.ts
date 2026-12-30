@@ -21,7 +21,8 @@ export default defineConfig({
       new SkippedReporter(),
       ...(process.env.GITHUB_ACTIONS === "true" ? [new RetriedReporter(), new TimeBudgetReporter()] : []),
     ],
-    globalSetup: ["tests/web/build.ts"],
+    setupFiles: ["tests/useDatabaseSnapshot.ts"],
+    globalSetup: ["tests/web/build.ts", "tests/buildDatabaseSnapshot.ts"],
     exclude: [...configDefaults.exclude, "**/*.realPg.test.ts", "**/*.realS3.test.ts"],
     projects: [
       {

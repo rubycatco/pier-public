@@ -20,20 +20,21 @@ import { beforeParsing, jsonBody, valid, type Env } from "./requestHelpers.ts";
 
 export function serveAgents(
   app: Hono<Env>,
-  { db, now, onActorsChanged, onRunEnded }: {
+  { db, now, shownAccounts, onActorsChanged, onRunEnded }: {
     readonly db: DbPool;
     readonly now: () => Date;
+    readonly shownAccounts: AppDependencies["shownAccounts"];
     readonly onActorsChanged: AppDependencies["onActorsChanged"];
     readonly onRunEnded: AppDependencies["onRunEnded"];
   },
 ): void {
-  app.get("/api/agents", async (c) => c.json(await listManagedAgents(db, c.var.actor)));
+  app.get("/api/agents", async (c) => c.json(await listManagedAgents(db, c.var.actor, await shownAccounts?.())));
   app.post("/api/agents", beforeParsing(requireOwner), async (c) => {
     const body = valid(parseWith(createAgentBodySchema, await jsonBody(c.req)));
     const agent = await db.transaction((tx) => createAgent(tx, c.var.actor, body));
     return c.json({ agent }, 201);
   });
-  serveAgentSettings(app, { db, onActorsChanged, onRunEnded });
+  serveAgentSettings(app, { db, shownAccounts, onActorsChanged, onRunEnded });
   // Archiving an agent: nothing wakes it until it is unarchived (actors/agentArchive.ts).
   app.post("/api/agents/:handle/archive", beforeParsing(requireOwner), async (c) => {
     const { response, endedRuns } = await db.transaction((tx) => archiveAgent(tx, c.var.actor, c.req.param("handle"), now()));

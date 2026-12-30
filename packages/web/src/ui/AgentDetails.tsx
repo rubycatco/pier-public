@@ -29,9 +29,12 @@ import {
   usageInFull,
   type AgentDetailTab,
 } from "../agents/agentDetails.ts";
+import { accountProblem, agentAccounts, CLAUDE, heldLabel, heldWithoutLimit, limitHolding } from "../agents/claudeAccounts.ts";
+import { managePaneHash } from "../paneRoute.ts";
 import { hashForConversation, hashForTarget, COMPUTERS_HASH, RUNS_HASH } from "../routes.ts";
 import { askEntry } from "../runs/sideQuestion.ts";
 import { buildAgentWorkSnapshot, type AgentWorkSnapshot, type SlotRunEntry } from "../runs/slots.ts";
+import { showsAccounts } from "./AgentClaudeAccounts.tsx";
 import { AgentConfiguration, useCanEditAgent } from "./AgentConfiguration.tsx";
 import { AgentMcp } from "./AgentMcp.tsx";
 import { AgentMemory } from "./AgentMemory.tsx";
@@ -48,7 +51,8 @@ import { LimitNotice } from "./Runs.tsx";
 import { Transcript } from "./RunTranscript.tsx";
 import { SidePane } from "./SidePane.tsx";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
-import { messageOf, useAgent, useNow, useRefreshWhenLimitsEnd, useRunners, useRuns } from "./session.ts";
+import { messageOf, useAgent, useManagedAgents, useNow, useRunners, useRuns } from "./session.ts";
+import { useRefreshWhenAccountsReturn, useRefreshWhenLimitsEnd } from "./useRefreshWhenBack.ts";
 
 export interface AgentDetailsProps {
   readonly handle: string;
@@ -140,7 +144,8 @@ function DetailsBody({
 }) {
   const { agent, usage: quickUsage } = details;
   const effectiveRole = agent.role ?? actorRole;
-  useRefreshWhenLimitsEnd(agent.usage_limit == null ? [] : [agent.usage_limit]);
+  const limits = runsQuery.data?.limits;
+  useRefreshWhenLimitsEnd([...(limits ?? []), ...(agent.usage_limit == null ? [] : [agent.usage_limit])]);
 
   const [tab, setTab] = useState<AgentDetailTab>("overview");
   const [usageLoaded, setUsageLoaded] = useState(false);
@@ -169,10 +174,15 @@ function DetailsBody({
   const runnersQuery = useRunners();
   const live = runsQuery.data?.runs;
   const queued = runsQuery.data?.queued;
+  // Which Claude accounts it may use is for the owner to see, by the list that says which are set for it.
+  const managed = useManagedAgents(canEdit).data?.agents.find((candidate) => candidate.handle === agent.handle);
+  useRefreshWhenAccountsReturn(managed === undefined ? [] : [managed]);
   const hasTimedState =
     (live?.some((run) => run.agent_handle === agent.handle) ?? false) ||
     (queued?.some((wake) => wake.agent_handle === agent.handle) ?? false) ||
-    agent.usage_limit != null;
+    (limits !== undefined && limits.length > 0) ||
+    agent.usage_limit != null ||
+    (managed?.claude_accounts?.some(({ until }) => until !== undefined) ?? false);
   const nowMs = useNow(hasTimedState);
 
   const snapshot =
@@ -191,11 +201,19 @@ function DetailsBody({
       ? undefined
       : runnersQuery.data?.runners.find((candidate) => candidate.name === agent.runner_name);
 
+  const home = runnersQuery.data?.runners.find((candidate) => candidate.id === managed?.runner_id);
+  const accounts = managed === undefined || home === undefined ? undefined : agentAccounts(managed.claude_accounts, home, limits ?? [], nowMs);
+  const held = agent.runtime === CLAUDE && accounts !== undefined ? heldWithoutLimit(accounts) : undefined;
+
+  // The server tells its limit by the account's short name, under which somebody else may be signed in by now.
+  const byAccount = agent.runtime === CLAUDE && accounts !== undefined && (limits !== undefined || held !== undefined);
+
   const health = describeAgentHealth({
-    agent,
+    agent: byAccount ? { ...agent, usage_limit: limitHolding(accounts) } : agent,
     atWorkCount: snapshot?.atWork.length ?? 0,
     queuedCount: snapshot?.queued.length ?? 0,
     runner: matchedRunner,
+    accountsHeld: held && heldLabel(held),
     nowMs,
   });
 
@@ -313,6 +331,23 @@ function DetailsBody({
                   </p>
                 )}
 
+                {held !== undefined && (
+                  <p role="status" className={`${NOTICE} mt-3 px-3 py-2 text-sm break-words`}>
+                    {accountProblem(held, (iso) => formatTime(iso))}{" "}
+                    {showsAccounts(home, managed?.claude_accounts ?? []) || home === undefined ? (
+                      <button type="button" className={LINK} onClick={editHere}>
+                        Choose its account below
+                      </button>
+                    ) : (
+                      // With no other account left there, all there is to change is the computer's default.
+                      <a className={LINK} href={managePaneHash(COMPUTERS_HASH, "limits", home.id)}>
+                        Change the default of {home.name}
+                      </a>
+                    )}
+                    .
+                  </p>
+                )}
+
                 {health.activeUsageLimit !== null && <LimitNotice limit={health.activeUsageLimit} className="mt-3" />}
               </section>
 
@@ -334,6 +369,7 @@ function DetailsBody({
                 role={effectiveRole}
                 runnerState={health.runnerState}
                 runners={runnersQuery.data?.runners}
+                accounts={accounts}
                 editing={editing}
                 onEditingChange={setEditing}
               />
@@ -553,9 +589,10 @@ function LiveWorkRunCard({
 
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-500 dark:text-ink-400">
         <span className="min-w-0 break-words">
-          Holds 1 {entry.forTask ? "Task" : "conversation"} slot on {entry.run.runner_name} · started{" "}
+          Holds 1 {entry.forTask ? "Task" : "conversation"} slot on {entry.run.runner_name}
+          {entry.run.account !== undefined && ` · account ${entry.run.account}`} · started{" "}
           {formatTime(entry.run.started_at)} ·{" "}
-          <a className={LINK} href={RUNS_HASH}>
+          <a className={`${LINK} whitespace-nowrap`} href={RUNS_HASH}>
             Stop on Runs
           </a>
         </span>
@@ -632,7 +669,7 @@ function LiveIdleRunCard({
       </div>
       <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-500 dark:text-ink-400">
         <span className="min-w-0 break-words">
-          Between turns (holds no slot) · on {entry.run.runner_name}, started {formatTime(entry.run.started_at)}
+          Between turns (holds no slot) · on {entry.run.runner_name}{entry.run.account !== undefined && `, account ${entry.run.account}`}, started {formatTime(entry.run.started_at)}
         </span>
         <div className="flex flex-wrap items-center gap-1">
           <button

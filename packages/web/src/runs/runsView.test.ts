@@ -245,6 +245,45 @@ describe("runsView priority and partitioning (T-167)", () => {
     expect(allHandles).toHaveLength(wakes.length);
   });
 
+  it("names the Claude account a wake waits for (T-2323)", () => {
+    const limits = [makeLimit({ runtime: "claude" }), makeLimit({ runtime: "claude", account: "team", limit_type: null, until: isoAhead(60) })];
+    const queued = [
+      makeWake({ agent_handle: "wren", runner_id: "runner-local", runner_name: "local", runtime: "claude", reason: "usage_limit", since: isoAgo(3), account: "team" }),
+      makeWake({ agent_handle: "ada", runner_id: "runner-local", runner_name: "local", runtime: "claude", reason: "usage_limit", since: isoAgo(2) }),
+    ];
+    const model = buildRunsPageModel({ runsResponse: { runs: [], limits, queued }, nowMs: NOW_MS, formatAt: formatIso });
+    expect(model.blockedWakes.map((item) => item.reasonText)).toEqual([
+      'its Claude account "team" waits for a usage limit; resets at 13:00 UTC',
+      "its account waits for a usage limit (five_hour); resets at 12:30 UTC",
+    ]);
+    // Each is a row of its own: what is open of one stays with it when the other ends.
+    expect(new Set(model.limits.map((item) => item.key)).size).toBe(2);
+    expect(model.limits.map((item) => item.name)).toEqual(["Claude Code (Own sign-in)", "Claude Code (team)"]);
+    expect(model.limits.map((item) => item.headline)).toEqual([
+      "Claude Code on local (Own sign-in) · Usage limit (five_hour) · resets at 12:30 UTC",
+      "Claude Code on local (team) · Usage limit · resets at 13:00 UTC",
+    ]);
+    const alone = buildRunsPageModel({ runsResponse: { runs: [], limits: limits.slice(0, 1) }, nowMs: NOW_MS, formatAt: formatIso });
+    expect(alone.limits.map((item) => [item.key, item.name])).toEqual([[model.limits[0]!.key, "Claude Code"]]);
+  });
+
+  it("keeps an account whose usage is still to be read out of Blocked, and tells the account a Run is on (T-2377)", () => {
+    const at = { runner_id: "runner-local", runner_name: "local", runtime: "claude", account: "team" } as const;
+    const queued = [
+      makeWake({ ...at, agent_handle: "wren", reason: "account_unavailable", account_obstacle: "usage_unread", since: isoAgo(3) }),
+      makeWake({ ...at, agent_handle: "ada", reason: "account_unavailable", account_obstacle: "usage_unread", until: isoAhead(15), since: isoAgo(2) }),
+      makeWake({ ...at, agent_handle: "max", reason: "usage_limit", until: isoAhead(90), since: isoAgo(1) }),
+    ];
+    const runs = [makeRun({ id: "run-1", agent_handle: "keel", status: "running", account: "team" }), makeRun({ id: "run-2", agent_handle: "sam", status: "running" })];
+    const model = buildRunsPageModel({ runsResponse: { runs, limits: [makeLimit({ runtime: "claude", account: "team", until: isoAhead(60) })], queued }, nowMs: NOW_MS, formatAt: formatIso });
+    expect(model.slotWakes.map((item) => [item.wake.agent_handle, item.chipLabel, item.chipTone])).toEqual([["wren", "Usage check pending", "neutral"]]);
+    expect(model.slotWakes[0]?.reasonText).toBe('Pier needs to check how much usage the Claude account "team" has left');
+    expect(model.blockedWakes.map((item) => item.wake.agent_handle)).toEqual(["ada", "max"]);
+    // Of two times the later counts: its week is used up as well as the five hours Claude Code reported.
+    expect(model.blockedWakes[1]?.reasonText).toBe('its Claude account "team" waits for a usage limit until 13:30 UTC');
+    expect(model.atWork.map((item) => item.runtimeLabel)).toEqual(["Claude Code (team)", "Claude Code"]);
+  });
+
   it("groups only offline waits on an identified machine, oldest first, even across runtimes (T-1382)", () => {
     const queued = [
       offline("second", 2, { runtime: "codex", conversation: null }),
@@ -267,7 +306,7 @@ describe("runsView priority and partitioning (T-167)", () => {
     ]);
     expect(model.offlineMachines[0]?.items[1]?.wake.conversation).toBeNull();
     expect(model.blockedWakes.map(({ chipLabel }) => chipLabel)).toEqual([
-      "Retrying after a failure", "Machine paused", "Unknown reason",
+      "Retrying after a failure", "Computer paused", "Unknown reason",
     ]);
     expect(model.blockedWakes[1]?.reasonText).toContain("paused by an owner");
     expect(model.slotWakes).toHaveLength(0);
@@ -392,7 +431,7 @@ describe("runsView priority and partitioning (T-167)", () => {
             id: "bbbb0001-0000-4000-8000-000000000001",
             agent_handle: "pick",
             status: "idle",
-            side_question: { available: false, allowed: false, reason: "Not your machine." },
+            side_question: { available: false, allowed: false, reason: "Not your computer." },
           }),
         ],
       },

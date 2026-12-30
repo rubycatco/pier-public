@@ -58,6 +58,7 @@ import { DEBUG_HELP, debugCommand } from "./debug.ts";
 import { DOC_HELP, docCommand } from "./doc.ts";
 import { HELP } from "./help.ts";
 import { agentsCommand, runnersCommand } from "./manage.ts";
+import { standardInput, textGiven } from "./standardInput.ts";
 import { TASK_HELP, taskCommand } from "./task.ts";
 import { USAGE_HELP, usageCommand } from "./usage.ts";
 import { formatVersionReport, versionReport } from "./version.ts";
@@ -248,7 +249,7 @@ async function runLogs({ client, show }: Context, args: string[]): Promise<numbe
 async function runAsk({ client, show }: Context, args: string[]): Promise<number> {
   const { positionals } = parseArgs({ args, allowPositionals: true });
   const [runId, ...words] = positionals;
-  const question = words.join(" ").trim();
+  const question = await textGiven(words.join(" ").trim(), "the question");
   if (runId === undefined || !UUID_PATTERN.test(runId) || question === "") {
     throw new UsageError('Name the Run by its id, then ask: pier runs ask <run id> "What are you doing?"');
   }
@@ -320,7 +321,7 @@ async function bg({ client, env, show }: Context, args: string[]): Promise<numbe
   if (name === undefined || positionals.length > 1 || command.length === 0) {
     throw new UsageError("Start one like this: pier bg <name> [--cwd <dir>] [--wake <what to do then>] -- <command...>, such as pier bg web -- pnpm dev.");
   }
-  const wake = values.wake?.trim();
+  const wake = await textGiven(values.wake?.trim(), "what to do then");
   if (wake === "") throw new UsageError('Say what to come back for: pier bg <name> --wake "look at what failed" -- <command...>. You are given it back when woken.');
   if (!BACKGROUND_NAME_PATTERN.test(name)) {
     throw new UsageError(`"${name}" cannot name a process: up to 40 letters, digits, ., _ and -, starting with a letter or digit.`);
@@ -484,14 +485,6 @@ async function allRefs(client: Client, target: string, limit: string | undefined
   return { ...first, sources };
 }
 
-async function standardInput(): Promise<string> {
-  if (process.stdin.isTTY) throw new UsageError("Give the message as arguments or on standard input.");
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  // A here-document or `echo` ends with a newline that is not part of the message.
-  return Buffer.concat(chunks).toString("utf8").replace(/\n+$/, "");
-}
-
 /** The thread a send target names (`#general:15`, `@bob:15`): only a thread's target ends in a message's number. */
 const threadSentTo = (target: string): ThreadOf => (namesMessage(target) ? threadOf({ kind: "thread", target }) : undefined);
 
@@ -564,7 +557,7 @@ async function send({ client, env, show }: Context, args: string[]): Promise<num
     if (draft === undefined) throw new UsageError(`There is no draft for ${target}.`);
     content = draft.content;
   } else {
-    content = words.length > 0 ? words.join(" ") : await standardInput();
+    content = words.length > 0 ? await textGiven(words.join(" "), "the message") : await standardInput("the message");
   }
   if (content.trim() === "") throw new UsageError("There is nothing to send: the message is empty.");
 

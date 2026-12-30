@@ -1,3 +1,4 @@
+import catSvg from "@pier/design/cat.svg?raw";
 import { SOMEDAY, type ConversationKind, type InboxEntry, type InboxRequest, type InboxResponse } from "@pier/shared/protocol";
 import { describe, expect, it } from "vitest";
 
@@ -8,7 +9,6 @@ import {
   buildBeaconFaviconSvg,
   deriveBeaconFaviconState,
   restoreStaticFavicon,
-  SMALL_CALLSIGN,
   STATIC_FAVICON_HREF,
   type FaviconDocumentLike,
   type FaviconLinkLike,
@@ -88,23 +88,21 @@ function createFakeDoc(initialHref?: string): {
 }
 
 describe("dynamic beacon favicon", () => {
-  it("keeps the small Callsign mark and distinguishes the three beacon states by shape and color", () => {
+  it("draws the cat of the header and tells the three states apart by the size, shape and color of its dot", () => {
     const quietSvg = buildBeaconFaviconSvg("quiet");
     const workingSvg = buildBeaconFaviconSvg("working");
     const attentionSvg = buildBeaconFaviconSvg("attention");
 
     for (const svg of [quietSvg, workingSvg, attentionSvg]) {
-      expect(svg).toContain('viewBox="0 0 16 16" shape-rendering="crispEdges"');
-      expect(svg).toContain(`<path fill="#482138" d="${SMALL_CALLSIGN.tile}"/>`);
-      expect(svg).toContain(`d="${SMALL_CALLSIGN.path}"`);
-      expect(svg).toContain('fill="#ffece3"');
-      expect(svg).not.toContain("clipPath");
-      expect(svg).not.toContain(" id=");
+      expect(svg).toMatch(/^<svg [^>]*viewBox="0 0 16 16" shape-rendering="crispEdges"><path /);
+      for (const [, path] of catSvg.matchAll(/ d="([^"]+)"/g)) expect(svg).toContain(` d="${path}"`);
+      // The dark colors are for the page's own dark scheme. On a dark tab strip they would lose more of the outline.
+      expect(svg).not.toContain("<style>");
     }
 
-    expect(quietSvg).toContain(`fill="${BEACON_FAVICON_COLORS.quiet}" d="M3 4H5V6H3Z"`);
-    expect(workingSvg).toContain(`fill="${BEACON_FAVICON_COLORS.working}" d="${SMALL_CALLSIGN.dot}"`);
-    expect(attentionSvg).toContain(`fill-rule="evenodd" fill="${BEACON_FAVICON_COLORS.attention}" d="M2 2H5V3H6V6H5V7H2V6H1V3H2ZM2 3H5V6H2ZM3 4H4V5H3Z"`);
+    expect(quietSvg).toContain(`<path fill="${BEACON_FAVICON_COLORS.quiet}" d="M1 1H3V3H1Z"/></svg>`);
+    expect(workingSvg).toContain(`<path fill="${BEACON_FAVICON_COLORS.working}" d="M1 0H3V1H4V3H3V4H1V3H0V1H1Z"/></svg>`);
+    expect(attentionSvg).toContain(`<path fill="${BEACON_FAVICON_COLORS.attention}" d="M0 0H4V4H0Z"/></svg>`);
 
     const urls = new Set([
       beaconFaviconDataUrl("quiet"),

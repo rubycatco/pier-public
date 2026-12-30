@@ -401,6 +401,6 @@ export class BackgroundNotFoundError extends ApiError {
   readonly status = 404;
 
   constructor(id: string) {
-    super(`No background process ${id} is running on a machine you manage, or its daemon is not connected.`);
+    super(`No background process ${id} is running on a computer you manage, or its daemon is not connected.`);
   }
 }

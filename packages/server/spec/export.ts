@@ -26,8 +26,8 @@ if (checkout === undefined || !existsSync(path.join(checkout, ".git")) || !exist
 }
 
 /** One step a line, so that a difference between two versions can be read. */
-const asJson = ({ name, spec, people, agents, channels, slots, steps }: Scenario): string => {
-  const facts = Object.entries({ name, spec, ...(people === undefined ? {} : { people }), agents, channels, ...(slots === undefined ? {} : { slots }) }).map(([key, value]) => `    "${key}": ${JSON.stringify(value)},\n`);
+const asJson = ({ name, spec, people, agents, channels, slots, accounts, steps }: Scenario): string => {
+  const facts = Object.entries({ name, spec, ...(people === undefined ? {} : { people }), agents, channels, ...(slots === undefined ? {} : { slots }), ...(accounts === undefined ? {} : { accounts }) }).map(([key, value]) => `    "${key}": ${JSON.stringify(value)},\n`);
   return `  {\n${facts.join("")}    "steps": [\n${steps.map((step) => `      ${JSON.stringify(step)}`).join(",\n")}\n    ]\n  }`;
 };
 

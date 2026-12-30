@@ -168,21 +168,21 @@ export function tokensOf(counts: Counts): UsageTokens {
 }
 
 /** Counts of many Runs added up: a count some did not report covers only the others. */
-export function sumTokens(all: readonly Counts[]): UsageTokens {
-  const tallies = { input: new Tally(), input_new: new Tally(), cache_read: new Tally(), cache_write: new Tally(), output: new Tally() };
-  for (const counts of all) {
-    tallies.input.add(counts.input);
-    tallies.input_new.add(inputNewOf(counts));
-    tallies.cache_read.add(counts.cacheRead);
-    tallies.cache_write.add(counts.cacheWrite);
-    tallies.output.add(counts.output);
-  }
+export const sumTokens = (all: readonly Counts[]): UsageTokens => sumSplitTokens(all.map((counts) => ({ counts, parts: [counts] })));
+
+/** The same of counts with the parts they came in: one that is not known in all is as far known as the parts know it. */
+export function sumSplitTokens(all: readonly { readonly counts: Counts; readonly parts: readonly Counts[] }[]): UsageTokens {
+  const sum = (count: (counts: Counts) => number | null): UsageValue => {
+    const tally = new Tally();
+    for (const { counts, parts } of all) for (const each of count(counts) === null ? parts : [counts]) tally.add(count(each));
+    return tally.value;
+  };
   return {
-    input: tallies.input.value,
-    input_new: tallies.input_new.value,
-    cache_read: tallies.cache_read.value,
-    cache_write: tallies.cache_write.value,
-    output: tallies.output.value,
+    input: sum((counts) => counts.input),
+    input_new: sum(inputNewOf),
+    cache_read: sum((counts) => counts.cacheRead),
+    cache_write: sum((counts) => counts.cacheWrite),
+    output: sum((counts) => counts.output),
   };
 }
 

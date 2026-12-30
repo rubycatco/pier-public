@@ -30,7 +30,7 @@ const air = runner({
       { id: "plain" },
     ],
   },
-  claude: { status: "unavailable", reason: "It is not logged in on this machine." },
+  claude: { status: "unavailable", reason: "It is not logged in on this computer." },
 });
 
 const values = (choices: { options: readonly { value: string | null }[] }) => choices.options.map((option) => option.value);
@@ -46,6 +46,23 @@ describe("an agent's model and effort", () => {
     expect(effortChoices(air, "codex", null, null).options[0]?.label).toBe("Default (medium)");
     expect(values(effortChoices(air, "codex", "gpt-6.2-astra", null))).toEqual([null, "high", "xhigh"]);
     expect(effortChoices(air, "codex", "plain", null).note).toBe("The runtime lists no efforts for this model.");
+  });
+
+  it("are those of the Claude account it uses, where that says what it offers (T-2323)", () => {
+    const own = { status: "ok" as const, models: [{ id: "claude-sonnet-5-5" }] };
+    const mini: RunnerDto = {
+      ...runner({ claude: own, codex: { status: "ok", models: [{ id: "gpt-6.2-sol" }] } }),
+      claude_accounts: {
+        supported: true, directory: "/a", default_account: null,
+        accounts: [{ name: "computer", who: "c1" }, { name: "team", who: "t1", catalog: { status: "ok", models: [{ id: "claude-opus-5-5", display_name: "Opus 5.5" }] } }, { name: "new", who: "n1" }],
+      },
+    };
+    expect(values(modelChoices(mini, "claude", null, "team"))).toEqual([null, "claude-opus-5-5"]);
+    expect(modelLabel(mini, "claude", "claude-opus-5-5", "team")).toBe("Opus 5.5");
+    expect(values(modelChoices(mini, "claude", null, "computer"))).toEqual([null, "claude-sonnet-5-5"]);
+    expect(values(modelChoices(mini, "claude", null))).toEqual([null, "claude-sonnet-5-5"]);
+    // An account is Claude's: another runtime's models do not go by it.
+    expect(values(modelChoices(mini, "codex", null, "team"))).toEqual([null, "gpt-6.2-sol"]);
   });
 
   it("keep a value that is no longer offered, so that opening the form changes nothing", () => {
@@ -67,7 +84,7 @@ describe("an agent's model and effort", () => {
   });
 
   it("say why there is only the default to choose", () => {
-    expect(modelChoices(air, "claude", null)).toEqual({ options: [{ value: null, label: "Default" }], note: "It is not logged in on this machine." });
+    expect(modelChoices(air, "claude", null)).toEqual({ options: [{ value: null, label: "Default" }], note: "It is not logged in on this computer." });
     expect(modelChoices(runner(null), "codex", null).note).toBe("Its models are listed once the daemon on air connects.");
     expect(modelChoices(air, "antigravity", null).note).toBe("air did not say.");
     expect(modelChoices(undefined, "codex", null).note).toBe("Pick a computer to see its models.");

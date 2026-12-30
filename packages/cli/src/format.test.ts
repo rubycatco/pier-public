@@ -648,7 +648,7 @@ describe("live Run activity in pier runs and pier task show", () => {
       queued_wake: { agent_handle: "max", reason: "no_task_slot", since: "2026-12-06T17:01:00.000Z", until: null },
     };
     expect(formatTask(queued, clock)).toContain(
-      "  now         @max waits for a Run since 2026-12-06 17:01 UTC: no slot for Tasks is free on its machine\n",
+      "  now         @max waits for a Run since 2026-12-06 17:01 UTC: no slot for Tasks is free on its computer\n",
     );
   });
 
@@ -757,9 +757,9 @@ describe("what pier runs says of what waits for a Run (T-11)", () => {
       "@pick   queued  in T-8                           since 2026-12-06 13:54 UTC  no slot for Tasks is free on mini (at work: @pick in T-9, @pick in a conversation you cannot see)",
       "@max    queued  (a conversation you cannot see)  since 2026-12-06 13:54 UTC  its last Run here failed; it is tried again at 2026-12-06 14:10 UTC",
       "@tibo   queued  in @marlow                       since 2026-12-06 13:54 UTC  its Run is at work in T-9 and comes here when that turn ends",
-      "@scout  queued  in T-8                           since 2026-12-06 13:54 UTC  the machine mini is not connected",
-      "@pick   queued  in T-8                           since 2026-12-06 13:54 UTC  the machine mini is paused while its daemon is upgraded and takes no new work until the pause is lifted",
-      "@pick   queued  in T-8                           since 2026-12-06 13:54 UTC  the machine mini is paused by an owner and takes no new work until the pause is lifted",
+      "@scout  queued  in T-8                           since 2026-12-06 13:54 UTC  the computer mini is not connected",
+      "@pick   queued  in T-8                           since 2026-12-06 13:54 UTC  the computer mini is paused while its daemon is upgraded and takes no new work until the pause is lifted",
+      "@pick   queued  in T-8                           since 2026-12-06 13:54 UTC  the computer mini is paused by an owner and takes no new work until the pause is lifted",
     ]);
   });
 });

@@ -4,13 +4,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { STEER_FEATURE, type MessageDto, type RunDeliverFrame, type ServerFrame, type TaskDto, type TokenUsage } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { readStates } from "../db/schema.ts";
+import { actors, readStates } from "../db/schema.ts";
 import { emptyDatabase, runsOf, seedWorkspace, type TestActor, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { PR_RESULT_KEY } from "../tasks/prWatch.ts";
+import { steerNamed } from "./namedSteer.ts";
 import { createOrchestrator, type Orchestrator } from "./orchestrator.ts";
 import { createWaitingWakesRegistry } from "./waitingWakes.ts";
 import { WAKES_ASSIGNEE } from "./wake.ts";
@@ -334,6 +335,17 @@ export function describeNamedSteer(where: string, open: () => Promise<{ readonly
       await say(channel(), `${task.ref} 先别合`);
       expect(steers()).toEqual([]);
       expect(await listedInFlight()).toEqual([]);
+    });
+
+    it("is not sent when the owner gives the agent another Claude account just after the turn was found to be on its own", async () => {
+      await ready([], { active: [runId], receivedThrough: { [runId]: first } });
+      const holdOn = await say(channel(), `${task.ref} 先别合`);
+      const steered = async (meanwhile: () => Promise<unknown>) => {
+        await steerNamed({ db: database.db, send: (_runnerId, each) => sent.push(each) > 0, steers: async () => (await meanwhile(), true) }, holdOn);
+        return [steers().length, (await listedInFlight()).length];
+      };
+      expect(await steered(() => database.db.update(actors).set({ claudeAccounts: [{ name: "team", who: "keel" }] }).where(eq(actors.id, world.agentId)))).toEqual([0, 0]);
+      expect(await steered(async () => {})).toEqual([1, 1]);
     });
   });
 }

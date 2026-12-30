@@ -33,53 +33,48 @@ Grok Build runs as the `grok` command xAI's installer puts in `~/.grok/bin` (`cu
 - **A session keeps the instructions it began with**: after an update of Pier's own, an agent has the new ones from its next new session.
 - Pier shows its tokens and its plan's usage, but not how full a session is, as Grok does not say how much it holds. Tokens of a sub-agent that ends after its turn may be missing. When the plan is used up, Grok does not say when it resets, so Pier tries again after waits of its own.
 
-### Switching accounts with magpie
+### Several Claude accounts on one computer
 
-If you pay for more than one Claude subscription, you can move a computer's Claude Code from one of them to another without signing in again: open the computer under **Computers**, and choose **Switch account** on the usage card of Claude Code. Only the owner sees it. Pier does this with [magpie](https://github.com/yetone/magpie), an open-source (MIT) app that keeps several sign-ins for Claude Code and other agents on one computer. Pier works without it: you need it only to go back and forth between accounts it keeps. Codex changes its account [by a code](#signing-codex-in-to-another-account-by-a-code) instead.
+If you pay for more than one Claude subscription, a computer can be signed in to all of them at once, and you choose which ones each agent uses, in which order. Agents on different accounts work at the same time, and an account that reached its limit holds up only the agents that have no other. Each account is a folder of its own for Claude Code, in `runtimes/claude` under the directory the daemon keeps its state in. The computer's own sign-in, the one plain `claude` uses, stays as it is.
 
-```mermaid
-flowchart LR
-  owner["Owner: Switch account<br/>on Claude Code's usage card"] --> web["Web"]
-  web -->|"HTTP, owner only"| server["Server<br/>asks, waits, ends the old account's waits"]
-  server -->|"runtime:account_request"| daemon["Daemon on the computer<br/>list, switch, check"]
-  daemon -->|"magpie accounts ..."| magpie["magpie<br/>keeps the sign-ins, moves Claude Code's"]
-  magpie -->|"writes the sign-in"| runtime["Claude Code<br/>its own sign-in"]
-  daemon -->|"new process: who are you signed in to?"| runtime
-  daemon -->|"runtime:account_result"| server
-```
-
-| The daemon lists with | switches with | then checks with |
-|---|---|---|
-| `magpie accounts claude --json` | `magpie accounts switch claude <account>` | a new `claude auth status --json`, which names the email and organization |
-
-What Pier does, and what it does not:
-
-- The daemon on that computer runs these three steps, and only when you ask. It uses nothing else of magpie, such as its gateway, and reads no sign-in file.
-- Pier stores no password, token or key. The sign-ins stay in Claude Code and magpie on that computer, and the server sees only each account's email, organization, plan, the name you gave it, which one is in use, and what magpie last read of its usage. It passes these to the owner's page as they come and keeps none of them.
-- Pier never switches by itself, not even when an account reaches its usage limit. Agents cannot list or switch accounts.
-- After a switch, every Claude Code agent on that computer starts its next session on the new account; the other runtimes are not touched. A session at work finishes its turn, then goes on in the same conversation in a new process, on the new account. Once Pier has checked the switch, any wait for a usage limit of Claude Code on that computer ends, since the new account has limits of its own.
-- When the check does not name the account you chose (Claude Code does not answer, or names another), Pier says the outcome is not known and ends no wait: look at the list again. The usage card is read anew all the same.
-- If magpie switches Codex to another account, manually or automatically, Pier won't know. Press **Refresh** on the Codex card and check the account before spending a limit reset.
-
-To set it up on a computer that runs a Pier daemon:
-
-1. Install magpie, from [usemagpie.ai](https://usemagpie.ai) or with `curl -fsSL https://usemagpie.ai/install.sh | sh` (other ways are in magpie's README). The daemon must find `magpie` on its PATH. The installer puts it in `~/.local/bin`. If Pier says magpie is not installed after you installed it, the daemon's PATH does not reach that directory.
-2. Have magpie only switch Claude Code's own sign-in, and leave the choice of account to you:
+1. Update the daemon on the computer (see [Computers](computers.md)).
+2. Sign in to the account in a folder of its own, on the computer, as the user the daemon runs as. Its name is what Pier calls the account and what agents see, so do not put an email in it. It has lowercase letters, digits, `-` and `_`, up to 40 characters, and is not `computer`:
 
    ```sh
-   magpie accounts switch-only claude on    # magpie serves no Claude requests itself; Claude Code talks to Anthropic as before
-   magpie accounts auto-switch claude off   # magpie does not switch when an account runs low
+   mkdir -p ~/.pier/runtimes/claude/team
+   CLAUDE_CONFIG_DIR="$HOME/.pier/runtimes/claude/team" claude auth login
+   CLAUDE_CONFIG_DIR="$HOME/.pier/runtimes/claude/team" claude auth status
    ```
 
-   Do this before you add an account. Pier does not hear of a switch it did not make: after magpie switches on its own, a usage-limit wait stays until its reset, and sessions already open stay on the old account until they close. Do not turn on `magpie accounts apart claude`: magpie then never reads or switches Claude Code's sign-in, and Pier has nothing to switch.
-3. Add the accounts. magpie picks up the one Claude Code is signed in to already. Run `magpie accounts add claude` for each of the others, and sign in to it in the browser it opens. `magpie accounts alias claude <email> <name>` gives one a name, which Pier shows.
-4. Check it: `magpie accounts claude` on the computer lists them all. In Pier, **Switch account** lists the same accounts and marks the one in use. **All accounts**, in a computer's Account limits, shows every Claude account on every computer with what magpie last read of its usage: each allowance, when it resets, and when magpie read it. magpie reads accounts that are not in use less often, so an old read is marked. After a switch, `claude auth status` on the computer names the new account.
+   Write the path this way each time: on macOS, Claude Code keeps the sign-in in the keychain under a name made from it. Do not make the folder a symbolic link, and do not copy a sign-in from another folder.
+3. Within a minute the computer lists the account: under **Computers**, open **Account limits** on its card. Each account is listed there with the agents that use it, how much of it is used and when that resets. For the command to sign in to one more, open **How to use another Claude account here**.
+4. Choose what uses it:
+   - **One agent**: **Edit** on its page or under **Manage**, then **Claude account**. An agent with none set uses the computer's default. Add more to have it go on by itself when one is used up (below).
+   - **The computer's default**: **Make default** beside the account's name. It is for every Claude agent there with no account of its own, and for Claude reviews of Tasks whose agent has none. Until you choose one it is the computer's own sign-in.
 
-When something is in the way, Pier says so and changes nothing:
+   Over the HTTP API, `GET /api/runners` shows the accounts under `claude_accounts`, each with its `name` and `who`. Send `PATCH /api/agents/<handle>` with `{"claude_accounts": [{"name": "team", "who": "…"}]}`, in order for several, or `[]` for the computer's default. Send `PATCH /api/runners/<id>` with `{"claude_default_account": {"name": "team", "who": "…"}}`, or `null` for its own sign-in.
 
-- **The keychain is locked.** On macOS, Claude Code keeps its sign-in in the login keychain, and magpie reads and writes it there. While that keychain is locked, as on a Mac reached over SSH after a restart and before anyone signed in at its screen, magpie waits for a password prompt nobody answers and gives up after about 15 seconds. Listing takes about as long. Pier then says that magpie did not switch, and Claude Code stays on its account. Sign in at the computer, or run `security unlock-keychain ~/Library/Keychains/login.keychain-db` in a terminal on it, and try again.
-- **Sign-in lapsed** next to an account: its sign-in has expired in magpie. Sign in to it again in magpie on the computer (`magpie accounts add claude`, or the magpie app) before you switch to it.
-- **The daemon is older than the server**: upgrade it (see [Computers](computers.md)). Only daemons that support switching show the accounts.
+What to know:
+
+- **Pier never sees a sign-in.** It asks Claude Code whose a folder is (`claude auth status`), and neither reads nor copies nor stores what is in it. Only you are shown the emails; agents see the names.
+- **An account that cannot be used is waited for.** If it is signed out, gone, or signed in to by somebody else, or if `ANTHROPIC_API_KEY` or an `apiKeyHelper` comes before it, its agents' messages wait and say why, unless another account you chose for the agent can be used. One you did not choose for it never is. If you sign in to a folder with another account, choose it again.
+- **While there is no such folder on a computer, Pier does not notice that you sign its own Claude in to another account.** Agents that wait for a usage limit of the account before go on waiting until it resets. To have them go on at once, sign in to the other account in a folder of its own and choose **Make default** beside it: agents with no account of their own then use it.
+- **After you choose another account**, an agent at work finishes its turn on the old one, and goes on in a new session on the other, with the conversation so far given to it again.
+- **An agent with an account of its own stops at 95%** of what the plan includes, also with only one account set, rather than at the limit: past it, Claude may go on at your expense if extra usage is on. An agent that uses the computer's default goes on until Claude says that the limit is reached.
+- **The folders share nothing** with each other or with `~/.claude`: settings, skills, plugins and MCP servers you set up there are not in the new one.
+- **Reviews**: a Claude review of a Task runs on the account of the agent that has the Task, the first in its order with usage left, and only on a computer that has it. For an agent of another runtime, such as Codex, set it as **Claude account for reviews**.
+
+#### Going on to the next account when one is used up
+
+Give an agent several accounts, in the order they are to be used up. Each turn begins on the first one that has some of its included usage left, so the agent goes on to the next by itself, and comes back once the first has usage again.
+
+- An account counts as used up at 95% of its five hours, of its week, or of the week for the model the agent runs, or when Claude says that a limit is reached. Extra usage does not count.
+- **All of the conversation is sent again** to the account it goes on on, under a new session id. That costs usage there, most for a long conversation, and shows the conversation to whoever can see that account's sessions. The conversation itself still names the old id: Claude Code writes the path of its temporary folder into each session, and that path has the id. So it can be seen there that the session began on another account. This needs an up-to-date daemon; an older one begins a new session, which is told what it has to be told.
+- A turn is never moved while it is at work. One that hits the limit in the middle is done again on the next account; what it had already done, such as a commit, stays done, and the agent is told to check.
+- When every account is used up, the agent's messages wait for the one that can be used first, and say until when.
+- The agent's page tells you, as its owner, what each account in its order waits for. Every Run at work says which account it is on, there and under **Details** on the Runs page; one on the computer's own sign-in names none.
+- To know what is left, Pier asks Claude Code on the computer when a turn is about to begin, at most every 5 minutes, or every minute past 80%. If that says nothing, as on a computer that is very busy, Pier asks once more after 15 seconds. If that fails too, the account is passed over for 2 minutes, and for 4, 8 and then 15 minutes if it goes on failing. The two together take up to 75 seconds, and longer when the computer is still reading another account or runtime, since it reads one at a time. The server's log says which account could not be read, and why.
+- Taking an account out of the order, or emptying it, begins a new session if the agent was on that one.
 
 ### Signing Codex in to another account by a code
 
@@ -119,7 +114,7 @@ What Pier does, and what it does not:
 - A sign-in that failed, expired or was cancelled after its code was given out leaves the waits as they are. Codex may have changed the account all the same, so Pier reads its usage anew and starts new processes then too: the usage card names the account it is on.
 - If the daemon stopped before it could say how a sign-in ended, Pier says that it is not known. If a sign-in went through while the server restarted, Pier may not be able to tell which account a limit wait belongs to and keeps it: sign in once more to end it.
 - A sign-in and a limit reset of Codex on one computer keep apart: neither begins while the other is under way.
-- Pier spends a limit reset of Codex only through a daemon that no longer switches Codex with magpie. Until the daemon is updated, the Codex card shows the usage without the button for it. After the update, press **Refresh** on the card first.
+- Update the daemon to spend Codex limit resets. Until then the Codex card may show usage without the reset button. After the update, or if you change the account outside Pier, press **Refresh** on the card and check the account before spending a reset.
 - The daemon must be as new as the server: upgrade it (see [Computers](computers.md)) if Pier says it is older.
 
 Over HTTP, with the owner's token: `POST /api/runners/<id>/runtime-logins/codex` starts one or joins the one that waits and answers with its link and code, `GET` says how it stands, and `DELETE …/codex/<login id>` cancels that one.

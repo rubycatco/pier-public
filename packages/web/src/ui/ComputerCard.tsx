@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { AGENT_RUNTIMES } from "@pier/shared/protocol";
 import type {
   AgentRuntime,
@@ -14,9 +14,11 @@ import { ModalDialog, reportFailure } from "@pier/design/kit";
 
 import { assignedAgents, buildComputerMap, cardMarks, runtimeRows, placeAttention, type MapAgent, type MapRuntime } from "../manage/computerMap.ts";
 import { runtimeName } from "../agents/agentDetails.ts";
+import { accountUse, CLAUDE, userNote } from "../agents/claudeAccounts.ts";
+import { accountRows, type AccountRow } from "../manage/computerAccounts.ts";
 import { computerDevice } from "../manage/computerDevice.ts";
 import { describeComputerMachine, type ComputerMachineView } from "../manage/computerMachine.ts";
-import { comparisonRows, computerAttention, type ComputerAttention } from "../manage/computerSummary.ts";
+import { comparisonRows, computerAttention, type AccountReading, type ComputerAttention } from "../manage/computerSummary.ts";
 import { describeComputerStatus, drainWaitingFor, summarizeComputerSlotGroups } from "../manage/manageView.ts";
 import { managePaneHash } from "../paneRoute.ts";
 import { buildComputerRuntimeSlots } from "../runs/slots.ts";
@@ -207,6 +209,7 @@ function ComputerCard({
               reading={reading}
               runner={runner}
               assigned={assigned}
+              accounts={runtime !== CLAUDE ? undefined : accountRows({ runnerId: runner.id, readings: reading?.readings ?? [], uses: agents && accountUse(agents, runner), agents: placed, runs })}
               marks={marks.runtimes.get(runtime) ?? []}
               online={runner.online}
               seeds={seeds}
@@ -271,6 +274,7 @@ function RuntimeBlock({
   reading,
   runner,
   assigned,
+  accounts,
   marks,
   online,
   seeds,
@@ -281,6 +285,8 @@ function RuntimeBlock({
   readonly reading: Reading | undefined;
   readonly runner?: RunnerDto;
   readonly assigned?: ReturnType<typeof assignedAgents> | undefined;
+  /** Its accounts with their agents, where it has more than the computer's own sign-in. */
+  readonly accounts?: ReturnType<typeof accountRows>;
   readonly marks: readonly ComputerAttention[];
   readonly online: boolean;
   readonly seeds: Seeds;
@@ -288,10 +294,7 @@ function RuntimeBlock({
   const known = AGENT_RUNTIMES.find((entry) => entry === runtime);
   const off = known !== undefined && runner?.disabled_runtimes?.includes(known);
   const slots = reading?.slots;
-  const quota = reading?.quota;
-  const warn = quota !== undefined && quota.level !== "normal" && online;
-  const gap = reading?.gap;
-  const age = reading !== undefined && (reading.failed || (reading.stale && reading.age)) ? reading.age : undefined;
+  const others = accounts?.others ?? agents;
   return (
     <div role="group" className={`card-runtime ${agents.length === 0 ? "quiet" : ""}`} aria-label={label}>
       <div className="card-runtime-info">
@@ -311,39 +314,79 @@ function RuntimeBlock({
         {!off && known && runner && agents.length === 0 && reading === undefined && runner.runtimes?.[known]?.status !== "ok" && (
           <span className="card-note">{runner.runtimes?.[known]?.reason ?? "Not reported"}</span>
         )}
-        {(quota !== undefined || gap !== undefined || age !== undefined) && (
-          <p className={`card-quota ${warn ? `warning ${quota.level}` : reading?.stale ? "stale" : ""}`}>
-            {quota !== undefined ? (
-              <>
-                {warn && <Warning />}
-                <span className="quota-left"><span className="sr-only">Weekly quota </span>{quota.remaining} left</span>
-                <span>this week</span>
-                {quota.reset !== "—" && (
-                  <span className="card-reset" title={quota.resetAt && formatTime(quota.resetAt)}>· resets in {quota.reset}</span>
-                )}
-              </>
-            ) : gap !== undefined ? (
-              <span><span className="sr-only">Weekly quota: </span>{gap}</span>
-            ) : null}
-            {age !== undefined && (
-              <span className="quota-age">
-                <Clock />
-                {reading?.failed ? `Refresh failed · read ${age}` : <span><span className="read-label">Read </span>{age}</span>}
-              </span>
-            )}
-          </p>
-        )}
+        {accounts === undefined && reading?.readings.map((each) => <Quota key="only" reading={each} online={online} />)}
       </div>
       {runner?.disabled_runtimes !== undefined && known !== undefined && (
         <RuntimeControl runner={runner} runtime={known} off={!!off} assigned={assigned} />
       )}
       <Marks name={label} items={marks} className="card-marks" />
-      {agents.length > 0 && (
+      {others.length > 0 && (
         <ul className="card-agents" aria-label={`Agents on ${label}`}>
-          {agents.map((agent) => <AgentChip key={agent.handle} agent={agent} seed={seeds.get(agent.handle)} />)}
+          {others.map((agent) => <AgentChip key={agent.handle} agent={agent} seed={seeds.get(agent.handle)} />)}
+        </ul>
+      )}
+      {accounts !== undefined && (
+        <ul className="card-accounts" aria-label={`Accounts of ${label}`}>
+          {accounts.rows.map((row) => <Account key={row.name} row={row} online={online} seeds={seeds} />)}
         </ul>
       )}
     </div>
+  );
+}
+
+/** What an account has left or why nobody can use it, then the agents it is set for and those that use it as the computer's default. */
+function Account({ row: { name, reading, problem, users }, online, seeds }: { readonly row: AccountRow; readonly online: boolean; readonly seeds: Seeds }) {
+  const chips = [...(users?.set ?? []), ...(users?.byDefault ?? [])];
+  const held = chips.length > 0 && online;
+  return (
+    <li>
+      <span className="card-account-name">{name}</span>
+      {problem !== undefined ? (
+        <p className={`card-quota ${held ? "warning" : ""}`}>{held && <Warning />}{problem}</p>
+      ) : reading !== undefined && (
+        <Quota reading={reading} online={online} />
+      )}
+      {users !== undefined && chips.length === 0 && <p className="card-note">{users.reviews ? "Only Claude reviews" : "No agents"}</p>}
+      {chips.length > 0 && (
+        <ul className="card-agents" aria-label={`Agents on ${name}`}>
+          {chips.map(({ user, agent }, index) => (
+            <Fragment key={user.handle}>
+              {index === users!.set.length && <li className="card-note">By default</li>}
+              <AgentChip agent={agent} note={userNote(user)} seed={seeds.get(user.handle)} />
+            </Fragment>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/** What one account has left this week, or why that is not known. */
+function Quota({ reading: { quota, gap, failed, stale, age: read }, online }: { readonly reading: AccountReading; readonly online: boolean }) {
+  const warn = quota !== undefined && quota.level !== "normal" && online;
+  const age = failed || stale ? read : undefined;
+  if (quota === undefined && gap === undefined && age === undefined) return null;
+  return (
+    <p className={`card-quota ${warn ? `warning ${quota.level}` : stale ? "stale" : ""}`}>
+      {quota !== undefined ? (
+        <>
+          {warn && <Warning />}
+          <span className="quota-left"><span className="sr-only">Weekly quota </span>{quota.remaining} left</span>
+          <span>this week</span>
+          {quota.reset !== "—" && (
+            <span className="card-reset" title={quota.resetAt && formatTime(quota.resetAt)}>· resets in {quota.reset}</span>
+          )}
+        </>
+      ) : gap !== undefined ? (
+        <span><span className="sr-only">Weekly quota: </span>{gap}</span>
+      ) : null}
+      {age !== undefined && (
+        <span className="quota-age">
+          <Clock />
+          {failed ? `Refresh failed · read ${age}` : <span><span className="read-label">Read </span>{age}</span>}
+        </span>
+      )}
+    </p>
   );
 }
 
@@ -416,10 +459,10 @@ function RuntimeControl({ runner, runtime, off, assigned }: {
   );
 }
 
-function AgentChip({ agent: { handle, atWork, waiting }, seed }: { readonly agent: MapAgent; readonly seed: string | null | undefined }) {
+function AgentChip({ agent: { handle, atWork, waiting }, note = "", seed }: { readonly agent: MapAgent; readonly note?: string; readonly seed: string | null | undefined }) {
   const pane = usePane();
   const selected = pane.manage?.kind === "agent" && pane.manage.id === handle;
-  const state = [atWork > 0 && `${atWork} at work`, waiting !== null && waitingText(waiting)].filter(Boolean).join(", ");
+  const state = [note, atWork > 0 && `${atWork} at work`, waiting !== null && waitingText(waiting)].filter(Boolean).join(", ");
   return (
     <li>
       <button
@@ -434,6 +477,7 @@ function AgentChip({ agent: { handle, atWork, waiting }, seed }: { readonly agen
           {(atWork > 0 || waiting !== null) && <i aria-hidden="true" className={`card-dot ${atWork > 0 ? "at-work" : "waiting"}`} />}
         </span>
         <span className="truncate">{handle}</span>
+        {note !== "" && <span className="card-times">{note}</span>}
         {atWork > 1 && <span className="card-times">×{atWork}</span>}
         {waiting !== null && <span className="card-waiting">waiting</span>}
       </button>
@@ -441,7 +485,7 @@ function AgentChip({ agent: { handle, atWork, waiting }, seed }: { readonly agen
   );
 }
 
-/** "waiting for a slot", "waiting: machine offline": the queued wake's own reason, as the agent list says it. */
+/** "waiting for a slot", "waiting: computer offline": the queued wake's own reason, as the agent list says it. */
 function waitingText(label: string): string {
   const lower = label.charAt(0).toLowerCase() + label.slice(1);
   return label.startsWith("Waiting") ? lower : `waiting: ${lower}`;

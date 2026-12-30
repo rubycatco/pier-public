@@ -38,9 +38,8 @@ import type { RuntimeKind } from "../../runtime/runtimeSession.ts";
 import { signalSandboxAvailable } from "../../runtime/signalSandbox.ts";
 import { settleTaskWorktree, type SettledWorktree } from "../../workspaces/taskWorktree.ts";
 import { loadActiveRuns } from "../activeRuns.ts";
-import { findRunProcesses, killRunProcesses } from "../processSweep.ts";
+import { killRunProcesses } from "../processSweep.ts";
 import { taskOrder } from "../taskOrder.ts";
-import { pruneTranscripts } from "../transcripts.ts";
 import {
   agentMemories,
   SIDE_QUESTIONS_AT_ONCE,
@@ -63,7 +62,7 @@ import {
 } from "./hostProtocol.ts";
 import { createLeftovers } from "./leftovers.ts";
 import { spawnRunProcess, type LaunchRunProcess } from "./launchRunProcess.ts";
-import { reachRunProcess, readRecord, type Reached } from "./reachRunProcess.ts";
+import { isRunId, reachRunProcess, readRecord, type Reached } from "./reachRunProcess.ts";
 import { readUnsent } from "./unsent.ts";
 
 /** How long a process may take to listen once started. */
@@ -126,6 +125,8 @@ export interface RunProcesses extends RunSupervisor {
    * and its Task's next Run waits for that. What came before may never be done, such as a delivery it does not answer.
    */
   stopAsked(runId: string): void;
+  /** Has the Run stop once it is at rest, with nothing given to it left to do. */
+  retire(runId: string): void;
   /** Leaves every Run running in its process, for the next daemon to take over: it stops none, as `RunSupervisor.close` does. */
   close(): Promise<void>;
   /** The `delivery_seq` of the last delivery the Run's process received. */
@@ -163,44 +164,6 @@ interface Attached {
 /** What `serve` settles with for a call whose connection went meanwhile, when the process asks it again over the next. */
 const NOT_ANSWERED = Symbol("not answered");
 
-const isRunId = (id: string): boolean => /^[0-9a-f-]{36}$/i.test(id);
-
-/**
- * Ends the Runs left running in their processes when no daemon is to take them over, as `pier daemon uninstall`
- * does: each is asked to stop as SIGTERM asks, which stops its Run and leaves its reports for a later daemon. Only a
- * process that still carries the Run's id is signalled. Then what every Run recorded here left running is swept, also
- * of one whose process had gone: a Run's process leaves that to its daemon, and none comes. Says how many were asked.
- */
-export async function endRunProcesses(pierHome: string, waitMs = 10_000): Promise<number> {
-  const runIds = (await loadActiveRuns(pierHome)).leftBehind.filter(isRunId);
-  const asked: number[] = [];
-  for (const runId of runIds) {
-    const record = await readRecord(pierHome, runId);
-    if (record === undefined || !(await findRunProcesses(runId)).includes(record.pid)) continue;
-    try {
-      process.kill(record.pid, "SIGTERM");
-      asked.push(record.pid);
-    } catch {
-      // Gone meanwhile.
-    }
-  }
-  for (const until = Date.now() + waitMs; asked.some(isAlive) && Date.now() < until; ) await sleep(50);
-  for (const runId of runIds) {
-    const { survivors } = await killRunProcesses(runId);
-    if (survivors.length > 0) console.error(`Run ${runId}: processes ${survivors.join(", ")} survived SIGKILL.`);
-  }
-  return asked.length;
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function startRunProcesses(options: RunProcessesOptions): Promise<RunProcesses> {
   const { pierHome } = options;
   if (options.launch === undefined && options.processEntry === undefined) throw new Error("Runs' processes need an entry or a launch.");
@@ -221,7 +184,7 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
   const notes = new Map<string, MaintenanceNote>();
   const attached = new Map<string, Attached>();
   /** Runs being started here, from when that is asked, with when that is over, well or not: their processes may not be listening yet. */
-  const starting = new Map<string, { readonly taskRef: string | undefined; readonly done: Promise<void> }>();
+  const starting = new Map<string, { readonly handle: string; readonly taskRef: string | undefined; readonly done: Promise<void> }>();
   const limits = { ...STOP_LIMITS, ...options.stopLimits };
   let draining = false;
   let closed = false;
@@ -239,7 +202,6 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
     void work.finally(() => tidying.delete(work));
   };
 
-  await pruneTranscripts(pierHome);
   const activeRuns = await loadActiveRuns(pierHome);
   /** What this daemon's Runs, and what they leave, are bound to: a Run of another pairing is not taken over. */
   const runner = runnerDigest(options.runnerToken);
@@ -641,9 +603,16 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
   const start = (spec: RunSpec): Promise<void> => {
     const { runId, taskRef } = spec;
     if (attached.has(runId) || starting.has(runId)) return Promise.reject(new Error(`Run ${runId} is already running here.`));
-    const started = taskRef === undefined ? startRun(spec) : inTaskOrder(taskRef, () => startRun(spec));
+    // On another account it goes on in a copy of the session: only once no earlier Run there can add to the original
+    // any more, whoever ended it, or it would miss what that one still did (T-2322).
+    const earlier = [...starting, ...attached].filter(([, run]) => run.handle === spec.handle && run.taskRef === taskRef).map(([id]) => id);
+    const begin = async (): Promise<void> => {
+      if (spec.resumeAccount !== undefined) await Promise.all(earlier.map((id) => stop(id, "requested")));
+      await startRun(spec);
+    };
+    const started = taskRef === undefined ? begin() : inTaskOrder(taskRef, begin);
     const over = (): void => void starting.delete(runId);
-    starting.set(runId, { taskRef, done: started.then(over, over) });
+    starting.set(runId, { handle: spec.handle, taskRef, done: started.then(over, over) });
     // Its stop was asked for while the daemon still prepared this: anew, now that its Task is known.
     const asked = stopsAsked.has(runId);
     if (asked) stopOver(runId);
@@ -656,7 +625,6 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
     // Recorded before any process exists, so that a crash from here on leaves a trace.
     await activeRuns.add(runId);
     await mkdir(join(pierHome, "runs", runId), { recursive: true, mode: 0o700 });
-    const gate = options.loginOf?.(spec.runtime);
     launch({
       serverUrl: options.serverUrl,
       runnerToken: options.runnerToken,
@@ -669,7 +637,7 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
       idleLimitMs: spec.idleLimitMs ?? options.idleLimitMs,
       killGraceMs: options.killGraceMs,
       memoryTidyRestMs: options.memoryTidyRestMs,
-      login: gate !== undefined,
+      login: options.loginOf?.(spec.runtime) !== undefined,
       orphanLimitMs: options.orphanLimitMs,
       driverModule: options.driverModule,
     });
@@ -730,9 +698,9 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
 
     async askSideQuestion(runId, question, timeoutMs): Promise<SideQuestionResult> {
       const run = attached.get(runId);
-      if (run === undefined || run.stopped) return { outcome: "not_running", reason: "The Run is not running on this machine.", usage: null };
+      if (run === undefined || run.stopped) return { outcome: "not_running", reason: "The Run is not running on this computer.", usage: null };
       if (sideQuestions >= SIDE_QUESTIONS_AT_ONCE) {
-        return { outcome: "busy", reason: `This machine is already answering ${SIDE_QUESTIONS_AT_ONCE} side questions.`, usage: null };
+        return { outcome: "busy", reason: `This computer is already answering ${SIDE_QUESTIONS_AT_ONCE} side questions.`, usage: null };
       }
       sideQuestions += 1;
       try {
@@ -778,9 +746,8 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
 
     receivedThrough: (runId) => attached.get(runId)?.state.receivedThrough ?? 0,
 
-    welcomed() {
-      for (const run of attached.values()) send(run, { type: "welcomed" });
-    },
+    welcomed: () => [...attached.values()].forEach((run) => send(run, { type: "welcomed" })),
+    retire: (runId) => [...attached.values()].filter((run) => run.runId === runId).forEach((run) => send(run, { type: "retire" })),
 
     async close() {
       if (closed) return;

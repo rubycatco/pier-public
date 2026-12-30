@@ -29,8 +29,9 @@ describe("Home release announcements", () => {
   it("reads another repository's deployment, which counts only the pull requests of Tasks here (T-1305)", () => {
     const content = "sees acme/shop live at 3b90c62 (production). From Tasks here: T-900 (PR #4800), T-901 (PRs #4801, #4802).";
     expect(parseReleaseAnnouncement({ ...announcement, content })).toEqual({
-      version: "3b90c62 (production)",
+      version: "3b90c62",
       repo: "acme/shop",
+      environment: "production",
       tasks: [{ ref: "T-900", prs: "PR #4800" }, { ref: "T-901", prs: "PRs #4801, #4802" }],
     });
     expect(parseReleaseAnnouncement({ ...announcement, content: "sees acme/shop live at 3b90c62 (production), with PR #4800 of this Task." })).toBeUndefined();

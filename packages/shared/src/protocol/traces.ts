@@ -50,7 +50,8 @@ export type WakeTraceStep = (typeof WAKE_TRACE_STEPS)[number];
  * - `runtime_disabled`: the owner turned off the agent's runtime on its computer.
  * - `runner_paused`: its machine is connected but paused, by an owner or for an upgrade (`detail.by`).
  * - `backoff`: its last Run in the conversation failed; `detail.until` says when it is tried again.
- * - `usage_limit`: the account of its runtime on its machine waits for a limit.
+ * - `usage_limit`: the account it uses waits for a limit.
+ * - `account_unavailable`: the Claude account chosen for it cannot be used on its machine.
  * - `no_slot`, `no_task_slot`: as many Runs as the machine allows are at work (for Tasks: as many as allowed for Tasks).
  * - `busy`: its one Run outside its Tasks is at work in another conversation.
  * - `turn_in_flight`: its Run here is at work, and what agents say waits for the turn to end.
@@ -62,6 +63,7 @@ export const WAKE_TRACE_WAIT_REASONS = [
   "runtime_disabled",
   "backoff",
   "usage_limit",
+  "account_unavailable",
   "no_slot",
   "no_task_slot",
   "busy",

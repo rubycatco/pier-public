@@ -168,7 +168,18 @@ describe("buildComputerRuntimeSlots", () => {
       overTaskLimit: false,
       summary: "Tasks 0 / 2 · 1 conversation",
     });
-    expect(codex.limit?.failure).toBe("rate_limited");
+    expect(codex.limits.map(({ limit, account }) => [limit.failure, account])).toEqual([["rate_limited", undefined]]);
+  });
+
+  it("shows each Claude account's own wait, over the slots they share (T-2323)", () => {
+    const runner = makeRunner({ claude_accounts: { supported: true, directory: "/a", default_account: null, accounts: [{ name: "computer", who: "c1" }, { name: "team", who: "t1" }] } });
+    const limit = (account?: string): CredentialLimitDto => ({
+      runner_id: runner.id, runner_name: runner.name, runtime: "claude", failure: "quota", limit_type: null, reason: "", reset_reported: true,
+      since: new Date(NOW - 60_000).toISOString(), until: new Date(NOW + 60_000).toISOString(), ...(account === undefined ? {} : { account }),
+    });
+    const of = (on: RunnerDto) => buildComputerRuntimeSlots({ runner: on, agents, runs: [], limits: [limit(), limit("team")], nowMs: NOW }).filter((group) => group.runtime === "claude");
+    expect(of(runner)).toHaveLength(1);
+    expect(of(runner)[0]?.limits.map(({ account }) => account)).toEqual(["Own sign-in", "team"]);
   });
 
   it("handles task_slots = 0 by showing 0 Task capacity and 1 reserved non-Task slot per runtime", () => {

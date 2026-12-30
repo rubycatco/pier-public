@@ -373,7 +373,7 @@ describe("whether a live Run can be asked", () => {
     expect(online.runs.find((run) => run.id === runId)?.side_question).toEqual({ available: true });
 
     const offline = await listLiveRuns(database.db, owner, { localOnly: false });
-    expect(offline.runs.find((run) => run.id === runId)?.side_question).toEqual({ available: false, allowed: true, reason: "The machine the Run is on is not connected." });
+    expect(offline.runs.find((run) => run.id === runId)?.side_question).toEqual({ available: false, allowed: true, reason: "The Run's computer is offline." });
 
     const agent: Actor = { id: workspace.agentId, kind: "agent", handle: workspace.agent.handle, role: "member" };
     const forAgent = await listLiveRuns(database.db, agent, { localOnly: false, isRunnerOnline: () => true });

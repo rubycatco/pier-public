@@ -32,10 +32,17 @@ const give = (by: string, title: string, assignee: string, name: string, extra: 
 const assign = (by: string, task: string, to: string): Step => ({ op: "assign", ...who(by), task, to });
 const finish = (by: string, task: string, text = "Done.", extra: Extra = {}): Step => ({ op: "finish", ...who(by), task, text, ...extra });
 const stands = (task: string, how: Extra): Step => ({ op: "task", by: "alice", task, stands: how });
+const pass = (minutes: number): Step => ({ op: "pass", minutes });
+/** Which account the agent uses from now on; `next`: those it goes on to when that has nothing left. */
+const choose = (by: string, agent: string, account: string, extra: Extra = {}): Step => ({ op: "choose_account", ...who(by), agent, account, ...extra });
+/** What became of an account on the machine. */
+const account = (name: string, now: "gone" | "back" | "another"): Step => ({ op: "account", account: name, now });
+const TWO = { accounts: ["own", "team"] };
+const THREE = { accounts: ["own", "team", "spare"] };
 /** Replaces a file of the agent's memory: `main` is the main file. */
 const write = (by: string, agent: string, file: string, text: string, extra: Extra = {}): Step => ({ op: "write_memory", ...who(by), agent, file, text, ...extra });
 const recall = (by: string, agent: string, file: string, extra: Extra): Step => ({ op: "read_memory", ...who(by), agent, file, ...extra });
-const s = (name: string, spec: string, agents: readonly string[], steps: readonly Step[], extra: { readonly people?: readonly string[]; readonly slots?: number } = {}): Scenario => ({
+const s = (name: string, spec: string, agents: readonly string[], steps: readonly Step[], extra: Pick<Scenario, "people" | "slots" | "accounts"> = {}): Scenario => ({
   name, spec, ...extra, agents, channels: { general: agents }, steps,
 });
 
@@ -148,5 +155,42 @@ export const SESSION_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = 
   s("of two changes made at the same time neither is lost for good", "SESSIONS 9", ["ada"], [
     write("alice", "ada", "main", "- Deploys go out on Monday.\n"), ...busy(), write("alice", "ada", "main", "- Deploys go out on Tuesday.\n"), write("$t1", "ada", "main", "- Deploys go out on Wednesday.\n"), end("$t1"),
     recall("alice", "ada", "main", { holds: ["Deploys go out on"], versions: [{ text: "Monday" }, { by: "alice", text: "Tuesday" }, { by: "ada", text: "Wednesday" }] })]),
+],
+"19-accounts": [
+  s("nothing begins on an account that ran out until the limit is over, whatever turns from before say", "SESSIONS 2", ["ada", "bo"], [
+    say("alice", G, "@ada @bo compare notes", "m1"), wakes(turn("ada", G, 0, "mention", ["$m1"], "t1"), turn("bo", G, 0, "mention", ["$m1"], "t2")), end("$t1", false, { limit: 60 }), end("$t2"),
+    say("alice", D("bo"), "And the backups?", "m2"), wakes(), pass(90), wakes(turn("ada", G, 0, "mention", ["$m1"], "t3"), turn("bo", D("alice"), 0, "direct", ["$m2"], "t4"))]),
+  s("the limit of one account holds up the agents on it, and nobody else", "SESSIONS 2", ["ada", "bo"], [
+    choose("alice", "bo", "team"), say("alice", G, "@ada @bo compare notes", "m1"), wakes(turn("ada", G, 0, "mention", ["$m1"], "t1", { account: "own" }), turn("bo", G, 0, "mention", ["$m1"], "t2", { account: "team" })),
+    end("$t1", false, { limit: 60 }), end("$t2"), say("alice", D("bo"), "And the backups?", "m2"), wakes(turn("bo", D("alice"), 0, "direct", ["$m2"], "t3", { account: "team" })), end("$t3"), pass(90), wakes(turn("ada", G, 0, "mention", ["$m1"], "t4", { account: "own" }))], TWO),
+  s("a turn whose account cannot be used waits for it, and uses no other", "SESSIONS 2", ["ada", "bo"], [
+    choose("alice", "ada", "team"), account("team", "gone"), say("alice", G, "@ada @bo compare notes", "m1"), wakes(turn("bo", G, 0, "mention", ["$m1"], "t1", { account: "own" })), end("$t1"), wakes(),
+    account("team", "back"), wakes(turn("ada", G, 0, "mention", ["$m1"], "t2", { account: "team" })), end("$t2"), wakes()], TWO),
+  s("an account that somebody else signed in to is not the one that was chosen", "SESSIONS 2", ["ada"], [
+    choose("alice", "ada", "team"), ...busy("t1", "One.", "m0", { account: "team" }), end("$t1"), account("team", "another"), say("alice", D("ada"), "Two.", "m1"), wakes(),
+    choose("alice", "ada", "team"), wakes(turn("ada", D("alice"), 0, "direct", ["$m1"], "t2", { account: "team", apart: ["$t1"] }))], TWO),
+  s("until the owner chooses, an agent uses the machine's own account, whoever is signed in to it", "SESSIONS 2", ["ada"], [
+    ...busy("t1", "One.", "m0", { account: "own" }), end("$t1"), account("own", "another"), ...busy("t2", "Two.", "m1", { account: "own", apart: ["$t1"] }), end("$t2"),
+    choose("alice", "ada", "own"), account("own", "another"), say("alice", D("ada"), "Three.", "m2"), wakes()], TWO),
+  s("only the owner chooses which account an agent uses", "SESSIONS 2", ["ada"], [
+    ...busy("t1", "One.", "m0", { account: "own" }), choose("bob", "ada", "team", no), choose("$t1", "ada", "team", no), end("$t1"), ...busy("t2", "Two.", "m1", { account: "own" })], { people: ["alice", "bob"], ...TWO }),
+  s("a turn at work keeps its account, and what is said meanwhile is handed over once", "SESSIONS 2", ["ada"], [
+    ...busy("t1", "Something long.", "m0", { account: "own" }), choose("alice", "ada", "team"), say("alice", D("ada"), "And the backups?", "m1"), { any: true }, say("$t1", D("alice"), "Nearly there."), end("$t1"), { drain: true }, { given: { agent: "ada", message: "$m1", times: 1 } },
+    ...busy("t2", "What is next?", "m2", { account: "team", apart: ["$t1"] })], TWO),
+  s("an agent begins a new session on another account, and again when it is back on the first", "SESSIONS 6", ["ada"], [
+    ...busy("t1", "One.", "m0", { account: "own" }), end("$t1"), choose("alice", "ada", "team"), ...busy("t2", "Two.", "m1", { account: "team", apart: ["$t1"] }), end("$t2"),
+    choose("alice", "ada", "own"), ...busy("t3", "Three.", "m2", { account: "own", apart: ["$t1", "$t2"] })], TWO),
+  s("when an account runs out the agent goes on on the next of its order, and is back on the first once that has something left", "SESSIONS 2", ["ada"], [
+    choose("alice", "ada", "team", { next: ["own"] }), ...busy("t1", "One.", "m0", { account: "team" }), end("$t1", false, { limit: 60 }), wakes(turn("ada", D("alice"), 0, "direct", ["$m0"], "t2", { account: "own", apart: ["$t1"] })), end("$t2"),
+    ...busy("t3", "Two.", "m1", { account: "own" }), end("$t3"), wakes(), pass(90), ...busy("t4", "Three.", "m2", { account: "team", apart: ["$t1", "$t2", "$t3"] })], TWO),
+  s("a turn at work stays on its account when the first of the order has something left again", "SESSIONS 2", ["ada"], [
+    choose("alice", "ada", "team", { next: ["own"] }), ...busy("t1", "One.", "m0", { account: "team" }), end("$t1", false, { limit: 60 }), wakes(turn("ada", D("alice"), 0, "direct", ["$m0"], "t2", { account: "own" })),
+    pass(90), say("alice", D("ada"), "And the backups?", "m1"), { any: true }, say("$t2", D("alice"), "Nearly there."), end("$t2"), { drain: true }, { given: { agent: "ada", message: "$m1", times: 1 } }, ...busy("t3", "What is next?", "m2", { account: "team", apart: ["$t2"] })], TWO),
+  s("an account that cannot be used is passed over, and one outside the order is never used", "SESSIONS 2", ["ada"], [
+    choose("alice", "ada", "team", { next: ["spare"] }), account("team", "gone"), ...busy("t1", "One.", "m0", { account: "spare" }), end("$t1", false, { limit: 60 }), wakes(),
+    account("team", "back"), wakes(turn("ada", D("alice"), 0, "direct", ["$m0"], "t2", { account: "team", apart: ["$t1"] })), end("$t2"), wakes()], THREE),
+  s("the limit of an account holds up those who have no other, and nobody else", "SESSIONS 2", ["ada", "bo"], [
+    choose("alice", "ada", "team", { next: ["own"] }), choose("alice", "bo", "team"), say("alice", G, "@ada @bo compare notes", "m1"), wakes(turn("ada", G, 0, "mention", ["$m1"], "t1", { account: "team" }), turn("bo", G, 0, "mention", ["$m1"], "t2", { account: "team" })),
+    end("$t1", false, { limit: 60 }), end("$t2"), say("alice", D("bo"), "And the backups?", "m2"), wakes(turn("ada", G, 0, "mention", ["$m1"], "t3", { account: "own" })), end("$t3"), pass(90), wakes(turn("bo", D("alice"), 0, "direct", ["$m2"], "t4", { account: "team" }))], TWO),
 ],
 };

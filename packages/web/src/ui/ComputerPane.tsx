@@ -1,8 +1,8 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ComponentProps, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
 import {
   formatWakeWait, MAX_TASK_SLOTS, RUNNER_PAUSE_LIMITS,
-  type CachedRuntimeUsageDto, type CredentialLimitDto, type ManagedAgentDto, type QueuedWakeDto, type RunDto, type RunnerDto, type RunnersResponse,
+  type CachedRuntimeUsageDto, type CredentialLimitDto, type ManagedAgentDto, type QueuedWakeDto, type RunDto, type RunnerDto,
 } from "@pier/shared/protocol";
 import {
   ALERT_TEXT,
@@ -27,7 +27,7 @@ import { describeComputerMachine } from "../manage/computerMachine.ts";
 import { agentChanges, comparisonRows, computerAttention } from "../manage/computerSummary.ts";
 import { summarizeComputerSlotGroups } from "../manage/manageView.ts";
 import { managePaneHash } from "../paneRoute.ts";
-import { hashForConversation, isPlainLeftClick, placeFromHash } from "../routes.ts";
+import { hashForConversation, placeFromHash } from "../routes.ts";
 import {
   buildComputerRuntimeSlots,
   describeTaskSlotsCap,
@@ -37,13 +37,13 @@ import {
 import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { formatTime } from "../time.ts";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
-import { AllAccountsButton } from "./AccountsUsage.tsx";
+import { AccountLimits } from "./AccountLimits.tsx";
+import { ComputerAgent } from "./ComputerAgent.tsx";
 import { AttentionChips, Warning } from "./ComputerAttention.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { LazyAgentDetailsPane } from "./LazyPanels.tsx";
-import { NOTE, useRefresh } from "./ManageShared.tsx";
-import { RuntimeUsage } from "./RuntimeUsage.tsx";
-import { COMPUTERS_QUERY, messageOf, useActors, useRunners, useServerVersion, useSession } from "./session.ts";
+import { NOTE, useKeepRunner, useRefresh } from "./ManageShared.tsx";
+import { messageOf, useActors, useRunners, useServerVersion, useSession } from "./session.ts";
 import { usePane } from "./PaneContext.ts";
 import { SidePane } from "./SidePane.tsx";
 import { Who } from "./Who.tsx";
@@ -112,11 +112,8 @@ export function ComputerPane({ runnersQuery, onFilter, ...work }: Work & {
           </p>
         ) : limits ? (
           <>
-            <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-3 px-3.5">
-              <p className={NOTE}>Account limits on {runner.name}. Use Refresh to read a runtime again.</p>
-              <AllAccountsButton className={`${QUIET_BUTTON} -my-1 text-xs`} />
-            </div>
-            <RuntimeUsage runner={runner} limits={work.limits} />
+            <p className={`mb-2.5 px-3.5 ${NOTE}`}>Account limits, as last read</p>
+            <AccountLimits runner={runner} limits={work.limits} agents={work.agents} />
           </>
         ) : (
           <ComputerDetails
@@ -129,27 +126,12 @@ export function ComputerPane({ runnersQuery, onFilter, ...work }: Work & {
   );
 }
 
-function ComputerAgent({ handle, ...props }: ComponentProps<"a"> & { handle: string }) {
-  const pane = usePane();
-  return (
-    <a
-      {...props}
-      href={managePaneHash(pane.base, "agent", handle)}
-      onClick={(event) => {
-        if (!isPlainLeftClick(event)) return;
-        event.preventDefault();
-        pane.show(event.currentTarget.hash, event.currentTarget);
-      }}
-    />
-  );
-}
-
 const INITIAL_COMPUTER_AGENT_CHIPS = 10;
 
 /** A runtime with nothing at work, waiting or held back says so in one line, not a card of its own. */
 function quiet(group: ComputerRuntimeSlotGroup): boolean {
   return group.runtime !== null && group.atWork.length === 0 && group.queued.length === 0 && group.idle.length === 0 &&
-    group.limit === null && !(group.counts?.overTaskLimit || group.counts?.overTotalLimit);
+    group.limits.length === 0 && !(group.counts?.overTaskLimit || group.counts?.overTotalLimit);
 }
 
 function ComputerDetails({
@@ -169,7 +151,7 @@ function ComputerDetails({
   const { server, changes } = useAgentChanges(runner);
   const pane = usePane();
   const { api } = useSession();
-  const queries = useQueryClient();
+  const keep = useKeepRunner();
   const refresh = useRefresh();
   const [showAllAgents, setShowAllAgents] = useState(false);
   const [confirmingPause, setConfirmingPause] = useState(false);
@@ -228,11 +210,7 @@ function ComputerDetails({
       .updateRunner(runner.id, { task_slots: parsedSlots.value })
       .then(
         ({ runner: updated }) => {
-          queries.setQueryData<RunnersResponse>(COMPUTERS_QUERY, (current) =>
-            current === undefined
-              ? current
-              : { ...current, runners: current.runners.map((each) => (each.id === updated.id ? updated : each)) },
-          );
+          keep(updated);
           setSlotsDraft(undefined);
           refresh();
         },
@@ -507,7 +485,7 @@ function MachineMeters({ items, updated }: { readonly items: readonly ComputerMa
  */
 function ComputerRename({ runner, onDone }: { readonly runner: RunnerDto; onDone(): void }) {
   const { api } = useSession();
-  const queries = useQueryClient();
+  const keep = useKeepRunner();
   const refresh = useRefresh();
   const [name, setName] = useState(runner.name);
   const [busy, setBusy] = useState(false);
@@ -521,9 +499,7 @@ function ComputerRename({ runner, onDone }: { readonly runner: RunnerDto; onDone
     setProblem(undefined);
     try {
       const { runner: renamed } = await api.updateRunner(runner.id, { name: wanted });
-      queries.setQueryData<RunnersResponse>(COMPUTERS_QUERY, (current) =>
-        current === undefined ? current : { ...current, runners: current.runners.map((each) => (each.id === renamed.id ? renamed : each)) },
-      );
+      keep(renamed);
       refresh();
       onDone();
     } catch (error) {
@@ -576,7 +552,7 @@ function ComputerRename({ runner, onDone }: { readonly runner: RunnerDto; onDone
 }
 
 function RuntimeSlotCard({ group }: { readonly group: ComputerRuntimeSlotGroup }) {
-  const { counts, limit, atWork, queued, idle } = group;
+  const { counts, limits, atWork, queued, idle } = group;
   const overCap = counts !== null && (counts.overTaskLimit || counts.overTotalLimit);
   const full = counts !== null && (counts.totalFull || counts.taskFull);
   const hasRows = atWork.length > 0 || queued.length > 0 || idle.length > 0;
@@ -592,11 +568,12 @@ function RuntimeSlotCard({ group }: { readonly group: ComputerRuntimeSlotGroup }
           {group.runtime !== null && <RuntimeIcon runtime={group.runtime} className="size-3.5" />}
           <span className="text-xs font-semibold text-ink-800 dark:text-ink-200">{group.label}</span>
           {overCap && <span className={`${CHIP} ${TONE.amber}`}>Over lowered cap</span>}
-          {limit !== null && (
-            <span className={`${CHIP} ${TONE.amber}`}>
+          {limits.map(({ limit, account }) => (
+            <span key={account ?? "only"} className={`${CHIP} ${TONE.amber}`}>
+              {account !== undefined && `${account}: `}
               {limit.failure === "rate_limited" ? "Rate limited" : "Usage limit"} until {formatTime(limit.until)}
             </span>
-          )}
+          ))}
         </div>
         {counts !== null && (
           <span

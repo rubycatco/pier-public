@@ -122,7 +122,10 @@ export interface RecapAgentAtWork {
   readonly by_hour: readonly number[];
 }
 
-/** By the turns that ended in the day, each whole: what a Run spent outside its turns, and Headless panels, are not in it. */
+/**
+ * What was used in the day, the same as the day's total in `WorkspaceUsageResponse`: turns count whole on the day they
+ * ended. Headless panels are in `total` and `cache_read`, and are no agent's.
+ */
 export interface RecapTokens {
   /** Input, what was read from the cache included, and output. */
   readonly total: number;
@@ -135,7 +138,7 @@ export interface RecapTokens {
   readonly agents: readonly { readonly handle: string; readonly tokens: number; readonly usual_share: number | null }[];
   /** The six largest. A turn is of the Task whose workroom it was for, whoever took it. */
   readonly tasks: readonly (RecapTask & { readonly tokens: number })[];
-  /** What some turns spent is not known and left out, as they or the turn before them are not on record. */
+  /** Some turns around the day's beginning or end are not on record: a part of what they spent may count on the wrong side of it. */
   readonly partial: boolean;
 }
 

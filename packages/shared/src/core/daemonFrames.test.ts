@@ -62,3 +62,13 @@ it("knows a vendor's sign-in page by its origin, whatever the link looks like (T
   expect(isLoginUrl("claude", "https://auth.openai.com/")).toBe(false);
   expect(isLoginUrl("constructor", "https://auth.openai.com/")).toBe(false);
 });
+
+it("takes the Claude accounts as reported, and an odd one costs the accounts alone, not what the runtimes offer (T-2321)", () => {
+  const frame = { type: "runner:models", runtimes: { claude: { status: "ok", models: [{ id: "opus" }] } } };
+  const accounts = [{ name: "team-1", who: "a1", catalog: frame.runtimes.claude }, { name: "team-2", problem: "signed_out" }];
+  const claude_accounts = { directory: "/home/ada/.pier/runtimes/claude", accounts };
+  expect(daemonFrameSchema.parse({ ...frame, claude_accounts })).toEqual({ ...frame, claude_accounts });
+  for (const name of ["", "../team", "team/1", "Team", "a".repeat(41)]) {
+    expect(daemonFrameSchema.parse({ ...frame, claude_accounts: { ...claude_accounts, accounts: [{ name, who: "a1" }] } })).toEqual(frame);
+  }
+});

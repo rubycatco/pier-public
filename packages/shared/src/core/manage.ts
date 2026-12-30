@@ -28,6 +28,7 @@ import {
   MAX_WAKE_REASON_LENGTH,
 } from "../protocol/index.ts";
 
+import { claudeAccountRefSchema } from "./claudeAccounts.ts";
 import { nameSchema, idleStopMinutes } from "./fields.ts";
 
 // --- Managing computers, agents and channels (protocol/manage.ts) ---
@@ -58,6 +59,7 @@ export const updateRunnerBodySchema: z.ZodType<UpdateRunnerBody, unknown> = z
       z.strictObject({ runtime: z.enum(AGENT_RUNTIMES), enabled: z.literal(false), agents: z.array(nameSchema) }),
     ]).optional(),
     idle_stop_minutes: idleStopMinutes.nullable().optional(),
+    claude_default_account: claudeAccountRefSchema.nullable().optional(),
     task_slots: z
       .number()
       .int("Give a whole number of Task slots.")
@@ -65,7 +67,7 @@ export const updateRunnerBodySchema: z.ZodType<UpdateRunnerBody, unknown> = z
       .max(MAX_TASK_SLOTS, `At most ${MAX_TASK_SLOTS} Task slots per runtime may be set.`)
       .optional(),
   })
-  .refine((body) => Object.values(body).some((value) => value !== undefined), { message: "Give a name, task_slots, idle_stop_minutes or runtime_change." });
+  .refine((body) => Object.values(body).some((value) => value !== undefined), { message: "Give a name, task_slots, idle_stop_minutes, runtime_change or claude_default_account." });
 
 export const createAgentBodySchema: z.ZodType<CreateAgentBody, unknown> = z.strictObject({
   handle: nameSchema,

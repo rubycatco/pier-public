@@ -104,10 +104,10 @@ it("uses the registered route on early authorization responses and a fixed label
   const requests = log.mock.calls.map(([line]) => JSON.parse(line)).filter((entry) => entry.event !== "slow_tick");
   expect(requests).toHaveLength(4);
   expect(requests).toEqual(expect.arrayContaining([
-    expect.objectContaining({ event: "rejected", method: "GET", route: "/api/conversations/:target/messages", status: 401, caller: "none" }),
-    expect.objectContaining({ event: "rejected", method: "GET", route: "/git/*", status: 401, caller: "none" }),
+    expect.objectContaining({ event: "slow_request", method: "GET", route: "/api/conversations/:target/messages", status: 401, caller: "none" }),
+    expect.objectContaining({ event: "slow_request", method: "GET", route: "/git/*", status: 401, caller: "none" }),
     expect.objectContaining({ method: "GET", route: "/*", status: 200, query_count: 0 }),
-    expect.objectContaining({ event: "rejected", method: "GET", route: "not_found", status: 404, code: "NOT_FOUND" }),
+    expect.objectContaining({ event: "slow_request", method: "GET", route: "not_found", status: 404, code: "NOT_FOUND" }),
   ]));
   expect(JSON.stringify(requests)).not.toContain("secret");
 });

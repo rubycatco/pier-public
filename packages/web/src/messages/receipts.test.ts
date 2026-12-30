@@ -332,16 +332,16 @@ it("distinguishes partial delivery from a complete receipt without implying that
 });
 
 it("gives the reason a message is still pending in place of the word, the tooltip and the avatar's name (T-1756)", () => {
-  const wait = { label: "max · Machine offline", busy: false, target: null, text: "its machine is not connected", inTask: false };
-  expect(deliverySummary([receipt("max", "pending")], wait)).toEqual({ label: "max · Machine offline", complete: false });
+  const wait = { label: "max · Computer offline", busy: false, target: null, text: "its computer is not connected", inTask: false };
+  expect(deliverySummary([receipt("max", "pending")], wait)).toEqual({ label: "max · Computer offline", complete: false });
   // Several recipients keep the count: each one's reason is on its own row of the details.
   expect(deliverySummary([receipt("max", "pending"), receipt("tibo", "read")], wait)).toEqual({ label: "1/2 received", complete: false });
 
   const receipts = [receipt("max", "pending"), receipt("tibo", "pending")];
   const waits = new Map([["max", wait]]);
-  expect(formatInlineReceiptTitle(receipts, undefined, waits)).toBe("@max: Not received yet, its machine is not connected · @tibo: Not received yet");
+  expect(formatInlineReceiptTitle(receipts, undefined, waits)).toBe("@max: Not received yet, its computer is not connected · @tibo: Not received yet");
   expect(receiptAvatars(receipts, new Map(), false, waits).map((avatar) => avatar.label)).toEqual([
-    "@max has not received it yet: its machine is not connected",
+    "@max has not received it yet: its computer is not connected",
     "@tibo has not received it yet",
   ]);
 });

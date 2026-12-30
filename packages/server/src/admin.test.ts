@@ -225,7 +225,7 @@ describe("managing computers, agents and channels from the web page", () => {
     // What its daemon later says its runtimes offer is listed with it.
     const offered = {
       codex: { status: "ok", models: [{ id: "gpt-6.2-sol", effort_levels: ["low", "medium", "high"], default_effort: "medium", default: true }] },
-      claude: { status: "unavailable", reason: "It is not logged in on this machine." },
+      claude: { status: "unavailable", reason: "It is not logged in on this computer." },
     } as const;
     await recordRuntimeModels(database.db, local!.id, offered);
     const again = (await online.call<RunnersResponse>(owner(), "GET", "/api/runners")).body.runners;

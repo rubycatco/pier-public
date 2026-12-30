@@ -53,6 +53,7 @@ import {
 } from "./format.ts";
 import { formatDocs } from "./docList.ts";
 import { formatOutcomeProgress, readOutcomeTasks } from "./outcomeProgress.ts";
+import { textGiven } from "./standardInput.ts";
 import { formatTaskViews, readTaskViews } from "./taskViews.ts";
 
 export const DOC_HELP = `Usage: pier doc <command> [options]
@@ -430,7 +431,7 @@ async function comment({ client, show }: DocContext, args: string[]): Promise<nu
     allowPositionals: true,
     options: { quote: { type: "string" }, reply: { type: "string" }, draft: { type: "boolean", default: false } },
   });
-  const text = positionals.slice(1).join(" ").trim();
+  const text = await textGiven(positionals.slice(1).join(" ").trim(), "the comment");
   if (text === "") throw new UsageError("Say what the comment is: pier doc comment D-12 [--quote <text>] <text...>.");
   const replyTo = values.reply === undefined ? undefined : Number(values.reply);
   if (replyTo !== undefined && (!Number.isSafeInteger(replyTo) || replyTo < 1)) throw new UsageError("--reply takes a comment's number.");

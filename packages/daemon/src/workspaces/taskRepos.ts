@@ -18,7 +18,7 @@ export type ApprovedRepo = { readonly path: string } | { readonly refused: strin
 /** The repository listed under `name`, read afresh each time: the owner may change the file while the daemon runs. */
 export async function approvedRepo(pierHome: string, name: string): Promise<ApprovedRepo> {
   const file = join(pierHome, TASK_REPOS_FILE);
-  const unknown = { refused: `this machine lists no repository named "${name}" in ${file}` };
+  const unknown = { refused: `this computer lists no repository named "${name}" in ${file}` };
   let text: string;
   try {
     text = await readFile(file, "utf8");

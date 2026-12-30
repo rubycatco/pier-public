@@ -3,7 +3,7 @@
  * `runSupervisor.ts` and a Run's own process (`host/`) see.
  */
 
-import type { RunLogEntry } from "@pier/shared/protocol";
+import type { ClaudeAccountRef, RunLogEntry } from "@pier/shared/protocol";
 
 import type { SessionGuides, GuideState } from "../guide/sessionGuides.ts";
 import type { AgentMemory } from "../memory/agentMemory.ts";
@@ -29,6 +29,14 @@ export interface RunSessionOptions {
   readonly effort?: string;
   /** The runtime session of an earlier Run to continue. */
   readonly resume?: string;
+  /** The Claude account that session is on, when it is another: the Run goes on in a copy of it, or not at all (T-2322). */
+  readonly resumeAccount?: ClaudeAccountRef;
+  /**
+   * The first turn that does not end well, or cannot begin, is the last: nothing held, queued or still to come begins
+   * another, and the runtime is closed, for it may hold input too. The server ends such a Run and gives what it had to
+   * the agent's next one, which may be on another account: begun here as well, it would be done twice (T-2322).
+   */
+  readonly endsWithFailedTurn?: boolean;
   /** The gate of the runtime's sign-in, where Pier may switch it: sessions are opened through it. */
   readonly login?: SignInGate;
   /** The agent's memory: shown to the session, and brought up to date around each of its turns. */

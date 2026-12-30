@@ -266,9 +266,11 @@ export async function startRunProcess(options: RunProcessOptions): Promise<RunPr
   const tellState = (always = false): void => {
     const now = state();
     const text = JSON.stringify(now);
-    if (!always && text === lastState.text) return;
-    lastState.text = text;
-    send({ type: "state", state: now });
+    if (always || text !== lastState.text) {
+      lastState.text = text;
+      send({ type: "state", state: now });
+    }
+    // Also when nothing changed since it was last told: what kept it from rest may have come and gone in between.
     retireIfAtRest(now);
   };
 
@@ -399,13 +401,14 @@ export async function startRunProcess(options: RunProcessOptions): Promise<RunPr
         doneIfAcknowledged();
         break;
       case "draining":
-        supervisor?.setDraining(message.on);
+        supervisor?.setDraining(message.on || retiring);
         break;
       case "welcomed":
         versions.refresh();
         break;
       case "retire":
         retiring = true;
+        supervisor?.setDraining(true);
         retireIfAtRest(state());
         break;
     }

@@ -220,7 +220,7 @@ describe("pier, used by an agent inside a Run", () => {
     const inbox = (await asAgent(["inbox"])).stdout;
     const usage = await asAgent(["usage", "--period", "7d"]);
     expect([usage.code, usage.stderr]).toEqual([0, ""]);
-    expect(usage.stdout).toMatch(/^Tokens used by the workspace's Runs, by the day each started: .* \(7d, days in UTC\)\./);
+    expect(usage.stdout).toMatch(/^Tokens used by the workspace's Runs, by the day they were used: .* \(7d, days in UTC\)\./);
 
     const trace = await asAgent(["debug", "trace", `${channel}:1`]);
     expect([trace.code, trace.stderr]).toEqual([0, ""]);

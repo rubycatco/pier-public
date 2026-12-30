@@ -44,6 +44,7 @@ import {
   TaskNotFoundError,
   WakeRefusedError,
 } from "../errors.ts";
+import { NO_ACCOUNT_USAGE, type AccountUsages } from "../runs/accountUsage.ts";
 import type { LimitPolicy } from "../runs/credentialLimits.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import type { RunActivityEntry } from "../runs/runActivity.ts";
@@ -62,6 +63,8 @@ import {
   chooseManualReviewWorkspace,
   orderCandidateWorkspacesForPr,
   repoKeyMatchesPr,
+  readForReview,
+  reviewAssigneeColumns,
   selectHeterogeneousReviewSlot,
   type RunnerEnvironment,
 } from "./runnerSelection.ts";
@@ -100,6 +103,10 @@ export interface CreatePanelsOptions {
   readonly isRunnerOnline: (runnerId: string) => boolean;
   readonly runtimeEnabled?: (runnerId: string, runtime: string) => boolean;
   readonly acceptsWork: (runnerId: string) => boolean;
+  /** Whether the runner's daemon can be told which Claude account a review is to run on. */
+  readonly knowsClaudeAccounts?: (runnerId: string) => boolean;
+  /** As the orchestrator's: a review follows the order of its Task's assignee. */
+  readonly accountUsage?: AccountUsages;
   readonly taskPrs?: TaskPrs | undefined;
   readonly wakeDepthLimit: number;
   readonly limitPolicy?: LimitPolicy;
@@ -149,6 +156,8 @@ export function createPanels(options: CreatePanelsOptions): Panels {
     isRunnerOnline: options.isRunnerOnline,
     acceptsWork: options.acceptsWork,
     supportsPanels: (runnerId) => capableRunners.has(runnerId),
+    knowsClaudeAccounts: options.knowsClaudeAccounts ?? (() => false),
+    accountUsage: options.accountUsage ?? NO_ACCOUNT_USAGE,
   };
 
   function notifyWaiters(panelId: string): void {
@@ -353,10 +362,11 @@ export function createPanels(options: CreatePanelsOptions): Panels {
         initialTask.assigneeId === null
           ? []
           : await db
-              .select({ runtime: actors.runtime })
+              .select(reviewAssigneeColumns)
               .from(actors)
               .where(eq(actors.id, initialTask.assigneeId));
-      await selectHeterogeneousReviewSlot(db, runnerEnv, initialAssignee?.runtime ?? null, now());
+      await readForReview(db, runnerEnv, initialTask.id, now);
+      await selectHeterogeneousReviewSlot(db, runnerEnv, initialAssignee, now());
 
       let preparedCode: PreparedCodeMaterial | undefined;
       if (body.plan === undefined) {
@@ -448,6 +458,7 @@ export function createPanels(options: CreatePanelsOptions): Panels {
         };
       }
 
+      await readForReview(db, runnerEnv, initialTask.id, now);
       const created = await createManualReviewInTx(db, runnerEnv, options.wakeDepthLimit, now(), {
         actor,
         taskId: initialTask.id,
@@ -578,6 +589,8 @@ export function createPanels(options: CreatePanelsOptions): Panels {
         if (alreadyHandled !== undefined) continue;
 
         try {
+          // oxlint-disable-next-line no-await-in-loop -- as below.
+          await readForReview(db, runnerEnv, taskId, now);
           // oxlint-disable-next-line no-await-in-loop -- At most one auto-review starts per Task per watch tick.
           const started = await createAutoPrReviewInTx(db, runnerEnv, options.wakeDepthLimit, now(), {
             taskId,

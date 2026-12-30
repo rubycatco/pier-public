@@ -28,6 +28,7 @@ import {
   REDEEMABLE_RUNTIMES,
   RUN_LOG_LIMITS,
   RUNTIME_USAGE_LIMITS,
+  USAGE_LATE,
   type RunLogEntry,
   type RuntimeCatalogDto,
   type RuntimeLimitResetDto,
@@ -37,7 +38,7 @@ import {
 
 import { summarizeToolCall, type ActivityContext } from "../runs/activitySummary.ts";
 import { inputParts } from "../runs/contextParts.ts";
-import { saysWhetherClaudeIsLoggedIn } from "./claudeLogin.ts";
+import { claudeSignedIn, saysWhetherClaudeIsLoggedIn } from "./claudeLogin.ts";
 import { deniedTools } from "./deniedTools.ts";
 import { inPiersGrokHome } from "./grokHome.ts";
 import { isAdapterQueued, isRootEvent, observeCarriedDispatches, runtimeEvent, saysWhenRead } from "./oarEvents.ts";
@@ -71,8 +72,10 @@ import {
  */
 export async function loadRuntimeDriver(kind: RuntimeKind, pierHome: string): Promise<RuntimeDriver> {
   switch (kind) {
-    case "claude":
-      return oarDriver(saysWhetherClaudeIsLoggedIn((await import("@botiverse/oar/runtimes/claude")).claudeRuntime));
+    case "claude": {
+      const { claudeRuntime } = await import("@botiverse/oar/runtimes/claude");
+      return { ...oarDriver(saysWhetherClaudeIsLoggedIn(claudeRuntime)), signedIn: (place) => claudeSignedIn(claudeRuntime, place) };
+    }
     case "codex":
       return oarDriver((await import("@botiverse/oar/runtimes/codex")).codexRuntime);
     case "antigravity":
@@ -404,7 +407,7 @@ function trackTask({ counted, unfinished }: TaskTally, event: Event): void {
 }
 
 /** Why Pi offers no model: Pi lists only the providers it has credentials for. Exported for tests. */
-export const PI_SIGNED_OUT = "pi has no provider signed in on this machine: sign in with /login in pi.";
+export const PI_SIGNED_OUT = "pi has no provider signed in on this computer: sign in with /login in pi.";
 
 /** OAR's own 15 s is too short for `claude` on a busy machine; the daemon stops waiting at 60 s (`runtimeModels.ts`). */
 const LIST_MODELS_TIMEOUT_MS = 45_000;
@@ -417,15 +420,15 @@ const LIST_MODELS_TIMEOUT_MS = 45_000;
 const ANTIGRAVITY_CHECK_TIMEOUT_MS = 180_000;
 
 /** Asks the runtime what it would run now, in Pier's words. A failure to ask throws: the daemon keeps its last list. */
-async function listModelsOf(runtime: Runtime, cwd: string): Promise<RuntimeCatalogDto> {
-  const env = runtime.id === "claude" ? { CLAUDE_CODE_ENTRYPOINT: "pier" } : {};
+async function listModelsOf(runtime: Runtime, cwd: string, changes: Readonly<Record<string, string | null>> = {}): Promise<RuntimeCatalogDto> {
+  const env = runtimeEnv(runtime, changes);
   const installation = await runtime.installation?.({ env });
   if (installation === undefined) return { status: "unavailable", reason: "It cannot report whether it is installed." };
-  if (installation.kind === "not_found") return { status: "unavailable", reason: "It is not installed on this machine." };
+  if (installation.kind === "not_found") return { status: "unavailable", reason: "It is not installed on this computer." };
   if (installation.kind !== "available") return { status: "unavailable", reason: installation.reason };
   if (runtime.listModels === undefined) return { status: "unavailable", reason: "It cannot list its models." };
   const listed = await runtime.listModels(installation, { cwd, env, timeoutMs: LIST_MODELS_TIMEOUT_MS });
-  if (listed.kind === "unauthenticated") return { status: "unavailable", reason: "It is not logged in on this machine.", signed_out: true };
+  if (listed.kind === "unauthenticated") return { status: "unavailable", reason: "It is not logged in on this computer.", signed_out: true };
   if (listed.kind === "unsupported") return { status: "unavailable", reason: listed.reason };
   // pi tells only the models it has credentials for, so none is how it says it is signed in nowhere.
   if (runtime.id === "pi" && listed.models.length === 0) return { status: "unavailable", reason: PI_SIGNED_OUT, signed_out: true };
@@ -478,7 +481,7 @@ async function askSideQuestion(runtime: Runtime, options: SideQuestionOptions): 
   try {
     const installation = await runtime.installation?.({ env });
     if (installation?.kind !== "available") {
-      return { ok: false, failure: "unsupported", reason: `The ${runtime.id} runtime is not available on this machine.`, usage: null };
+      return { ok: false, failure: "unsupported", reason: `The ${runtime.id} runtime is not available on this computer.`, usage: null };
     }
     if (runtime.sideQuestion === undefined || !canAskSideQuestions(runtime, installation)) {
       return { ok: false, failure: "unsupported", reason: `This version of the ${runtime.id} runtime cannot answer side questions.`, usage: null };
@@ -590,14 +593,14 @@ export function usageDto(runtimeId: string, snapshot: AccountUsageSnapshot): Run
         status: "unavailable",
         reason:
           reason === "access_token_expired"
-            ? `Its login's access token has expired; ${runtimeId} renews it the next time it runs on this machine.`
+            ? `Its login's access token has expired; ${runtimeId} renews it the next time it runs on this computer.`
             : `It cannot report its usage now (${reason.replaceAll("_", " ")}).`,
       };
     }
     case "reauth_required":
       return {
         status: "reauth_required",
-        reason: `Log in to ${runtimeId} again on this machine${snapshot.reason === undefined ? "" : ` (${snapshot.reason.replaceAll("_", " ")})`}.`,
+        reason: `Log in to ${runtimeId} again on this computer${snapshot.reason === undefined ? "" : ` (${snapshot.reason.replaceAll("_", " ")})`}.`,
       };
     case "unsupported": {
       const versions =
@@ -614,13 +617,13 @@ export function usageDto(runtimeId: string, snapshot: AccountUsageSnapshot): Run
 /** Why a runtime that cannot be used here has no answer, or undefined when it can be. */
 export function notInstalled(installation: Installation | undefined): string | undefined {
   if (installation === undefined) return "It cannot report whether it is installed.";
-  if (installation.kind === "not_found") return "It is not installed on this machine.";
+  if (installation.kind === "not_found") return "It is not installed on this computer.";
   if (installation.kind !== "available") return clip(installation.reason).slice(0, RUNTIME_USAGE_LIMITS.reason);
   return undefined;
 }
 
-async function readAccountUsage(runtime: Runtime, timeoutMs: number): Promise<RuntimeUsageDto> {
-  const env = runtimeEnv(runtime, {});
+async function readAccountUsage(runtime: Runtime, { timeoutMs, env: changes = {} }: { readonly timeoutMs: number; readonly env?: Readonly<Record<string, string | null>> }): Promise<RuntimeUsageDto> {
+  const env = runtimeEnv(runtime, changes);
   try {
     const installation = await runtime.installation?.({ env });
     const why = notInstalled(installation);
@@ -630,7 +633,7 @@ async function readAccountUsage(runtime: Runtime, timeoutMs: number): Promise<Ru
     return usageDto(runtime.id, await runtime.accountUsage(installation, { env, timeoutMs, limitResetDetails: true }));
   } catch (error) {
     const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
-    const reason = timedOut ? "It did not report its usage in time." : clip(error instanceof Error ? error.message : String(error));
+    const reason = timedOut ? USAGE_LATE : clip(error instanceof Error ? error.message : String(error));
     return { status: "unavailable", reason: reason.slice(0, RUNTIME_USAGE_LIMITS.reason) };
   }
 }
@@ -674,10 +677,10 @@ async function spendLimitReset(runtime: Runtime, options: LimitResetOptions): Pr
 
 export function oarDriver(runtime: Runtime): RuntimeDriver {
   return {
-    listModels: (cwd) => listModelsOf(runtime, cwd),
+    listModels: (cwd, env) => listModelsOf(runtime, cwd, env),
     ...isolatedDriver(runtime),
     ...(runtime.sideQuestion === undefined ? {} : { sideQuestion: (options: SideQuestionOptions) => askSideQuestion(runtime, options) }),
-    ...(runtime.accountUsage === undefined ? {} : { accountUsage: ({ timeoutMs }: { readonly timeoutMs: number }) => readAccountUsage(runtime, timeoutMs) }),
+    ...(runtime.accountUsage === undefined ? {} : { accountUsage: (options: { readonly timeoutMs: number }) => readAccountUsage(runtime, options) }),
     // Only where Pier spends resets: Claude's opens Claude Code's interactive UI, which costs a request and on
     // its older program can spend the five-hour reset unasked, and works on Linux alone.
     ...(runtime.redeemLimitReset === undefined || !REDEEMABLE_RUNTIMES.includes(runtime.id)
@@ -694,7 +697,7 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
           installation === undefined
             ? "it cannot report whether it is installed"
             : installation.kind === "not_found"
-              ? "it is not installed on this machine, or not on the PATH this daemon was started with. A service has the PATH of the terminal it was installed from: in a terminal where the runtime works, run pier daemon install again"
+              ? "it is not installed on this computer, or not on the PATH this daemon was started with. A service has the PATH of the terminal it was installed from: in a terminal where the runtime works, run pier daemon install again"
               : installation.reason;
         throw new RuntimeUnavailableError(`The ${runtime.id} runtime cannot start: ${why}.`);
       }
@@ -721,6 +724,8 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
           ...(options.model === undefined ? {} : { model: options.model }),
           ...(options.effort === undefined ? {} : { effort: options.effort }),
           ...(options.resume === undefined ? {} : { resume: options.resume }),
+          // Begun on another account: without the flag Claude Code refuses to go on with it (claudeHandover.ts).
+          ...(options.fork === true ? { fork: {}, launchArgs: ["--allow-account-switch"] } : {}),
           // Given only to runtimes that take them (PROJECT_CWD_RUNTIMES): one that refuses them would not start.
           ...(options.additionalDirectories === undefined || "additionalDirectories" in refusedOptions ? {} : { additionalDirectories: [...options.additionalDirectories] }),
         })

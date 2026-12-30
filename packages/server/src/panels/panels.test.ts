@@ -3,9 +3,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
   CHECK_IN_AFTER_MS,
+  OWN_CLAUDE_ACCOUNT,
   PANEL_LIMITS,
   PANEL_RUN_FEATURE,
   type ChannelsResponse,
+  type ClaudeAccountReport,
   type PanelStartFrame,
   type PanelSubjectDto,
   type PanelStopFrame,
@@ -20,6 +22,7 @@ import { panelAnswerFrameSchema, panelStartFrameSchema, REVIEW_OUTPUT_JSON_SCHEM
 import { generateToken, hashToken } from "../auth/tokens.ts";
 import type { Database } from "../db/client.ts";
 import {
+  actors,
   credentialLimits,
   messages,
   panelRuns,
@@ -40,6 +43,7 @@ import {
 } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
+import { createClaudeAccounts } from "../runs/claudeAccounts.ts";
 import { clearLimit, credentialKeyOf, recordLimit } from "../runs/credentialLimits.ts";
 import { createRunLogs } from "../runs/runLogs.ts";
 import { findOwed } from "../obligations/owed.ts";
@@ -89,6 +93,8 @@ let api: ApiClient;
 let clock: { now: Date };
 let onlineRunners: Set<string>;
 let pausedRunners: Set<string>;
+/** Those whose daemon cannot be told which Claude account to use. */
+let olderDaemons: Set<string>;
 /** What browsers would be told of Runs. */
 let runAnnouncements: unknown[];
 let startedFrames: { runnerId: string; frame: PanelStartFrame }[];
@@ -120,6 +126,7 @@ beforeEach(async () => {
   clock = { now: new Date("2026-12-19T07:00:00.000Z") };
   onlineRunners = new Set([workspace.runnerId]);
   pausedRunners = new Set();
+  olderDaemons = new Set();
   startedFrames = [];
   stoppedFrames = [];
   watchedPrsByRunner = new Map();
@@ -203,6 +210,7 @@ beforeEach(async () => {
     },
     isRunnerOnline: (runnerId) => onlineRunners.has(runnerId),
     acceptsWork: (runnerId) => onlineRunners.has(runnerId) && !pausedRunners.has(runnerId),
+    knowsClaudeAccounts: (runnerId) => !olderDaemons.has(runnerId),
     taskPrs,
     wakeDepthLimit: 4,
     now: () => clock.now,
@@ -1178,14 +1186,14 @@ describe("carry-forward (T-881:20 seed 13326), plan vs code resolution, deadline
     const codexFrame = startedFrames.find((f) => f.frame.panel_id === codexPanel.id)!;
     expect([claudeFrame.frame.runtime, codexFrame.frame.runtime]).toEqual(["claude", "codex"]);
 
-    // Another Run on Claude hits a quota wait while this panel slot is already in flight; Claude's first completion clears it.
+    // Claude had reached a limit, and that wait ran out before this review was let through: its first completion clears it.
     await database.db.transaction((tx) =>
       recordLimit(
         tx,
         { key: credKey, runnerId: workspace.runnerId, runtime: "claude" },
         { failure: "quota", reason: "Earlier quota hit" },
         policy,
-        clock.now,
+        new Date(clock.now.getTime() - 10 * 60_000),
       ),
     );
     expect(await database.db.select().from(credentialLimits).where(eq(credentialLimits.credentialKey, credKey))).toHaveLength(1);
@@ -1546,5 +1554,106 @@ describe("what blocks and what is only recorded, round after round (T-1595)", ()
     await review(ref, { found: [promised] }, { plan: plan.ref });
     expect((await review(ref, { found: [promised] })).panel.scope_question).toBeUndefined();
     expect((await review(ref, { found: [promised] }, { plan: plan.ref })).panel.scope_question).toEqual({ round: 3, ask: workspace.owner.handle });
+  });
+});
+
+const teamKey = () => credentialKeyOf(workspace.runnerId, "claude", "team");
+const answer = (frame: PanelStartFrame, said: Record<string, unknown>) =>
+  panelsSvc.answered(workspace.runnerId, panelAnswerFrameSchema.parse({ type: "panel:answer", panel_run_id: frame.panel_run_id, ...said }));
+const waitsForLimit = () => database.db.select().from(credentialLimits).where(eq(credentialLimits.credentialKey, teamKey()));
+
+describe("the Claude account a review runs on (T-2321)", () => {
+  const DIRECTORY = "/Users/ada/.pier/runtimes/claude";
+  const OFFERS: RuntimeCatalogDto = { status: "ok", models: [{ id: "claude-sonnet-5-6", default: true }], isolated_panel: true };
+  const signedIn = (name: string, who: string): ClaudeAccountReport => ({ name, who, email: `${who}@example.com`, ...(name === OWN_CLAUDE_ACCOUNT ? {} : { catalog: OFFERS }) });
+  const [OWN, TEAM] = [signedIn(OWN_CLAUDE_ACCOUNT, "ada"), signedIn("team", "keel")];
+  const report = (runnerId: string, ...accounts: ClaudeAccountReport[]) => createClaudeAccounts(database.db).reported(runnerId, { directory: DIRECTORY, accounts }, clock.now);
+  const PASSED = { outcome: "completed" as const, output: JSON.stringify({ verdict: "pass", summary: "Looks good.", body: "No issues.", prior_findings: [], new_findings: [] }) };
+
+  /** A Codex agent on a computer whose own sign-in is out and whose default is `team`, with a Task of its own there. */
+  async function taskOnTeam() {
+    await report(workspace.runnerId, OWN, TEAM);
+    await database.db
+      .update(runners)
+      .set({ runtimeModels: { ...BOTH_ISOLATED, claude: { status: "unavailable", reason: "Signed out.", signed_out: true } } })
+      .where(eq(runners.id, workspace.runnerId));
+    expect((await api.call(workspace.owner.token, "PATCH", `/api/runners/${workspace.runnerId}`, { body: { claude_default_account: { name: "team", who: "keel" } } })).status).toBe(200);
+    const agent = await database.db.transaction((tx) => createActor(tx, "agent", { defaultRunnerId: workspace.runnerId, runtime: "codex" }));
+    const task = (await api.createTask(workspace.owner, { title: "Review me", assignee: agent.handle, labels: { review: "pr" } })).body.task;
+    await addTaskWorkspace(task.id);
+    const plan = (await api.send(workspace.owner, task.ref, "Plan v1")).body.message;
+    const byHand = () => api.reviewTask(workspace.owner, task.ref, { plan: `${task.ref}:${plan.conv_seq}` });
+    const byPr = () =>
+      panelsSvc.reviewOpenPrs(task.id, [
+        { repo: REPO, number: 99, url: `https://github.com/${REPO}/pull/99`, state: "open", head: HEAD_SHA_1, base_ref: "main", checks: { signature: "pass", total: 4, failed: [] } },
+      ]);
+    return { agent, byHand, byPr };
+  }
+
+  it("is the assignee's own, or its computer's default, with what that account offers; a computer without it gets none", async () => {
+    const { agent, byHand, byPr } = await taskOnTeam();
+    // Another computer with nothing to do, whose own sign-in is fine: it is not the account that is to pay.
+    const [idle] = await database.db
+      .insert(runners)
+      .values({ name: "idle", kind: "local_daemon", tokenHash: hashToken(generateToken("pier_rnr")), ownerActorId: workspace.ownerId, runtimeModels: { claude: BOTH_ISOLATED.claude! } })
+      .returning({ id: runners.id });
+    onlineRunners.add(idle!.id);
+    await panelsSvc.ready(idle!.id, [PANEL_RUN_FEATURE], []);
+
+    const expected = { runnerId: workspace.runnerId, frame: { runtime: "claude", model: "claude-sonnet-5-6", claude_account: { name: "team", who: "keel" } } };
+    expect((await byHand()).status).toBe(202);
+    expect(startedFrames).toMatchObject([expected]);
+    await answer(startedFrames[0]!.frame, PASSED);
+    await byPr();
+    expect(startedFrames).toMatchObject([expected, expected]);
+    expect((await database.db.select({ key: panelRuns.credentialKey }).from(panelRuns)).map((run) => run.key)).toEqual([teamKey(), teamKey()]);
+    await answer(startedFrames[1]!.frame, { outcome: "failed", error_class: "quota", reason: "keel@example.com reached its limit" });
+    expect((await waitsForLimit()).map((limit) => limit.reason)).toEqual(["… reached its limit"]);
+    await database.db.delete(credentialLimits);
+
+    startedFrames = [];
+    const refused = async (why: string) => {
+      const answered = await byHand();
+      expect([answered.status, answered.error?.message]).toEqual([503, expect.stringContaining(why)]);
+      await database.db.delete(panels);
+      await byPr();
+      expect(startedFrames).toEqual([]);
+    };
+    olderDaemons.add(workspace.runnerId);
+    await refused('The Claude account "team" needs a newer daemon');
+    olderDaemons.clear();
+    await report(workspace.runnerId, OWN, signedIn("team", "eve"));
+    await refused('The Claude account "team" is signed in to another account now');
+    await report(workspace.runnerId, OWN);
+    await refused('The Claude account "team" is not on this computer');
+
+    // Its own choice comes before the default: here the computer's own sign-in, which is out.
+    await database.db.update(actors).set({ claudeAccounts: [{ name: OWN_CLAUDE_ACCOUNT, who: "ada" }] }).where(eq(actors.id, agent.id));
+    await refused("Signed out.");
+  });
+
+  it("goes on waiting for a limit reached since a review was let through, and hears nothing of an earlier sign-in", async () => {
+    const { byHand } = await taskOnTeam();
+    const policy = { limitBackoffBaseMs: 60_000, limitBackoffMaxMs: 3_600_000 };
+    const limited = () => database.db.transaction((tx) => recordLimit(tx, { key: teamKey(), runnerId: workspace.runnerId, runtime: "claude" }, { failure: "quota", reason: "Out" }, policy, clock.now));
+    await byHand();
+    // The account's agents reach the limit again and again while the review is at work, each wait twice as long.
+    for (let times = 0; times < 6; times += 1) {
+      await limited();
+      clock.now = (await waitsForLimit())[0]!.limitedUntil;
+    }
+    await answer(startedFrames[0]!.frame, PASSED);
+    expect(await waitsForLimit()).toMatchObject([{ strikes: 6 }]);
+
+    // One let through now shows that it may be used again.
+    await byHand();
+    await answer(startedFrames[1]!.frame, PASSED);
+    expect(await waitsForLimit()).toEqual([]);
+
+    await byHand();
+    clock.now = new Date(clock.now.getTime() + 1_000);
+    await report(workspace.runnerId, OWN, signedIn("team", "eve"));
+    await answer(startedFrames[2]!.frame, { outcome: "failed", error_class: "quota", reason: "Out" });
+    expect(await waitsForLimit()).toEqual([]);
   });
 });

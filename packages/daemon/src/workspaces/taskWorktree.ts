@@ -196,7 +196,7 @@ async function startOfNewBranch(repository: string, timeout: number): Promise<{ 
 export async function ensureTaskWorktree({ pierHome, taskRef, path, setupEnv, remoteTimeoutMs = REMOTE_TIMEOUT_MS }: TaskWorktreeOptions): Promise<EnsuredWorktree> {
   const directory = await realpath(path).catch(() => undefined);
   if (directory === undefined || !(await stat(directory)).isDirectory()) {
-    throw new WorkspaceError(`${path} is not a directory on this machine.`);
+    throw new WorkspaceError(`${path} is not a directory on this computer.`);
   }
   const worktrees = await worktreesOf(directory);
   const main = worktrees?.[0];

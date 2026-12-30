@@ -9,6 +9,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { openAsBlob } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -24,6 +25,7 @@ import { generateToken, hashToken, issueActorToken } from "../auth/tokens.ts";
 import { connectDatabase, type Database, type DbPool, type DbTx } from "./client.ts";
 import { MIGRATIONS_FOLDER, migrateDatabase } from "./migrations.ts";
 import * as schema from "./schema.ts";
+import { testSnapshot } from "./testSnapshot.ts";
 import { threadOfKnownMessage } from "../conversations/access.ts";
 import { follow } from "../conversations/readState.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
@@ -33,11 +35,38 @@ import { PR_RESULT_KEY } from "../tasks/prWatch.ts";
 /** The database that deploy/docker-compose.yml provides. */
 export const DEV_DATABASE_URL = "postgres://pier:pier@127.0.0.1:54329/pier";
 
-export async function createPgliteDatabase(): Promise<Database> {
-  const client = new PGlite();
+/** Tests of migrations must start empty even when the run has already made a snapshot. */
+interface DatabaseOptions {
+  readonly fromEmpty?: boolean;
+}
+
+async function openPglite(snapshot?: string) {
+  const client = snapshot ? new PGlite({ loadDataDir: await openAsBlob(snapshot) }) : new PGlite();
   const db = drizzle({ client, schema });
-  await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
-  for (const statement of NO_SWITCH_TO_MAKE) await db.execute(sql.raw(statement));
+  await client.waitReady;
+  if (!snapshot) {
+    try {
+      await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+      for (const statement of NO_SWITCH_TO_MAKE) await db.execute(sql.raw(statement));
+    } catch (error) {
+      await client.close();
+      throw error;
+    }
+  }
+  return { client, db };
+}
+
+export async function dumpPgliteDatabase(): Promise<Blob> {
+  const { client } = await openPglite();
+  try {
+    return await client.dumpDataDir("none");
+  } finally {
+    await client.close();
+  }
+}
+
+export async function createPgliteDatabase({ fromEmpty }: DatabaseOptions = {}): Promise<Database> {
+  const { client, db } = await openPglite(fromEmpty ? undefined : testSnapshot.pglite);
   return { db, close: () => client.close() };
 }
 
@@ -55,6 +84,7 @@ export async function emptyDatabase(db: DbPool): Promise<void> {
 }
 
 export interface RealPgDatabase {
+  readonly name: string;
   readonly url: string;
   /** Opens another pool on the same database; each pool is its own set of connections. */
   connect(options?: Parameters<typeof connectDatabase>[1]): Database;
@@ -111,8 +141,8 @@ export async function applyMigration(tx: DbTx, tag: string): Promise<void> {
   for (const statement of text.split("--> statement-breakpoint")) await tx.execute(sql.raw(statement));
 }
 
-/** Creates and migrates a uniquely named database on the local server at `DATABASE_URL`. */
-export async function createRealPgDatabase(): Promise<RealPgDatabase> {
+/** Creates a fresh database on the local server at `DATABASE_URL` by copying the run's template or applying the migrations. */
+export async function createRealPgDatabase({ fromEmpty }: DatabaseOptions = {}): Promise<RealPgDatabase> {
   const serverUrl = localTestServerUrl(process.env.DATABASE_URL ?? DEV_DATABASE_URL);
   const name = `pier_test_${randomUUID().replaceAll("-", "")}`;
 
@@ -134,20 +164,29 @@ export async function createRealPgDatabase(): Promise<RealPgDatabase> {
     }
   };
 
-  await runOnServer(`CREATE DATABASE "${name}"`);
+  const template = fromEmpty ? undefined : testSnapshot.postgres;
   const databaseUrl = new URL(serverUrl);
   databaseUrl.pathname = `/${name}`;
-  await migrateDatabase(databaseUrl.href);
-  const migrated = new pg.Client({ connectionString: databaseUrl.href });
-  await migrated.connect();
-  try {
-    for (const statement of NO_SWITCH_TO_MAKE) await migrated.query(statement);
-  } finally {
-    await migrated.end();
+  await runOnServer(`CREATE DATABASE "${name}"` + (template ? ` TEMPLATE ${pg.escapeIdentifier(template)}` : ""));
+  if (!template) {
+    try {
+      await migrateDatabase(databaseUrl.href);
+      const migrated = new pg.Client({ connectionString: databaseUrl.href });
+      await migrated.connect();
+      try {
+        for (const statement of NO_SWITCH_TO_MAKE) await migrated.query(statement);
+      } finally {
+        await migrated.end();
+      }
+    } catch (error) {
+      await runOnServer(`DROP DATABASE "${name}" WITH (FORCE)`);
+      throw error;
+    }
   }
 
   const opened: Database[] = [];
   return {
+    name,
     url: databaseUrl.href,
     connect(options) {
       const database = connectDatabase(databaseUrl.href, options);

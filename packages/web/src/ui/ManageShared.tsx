@@ -1,10 +1,12 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode } from "react";
 
+import type { RunnerDto, RunnersResponse } from "@pier/shared/protocol";
 import { CHIP, FIELD, FIELD_ROW, Icon, ICON_BUTTON_SM, TONE, LIST_PANEL, FIELD_LABEL, PANEL, SECTION_TITLE } from "@pier/design/bits";
 
 import { isImeComposing } from "../keyboard.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
-import { useSession } from "./session.ts";
+import { COMPUTERS_QUERY, useSession } from "./session.ts";
 
 export const NOTE = "text-xs text-ink-500 dark:text-ink-400";
 export const LIST = `mt-2.5 ${LIST_PANEL}`;
@@ -93,6 +95,16 @@ export function FilterSearchInput({
       )}
     </div>
   );
+}
+
+/** Puts a computer as the server answered it, once changed, in the list the page has, before that is read again. */
+export function useKeepRunner() {
+  const queries = useQueryClient();
+  return (updated: RunnerDto): void => {
+    queries.setQueryData<RunnersResponse>(COMPUTERS_QUERY, (current) =>
+      current === undefined ? current : { ...current, runners: current.runners.map((each) => (each.id === updated.id ? updated : each)) },
+    );
+  };
 }
 
 /** After a change: the lists on this page, live Runs, and the sidebar's are asked for again. */

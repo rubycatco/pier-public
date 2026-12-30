@@ -364,9 +364,9 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
         expect((blockedBox?.y ?? 9999) + (blockedBox?.height ?? 9999)).toBeLessThan(viewport.height - 60);
         const blockedText = (await blockedSection.textContent()) ?? "";
         expect(blockedText).toContain("@unconfigured");
-        expect(blockedText).toContain("No machine set");
+        expect(blockedText).toContain("No computer set");
         expect(blockedText).toContain("in T-170 · Assign machine for staging webhook bot");
-        expect(blockedText).toContain("the agent has no runtime or machine set, so it cannot be woken");
+        expect(blockedText).toContain("the agent has no runtime or computer set, so it cannot be woken");
 
         // `At work` floats quiet `@sam` (`no activity for 9 min`) and slow-starting `@bighead` (`starting for 4 min`) ahead of `@worker1`..`@worker12`.
         const atWorkItems = page.locator('section[aria-label="At work"] > ul > li');
@@ -507,7 +507,7 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
         await refresh(runs[0]!.id);
         await blocked.getByText(/is paused by an owner/).waitFor();
         expect(await blocked.getByText("1", { exact: true }).count()).toBe(1);
-        const offlineSection = page.getByRole("region", { name: "Waiting for a machine" });
+        const offlineSection = page.getByRole("region", { name: "Waiting for a computer" });
         expect(await offlineSection.getByText("4", { exact: true }).count()).toBe(1);
         expect(await group.getAttribute("aria-expanded")).toBe("true");
         expect(await group.innerText()).toContain("2 wakes waiting");
@@ -527,7 +527,7 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
         await blocked.getByRole("link", { name: "T-102" }).waitFor();
         expect(await blocked.getByText("1", { exact: true }).count()).toBe(1);
         expect(await blocked.getByRole("button").count()).toBe(0);
-        expect(await blocked.innerText()).toContain("the machine laptop-ada is not connected");
+        expect(await blocked.innerText()).toContain("the computer laptop-ada is not connected");
         queued = [];
         await refresh(runs[0]!.id);
         await blocked.waitFor({ state: "detached" });
@@ -611,7 +611,7 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
       const queueOnlyText = (await page.locator("main > div:not([data-notices])").textContent()) ?? "";
       expect(queueOnlyText).not.toContain("No agent is at work.");
       expect(queueOnlyText).toContain("in a conversation you cannot see");
-      expect(queueOnlyText).toContain("the machine studio-mini is not connected");
+      expect(queueOnlyText).toContain("the computer studio-mini is not connected");
 
       // 4. Idle-only: shows only the folded `Idle` count bar, no `"No agent is at work."`.
       runsBody = {

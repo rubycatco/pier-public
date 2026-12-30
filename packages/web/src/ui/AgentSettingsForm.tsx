@@ -27,6 +27,7 @@ import { descriptionLength, descriptionTooLong } from "../manage/agentDescriptio
 import { patchQueryData } from "../sync/queryRefresh.ts";
 import { Avatar } from "./Avatar.tsx";
 import { RuntimeIcon } from "./RuntimeIcon.tsx";
+import { AccountsField } from "./AgentClaudeAccounts.tsx";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { LABEL, NOTE, useRefresh } from "./ManageShared.tsx";
@@ -92,6 +93,7 @@ export function AgentSettingsForm({
   const chosenRunner = runners.find((r) => r.id === runnerId);
   const [role, setRole] = useState(opened.role);
   const [description, setDescription] = useState(opened.description);
+  const [accounts, setAccounts] = useState(opened.accounts);
   const [busy, setBusy] = useState(false);
   const composition = useCompositionTracker();
   useEscapeLayer(escapeLayer && !busy, onCancel, "overlay");
@@ -102,7 +104,7 @@ export function AgentSettingsForm({
 
   const save = (event: FormEvent): void => {
     event.preventDefault();
-    const change = agentChange(opened, { runtime, model, effort, role, description }, chosenRunner);
+    const change = agentChange(opened, { runtime, model, effort, role, description, accounts }, chosenRunner);
     if (change.if_runtime !== undefined && change.if_runtime !== agent.runtime) {
       reportFailure(`@${agent.handle} was not changed`, "The runtime changed elsewhere. Reopen the form to choose a model or effort for the new runtime.");
       return;
@@ -236,6 +238,7 @@ export function AgentSettingsForm({
           runtime={runtime}
           model={model}
           effort={effort}
+          account={(accounts[0] ?? chosenRunner?.claude_accounts?.default_account)?.name}
           onModel={setModel}
           onEffort={setEffort}
         />
@@ -252,6 +255,7 @@ export function AgentSettingsForm({
             className={GRID_SELECT}
           />
         </div>
+        <AccountsField handle={agent.handle} runtime={runtime} runner={chosenRunner} opened={opened.accounts} order={accounts} onChange={setAccounts} />
       </div>
 
       {movingComputer && (
@@ -299,6 +303,7 @@ export function ModelFields({
   runtime,
   model,
   effort,
+  account,
   onModel,
   onEffort,
 }: {
@@ -308,11 +313,13 @@ export function ModelFields({
   readonly runtime: string;
   readonly model: string | null;
   readonly effort: string | null;
+  /** The Claude account it uses first; undefined for the computer's own sign-in. */
+  readonly account?: string | undefined;
   onModel(model: string | null): void;
   onEffort(effort: string | null): void;
 }) {
-  const models = modelChoices(runner, runtime, model);
-  const efforts = effortChoices(runner, runtime, model, effort);
+  const models = modelChoices(runner, runtime, model, account);
+  const efforts = effortChoices(runner, runtime, model, effort, account);
   return (
     <>
       <div className={FORM_FIELD}>
@@ -323,7 +330,7 @@ export function ModelFields({
           options={models.options}
           onChange={(chosen) => {
             onModel(chosen);
-            onEffort(effortAfterModelChange(runner, runtime, chosen, effort));
+            onEffort(effortAfterModelChange(runner, runtime, chosen, effort, account));
           }}
           className={GRID_SELECT}
         />

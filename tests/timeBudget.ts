@@ -144,6 +144,9 @@ export class TimeBudgetReporter implements Reporter {
     }
     const { slowness, seconds, grown } = verdict;
     this.#say(`The ${name} tests take ${Math.round(seconds)} s of ${baseline.cap} s together on an ordinary day; this machine took ${slowness.toFixed(2)} times as long.`);
+    // When a shared fixture gets faster, compare runs by their actual totals. Include short files in the cap too.
+    const renewedCap = Math.ceil(seconds) + ROOM_SECONDS;
+    console.log(`The ${name} files took ${total(timings).toFixed(3)} s before adjustment. The matching cap with ${ROOM_SECONDS} s of room is ${renewedCap} s.`);
     console.log(`::group::A new baseline for the ${name} tests (tests/timeBaseline.json, "files")`);
     console.log(JSON.stringify(renewed(timings, slowness)).replaceAll('],"', '],\n"'));
     console.log("::endgroup::");
@@ -158,7 +161,7 @@ export class TimeBudgetReporter implements Reporter {
     }
     console.log(
       `::error title=The tests take too long::${over} Test files of this change take more than in the baseline: ${listed(own)}. Make them faster, or raise "cap" in ` +
-        `tests/timeBaseline.json to ${Math.ceil(seconds) + ROOM_SECONDS} s, what they take now and ${ROOM_SECONDS} s of room so that the next change does not fail too, ` +
+        `tests/timeBaseline.json to ${renewedCap} s, what they take now and ${ROOM_SECONDS} s of room so that the next change does not fail too, ` +
         `with the new baseline printed above, and say why on a line of a commit message: "Size-Grows: ${TEST_TIME}: <why>".`,
     );
     process.exitCode = 1;

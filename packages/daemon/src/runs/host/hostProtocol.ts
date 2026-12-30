@@ -137,7 +137,10 @@ export type ToProcess =
   | { readonly type: "draining"; readonly on: boolean }
   /** The daemon's server welcomed it: the server may run another release now. */
   | { readonly type: "welcomed" }
-  /** A daemon of another version took the process over: stop the Run once it is at rest, for the next to resume. */
+  /**
+   * Stop the Run once it is at rest, for the next to go on, and begin no turn of Pier's own until then: a daemon of
+   * another version took the process over, or the Run's agent is to work on another account.
+   */
   | { readonly type: "retire" };
 
 export type FromProcess =
