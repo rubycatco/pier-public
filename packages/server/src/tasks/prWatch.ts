@@ -80,7 +80,7 @@ export interface PrResultMark {
 }
 
 /** What is watched: Tasks still being worked on, by an agent. */
-const WATCHED_STATUSES = ["todo", "in_progress", "waiting"] as const;
+export const WATCHED_STATUSES = ["todo", "in_progress", "waiting"] as const;
 
 /**
  * Only watch and end events change the list. Late check results cannot revive a closed pull request; a reading

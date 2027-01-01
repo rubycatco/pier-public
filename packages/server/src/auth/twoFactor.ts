@@ -13,6 +13,9 @@
  * moment and used up (a code's step, or a recovery code) in the same transaction that
  * makes the session.
  *
+ * Turning it on or off also raises the person's `email_link_version`: the marks of browsers they signed in with
+ * before (knownBrowsers.ts) and the links emailed to them stop working.
+ *
  * Losing both the phone and the recovery codes: `pier-server two-factor off <handle>`.
  */
 
@@ -24,6 +27,7 @@ import { actorNamed } from "../actors/handles.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, webSessions } from "../db/schema.ts";
 import { InvalidRequestError } from "../errors.ts";
+import { NEXT_LINK_VERSION } from "./email.ts";
 import { hashToken } from "./tokens.ts";
 import { base32Decode, base32Encode, generateTotpSecret, isTotpSecret, looksLikeTotpCode, matchTotpStep, otpauthUri } from "./totp.ts";
 import { decryptSecret, encryptSecret, type TwoFactorKey } from "./twoFactorKey.ts";
@@ -84,12 +88,12 @@ async function useSecondFactor(
   if (code === undefined || code.trim() === "") return "required";
   if (looksLikeTotpCode(code)) {
     const keyBytes = await key.read();
-    if (keyBytes === undefined) {
-      console.error("two-factor: an authenticator code cannot be checked: the key file in the data directory is missing. Recovery codes still sign in.");
+    const secret = keyBytes === undefined ? undefined : decryptSecret(keyBytes, person.id, person.totpSecret);
+    if (secret === undefined) {
+      console.error("two-factor: an authenticator code cannot be checked: the key file in the data directory is missing, or is not the one from when two-factor sign-in was turned on. Recovery codes still sign in.");
       return "wrong";
     }
-    const secret = decryptSecret(keyBytes, person.id, person.totpSecret);
-    const bytes = secret === undefined ? undefined : base32Decode(secret);
+    const bytes = base32Decode(secret);
     const step = bytes === undefined ? undefined : matchTotpStep(bytes, code, now, person.totpLastStep);
     if (step === undefined) return "wrong";
     await tx.update(actors).set({ totpLastStep: step }).where(eq(actors.id, person.id));
@@ -192,7 +196,7 @@ export async function turnOnTwoFactor(
     const { codes, hashes } = newRecoveryCodes();
     await tx
       .update(actors)
-      .set({ totpSecret: encryptSecret(keyBytes, person.id, input.secret), totpLastStep: step, recoveryCodeHashes: hashes })
+      .set({ totpSecret: encryptSecret(keyBytes, person.id, input.secret), totpLastStep: step, recoveryCodeHashes: hashes, ...NEXT_LINK_VERSION })
       .where(eq(actors.id, person.id));
     await tx.delete(webSessions).where(and(eq(webSessions.actorId, person.id), ne(webSessions.tokenHash, input.currentSessionHash)));
     return { ok: true, value: codes };
@@ -222,7 +226,7 @@ export async function replaceRecoveryCodes(db: DbPool, actorId: string, code: st
   });
 }
 
-const OFF = { totpSecret: null, totpLastStep: null, recoveryCodeHashes: null } as const;
+const OFF = { totpSecret: null, totpLastStep: null, recoveryCodeHashes: null, ...NEXT_LINK_VERSION } as const;
 
 /** Turns the person's two-factor sign-in off, after a code. */
 export async function turnOffTwoFactor(db: DbPool, actorId: string, code: string, key: TwoFactorKey, now = new Date()): Promise<TwoFactorChange<true>> {

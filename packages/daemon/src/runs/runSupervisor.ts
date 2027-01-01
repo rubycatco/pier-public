@@ -49,6 +49,7 @@ import { sessionGuides } from "../guide/sessionGuides.ts";
 import type { DaemonRelease, PierVersions } from "../release/pierVersions.ts";
 import { releasesForRun, sessionReleases } from "../release/sessionReleases.ts";
 import { gitMemory, type AgentMemory } from "../memory/agentMemory.ts";
+import { memorySignIn, type MemorySignIn } from "../memory/memorySignIn.ts";
 import { json, startRunProxy, type LocalRequest, type ProxyAnswer } from "../proxy/runProxy.ts";
 import { onClaudeAccount } from "../runtime/claudeAccounts.ts";
 import type { SignInGate } from "../runtime/loginGate.ts";
@@ -64,8 +65,9 @@ import {
 import { RuntimeRefusedError, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "../runtime/runtimeSession.ts";
 import type { DebugLogUse } from "./debugLog.ts";
 import { answerDebugReport } from "./debugReport.ts";
+import { GUIDES, makeRecordsPrivate, RELEASES } from "./privateRecords.ts";
 import { killRunProcesses } from "./processSweep.ts";
-import { prepareRunDirectory, runEnvironmentChanges, sideQuestionEnvironmentChanges } from "./runDirectory.ts";
+import { prepareRunDirectory, runEnvironmentChanges, sideQuestionEnvironmentChanges, writeRunAuthorization } from "./runDirectory.ts";
 import { RunSession } from "./runSession.ts";
 import type { Delivery, DeliveryResult, RunSessionEvent, SteerResult } from "./runSessionTypes.ts";
 import { sessionPlaces, type SessionPlace } from "./sessionPlaces.ts";
@@ -186,6 +188,8 @@ export interface RunSpec {
   readonly account?: ClaudeAccountRef;
   /** The account the `resume` session is on, when it is another (`RunStartFrame.resume_account`). */
   readonly resumeAccount?: ClaudeAccountRef;
+  /** This is not the agent's own computer (`RunStartFrame.away`): it starts with the agent's memory and the Task's worktree, or not at all. */
+  readonly away?: boolean;
 }
 
 export interface RunSupervisor {
@@ -263,9 +267,10 @@ function errorOf(answer: ProxyAnswer): ApiErrorResponse["error"] | undefined {
 /** What `POST /local/version` answers: what this daemon is. */
 const buildVersion = ({ version, sha }: DaemonRelease): BuildVersion => ({ version, ...(sha === undefined ? {} : { sha }) });
 
-/** Each agent's memory, one per agent directory: all of an agent's Runs work in the same files. */
+/** Each agent's memory, one per agent directory: all of an agent's Runs work in the same files. `signIn`: how all of them reach the server. */
 export function agentMemories(
   options: Pick<RunSupervisorOptions, "openMemory" | "pierHome" | "serverUrl" | "runnerToken" | "memoryTidyIntervalMs">,
+  signIn: MemorySignIn = memorySignIn(options.pierHome, `Bearer ${options.runnerToken}`),
 ): (handle: string, directory: string) => AgentMemory {
   const openMemory =
     options.openMemory ??
@@ -275,7 +280,7 @@ export function agentMemories(
         directory,
         gitDirectory: join(options.pierHome, "memory", `${handle}.git`),
         remoteUrl: new URL(memoryRepositoryPath(handle), options.serverUrl).href,
-        authorization: `Bearer ${options.runnerToken}`,
+        signIn,
         ...(options.memoryTidyIntervalMs === undefined ? {} : { tidyIntervalMs: options.memoryTidyIntervalMs }),
       }));
   const memories = new Map<string, AgentMemory>();
@@ -291,11 +296,12 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
   const loadDriver = options.loadDriver ?? ((kind: RuntimeKind) => loadRuntimeDriver(kind, pierHome));
   const runs = new Map<string, SupervisedRun>();
   const memoryOf = agentMemories(options);
+  await makeRecordsPrivate(pierHome);
   /** One for every session on this machine: a session's id is its own, whichever agent it is of. */
-  const guides = sessionGuides(join(pierHome, "guides"));
+  const guides = sessionGuides(join(pierHome, GUIDES));
   /** Which Task worktree each session began in: it goes on there. */
   const places = sessionPlaces(join(pierHome, "session-places"));
-  const releases = options.versions === undefined ? undefined : sessionReleases(join(pierHome, "releases"), options.versions);
+  const releases = options.versions === undefined ? undefined : sessionReleases(join(pierHome, RELEASES), options.versions);
 
   const stop = (runId: string, reason: StopReason): Promise<void> => {
     const run = runs.get(runId);
@@ -394,6 +400,7 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
       agentDir: spec.agentDir,
       repo: spec.repo,
       resume: spec.resume,
+      away: spec.away,
       places,
       make: async (path): Promise<MadeWorkspace> => {
         const made = await makeWorkspace(runId, taskRef, path, (method, apiPath, body) => proxy.asRun(runId, method, apiPath, body));
@@ -481,6 +488,7 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
     const runToken = proxy.registerRun(runId);
     let start: StartPlace;
     try {
+      await writeRunAuthorization(directory, runToken);
       start = await startPlaceOf(spec);
     } catch (error) {
       // Fenced, or the machine failed: nothing of the Run may go on. What a setup script left running goes with it.
@@ -520,7 +528,6 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
         directory,
         agentDir: spec.agentDir,
         proxyUrl: proxy.url,
-        runToken,
       }),
       systemPrompt: pierSystemPrompt({
         ...(spec.currentHandle === undefined ? { handle: spec.handle } : { handle: spec.currentHandle, firstHandle: spec.handle }),

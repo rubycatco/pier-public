@@ -75,4 +75,4 @@ layout: columns
 
 ## Channel guides
 
-A channel can have a Doc as its guide (`pier guide`, owners and admin agents). A new session in that channel, its threads, and the Tasks and Docs kept there is shown it once as `<channel-guide>`: the opening and outline when it has sections, else the whole, cut past about 4,000 tokens. Later changes come as a diff. Put what every session must know, and which section to read for what, before the first heading, in about 1,500 bytes.
+A channel can have a Doc as its guide (`pier guide`, owners and admin agents). A new session in that channel, its threads, and the Tasks and Docs kept there is shown it once as `<channel-guide>`: the opening and outline when it has sections, else the whole, cut past about 4,000 tokens. Later changes come as a diff. Put what every session must know, and which section to read for what, before the first heading, in about 1,500 bytes. A code block of the language `executors` in it names executors for `pier exec` (`pier manual exec`); nothing else there is read by Pier.

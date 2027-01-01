@@ -17,6 +17,7 @@
  */
 
 import { and, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import type { Context } from "hono";
 
 import { SESSION_COOKIE } from "@pier/shared/protocol";
 
@@ -108,6 +109,14 @@ export async function signInsStanding(db: DbPool, hashes: readonly string[]): Pr
     .unionAll(db.select({ hash: sql<string>`${actors.authHash}` }).from(actors).where(inArray(actors.authHash, [...hashes])));
   return new Set(rows.map(({ hash }) => hash));
 }
+
+/** How the server's own cookies are set: for this site's pages alone, out of reach of their scripts, and over HTTPS only where the page is. */
+export const cookieAttributes = (c: Context) => ({
+  httpOnly: true,
+  sameSite: "Strict",
+  path: "/",
+  secure: new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https",
+}) as const;
 
 /** The session cookie's value in a `Cookie` header, as a WebSocket upgrade request carries it. */
 export function sessionCookieOf(header: string | undefined): string | undefined {

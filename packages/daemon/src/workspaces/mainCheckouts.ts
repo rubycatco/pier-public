@@ -20,7 +20,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
 import { keptRepositories, keptRepositoryAt, signalSandboxAvailable, type KeptRepository } from "../runtime/signalSandbox.ts";
-import { BUSY, REMOTE_TIMEOUT_MS, WORKTREE_SETUP_FILE } from "./taskWorktree.ts";
+import { BUSY, REMOTE_TIMEOUT_MS, setupIn, WORKTREE_SETUP_FILE } from "./taskWorktree.ts";
 
 export const MAIN_CHECKOUTS_INTERVAL_MS = 6 * 60 * 60_000;
 
@@ -152,8 +152,10 @@ export async function catchUpMainCheckout(
   const to = remote.commit;
   if (before.commit === to) return left("it is where origin's default branch is");
   if ((await git(place.checkout, ["merge-base", "--is-ancestor", before.commit, to])).code !== 0) return left("it has commits that origin's default branch has not");
-  const setup = (at: string) => git(place.checkout, ["rev-parse", "--verify", "--quiet", `${at}:${WORKTREE_SETUP_FILE.replaceAll("\\", "/")}`]).then((said) => said.stdout.trim());
-  if ((await setup(before.commit)) !== (await setup(to))) return left(`moving on would change ${WORKTREE_SETUP_FILE}, which only a person updates here`);
+  const setup = (at: string) => setupIn((...args) => git(place.checkout, args), at);
+  const [had, brought] = [await setup(before.commit), await setup(to)];
+  if (had === undefined || brought === undefined) return left(`git could not read ${WORKTREE_SETUP_FILE} in both commits`);
+  if (had.entries !== brought.entries) return left(`moving on would change ${WORKTREE_SETUP_FILE}, which only a person updates here`);
 
   // Someone may have come meanwhile; the daemon may be closing.
   const now = await standing(git, place);

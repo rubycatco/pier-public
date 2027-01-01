@@ -1,5 +1,5 @@
 /**
- * The row of a settled discussion or review card in a conversation (T-1231). The card itself (`PanelCard.tsx`) loads
+ * The row of the card of a settled review or call of models in a conversation (T-1231). The card itself (`PanelCard.tsx`) loads
  * only where one is shown; until it arrives, and if it cannot, the row says the card's one-line summary.
  */
 

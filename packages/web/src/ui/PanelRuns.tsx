@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { LivePanelRunDto } from "@pier/shared/protocol";
 import { CHIP, INLINE_QUIET_BUTTON, LINK, LIST_PANEL, TONE, Working, SECTION_TITLE } from "@pier/design/bits";
 
-import { byPanel, livePanelHeading, panelRunName, panelRuntimeName, stopNote } from "../panels/livePanels.ts";
+import { byPanel, livePanelHeading, panelRunLabels, panelRunName, panelRuntimeName, stopNote } from "../panels/livePanels.ts";
 import { hashForConversation } from "../routes.ts";
 import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { formatTime } from "../time.ts";
@@ -36,15 +36,16 @@ function PanelRunRow({ run, live }: { readonly run: LivePanelRunDto; readonly li
   const { api, me } = useSession();
   const owner = me.kind === "human" && me.role === "owner";
   const [open, setOpen] = useState(false);
-  const name = panelRuntimeName(run.runtime);
+  const name = run.called_as ?? panelRuntimeName(run.runtime);
   const what = panelRunName(run);
+  const labels = panelRunLabels(run, name);
   const main = (
     <>
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm break-words">
         <RuntimeIcon runtime={run.runtime} className="size-3.5" />
         <span className="font-semibold text-ink-900 dark:text-ink-100">{name}</span>
         {run.model !== null && <span className="font-mono text-[11px] text-ink-500 dark:text-ink-400">{run.model}</span>}
-        <Working label={`${name} is at work on a ${what.toLowerCase()}`} />
+        <Working label={labels.atWork} />
         <span className={`${CHIP} ${TONE.active}`}>{what}</span>
         {run.conversation === null ? (
           <span className="text-ink-500 dark:text-ink-400">in a conversation you cannot see</span>
@@ -80,7 +81,7 @@ function PanelRunRow({ run, live }: { readonly run: LivePanelRunDto; readonly li
         {owner ? (
           <StopButton
             label="Stop"
-            ariaLabel={`Stop ${name} in this ${what.toLowerCase()}`}
+            ariaLabel={labels.stop}
             confirm={`Stop ${name} now`}
             confirmNote={stopNote(run, live)}
             stop={() => api.stopRun(run.id)}

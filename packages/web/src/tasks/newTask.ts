@@ -1,5 +1,5 @@
 /** A New Task keeps one draft per source in the signed-in workspace, including a retry after a lost response. */
-import type { ConversationDto, CreateTaskBody, DocDto, MessageDto } from "@pier/shared/protocol";
+import type { ConversationDto, CreateTaskBody, DocDto, MessageDto, TaskModelDto } from "@pier/shared/protocol";
 
 import { streamOf, type Place } from "../routes.ts";
 import { buildCreateTaskBody, type HomeFilterValue } from "./board.ts";
@@ -36,6 +36,8 @@ export interface CreationDraft {
   readonly title: string;
   readonly brief: string;
   readonly assignee: string | null;
+  /** What was chosen for whoever gets it; null is their own. */
+  readonly model: TaskModelDto | null;
   /** Undefined until the person chooses or overrides the suggested Home. */
   readonly home?: Home | null | undefined;
   readonly outcome: boolean;
@@ -58,7 +60,7 @@ export function draftFor(start: TaskStart): string {
 
 export function newDraft(start: TaskStart, key: string): CreationDraft {
   const doc = start.kind === "doc" ? start.source : undefined;
-  return { key, title: doc?.title ?? "", brief: doc?.brief ?? "", assignee: null, outcome: true, append: doc?.canAppend ?? false };
+  return { key, title: doc?.title ?? "", brief: doc?.brief ?? "", assignee: null, model: null, outcome: true, append: doc?.canAppend ?? false };
 }
 
 /** The Board can show a channel and work from a different Doc together. Never let a private Doc widen the audience. */
@@ -83,7 +85,8 @@ export function creationBody(start: TaskStart, draft: CreationDraft, context: Re
     ? buildDocTaskBody(start.source, values)
     : buildCreateTaskBody(values);
   if (fields === undefined) return undefined;
-  const body = { ...fields, idempotency_key: draft.key };
+  const model = draft.assignee === null ? null : draft.model;
+  const body = { ...fields, ...(model === null ? {} : { model: model.name }), idempotency_key: draft.key };
   if (start.kind === "message") {
     return { ...body, from_message: { target: start.message.conversation_id, seq: start.message.conv_seq } };
   }

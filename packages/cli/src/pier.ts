@@ -56,6 +56,7 @@ import { formatRecorded } from "./recorded.ts";
 import { formatActors, formatAllRefs, formatNewRefsFooter, formatRefsFooter, formatChannels, formatCreatedChannel, formatGuide, formatMembership, formatRenamed, formatInbox, formatLogEntry, formatMembers, formatMessages, formatRunLogs, formatRuns, formatSearch, formatSideAnswer, formatWatch, withJoined, withNotWoken } from "./format.ts";
 import { DEBUG_HELP, debugCommand } from "./debug.ts";
 import { DOC_HELP, docCommand } from "./doc.ts";
+import { execCommand } from "./exec.ts";
 import { HELP } from "./help.ts";
 import { agentsCommand, runnersCommand } from "./manage.ts";
 import { standardInput, textGiven } from "./standardInput.ts";
@@ -595,6 +596,7 @@ const COMMANDS: Record<Exclude<PierCommand, "daemon">, (context: Context, args: 
   read,
   send,
   wake: wakeCommand,
+  exec: execCommand,
   task: taskCommand,
   doc: docCommand,
   debug: (context, args) => debugCommand({ ...context, print }, args),

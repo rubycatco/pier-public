@@ -1459,7 +1459,7 @@ describe("deleting a thread (T-1504)", () => {
     const summary = { seq: 2, target: "#general:2", replies: 1 };
     queries.setQueryData<Timeline>(timelineKey("#general"), (held) => ({ ...held!, thread_summaries: [summary] }));
     queries.setQueryData(["threads", general.id], { threads: [summary] });
-    const stale = invalidated(queries, "inbox", "saved", "tasks");
+    const stale = invalidated(queries, "inbox", "refs", "tasks");
     queries.setQueryData(["mobile-preview", general.id], { id: general.id, preview: "Old text." });
     queries.setQueryData(["mobile-preview", direct.target], { id: direct.id });
     const answer = api.messages;
@@ -1476,7 +1476,7 @@ describe("deleting a thread (T-1504)", () => {
     expect(queries.getQueryData<Timeline>(timelineKey("#general"))!.thread_summaries).toEqual([]);
     expect(queries.getQueryData(["threads", general.id])).toEqual({ threads: [] });
     expect(queries.getQueryData(root)).toEqual(event(2));
-    expect(stale()).toEqual(["inbox", "saved", "tasks"]);
+    expect(stale()).toEqual(["inbox", "refs", "tasks"]);
     expect(queries.getQueryData(["mobile-preview", general.id])).toBeUndefined();
     expect(queries.getQueryData(["mobile-preview", direct.target])).toEqual({ id: direct.id });
   });

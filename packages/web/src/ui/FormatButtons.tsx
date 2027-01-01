@@ -1,6 +1,6 @@
 import { QUIET_BUTTON } from "@pier/design/bits";
 
-import type { Format } from "../docs/liveWrite.ts";
+import type { Format } from "@pier/editor/liveWrite";
 import { isApplePlatform } from "../keyboard.ts";
 
 const BUTTONS: readonly { readonly what: Format; readonly label: string; readonly key?: string; readonly face: string; readonly style: string }[] = [

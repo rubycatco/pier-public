@@ -1,18 +1,18 @@
 /**
  * What the choice among an agent's Claude accounts (accountOrder.ts) knows of their usage, and when it is read (T-2322).
  *
- * There is no timer: an account is read when a turn would begin on it and nothing recent enough is known, so none is read
- * while nobody works, nor one behind an account that can be used. How long a reading counts is in accountOrder.ts. What was
- * read earlier never stands in for a read that failed.
+ * There is no timer: an account is read when a turn begins on it and nothing recent is known, so none is read while nobody
+ * works, nor one behind an account that can be used. Whether the turn waits for the read, as what was read before no longer
+ * tells that the account is far from used up, is in accountOrder.ts (T-2589).
  *
  * A read that says nothing is no word of the account: a busy computer starts Claude Code too slowly now and then (T-2403).
- * So it is made once more, `AGAIN_AFTER_MS` later, and the turn waits. After two the account is given up and passed over,
- * the first time for two minutes, and longer each time in a row, when it is asked once. That somebody else, or nobody, is
- * signed in there, or a key is used instead, is an answer: the account is given up at once, and what was read of it before
- * counts no more. Two things are not held against
- * it: what failed before its computer went away, also when that is back by now, and what failed before it was last read,
- * also by someone's refresh of the Computers page. Those readings are the same ones (runtimeUsage.ts), and whoever asks for
- * an account at the same time gets the same read.
+ * So it is made once more, `AGAIN_AFTER_MS` later. After two the account is given up, and asked again after
+ * `NOT_ASKED_FOR_MS` at the soonest, then once each time. Meanwhile it is passed over, unless the earlier reading will do.
+ * That somebody else, or nobody, is signed in there, or a key is used instead, is an answer: the account is given up at once,
+ * and what was read of it before counts no more, also once later reads say nothing. Two things are not held against it: what
+ * failed before its computer went away, also when that is back by now, and what failed before it was last read, also by
+ * someone's refresh of the Computers page. Those readings are the same ones (runtimeUsage.ts), and whoever asks for an
+ * account at the same time gets the same read.
  */
 
 import { setTimeout as sleep } from "node:timers/promises";
@@ -26,24 +26,23 @@ import type { RuntimeUsage } from "./runtimeUsage.ts";
 
 const ATTEMPTS = 2;
 const AGAIN_AFTER_MS = 15_000;
-/** How long an account is passed over, by how often in a row it was given up; the last for each time after. */
-const PASSED_OVER_MINUTES = [2, 4, 8, 15] as const;
+/** No longer with each time in a row: an agent may have no other account, and most turns do not wait for the read. */
+const NOT_ASKED_FOR_MS = 2 * 60_000;
 
 export interface AccountUsages {
   /** What is known now of an account, by what is known of its computer's. */
   of(runnerId: string, account: ClaudeAccountRef, on: ClaudeAccountsOfRunner): AccountUsage;
-  /** Reads it, unless that is under way. Settles once more is known of it, or it is given up for now; never rejects. */
+  /** Reads it, unless that is under way or failed just now. Settles once more is known of it, or it is given up for now; never rejects. */
   read(runnerId: string, account: ClaudeAccountRef): Promise<void>;
 }
 
-/** When an account was last given up, and how often in a row. */
+/** When an account was last given up. */
 interface GivenUp {
   readonly at: number;
   /** When the first of the reads failed that it was given up for: one that said something after it came in between, or since. */
   readonly failing: number;
-  readonly times: number;
-  /** It is not signed in as chosen. */
-  readonly refused: boolean;
+  /** When it last said that it is not signed in as chosen, if reads said nothing since: only what was read later counts. */
+  readonly refusedAt: number | undefined;
 }
 
 /** Why a read said nothing, and whether that is an answer, not a failure that may pass. */
@@ -54,8 +53,6 @@ interface Unread {
 
 /** An account and whose it was: what is known of one says nothing of another signed in there since. */
 const keyOf = (runnerId: string, { name, who }: ClaudeAccountRef): string => `${credentialKeyOf(runnerId, "claude", accountInKey(name))} ${who}`;
-
-const minutesPassedOver = (times: number): number => PASSED_OVER_MINUTES[Math.min(times, PASSED_OVER_MINUTES.length) - 1] ?? 0;
 
 /** Why a read said nothing, for the log: in words of Pier's own, since a daemon's may name whose account it is. */
 function whyUnread(said: RuntimeUsageDto | undefined): string {
@@ -102,9 +99,8 @@ export function createAccountUsages({
   const wentAway = new Map<string, number>();
 
   const giveUp = (runnerId: string, { name }: ClaudeAccountRef, key: string, { why, refused }: Unread, failing: number): void => {
-    const times = (givenUp.get(key)?.times ?? 0) + 1;
-    givenUp.set(key, { at: now(), failing: refused ? now() : failing, times, refused });
-    console.error(`The usage of the Claude account ${name} on runner ${runnerId} was not read: ${why}. It is passed over for ${minutesPassedOver(times)} minutes.`);
+    givenUp.set(key, { at: now(), failing: refused ? now() : failing, refusedAt: refused ? now() : givenUp.get(key)?.refusedAt });
+    console.error(`The usage of the Claude account ${name} on runner ${runnerId} was not read: ${why}. It is not asked again for ${NOT_ASKED_FOR_MS / 60_000} minutes.`);
   };
 
   /** Reads it once. Undefined when that said what it has used. */
@@ -150,12 +146,15 @@ export function createAccountUsages({
         givenUp.delete(key);
         return { last };
       }
-      return { last: given.refused ? undefined : last, failedUntil: given.at + minutesPassedOver(given.times) * 60_000 };
+      const counts = given.refusedAt === undefined || (last !== undefined && last.readAt > given.refusedAt);
+      return { last: counts ? last : undefined, failedUntil: given.at + NOT_ASKED_FOR_MS };
     },
     read(runnerId, account) {
       const key = keyOf(runnerId, account);
       const already = underWay.get(key);
       if (already !== undefined) return already;
+      const given = givenUp.get(key);
+      if (given !== undefined && now() < given.at + NOT_ASKED_FOR_MS) return Promise.resolve();
       const before = wentAway.get(runnerId);
       const away = (): boolean => !isRunnerOnline(runnerId) || wentAway.get(runnerId) !== before;
       const learning = learn(runnerId, account, key, away).finally(() => {

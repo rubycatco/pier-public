@@ -5,9 +5,10 @@
  * ones it answers with those that are merged (T-108), which the server keeps with the done Task.
  *
  * A pull request is the Task's when its head is the Task's branch or what that branch is pushed to or tracks, when one of
- * its commits carries the trailer `Pier-Task: T-n`, or when its head is the commit the Task's branch is at. A
- * link in the Task's conclusion counts only when it is the Task's by the same rules, so a link to someone else's
- * pull request never holds a Task back.
+ * its commits carries the trailer `Pier-Task: T-n`, or when its head is the commit the Task's branch is at. The trailer
+ * counts in a pull request from a fork, which anyone may open, only when the owner's account opened it. A link in the
+ * Task's conclusion counts only when it is the Task's by the same rules, so a link to someone else's pull request never
+ * holds a Task back; to another repository than the Task's, which only its assignee's link leads to, the trailer is enough.
  */
 
 import { execFile } from "node:child_process";
@@ -52,6 +53,8 @@ export interface GhPullRequest {
   readonly headRefOid: string;
   readonly baseRefName?: string;
   readonly isCrossRepository?: boolean;
+  /** Whether the account `gh` is signed in to opened it. `gh pr view` does not say. */
+  readonly viewerDidAuthor?: boolean;
   readonly commits?: readonly { readonly messageHeadline?: string; readonly messageBody?: string }[];
 }
 
@@ -65,7 +68,7 @@ const OPEN_PRS_QUERY = `query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, first: ${PRS_PER_PAGE}, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
-      nodes { number url isDraft mergeable headRefName headRefOid baseRefName isCrossRepository commits(last: 100) { nodes { commit { message } } } }
+      nodes { number url isDraft mergeable headRefName headRefOid baseRefName isCrossRepository viewerDidAuthor commits(last: 100) { nodes { commit { message } } } }
     }
   }
 }`;
@@ -173,7 +176,10 @@ export function matchOf(pr: GhPullRequest, ref: string, branches: readonly Branc
   // `main`): a branch that tracks `origin/main` would claim them all.
   const byName = pr.isCrossRepository !== true && pr.headRefName !== pr.baseRefName;
   if (byName && same.some((branch) => branch.names.has(pr.headRefName))) return "branch";
-  if ((pr.commits ?? []).some((commit) => namesTask(`${commit.messageHeadline ?? ""}\n${commit.messageBody ?? ""}`, ref))) return "trailer";
+  // Anyone can open a pull request from a fork and name a Task in its commits: the owner's account must have opened it.
+  // Outside the Task's repositories only what its conclusion links to is looked at, and its assignee wrote that.
+  const byTrailer = pr.isCrossRepository === false || pr.viewerDidAuthor === true || same.length === 0;
+  if (byTrailer && (pr.commits ?? []).some((commit) => namesTask(`${commit.messageHeadline ?? ""}\n${commit.messageBody ?? ""}`, ref))) return "trailer";
   if (same.some((branch) => branch.head !== undefined && branch.head === pr.headRefOid)) return "commit";
   return undefined;
 }
@@ -248,7 +254,7 @@ const CHANGED_PRS_QUERY = `query($owner: String!, $name: String!, $after: String
   repository(owner: $owner, name: $name) {
     pullRequests(states: MERGED, first: ${MERGED_PER_PAGE}, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
-      nodes { number url updatedAt mergeCommit { oid } headRefName headRefOid baseRefName isCrossRepository commits(last: 100) { nodes { commit { message } } } }
+      nodes { number url updatedAt mergeCommit { oid } headRefName headRefOid baseRefName isCrossRepository viewerDidAuthor commits(last: 100) { nodes { commit { message } } } }
     }
   }
 }`;

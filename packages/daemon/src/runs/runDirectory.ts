@@ -4,15 +4,19 @@
  *
  * The host's environment (`HOME`, `PATH`, `SSH_AUTH_SOCK`, the machine's signed-in subscriptions) passes through
  * unchanged, except that every inherited `PIER_*` variable is dropped. The daemon adds only `PIER_RUN_ID`,
- * `PIER_PROXY_URL`, `PIER_RUN_TOKEN`, `PIER_STATE_DIR` (`<pierHome>/runs/<run_id>/`), `PIER_AGENT_DIR`, the Run's
- * `pier` first on `PATH`, and `NO_PROXY` with `127.0.0.1,localhost,::1` added. The Run's token is scoped: it can
- * still reach a person through `pier task block --on approval|answer`.
+ * `PIER_PROXY_URL`, `PIER_STATE_DIR` (`<pierHome>/runs/<run_id>/`), `PIER_AGENT_DIR`, the Run's `pier` first on `PATH`,
+ * and `NO_PROXY` with `127.0.0.1,localhost,::1` added.
+ *
+ * The Run's key to the proxy is in none of them, nor in any argument: any process of the same user can read those of
+ * another, whatever sandbox it is in (runtime/execSandbox.ts). It is in a file of the Run's directory that only this user
+ * can read, and the daemon's state directory is closed to a called model. The key is scoped: it can still reach a person
+ * through `pier task block --on approval|answer`.
  */
 
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 
-import { UUID_PATTERN } from "@pier/shared/protocol";
+import { RUN_AUTHORIZATION_FILE, UUID_PATTERN } from "@pier/shared/protocol";
 
 export interface RunDirectoryOptions {
   /** The daemon's state directory, normally `~/.pier`. */
@@ -54,6 +58,16 @@ exec ${shellQuoted(process.execPath)} ${shellQuoted(cliEntry)} "$@"
   return directory;
 }
 
+/**
+ * Writes the Run's key, `runToken` from `RunProxy.registerRun`, where its `pier` reads it. Made anew, so that it never has
+ * the mode of a file that was there. It goes with the Run's directory.
+ */
+export async function writeRunAuthorization(directory: string, runToken: string): Promise<void> {
+  const path = join(directory, RUN_AUTHORIZATION_FILE);
+  await rm(path, { force: true });
+  await writeFile(path, `Authorization: Bearer ${runToken}\n`, { mode: 0o600, flag: "wx" });
+}
+
 export interface RunEnvironmentOptions {
   readonly runId: string;
   /** Directory from `prepareRunDirectory`. */
@@ -61,8 +75,6 @@ export interface RunEnvironmentOptions {
   /** The agent's own directory, with its MEMORY.md: `PIER_AGENT_DIR`, wherever the session works. */
   readonly agentDir: string;
   readonly proxyUrl: string;
-  /** Token from `RunProxy.registerRun`. */
-  readonly runToken: string;
 }
 
 const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1"];
@@ -95,7 +107,6 @@ export function runEnvironment(base: NodeJS.ProcessEnv, options: RunEnvironmentO
     PATH: [join(options.directory, "bin"), base.PATH].filter((entry) => entry !== undefined && entry !== "").join(delimiter),
     PIER_RUN_ID: options.runId,
     PIER_PROXY_URL: options.proxyUrl,
-    PIER_RUN_TOKEN: options.runToken,
     PIER_STATE_DIR: options.directory,
     PIER_AGENT_DIR: options.agentDir,
     NO_PROXY: noProxy,
@@ -122,7 +133,7 @@ export function runEnvironmentChanges(base: NodeJS.ProcessEnv, options: RunEnvir
 
 /**
  * The environment for a side question's process, as changes to `base`: the daemon's own with every `PIER_*`
- * variable removed, like a Run's, and nothing of the Run added: no token, no proxy, and not the Run's pier.
+ * variable removed, like a Run's, and nothing of the Run added: no directory with its key, no proxy, and not the Run's pier.
  */
 export function sideQuestionEnvironmentChanges(base: NodeJS.ProcessEnv): Record<string, null> {
   return Object.fromEntries(Object.keys(base).filter((name) => name.startsWith("PIER_")).map((name) => [name, null]));

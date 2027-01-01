@@ -129,6 +129,8 @@ Hops bound how often one return leads to the next, not how many a turn asks for.
 
 The server cannot know that the command has ended, so nothing may be lost on the runner's side. It notes the command as it notes its turns, and goes on reporting the end until the server has confirmed it (SESSIONS 3). When it was away itself and finds the command gone, that is the end, and the return says that nobody knows how it went. Only when someone ends the command on purpose is there no return.
 
+**When executors it called have reported.** The system MAY let an agent ask other models to look at something once. Such a model is an executor. Executors are no agents: nothing calls on them, they do not read or write here, and they have no hop. What they report is a return for the agent that asked, with the last report in place of the time, and one return for all that were asked together. It comes also when some of them failed, and at the latest after a time that is set when they are asked, so that one that hangs does not hold up the others. It says who did not report. When the agent calls them off, or the Task ends, there is no return, and a report that comes later calls on nobody. Everything else above holds for this return as well, so in the workroom of a Task that has ended none can be asked.
+
 ## 6. Tasks
 
 [TASKS.md](TASKS.md) says what a Task is and who may do what to it. This is what waking needs of it.
@@ -147,7 +149,7 @@ The turn belongs to the Task's workroom. Assigning a Task to the one who has it 
 
 A Task may be created with a **brief**, a first text for its workroom. For the assignee, the brief belongs to the creation: the two are one call. The same goes for the text given when a Task is reopened. Any other agent the text mentions is called on as usual, with `mention`.
 
-There is one exception: a change the assignee makes itself, in its own turn in that workroom, does not call on it. That turn knows already. Made in a turn elsewhere, it does: a Task an agent gives itself starts a turn in the Task, beside the one that made it. And what someone else changes always does, also when they work in the same workroom.
+There is one exception: a change the assignee makes itself, in its own turn in that workroom, does not call on it. That turn knows already. (Changing the model the Task is written with does, if you have that: the turn that goes on is another, SESSIONS 6.) Made in a turn elsewhere, it does: a Task an agent gives itself starts a turn in the Task, beside the one that made it. And what someone else changes always does, also when they work in the same workroom.
 
 When a Task goes to another assignee, whatever the former one was called on as the assignee (`task`, `workroom`) and has not dealt with (7) goes to the new one, for the same reason. That includes what a turn of the former one's was given and is still working on: the Task is no longer its business. A message that has called on the new one before, for whatever reason, is not passed on to it, unless that call was withdrawn before the new one was given it. (`ada` asks `bo`, and a person writes "Not yet!" in the workroom, which calls on both. Before either is given it, `bo` gets the Task. It has to hear that, once.) Nor does a `workroom` call go to the agent that wrote the message (3).
 
@@ -159,7 +161,9 @@ When a Task is done or canceled, the `task` calls not yet dealt with are withdra
 
 A message in the workroom by anyone but the assignee calls on the assignee, whatever state the Task is in: waiting, held up and ended included.
 
-The assignee's own messages there do not, whichever of its turns wrote them.
+What the assignee writes there in its own turn in that workroom does not.
+
+What it writes there in a turn **elsewhere**, while the Task has not ended, does, with the reason `task`. It was told something there, often by a person, that the turn in the workroom knows nothing of: "do not publish yet". So this is the one call that MAY be handed into a turn under way whatever its hop (7). It remains the agent's own word. A yes from a person that it passes on is no approval (TASKS 5).
 
 ### 6.3 Asking
 
@@ -201,24 +205,26 @@ Asking is no call on the assignee, from whichever of its turns.
 **How many.** An agent has several **seats**, and each holds one turn at a time:
 
 - one for the workroom of each Task it is the assignee of, and
-- one for everything else, workrooms of Tasks it is not the assignee of included.
+- for everything else, workrooms of Tasks it is not the assignee of included, as many as a setting says: one, or more.
 
-Turns in different seats run side by side. This division is Pier's choice; the checks expect it.
+Turns in different seats run side by side, but no two seats for everything else hold turns in one conversation. This division and the setting are Pier's choice; the checks expect them. Pier has one for everything else unless told otherwise.
 
-When several conversations wait for the same seat, the one whose oldest call has waited longest goes first. One exception is yours to make: while the agent's session from its last turn is still open and more waits in that conversation, it MAY go on there first, as long as the others get their turn in the end.
+When several conversations wait for the same seat, the one whose oldest call has waited longest goes first. Where there is more than one seat for everything else, those where a person's call waits go before those where only agents' do. One exception is yours to make: while the agent's session from its last turn is still open and more waits in that conversation, it MAY go on there first, as long as the others get their turn in the end.
 
-**While a turn is under way**, a new call in the same conversation waits for it to end, or is handed into it. A person's message SHOULD be handed in, so that people can correct an agent at work; which you do is yours to decide. Calls for the same seat from other conversations wait.
+**While a turn is under way**, a new call in the same conversation waits for it to end, or is handed into it. A person's message SHOULD be handed in, so that people can correct an agent at work; which you do is yours to decide. Calls from other conversations wait until a seat of theirs is free.
 
-A call whose hop (8) is **higher** than the turn's MUST NOT be handed in. It waits for the turn to end. Handed in, it would be acted on at the turn's lower hop, and two agents whose turns both go on could wake each other forever.
+**A thread and the message it hangs from** never have turns side by side, also where there is more than one seat for everything else. Two would be at work on one thing, and neither knows of the other. While a turn is under way that was given that message, calls in the thread wait for it to end, and a call by that message waits while a turn is under way in the thread. When both wait, the message goes first. Only while it waits to be tried again, after a turn that failed, MAY the thread have its turn before it.
+
+A call whose hop (8) is **higher** than the turn's MUST NOT be handed in. It waits for the turn to end. Handed in, it would be acted on at the turn's lower hop, and two agents whose turns both go on could wake each other forever. What the assignee passes on from a turn elsewhere (6.2) MAY be handed in all the same. Then the turn has the hop of that message from there on, so that two Tasks of one agent do not go on at each other without end.
 
 **When a call is dealt with.** A turn that ends **well** has dealt with every call it was given. A turn that **fails** has dealt with none: those that still stand, that is, are neither withdrawn nor passed on, are given to a new turn, after a wait of your choosing. What it had answered or replied to before it failed is a case of its own (10), and so is a question that was withdrawn while it ran. Giving up after several failures in a row is yours to decide, as long as people are told.
 
-A call that waits for a seat is also dealt with when the turn now in that seat, though it belongs elsewhere, has seen the message (CONVERSATIONS 4) and then **replies where it was called**:
+A call that waits for a seat is also dealt with when a turn now in such a seat, though it belongs elsewhere, has seen the message (CONVERSATIONS 4) and then **replies where it was called**:
 
 - in the same direct conversation, thread, workroom or conversation of a Doc, where a comment is a reply too, or
 - for a message in a channel, in the thread under that message.
 
-Such a reply deals with every call there whose message the turn had seen, and with none that came later or that only a turn in another seat has seen. One that was held back (CONVERSATIONS 5) deals with nothing. It never answers a question (6.3). A reply from another seat does not count: the turn to come knows nothing of it. A new message in the channel itself deals with nothing. Nor does **reading**: an agent that has merely seen a message in passing is still woken for it.
+Such a reply deals with every call there whose message the turn had seen, and with none that came later or that only another turn has seen. One that was held back (CONVERSATIONS 5) deals with nothing. It never answers a question (6.3). A reply from a seat of another kind, such as that of a Task, does not count: the turn to come knows nothing of it. Nor does one where another turn of the agent's is under way, be it in that conversation or, for a thread, on the message it hangs from, or where that message waits for the end of such a turn. What waits there is for that turn, or for the next one there. A new message in the channel itself deals with nothing. Nor does **reading**: an agent that has merely seen a message in passing is still woken for it.
 
 **Exactly once.** No call may be lost, and none may be given to two turns, but for turns that failed, were lost or ran out (SESSIONS 2) and Tasks that went to someone else. This MUST hold when the system is killed at any moment and started again:
 
@@ -233,7 +239,7 @@ A turn has begun once the system has recorded that it has. If the system dies be
 Two agents can wake each other forever, each with a perfectly good message. So everything carries a count.
 
 - What a **person** sends or does is hop 0.
-- A turn's hop is the **lowest** hop among the calls it has been given so far. What else it was shown does not count. When a call with a lower hop is handed into it, that holds for what it does from then on; one with a higher hop is not handed in (7).
+- A turn's hop is the **lowest** hop among the calls it has been given so far. What else it was shown does not count. When a call with a lower hop is handed into it, that holds for what it does from then on; one with a higher hop is not handed in, or raises it (7). For a turn that goes on with a Task after its model was changed (SESSIONS 6), calls from before the last such change do not count, though it is given them: the turn that left was given them too, and with them two models could hand a Task to each other without end.
 - What a **turn** sends or does is one hop more than the turn.
 
 A call wakes an agent only when its hop is below a limit:

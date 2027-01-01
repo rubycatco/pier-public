@@ -132,6 +132,14 @@ describe("the option names agents guess for a Task (T-1498)", () => {
     await expect(taskCommand(context, ["update", "T-9", "--assignee", "@ada", "--unassign"])).rejects.toThrow(UsageError);
   });
 
+  it("names the model a Task is written with by --model, when it is made and when it is changed (T-2545)", async () => {
+    const { sent, context } = creating({});
+    await taskCommand(context, ["create", "Fix it", "--model", "codex-gpt-6.3-astra-xhigh"]);
+    await taskCommand({ ...context, client: { ...context.client, patch: context.client.post } }, ["update", "T-9", "--model", "default"]);
+    expect(sent).toEqual([{ title: "Fix it", model: "codex-gpt-6.3-astra-xhigh" }, { model: "default" }]);
+    expect(TASK_HELP.split("--model <full name>")).toHaveLength(3);
+  });
+
   it("asks for at most --limit Tasks", async () => {
     const { context } = creating({});
     const read: string[] = [];

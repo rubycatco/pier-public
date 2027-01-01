@@ -42,7 +42,7 @@ import type { RuntimeUsage } from "./runs/runtimeUsage.ts";
 import type { ShownAccounts } from "./runs/accountChoice.ts";
 import { claudeAccountsDto, limitsOfAgents } from "./runs/claudeAccounts.ts";
 import { withActiveTarget } from "./runs/activeTarget.ts";
-import { disabledRuntimesOf, idleStopOfConfig, runnerAgents, runnerSettings, taskSlotsOfConfig } from "./runs/runnerConfig.ts";
+import { disabledRuntimesOf, idleStopOfConfig, isOpen, runnerAgents, runnerSettings, taskSlotsOfConfig } from "./runs/runnerConfig.ts";
 import { endRun, type EndedRun } from "./runs/runLifecycle.ts";
 import { pauseColumns, pauseOf, protocolsOf, speaksWith } from "./runs/runnerPause.ts";
 import { actorNamed, actorsNamed, claimHandle, isNameOf, lockActorHandles, refuseTakenHandle } from "./actors/handles.ts";
@@ -803,6 +803,8 @@ function runnerDto(row: RunnerRow, agents: readonly string[], liveness: RunnerLi
     task_slots: taskSlotsOfConfig(row.config, liveness.defaultTaskSlots ?? DEFAULT_TASK_SLOTS),
     idle_stop_minutes: idleStopOfConfig(row.config),
     default_idle_stop_minutes: liveness.defaultIdleStopMinutes?.(row.id),
+    open: isOpen(row.config),
+    repositories: row.machine?.repositories ?? null,
     machine: { device: row.machine?.device, memory: row.machine?.memory ?? null, disk: row.machine?.disk ?? null },
   };
 }
@@ -869,7 +871,7 @@ export async function updateRunner(
   requireOwner(caller);
   const { name, runtime_change, ...others } = options;
   const settings = runtime_change !== undefined || Object.values(others).some((value) => value !== undefined);
-  if (name === undefined && !settings) throw new InvalidRequestError("Give a name, task_slots, idle_stop_minutes, runtime_change or claude_default_account.");
+  if (name === undefined && !settings) throw new InvalidRequestError("Give a name, task_slots, idle_stop_minutes, runtime_change, claude_default_account or open.");
   return db.transaction(async (tx) => {
     if (name !== undefined) {
       const [current] = await tx.select({ name: runners.name }).from(runners).where(eq(runners.id, runnerId));
@@ -890,7 +892,10 @@ export async function updateRunner(
   });
 }
 
-/** Keep the last successful device, memory and disk readings independently. Only memory and disk age. */
+/**
+ * Keep the last successful device, memory and disk readings independently. Only memory and disk age. The repositories are
+ * always what the daemon says now: one that says none, being older, has none known.
+ */
 export async function recordRunnerMachine(db: DbPool, runnerId: string, frame: RunnerMachineFrame, now: Date = new Date()): Promise<void> {
   const readAt = now.toISOString();
   const reading: RunnerMachineReading = {
@@ -899,11 +904,11 @@ export async function recordRunnerMachine(db: DbPool, runnerId: string, frame: R
     ...(frame.disk === null
       ? {}
       : { disk: { path: frame.disk.path, total: frame.disk.total, used: frame.disk.used, free: frame.disk.free, read_at: readAt } }),
+    ...(frame.repositories === undefined ? {} : { repositories: frame.repositories }),
   };
-  if (Object.keys(reading).length === 0) return;
   await db
     .update(runners)
-    .set({ machine: sql`coalesce(${runners.machine}, '{}'::jsonb) || ${JSON.stringify(reading)}::jsonb` })
+    .set({ machine: sql`(coalesce(${runners.machine}, '{}'::jsonb) - 'repositories') || ${JSON.stringify(reading)}::jsonb` })
     .where(eq(runners.id, runnerId));
 }
 

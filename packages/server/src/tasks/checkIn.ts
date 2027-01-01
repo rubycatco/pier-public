@@ -38,7 +38,7 @@
  * the check-in. One that fails is logged and skipped, and the pass goes on.
  */
 
-import { and, asc, desc, eq, gt, inArray, isNull, notExists, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import { ACTIVE_RUN_STATUSES, CHECK_IN_AFTER_MS, CHECK_IN_LOOK_EVERY_MS, CHECK_IN_STATUSES, formatMinute, taskRef } from "@pier/shared/protocol";
@@ -161,12 +161,21 @@ async function quietTasks(db: DbPool | DbTx, now: Date, taskId?: string): Promis
               ),
             ),
         ),
-        // An in-flight headless review panel will post its card (or time out at deadline_at) and wake the assignee.
+        // An in-flight headless review panel will post its card (or time out at deadline_at) and wake the assignee. So will
+        // a call of `pier exec` that the assignee made here.
         notExists(
           db
             .select({ one: sql`1` })
             .from(panels)
-            .where(and(eq(panels.taskId, tasks.id), eq(panels.status, "running"))),
+            .where(
+              and(
+                eq(panels.status, "running"),
+                or(
+                  eq(panels.taskId, tasks.id),
+                  and(eq(panels.kind, "exec"), eq(panels.conversationId, tasks.workroomConversationId), eq(panels.requestedBy, tasks.assigneeId)),
+                ),
+              ),
+            ),
         ),
         // This quiet spell was not checked in on yet.
         notExists(

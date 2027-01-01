@@ -1,9 +1,9 @@
 import type { TaskDto } from "@pier/shared/protocol";
 
-import { Markdown } from "../messages/Markdown.tsx";
 import { waitAge } from "../tasks/liveLabels.ts";
 import type { AskLine } from "../tasks/taskLine.ts";
 import { requestKeyForTask, shortenPullRequestLinks, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
+import { RequestText } from "./RequestText.tsx";
 import { WhoText } from "./Who.tsx";
 
 /** What a Task asks several others (`askLines`), on its line in a list of work: whom, and what. */
@@ -32,7 +32,7 @@ export function CardAsks({ asks, mine, now }: { readonly asks: readonly TaskDto[
             </p>
             {text && (
               <div className={`mt-0.5 min-w-0 text-[13px] leading-5 break-words [&_a]:relative [&_a]:z-10 ${whole ? "" : "line-clamp-2"} ${yours ? "text-ink-800 dark:text-ink-100" : "text-ink-700 dark:text-ink-200"}`}>
-                <Markdown text={shortenPullRequestLinks(text)} deferMedia deferBlocks />
+                <RequestText task={ask} text={shortenPullRequestLinks(text)} deferMedia deferBlocks />
               </div>
             )}
           </li>

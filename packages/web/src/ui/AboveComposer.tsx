@@ -5,8 +5,8 @@ import { Wakes } from "./Wakes.tsx";
 // Loads where something was started, which is in few conversations: it takes no room in the first load.
 const LazyBackgroundStrip = createLazyComponent(async () => (await import("./BackgroundStrip.tsx")).BackgroundStrip);
 const LazyEditingStrip = createLazyComponent(async () => (await import("./EditingStrip.tsx")).EditingStrip);
-// Models discussing a message in its thread (T-1231): rarer still.
-const LazyDiscussionStrip = createLazyComponent(async () => (await import("./DiscussionStrip.tsx")).DiscussionStrip);
+// Executors called from here with `pier exec` (T-2597): rarer still.
+const LazyCalledStrip = createLazyComponent(async () => (await import("./CalledStrip.tsx")).CalledStrip);
 
 /** What goes on in a conversation without being said there, above the box to write in: each is a folded line, or nothing. */
 export function AboveComposer({ conversationId, target, readOnly }: {
@@ -29,9 +29,9 @@ export function AboveComposer({ conversationId, target, readOnly }: {
           <LazyBackgroundStrip conversationId={conversationId} />
         </LazySlot>
       )}
-      {panels?.some((run) => run.kind === "discuss" && run.conversation?.id === conversationId) === true && (
+      {panels?.some((run) => run.kind === "exec" && run.conversation?.id === conversationId) === true && (
         <LazySlot resetKey={conversationId} quiet>
-          <LazyDiscussionStrip conversationId={conversationId} />
+          <LazyCalledStrip conversationId={conversationId} />
         </LazySlot>
       )}
       {!readOnly && <Wakes target={target} />}

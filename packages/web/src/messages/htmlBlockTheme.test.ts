@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { FRAME_ROLES, FRAME_TOKENS, frameStyle, frameTheme } from "./htmlBlockTheme.ts";
 
-const INDEX_CSS = readFileSync(new URL("../index.css", import.meta.url), "utf8");
+const PROSE_CSS = readFileSync(new URL("../prose.css", import.meta.url), "utf8");
 const TOKENS_CSS = readFileSync(new URL("../../../design/src/tokens.css", import.meta.url), "utf8");
 const THEME_CSS = readFileSync(new URL("../../../design/src/theme.css", import.meta.url), "utf8");
 
@@ -36,7 +36,7 @@ describe("an html block's frame in the page's look (T-1268)", () => {
   });
 
   it("has the ground the frame's outline in the page draws, in light and in dark", () => {
-    const outline = /\.html-block-frame \{\s*@apply ([^;]+);/.exec(INDEX_CSS)?.[1]?.split(/\s+/) ?? [];
+    const outline = /\.html-block-frame \{\s*@apply ([^;]+);/.exec(PROSE_CSS)?.[1]?.split(/\s+/) ?? [];
     expect(outline).toContain("bg-white");
     expect(outline).toContain("dark:bg-ink-950");
     // The frame and its outline both use the page's resolved scheme.

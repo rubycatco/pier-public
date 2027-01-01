@@ -26,8 +26,10 @@ import { eq, inArray } from "drizzle-orm";
 import {
   PR_ANSWER_TIMEOUT_MS,
   PR_WATCH_ANSWER_TIMEOUT_MS,
+  REPO_ITEMS_ANSWER_TIMEOUT_MS,
   pullRequestLinks,
   RELEASE_WATCH_FEATURE,
+  REPO_ITEMS_FEATURE,
   REPO_PULLS_FEATURE,
   TASK_PR_WATCH_FEATURE,
   TASK_PRS_FEATURE,
@@ -35,6 +37,8 @@ import {
   taskRef,
   type ReleaseWatchFrame,
   type ReleaseWatchRequestFrame,
+  type RepoItemsFrame,
+  type RepoItemsRequestFrame,
   type RepoPullsFrame,
   type RepoPullsRequestFrame,
   type ServerFrame,
@@ -93,14 +97,18 @@ export interface TaskPrs {
   readRepoPulls?(runnerId: string, request: Omit<RepoPullsRequestFrame, "type" | "request_id">): Promise<RepoPullsFrame>;
   /** The connected daemons that answer `readRepoPulls`, in a stable order. */
   repoPullsReaders?(): string[];
+  /** Asks the runner's daemon how pull requests and issues stand (T-2720, github/daemonItems.ts). Rejects as `ask` does. */
+  readRepoItems?(runnerId: string, request: Omit<RepoItemsRequestFrame, "type" | "request_id">): Promise<RepoItemsFrame>;
+  /** The connected daemons that answer `readRepoItems`, in a stable order. */
+  repoItemsReaders?(): string[];
   /** A daemon's `runner:ready`: what it can be asked. */
   ready(runnerId: string, features: readonly string[] | undefined): void;
-  /** A daemon's `task:prs`, `task:pr_watch`, `release:watch` or `repo:pulls`. */
+  /** A daemon's `task:prs`, `task:pr_watch`, `release:watch`, `repo:pulls` or `repo:items`. */
   answered(runnerId: string, frame: Answered): void;
   disconnected(runnerId: string): void;
 }
 
-type Answered = TaskPrsFrame | TaskPrWatchFrame | ReleaseWatchFrame | RepoPullsFrame;
+type Answered = TaskPrsFrame | TaskPrWatchFrame | ReleaseWatchFrame | RepoPullsFrame | RepoItemsFrame;
 
 interface Waiting {
   readonly runnerId: string;
@@ -114,11 +122,13 @@ export function createTaskPrs({
   isRunnerOnline,
   timeoutMs = PR_ANSWER_TIMEOUT_MS,
   watchTimeoutMs = PR_WATCH_ANSWER_TIMEOUT_MS,
+  itemsTimeoutMs = REPO_ITEMS_ANSWER_TIMEOUT_MS,
 }: {
   readonly send: (runnerId: string, frame: ServerFrame) => boolean;
   readonly isRunnerOnline: (runnerId: string) => boolean;
   readonly timeoutMs?: number;
   readonly watchTimeoutMs?: number;
+  readonly itemsTimeoutMs?: number;
 }): TaskPrs {
   const waiting = new Map<string, Waiting>();
   /** What each connected daemon said of itself; none yet for one that has just connected. */
@@ -126,6 +136,7 @@ export function createTaskPrs({
   const watching = new Set<string>();
   const releasing = new Set<string>();
   const pulling = new Set<string>();
+  const itemReading = new Set<string>();
 
   async function request<F extends Answered>(
     runnerId: string,
@@ -160,6 +171,9 @@ export function createTaskPrs({
     readRepoPulls: (runnerId, asked) =>
       request<RepoPullsFrame>(runnerId, "repo:pulls", (requestId) => ({ type: "repo:pulls_request", request_id: requestId, ...asked }), watchTimeoutMs),
     repoPullsReaders: () => [...pulling].filter((runnerId) => isRunnerOnline(runnerId)).toSorted(),
+    readRepoItems: (runnerId, asked) =>
+      request<RepoItemsFrame>(runnerId, "repo:items", (requestId) => ({ type: "repo:items_request", request_id: requestId, ...asked }), itemsTimeoutMs),
+    repoItemsReaders: () => [...itemReading].filter((runnerId) => isRunnerOnline(runnerId)).toSorted(),
     ready(runnerId, features) {
       able.set(runnerId, features?.includes(TASK_PRS_FEATURE) === true);
       if (features?.includes(TASK_PR_WATCH_FEATURE) === true) watching.add(runnerId);
@@ -168,6 +182,8 @@ export function createTaskPrs({
       else releasing.delete(runnerId);
       if (features?.includes(REPO_PULLS_FEATURE) === true) pulling.add(runnerId);
       else pulling.delete(runnerId);
+      if (features?.includes(REPO_ITEMS_FEATURE) === true) itemReading.add(runnerId);
+      else itemReading.delete(runnerId);
     },
     answered(runnerId, frame) {
       const asked = waiting.get(frame.request_id);
@@ -179,6 +195,7 @@ export function createTaskPrs({
       watching.delete(runnerId);
       releasing.delete(runnerId);
       pulling.delete(runnerId);
+      itemReading.delete(runnerId);
       for (const asked of waiting.values()) {
         if (asked.runnerId === runnerId) asked.reject(new Error("its daemon disconnected before it answered"));
       }

@@ -34,12 +34,12 @@ describeWeb("Desktop sidebar places", () => {
       expect(box.width).toBe(57);
       expect((await jump.boundingBox())!.x).toBeGreaterThanOrEqual(box.x + box.width);
       const bounds = await places.getByRole("link").evaluateAll((links) => links.map((el) => el.getBoundingClientRect().y));
-      expect(bounds).toHaveLength(7);
+      expect(bounds).toHaveLength(6);
       for (const [index, y] of bounds.entries()) expect(y).toBe(bounds[0]! + 38 * index);
       expect(await places.locator("[data-pier-icon]").evaluateAll((icons) => icons.map((icon) => icon.getAttribute("data-pier-icon"))))
-        .toEqual(["runs", "scheduled", "computers", "usage", "recap", "manage", "settings"]);
-      expect(await places.getByRole("link").allInnerTexts()).toEqual(["", "", "", "", "", "", ""]);
-      for (const label of ["Runs", "Scheduled", "Computers", "Token usage", "Day recap", "Manage", "Settings"]) {
+        .toEqual(["runs", "scheduled", "computers", "usage", "manage", "settings"]);
+      expect(await places.getByRole("link").allInnerTexts()).toEqual(["", "", "", "", "", ""]);
+      for (const label of ["Runs", "Scheduled", "Computers", "Token usage", "Manage", "Settings"]) {
         expect(await places.getByRole("link", { name: label, exact: true }).count()).toBe(1);
       }
 
@@ -59,8 +59,6 @@ describeWeb("Desktop sidebar places", () => {
       await page.getByText("Computers", { exact: true }).waitFor();
       await page.keyboard.press(NEXT);
       await page.getByText("Token usage", { exact: true }).waitFor();
-      await page.keyboard.press(NEXT);
-      await page.getByText("Day recap", { exact: true }).waitFor();
       await page.keyboard.press(NEXT);
       await page.mouse.move(900, 400);
       await page.keyboard.press("Enter");

@@ -74,6 +74,8 @@ pnpm --filter @pier/daemon start
 
 Login saves the URL and token in `~/.pier/runner.json`; `start` runs the daemon until Ctrl-C. In **Manage → Agents**, add an agent on the computer.
 
+**To update the checkout**, end the Runs of the old version first: they call the same `packages/cli/dist/pier.js` as those of the new one, and its commands may not work in them. Pause the computer under **Computers**, wait until none of its agents is in a turn, and stop the Runs still listed for it on **Runs**; the next message to each resumes its session. Then stop the daemon, update the checkout, run `pnpm install` and `pnpm --filter @pier/cli build`, start the daemon again and resume the computer.
+
 The steps below are for the computer called `local` that `bootstrap --agent` creates, whose daemon was started with its **Runner token**.
 
 **On the first Mac**, to keep the daemon online after closing the terminal, wait for active turns to finish. Press Ctrl-C in the daemon's terminal. In that same shell, with both `PIER_URL` and `PIER_RUNNER_TOKEN` still exported, run the following from the checkout.

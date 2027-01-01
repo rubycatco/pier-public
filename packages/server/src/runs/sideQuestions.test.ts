@@ -200,6 +200,24 @@ describe("asking a Run's agent a side question", () => {
     expect(sent).toHaveLength(0);
   });
 
+  it("goes by the runtime the Run was started with, whatever its agent is set to since", async () => {
+    const { questions, sent } = questionsWith();
+    const setAgent = (runtime: string) => database.db.update(actors).set({ runtime }).where(eq(actors.id, workspace.agentId));
+    const shown = async () => (await listLiveRuns(database.db, owner, { localOnly: false, isRunnerOnline: () => true })).runs.find(({ id }) => id === runId);
+    await database.db.update(runs).set({ runtime: "claude" }).where(eq(runs.id, runId));
+    await setAgent("codex");
+    expect(await shown()).toMatchObject({ runtime: "claude", side_question: { available: true } });
+    const asked = await questions.ask(owner, runId, "Hi?");
+    expect(await rowOf(asked.id)).toMatchObject({ runtime: "claude" });
+    expect(sent).toHaveLength(1);
+
+    await database.db.update(runs).set({ runtime: "codex" }).where(eq(runs.id, runId));
+    await setAgent("claude");
+    expect(await shown()).toMatchObject({ runtime: "codex", side_question: { available: false } });
+    await expect(questions.ask(owner, runId, "Hi?")).rejects.toThrow(/Only Claude .* this Run uses codex/);
+    expect(sent).toHaveLength(1);
+  });
+
   it("asks a Run one question at a time", async () => {
     const { questions, sent } = questionsWith();
     await questions.ask(owner, runId, "First?");

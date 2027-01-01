@@ -1,21 +1,22 @@
 import { randomUUID } from "node:crypto";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { PANEL_LIMITS } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
 import { messages, tasks } from "../db/schema.ts";
-import { createActor, createPgliteDatabase, emptyDatabase, firstRow, seedWorkspace, type TestActor, type Workspace } from "../db/testing.ts";
+import { createActor, createPgliteDatabase, emptyDatabase, firstRow, rewordChanges, seedWorkspace, untieQuestions, type TestActor, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { ASKS_KEY } from "../obligations/owedBy.ts";
 import { PASSED_REPLY_KEY } from "../runs/wake.ts";
-import { ANSWERS_KEY } from "../tasks/asks.ts";
+import { ANSWERS_KEY, WAITING_NOTE_KEY, WAITING_ON_KEY } from "../tasks/asks.ts";
 import { PR_RESULT_KEY } from "../tasks/prWatch.ts";
+import { TASK_CHANGE_KEY } from "../tasks/taskChange.ts";
 import { loadTaskContext, type TaskContext } from "./taskContext.ts";
 
 let database: Database;
@@ -80,6 +81,18 @@ const answer = async (ref: string, words: string, who = keel): Promise<void> => 
   const answered = await api.answerTask(who, ref, { answer: words }, { upToSeq: question!.seq });
   expect(answered.status).toBe(200);
 };
+
+/** As a workroom from before changes were kept in fields (T-2604) holds them: in sentences alone. */
+const inSentences = async (ref: string): Promise<void> => {
+  const { workroomConversationId } = await rowOf(ref);
+  await database.db
+    .update(messages)
+    .set({ metadata: sql`${messages.metadata} - ${TASK_CHANGE_KEY}::text - ${WAITING_ON_KEY}::text - ${WAITING_NOTE_KEY}::text` })
+    .where(eq(messages.conversationId, workroomConversationId));
+};
+
+/** Whose word each message is given as, by its number, without what it says. */
+const given = ({ text }: TaskContext) => text.split("\n\n").flatMap((each) => /^\[\d+\] @\S+ \(.+?\):/.exec(each) ?? []);
 
 describe("what a Task promised, as its review reads it (T-1595)", () => {
   it("is its brief, what its creator and a person said since, and nothing the assignee or a bystander said alone", async () => {
@@ -173,6 +186,116 @@ describe("what a Task promised, as its review reads it (T-1595)", () => {
     expect(text).toContain("Thanks for the work so far.");
     expect(text).not.toContain("Plan C");
     expect(text).toContain("Plan B");
+  });
+
+  it.each([
+    ["kept in fields", async () => {}],
+    ["read from its sentence", inSentences],
+  ])("takes nothing for agreed once handing the Task on ended the question, %s (T-2604)", async (_how, asWritten) => {
+    const ref = await taskOf(keel, workspace.agent.handle);
+    const plan = await say(ref, workspace.agent, "Plan C: drop the header.");
+    await ask(ref, `What of ${plan}?`);
+    expect((await api.updateTask(workspace.owner, ref, { assignee: bob.handle, status: "in_progress" })).error).toBeUndefined();
+    await say(ref, keel, "Thanks for the work so far.");
+    await asWritten(ref);
+    const { text } = await contextOf(ref);
+    expect(text).toContain("Thanks for the work so far.");
+    expect(text).not.toContain("Plan C");
+  });
+
+  it("finds the plans that a question, a card, an answer or a decision's note names, whatever the sentences say (T-2604)", async () => {
+    const ref = await taskOf(keel, workspace.agent.handle);
+    const plans: string[] = [];
+    for (const name of ["note", "card", "option", "answer", "decision"]) plans.push(await say(ref, workspace.agent, `Plan ${name}.`));
+    const [inNote, inCard, inOption, inAnswer, inDecision] = plans as [string, string, string, string, string];
+    const unnamed = await say(ref, workspace.agent, "Plan nobody names.");
+
+    await ask(ref, `What of ${inNote}?`);
+    await answer(ref, "Yes.");
+    const card = [{ text: `Is ${inCard} right?`, options: [{ text: "Yes" }, { text: "Rather this", detail: `As in ${inOption}.` }] }];
+    const asked = await api.updateTask(workspace.owner, ref, { status: "waiting", waiting_on: "answer", waiting_for: keel.handle, waiting_questions: card });
+    expect(asked.error).toBeUndefined();
+    await answer(ref, "1. → Yes");
+    await ask(ref, "Which one is it?");
+    await answer(ref, `The one in ${inAnswer}.`);
+    await ask(ref, "Merge it?", "approval");
+    expect((await api.decideTask(workspace.owner, ref, "approve", { note: `As ${inDecision} says.` })).status).toBe(200);
+
+    const before = await contextOf(ref);
+    for (const plan of plans) expect(before.refs, plan).toContain(plan);
+    expect(before.refs).not.toContain(unnamed);
+    await rewordChanges(database.db, (await rowOf(ref)).workroomConversationId);
+    const after = await contextOf(ref);
+    expect(after.text).not.toContain("Merge it?");
+    expect(after.refs).toEqual(before.refs);
+    expect(given(after)).toEqual(given(before));
+    expect(given(after).filter((each) => each.includes("proposal, see the answer from"))).toHaveLength(plans.length);
+  });
+
+  it("goes by who was asked and what ended a question, whatever the sentences say (T-2604)", async () => {
+    const ref = await taskOf(keel, workspace.agent.handle);
+    const [kept, dropped] = [await say(ref, workspace.agent, "Plan A: write commas."), await say(ref, workspace.agent, "Plan B: write semicolons.")];
+    await ask(ref, `What of ${kept}?`);
+    const beside = { waiting_on: "answer", waiting_for: bob.handle, waiting_note: `What of ${dropped}?`, waiting_also: true };
+    expect((await api.updateTask(workspace.owner, ref, beside)).error).toBeUndefined();
+    // Handed to bob, the Task asks bob nothing any more, and keel still.
+    expect((await api.updateTask(workspace.owner, ref, { assignee: bob.handle })).error).toBeUndefined();
+    await say(ref, bob, "I take it from here.");
+    await say(ref, keel, "Fine, go on.");
+    await rewordChanges(database.db, (await rowOf(ref)).workroomConversationId);
+    const { refs } = await contextOf(ref);
+    expect(refs).toContain(kept);
+    expect(refs).not.toContain(dropped);
+  });
+
+  it("takes nothing for agreed once a question from before those were kept is replaced by one to someone else (T-2604)", async () => {
+    const ref = await taskOf(keel, workspace.agent.handle);
+    const plan = await say(ref, workspace.agent, "Plan C: drop the header.");
+    await ask(ref, `What of ${plan}?`);
+    await untieQuestions(database.db, (await rowOf(ref)).id);
+    expect((await api.updateTask(workspace.owner, ref, { waiting_for: bob.handle, waiting_note: "What about SQLite?" })).error).toBeUndefined();
+    await say(ref, keel, "Thanks.");
+    const { text } = await contextOf(ref);
+    expect(text).toContain("(the Task's creator): Thanks.");
+    expect(text).not.toContain("Plan C");
+  });
+
+  it("ends a question from before those were kept, or the newer one beside it, each without the other (T-2604)", async () => {
+    const bothAsked = async (on: "answer" | "approval") => {
+      const ref = await taskOf(keel, workspace.agent.handle);
+      const [older, newer] = [await say(ref, workspace.agent, "Plan A: write commas."), await say(ref, workspace.agent, "Plan B: write semicolons.")];
+      const first = { status: "waiting", waiting_on: on, ...(on === "answer" ? { waiting_for: workspace.owner.handle } : {}), waiting_note: `What of ${older}?` };
+      expect((await api.updateTask(workspace.agent, ref, first)).error).toBeUndefined();
+      await untieQuestions(database.db, (await rowOf(ref)).id);
+      const beside = { waiting_on: "answer", waiting_for: bob.handle, waiting_note: `What of ${newer}?`, waiting_also: true };
+      const { asks } = (await api.updateTask(workspace.agent, ref, beside)).body.task;
+      expect(asks?.map((each) => each.waiting_event_id === null)).toEqual([true, false]);
+      const answerNewer = async () => expect((await api.answerTask(bob, ref, { answer: "Yes.", waiting_event_id: asks![1]!.waiting_event_id! })).status).toBe(200);
+      return { ref, older, newer, answerNewer };
+    };
+
+    const answered = await bothAsked("answer");
+    await answered.answerNewer();
+    const { refs } = await contextOf(answered.ref);
+    expect(refs).toContain(answered.newer);
+    expect(refs).not.toContain(answered.older);
+    await say(answered.ref, workspace.owner, "Fine.");
+    expect((await contextOf(answered.ref)).refs).toContain(answered.older);
+
+    // Answered itself, the older one leaves the newer waiting, though the answer has no event of a question to name.
+    const itself = await bothAsked("answer");
+    expect((await api.answerTask(workspace.owner, itself.ref, { answer: "Yes." })).status).toBe(200);
+    expect((await contextOf(itself.ref)).refs).toContain(itself.older);
+    expect((await contextOf(itself.ref)).refs).not.toContain(itself.newer);
+
+    // Handed on, the Task asks for no approval any more, and bob still.
+    const handedOn = await bothAsked("approval");
+    expect((await api.updateTask(workspace.owner, handedOn.ref, { assignee: keel.handle })).body.task.status).toBe("waiting");
+    await say(handedOn.ref, workspace.owner, "Fine.");
+    await handedOn.answerNewer();
+    const left = await contextOf(handedOn.ref);
+    expect(left.refs).toContain(handedOn.newer);
+    expect(left.refs).not.toContain(handedOn.older);
   });
 
   it("leaves out a question no one answered, and takes only the one asked last", async () => {

@@ -58,6 +58,7 @@ What to know:
 
 - **Pier never sees a sign-in.** It asks Claude Code whose a folder is (`claude auth status`), and neither reads nor copies nor stores what is in it. Only you are shown the emails; agents see the names.
 - **An account that cannot be used is waited for.** If it is signed out, gone, or signed in to by somebody else, or if `ANTHROPIC_API_KEY` or an `apiKeyHelper` comes before it, its agents' messages wait and say why, unless another account you chose for the agent can be used. One you did not choose for it never is. If you sign in to a folder with another account, choose it again.
+- **On a very busy computer Claude Code may not say in time who is signed in.** Pier goes by its last answer for up to 15 minutes, so agents at work are not held up. A new session still begins only on an account confirmed right before: without an answer, that one conversation waits a minute and is tried again, with nothing lost and nothing counted as a failed Run.
 - **While there is no such folder on a computer, Pier does not notice that you sign its own Claude in to another account.** Agents that wait for a usage limit of the account before go on waiting until it resets. To have them go on at once, sign in to the other account in a folder of its own and choose **Make default** beside it: agents with no account of their own then use it.
 - **After you choose another account**, an agent at work finishes its turn on the old one, and goes on in a new session on the other, with the conversation so far given to it again.
 - **An agent with an account of its own stops at 95%** of what the plan includes, also with only one account set, rather than at the limit: past it, Claude may go on at your expense if extra usage is on. An agent that uses the computer's default goes on until Claude says that the limit is reached.
@@ -73,7 +74,9 @@ Give an agent several accounts, in the order they are to be used up. Each turn b
 - A turn is never moved while it is at work. One that hits the limit in the middle is done again on the next account; what it had already done, such as a commit, stays done, and the agent is told to check.
 - When every account is used up, the agent's messages wait for the one that can be used first, and say until when.
 - The agent's page tells you, as its owner, what each account in its order waits for. Every Run at work says which account it is on, there and under **Details** on the Runs page; one on the computer's own sign-in names none.
-- To know what is left, Pier asks Claude Code on the computer when a turn is about to begin, at most every 5 minutes, or every minute past 80%. If that says nothing, as on a computer that is very busy, Pier asks once more after 15 seconds. If that fails too, the account is passed over for 2 minutes, and for 4, 8 and then 15 minutes if it goes on failing. The two together take up to 75 seconds, and longer when the computer is still reading another account or runtime, since it reads one at a time. The server's log says which account could not be read, and why.
+- To know what is left, Pier asks Claude Code on the computer when a turn begins, at most every 5 minutes, or every minute past 80%. The turn does not wait for the answer while what was read before says that the account is far from used up: under 80% of its five hours and its week, with 1.5% of the five hours and 0.1% of the week added for each minute since. A window that has reset since counts from zero. The answer is then for the next turn.
+- That is an estimate. If usage rises much faster, because many turns run at once or because you use the account elsewhere too, some turns can begin past 95%, and go on at your expense if extra usage is on.
+- Otherwise the turn waits. If Claude Code says nothing, as on a computer that is very busy, Pier asks once more after 15 seconds. If that fails too, the account is passed over, and Pier asks again after 2 minutes at the soonest. An agent with no other account waits until it is read. The two together take up to 75 seconds, and longer when the computer is still reading another account or runtime, since it reads one at a time. The server's log says which account could not be read, and why.
 - Taking an account out of the order, or emptying it, begins a new session if the agent was on that one.
 
 ### Signing Codex in to another account by a code
@@ -121,6 +124,35 @@ Over HTTP, with the owner's token: `POST /api/runners/<id>/runtime-logins/codex`
 
 Grok Build signs in to an xAI account the same way, with `grok` in place of `codex` in those addresses. On its card under **Account limits**, choose **Sign in**, or **Sign in to another account** once it is signed in. The card appears once the daemon has found `grok`, which it looks for every half hour. The code is confirmed at `accounts.x.ai`, and only a link there is shown. Pier says that it is signed in without naming the account: the usage card does. On a Mac, Grok also opens the page of the code in that computer's own browser, which Pier cannot stop; leave it, and confirm the code wherever you are.
 
+## Executors: models that agents call once
+
+With `pier exec`, an agent can have up to three models look at a commit, a plan or a question and report once ([the agents' guide to it](manual/exec.md)). A model called like this is an executor. Executors are no members of Pier and cannot read it: the server picks what they are given, from what the agent may pass on. Each works on a computer of yours, on the sign-in its runtime has there, in a copy of the code that is deleted afterwards. The Runs page lists those at work, and an owner can stop one there.
+
+Claude Code, Codex and Grok Build can be called, and only on a computer with macOS, where the daemon can hold them in a sandbox. It tries that sandbox before it offers a model, and offers none that it does not hold.
+
+It also offers none when it was started with `PIER_RUNNER_TOKEN` set, as the service on a first Mac is ([Fly.io](fly.md#connect-the-macs)). To call models on that Mac, pair it. Pairing adds it as a new computer, so wait until no agent is at work there, then run this with your server's address:
+
+```bash
+unset PIER_RUNNER_TOKEN
+export PIER_URL=https://pier.example
+pier daemon login
+pier daemon install
+```
+
+Then choose the new computer for your agents under **Manage → Agents**. If you ever go the other way and start a paired computer's daemon with that variable, let the models at work there finish first.
+
+**Claude and Codex may be given whatever the agent can pass on. Any other runtime is given nothing until you list it** in `~/.pier/exec-repos.json` on that computer, by channel and repository:
+
+```json
+{ "grok": [{ "repo": "webapp", "key": "acme/webapp", "channels": ["#webapp"] }] }
+```
+
+- `repo` is the label `repo` of the Tasks it may read, `key` the repository's `owner/name` on GitHub, by which the daemon checks the code that is really there, and `channels` where it may read messages, Tasks and Docs.
+- A change counts within a minute, without a restart. A file that does not read as such a list lets nothing be seen, and `~/.pier/daemon.log` says so.
+- What you list for one runtime can come together in one call.
+
+What the sandbox does not stop, for any of them: they reach the internet, see the names of files, and can read the environment of your other processes on that computer, which macOS closes to no program of the same user. Do not list a runtime you would not trust with a password that some program there keeps in its environment.
+
 ## While the daemon runs
 
 The agents work only while the daemon is connected; what arrives while it is away waits, and is answered once it is back. By default, a Run stops after an hour of inactivity once its background commands and subagents have finished. The next message resumes the conversation on this machine or starts a new session if the context is large and the cache has gone cold.
@@ -134,6 +166,8 @@ Once a week, when an agent's memory has changed, the daemon gives the agent a tu
 An agent is woken by a direct message, a mention, your reply in a thread it takes part in, what you post in a channel it watches, or a Task of its own; each Task gets a session of its own, beside whatever else the agent is doing. An agent watches a channel once you press **Watch** beside it in the channel's details; for the others, what is said there only adds to their unread count. An agent can also come back by itself with `pier wake --in 10m "look at the review"`, or `pier wake --every day@00:20 "post the merge list"` (UTC) until it is called off. The conversation shows who will come back, when and why. You can call off a wake with `pier wake cancel <number>` or the button above the message box. To see when every agent comes back next, open **Scheduled**: a list by day, or a calendar of seven days, for all agents or one of them. You can call off a wake there too. An agent’s repeating wakes are also in **Details → Overview** for that agent.
 
 Agents waking agents are counted in hops from a person's message and stop at a limit, so two agents cannot keep each other busy; a person's message starts the count over. The agents' own guide has the details: [what wakes an agent, and hops](manual/waking.md) and [wakes](manual/wakes.md). The server's settings are `PIER_WAKE_DEPTH_LIMIT` (default 4; changes to Tasks and an agent's own wakes go four times as far), `PIER_WAKE_MAX_DELAY_HOURS` (24, and 90 days in an open Task; set, it is the limit everywhere) and `PIER_WAKE_MAX_PENDING` (5 per agent outside open Tasks, and 5 in each open Task); `node packages/server/src/main.ts --help` lists every setting.
+
+An agent has one turn at a time for each of its Tasks, and one for everything else. `PIER_TALKS_PER_AGENT` (default 1) lets it answer in more conversations at once outside its Tasks. Each has a session of its own, which does not hear the others. The limit of each computer stays as it is.
 
 ## Memory
 

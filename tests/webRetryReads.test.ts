@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 
-import type { DocResponse, SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
+import type { DocResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const unavailable = { status: 403, json: { error: { code: "FORBIDDEN", message: "Read refused." } } };
@@ -47,44 +47,6 @@ describeWeb("Reading more and retrying", () => {
       await region.getByRole("button", { name: "Retry", exact: true }).click();
       await region.getByTestId("email-state").getByText(/^None\./).waitFor();
     } finally {
-      await page.context().close();
-    }
-  });
-
-  it("preserves older saves when saving before the first list arrives", { timeout: 60_000 }, async ({ web }) => {
-    const { api, server, browser, signIn, workspace } = web;
-    const say = async (content: string) => (await api<SendMessageResponse>(
-      "POST", `/api/conversations/${encodeURIComponent("#" + workspace.channelName)}/messages`, { content },
-    )).message;
-    const old = await say("Already saved");
-    const next = await say("Save this too");
-    await api("POST", "/api/saved", { message_id: old.id });
-    const page = await browser.newPage({ serviceWorkers: "block" });
-    const release = Promise.withResolvers<void>();
-    try {
-      await signIn(page);
-      const started = page.waitForRequest("**/api/saved/ids");
-      await page.route("**/api/saved/ids", async route => {
-        await release.promise;
-        await route.fulfill({ json: { saved: { [old.id]: "original" } } }).catch(() => undefined);
-      }, { times: 1 });
-      await page.goto(`${server.url}/#/c/${workspace.channelName}`, { waitUntil: "domcontentloaded" });
-      const menu = async (seq: number) => {
-        await page.locator(`li[data-conv-seq="${seq}"]`).hover();
-        await page.getByRole("button", { name: `More actions for message ${seq}` }).click();
-      };
-      await menu(next.conv_seq);
-      await started;
-      await page.getByRole("menuitem", { name: "Save", exact: true }).click();
-      await page.getByText("Find it under Saved.").waitFor();
-      release.resolve();
-      for (const msg of [old, next]) {
-        await menu(msg.conv_seq);
-        await expect.poll(() => page.getByRole("menuitem", { name: "Unsave", exact: true }).count()).toBe(1);
-        await page.keyboard.press("Escape");
-      }
-    } finally {
-      release.resolve();
       await page.context().close();
     }
   });

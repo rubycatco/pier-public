@@ -93,7 +93,7 @@ describe("a session reading where another session of the agent's is woken (T-572
     const needs = await needsOf(workspace.agentId);
     expect(needs).toHaveLength(1);
     expect(needs[0]).toMatchObject({ conversationId: task.workroomId, taskId: task.id });
-    expect(needs[0]?.causes).toEqual([{ id: sent.id, convSeq: sent.convSeq }]);
+    expect(needs[0]?.causes).toEqual([{ id: sent.id, convSeq: sent.convSeq, said: true }]);
   });
 
   it("reads the workroom for the agent from the Task's own session, done with it once that turn ends well (T-1136)", async () => {

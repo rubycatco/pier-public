@@ -1,5 +1,5 @@
 /**
- * The scenarios of WAKING 5.4, an agent that asks to be called again later; the others are in scenarios.ts,
+ * The scenarios of WAKING 5.4, an agent that asks to be called again later or calls models; the others are in scenarios.ts,
  * coreScenarios.ts and sessionScenarios.ts. DRIVER.md says what each step means.
  */
 
@@ -31,8 +31,11 @@ const callOff = (by: string, id: string, extra: Extra = {}): Step => ({ op: "cal
 const give = (by: string, title: string, assignee: string | undefined, name: string, extra: Extra = {}): Step => ({ op: "create_task", ...who(by), title, ...(assignee === undefined ? {} : { assignee }), ...extra, ...as(name) });
 const ask = (t: string, task: string, of: string, text: string): Step => ({ op: "ask", turn: t, task, of, text });
 const answer = (by: string, task: string, text: string): Step => ({ op: "answer", ...who(by), task, text });
+/** The turn has these models look at something. `reports`: one of them ended, with what it says, or without when it failed. */
+const callModels = (t: string, models: readonly string[], text: string, name?: string, extra: Extra = {}): Step => ({ op: "call_models", turn: t, models, text, ...extra, ...as(name) });
+const reports = (call: string, model: string, text?: string): Step => ({ op: "report", call, model, ...(text === undefined ? {} : { text }) });
 const finish = (by: string, task: string): Step => ({ op: "finish", ...who(by), task, text: "Done." });
-const s = (name: string, agents: readonly string[], steps: readonly Step[]): Scenario => ({ name, spec: "WAKING 5.4", agents, channels: { general: agents }, steps });
+const s = (name: string, agents: readonly string[], steps: readonly Step[], extra: Pick<Scenario, "models"> = {}): Scenario => ({ name, spec: "WAKING 5.4", agents, channels: { general: agents }, ...extra, steps });
 
 /** ada is called in the channel by alice, and begins the turn `t1`. */
 const called: readonly Step[] = [say("alice", G, "@ada start the build", "m1"), wakes(turn("ada", G, 0, "mention", ["$m1"], "t1"))];
@@ -42,6 +45,12 @@ const calledByBo: readonly Step[] = [
 ];
 /** ada is at work on a Task of hers, `k1`, in the turn `t1`. */
 const atWork: readonly Step[] = [give("alice", "Fix the importer", "ada", "k1"), wakes(turn("ada", K("$k1"), 0, "task", [], "t1"))];
+const MODELS = ["north", "south"] as const;
+/** From there she has both models look, in the call `c1`. */
+const callsBoth: readonly Step[] = [...atWork, callModels("$t1", MODELS, "Does the importer lose rows?", "c1")];
+const [ROWS, FINE] = ["It loses the last row.", "Nothing has to change."] as const;
+/** The return for the call. */
+const told = (...tells: readonly string[]): Step => wakes(turn("ada", K("$k1"), 1, "return", [], "t2", { tells }));
 
 /** ada comes back again and again, each time asking for the next return, until that is refused. */
 const chain = (): Step[] => {
@@ -112,5 +121,21 @@ export const RETURN_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = {
       ...called, comeBack("$t1", 30, "Look."), { op: "stop", by: "alice", which: "$t1" }, wakes(), pass(31), wakes(turn("ada", G, 1, "return", [], "t2")), end("$t2", false), wakes(turn("ada", G, 1, "return", [], "t3", { tells: ["Look."] })), end("$t3"), wakes()]),
     s("a return outlives the system: it comes after a restart, and once", ["ada"], [
       ...called, comeBack("$t1", 30, "Look."), end("$t1"), crash, pass(20), wakes(), pass(11), crash, wakes(turn("ada", G, 1, "return", [], "t2", { tells: ["Look."] })), crash, wakes(), end("$t2"), pass(60), wakes()]),
+  ],
+  "20-called-models": [
+    s("models called together bring one return, once the last has reported, with what each said", ["ada"], [
+      ...callsBoth, end("$t1"), wakes(), reports("$c1", "south", ROWS), wakes(), reports("$c1", "north", FINE), told(ROWS, FINE), end("$t2"), wakes()], { models: MODELS }),
+    s("a model that failed is named in the return with what the other said", ["ada"], [...callsBoth, end("$t1"), reports("$c1", "north", ROWS), reports("$c1", "south"), told(ROWS, "south"), end("$t2"), wakes()], { models: MODELS }),
+    s("models that all failed bring a return as well", ["ada"], [...callsBoth, end("$t1"), reports("$c1", "north"), reports("$c1", "south"), told(...MODELS), end("$t2"), wakes()], { models: MODELS }),
+    s("a model that does not report holds the return up until the time is over, and calls on nobody afterwards", ["ada"], [
+      ...callsBoth, end("$t1"), reports("$c1", "north", ROWS), pass(5), wakes(), pass(1_440), told(ROWS, "south"), end("$t2"), reports("$c1", "south", FINE), wakes()], { models: MODELS }),
+    s("what models report while their agent is at work there waits for the end of the turn", ["ada"], [...callsBoth, reports("$c1", "north", ROWS), reports("$c1", "south", FINE), wakes(), end("$t1"), told(ROWS, FINE), end("$t2"), wakes()], { models: MODELS }),
+    s("models that are called off bring no return, whatever they report", ["ada"], [
+      say("alice", G, "The importer is ready.", "m1"), say("alice", { thread: "$m1" }, "@ada does it lose rows?", "m2"), wakes(turn("ada", { thread: "$m1" }, 0, "mention", ["$m2"], "t1")),
+      callModels("$t1", MODELS, "Does the importer lose rows?", "c1"), reports("$c1", "north", ROWS), callOff("$t1", "$c1"), end("$t1"), reports("$c1", "south", FINE), wakes(), pass(1_440), wakes()], { models: MODELS }),
+    s("the end of a Task calls off the models called in it, and reopening it brings none back", ["ada"], [
+      ...callsBoth, finish("$t1", "$k1"), end("$t1"), reports("$c1", "north", ROWS), { op: "reopen", by: "alice", task: "$k1", text: "One more thing." }, wakes(turn("ada", K("$k1"), 0, "task", [], "t2")), reports("$c1", "south", FINE), finish("$t2", "$k1"), end("$t2"), wakes(), pass(1_440), wakes()], { models: MODELS }),
+    s("in a Task that has ended no models can be called", ["ada"], [...atWork, finish("$t1", "$k1"), callModels("$t1", ["north"], "Was it right?", undefined, no), end("$t1"), wakes()], { models: MODELS }),
+    s("a call of models outlives the system, and brings its return once", ["ada"], [...callsBoth, end("$t1"), reports("$c1", "north", ROWS), crash, wakes(), reports("$c1", "south", FINE), crash, told(ROWS, FINE), crash, wakes(), end("$t2"), wakes()], { models: MODELS }),
   ],
 };

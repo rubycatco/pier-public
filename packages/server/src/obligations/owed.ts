@@ -15,7 +15,7 @@ import { isNotArchived, isRootOfConversation, root, visibleTo } from "../convers
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, conversations, messages, obligations, readStates, runs, tasks } from "../db/schema.ts";
 import { dropSpentRetries } from "../runs/failures.ts";
-import { findRetries, isWatchedTopic, PASSED_REPLY_KEY } from "../runs/wake.ts";
+import { findRetries, isPassedOn, isWatchedTopic, PASSED_REPLY_KEY } from "../runs/wake.ts";
 import { WAITS_SINCE_KEY, waitsSinceSql } from "../tasks/asks.ts";
 import { heldUpByNothing } from "../tasks/dependencies.ts";
 import { hopLimitFor, REMINDS_KEY, UNANSWERED_KEY, withinHops } from "./owedBy.ts";
@@ -241,6 +241,8 @@ export async function openAgentRows(executor: DbPool | DbTx): Promise<(OpenRow &
         AND ${tasks.assigneeId} = ${obligations.debtorId})`,
       carries: sql<string | null>`CASE WHEN ${messages.kind} = 'event' THEN ${messages.metadata} ->> ${sql.raw(`'${PASSED_REPLY_KEY}'`)} END`,
       fromPerson: sql<boolean>`${sender.kind} = 'human'`,
+      isChat: sql<boolean>`${messages.kind} = 'chat'`,
+      passedOn: isPassedOn(obligations.debtorId),
     })
     .from(obligations)
     .innerJoin(actors, and(eq(actors.id, obligations.debtorId), eq(actors.kind, "agent"), isNull(actors.archivedAt)))
@@ -258,6 +260,9 @@ interface OwedDetail {
   readonly carries: string | null;
   /** A person sent the message it is owed for, as `Delivery.fromHuman` reads it (runs/composeDelivery.ts). */
   readonly fromPerson: boolean;
+  readonly isChat: boolean;
+  /** The debtor itself said it, in a Task it has, from another session (runs/wake.ts `isPassedOn`). */
+  readonly passedOn: boolean;
 }
 
 /** What an agent owes in one conversation, as the orchestrator serves it (runs/wake.ts `Need`, less a failed turn). */
@@ -266,27 +271,28 @@ export interface Owed {
   readonly conversationId: string;
   readonly taskId: string | null;
   readonly since: Date;
-  readonly causes: readonly { readonly id: string; readonly convSeq: number; readonly carries?: string }[];
-  /** The `conv_seq` of the last of `causes` that a person sent, when one did. */
-  readonly lastFromPerson?: number;
+  readonly causes: readonly { readonly id: string; readonly convSeq: number; readonly carries?: string; readonly said?: true }[];
+  /** The `conv_seq` of the last of `causes` that goes into a turn under way: a person's, or one passed on (`Need.lastIntoTurn`). */
+  readonly lastIntoTurn?: number;
 }
 
 /** Every agent and conversation with a row that may be handed over now, the causes oldest first. */
 export async function findOwed(db: DbPool, wakeDepthLimit: number): Promise<Owed[]> {
   const rows = (await openAgentRows(db)).filter((row) => heldBecause(row, wakeDepthLimit) === undefined);
-  const owed = new Map<string, { agentId: string; conversationId: string; taskId: string | null; since: Date; causes: Owed["causes"][number][]; lastFromPerson?: number }>();
+  const owed = new Map<string, { agentId: string; conversationId: string; taskId: string | null; since: Date; causes: Owed["causes"][number][]; lastIntoTurn?: number }>();
   for (const row of rows) {
     const key = `${row.debtorId} ${row.conversationId}`;
-    const cause = { id: row.causeId, convSeq: row.causeSeq, ...(row.carries === null ? {} : { carries: row.carries }) };
-    // Rows come in the order of the messages, so a later one a person sent is the last so far.
-    const person = row.fromPerson ? { lastFromPerson: row.causeSeq } : {};
+    const said = row.passedOn || (row.fromPerson && (row.isChat || row.carries !== null));
+    const cause = { id: row.causeId, convSeq: row.causeSeq, ...(row.carries === null ? {} : { carries: row.carries }), ...(said ? { said: true as const } : {}) };
+    // Rows come in the order of the messages, so a later one that goes into the turn is the last so far.
+    const intoTurn = row.fromPerson || row.passedOn ? { lastIntoTurn: row.causeSeq } : {};
     const at = owed.get(key);
     if (at === undefined) {
-      owed.set(key, { agentId: row.debtorId, conversationId: row.conversationId, taskId: row.ownTaskId, since: row.createdAt, causes: [cause], ...person });
+      owed.set(key, { agentId: row.debtorId, conversationId: row.conversationId, taskId: row.ownTaskId, since: row.createdAt, causes: [cause], ...intoTurn });
       continue;
     }
     at.causes.push(cause);
-    Object.assign(at, person);
+    Object.assign(at, intoTurn);
     if (row.createdAt < at.since) at.since = row.createdAt;
   }
   return [...owed.values()];

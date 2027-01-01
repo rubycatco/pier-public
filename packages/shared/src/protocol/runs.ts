@@ -1,12 +1,14 @@
 /** Runs on the HTTP API: live Runs, side questions, logs, queued wakes, and what an agent runs on and has spent. */
 
 import type { ActorDto } from "./actors.ts";
+import type { ComputerObstacle } from "./awayRuns.ts";
 import type { ConversationBackgroundDto } from "./background.ts";
 import type { ClaudeAccountObstacle } from "./claudeAccounts.ts";
 import type { ConversationDto } from "./conversations.ts";
 import type { RunLogEntry, RunnerPauseDto, TokenUsage } from "./daemonFrames.ts";
 import type { DocBeingEditedDto } from "./docs.ts";
 import type { LivePanelRunDto } from "./panels.ts";
+import type { TaskModelDto } from "./tasks.ts";
 import type { RunContextReading } from "./usage.ts";
 import type { ActiveRunStatus, RunStatus } from "./vocabulary.ts";
 
@@ -17,6 +19,8 @@ export interface RunDto {
   readonly runner_name: string;
   /** The harness that runs the agent, such as `claude` or `codex`; null when none is set. */
   readonly runtime: string | null;
+  /** What it was started with: chosen for its Task, or its agent's own. Null when that was left to the runtime; absent from older servers. */
+  readonly model?: TaskModelDto | null | undefined;
   /** The name of the Claude account it is on; absent for the computer's own sign-in, and from older servers. */
   readonly account?: string | undefined;
   /** True when the Run works on a Task (`runs.task_id IS NOT NULL`), without naming the Task when hidden. */
@@ -132,11 +136,12 @@ export interface CredentialLimitDto {
  * - `backoff`: its last Run in the conversation failed; it is tried again at `until`.
  * - `usage_limit`: the account it uses waits for a limit (see `limits`), which `account` names as there.
  * - `account_unavailable`: the Claude account chosen for it (`account`) cannot be used on its machine, by `account_obstacle`.
+ * - `computer_unfit`: its Task has to start on `computer`, where it cannot for the reason in `computer_obstacle`, until somebody changes that.
  * - `no_slot`: as many Runs as the machine allows for the runtime are at work (`held_by`).
  * - `no_task_slot`: as many Runs of Tasks as the machine allows are at work (`held_by`); the last slot is kept for what is not a Task.
  * - `busy`: the agent's one Run outside its Tasks is at work in another conversation (`held_by`).
  */
-export const WAKE_WAIT_REASONS = ["no_runner", "runner_offline", "runner_paused", "runtime_disabled", "backoff", "usage_limit", "account_unavailable", "no_slot", "no_task_slot", "busy"] as const;
+export const WAKE_WAIT_REASONS = ["no_runner", "runner_offline", "runner_paused", "runtime_disabled", "backoff", "usage_limit", "account_unavailable", "computer_unfit", "no_slot", "no_task_slot", "busy"] as const;
 export type WakeWaitReason = (typeof WAKE_WAIT_REASONS)[number];
 
 /** Something that needs an agent and got no Run in the server's last pass. */
@@ -160,9 +165,15 @@ export interface QueuedWakeDto {
    * of its own: when `account`, the one that can be used soonest, may be used or is looked at again, if that is known.
    */
   readonly until: string | null;
-  /** For `usage_limit` and `account_unavailable`: the account's name, absent for the computer's own sign-in with `usage_limit`. */
+  /**
+   * For `usage_limit` and `account_unavailable`: the account's name, absent for the computer's own sign-in with `usage_limit`,
+   * and with `unknown` when it is not known which of two accounts could not be confirmed.
+   */
   readonly account?: string | undefined;
   readonly account_obstacle?: ClaudeAccountObstacle | undefined;
+  /** For `computer_unfit`: the computer's name, or what the Task's label `computer` says, and what is in the way. */
+  readonly computer?: string | undefined;
+  readonly computer_obstacle?: ComputerObstacle | undefined;
   /** For `runner_paused`: who paused the machine. Absent from a server older than it, and for other reasons. */
   readonly paused_by?: RunnerPauseDto["by"] | undefined;
   /** Ids of the Runs at work that it waits for, oldest first: for `no_slot` and `no_task_slot` those holding the slots, for `busy` the agent's Run. */

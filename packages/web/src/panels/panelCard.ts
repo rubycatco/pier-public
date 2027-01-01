@@ -1,5 +1,5 @@
 /**
- * What the card of a settled discussion or review (`MessageDto.panel`, T-1229) says, apart from how it looks (T-1231):
+ * What the card of a settled review or call of models (`MessageDto.panel`, T-1229) says, apart from how it looks (T-1231):
  * what the models read, what they were not given, and how each one ended.
  */
 
@@ -26,7 +26,7 @@ export interface SourceRef {
 }
 
 export interface SourceView {
-  /** What it was: `On` a message, a `Plan`, a `Diff`. */
+  /** What it was: a `Plan`, a `Diff`, the `Code` an executor looked at. */
   readonly lead: string;
   readonly ref?: SourceRef | undefined;
   /** Plain parts after it: `rubycatco/pier`, `abc1234..def5678`, `PR #81`, `against main`. */
@@ -60,8 +60,12 @@ export const FINDING_BASIS = {
   safety: "Safety",
 } as const satisfies Record<PanelFindingBasis, string>;
 
-/** The card gives the scope question its own line. Remove only the sentence inserted after the counts by findings.ts. */
-export function cardSummary({ kind, summary, scope_question }: Pick<PanelConclusionDto, "kind" | "summary" | "scope_question">): string {
+/**
+ * The card gives the scope question its own line. Remove only the sentence inserted after the counts by findings.ts. Empty for
+ * one executor alone: how it ended is all it would say, and that stands beside its name.
+ */
+export function cardSummary({ kind, summary, scope_question, models }: Pick<PanelConclusionDto, "kind" | "summary" | "scope_question"> & { readonly models: readonly unknown[] }): string {
+  if (kind === "exec" && models.length === 1) return "";
   if (kind !== "review" || scope_question === undefined) return summary;
   const { round, ask } = scope_question;
   const reminder = ` — Round ${round} still found new blocking problems: ask ${ask} about the scope before fixing more.`;
@@ -82,22 +86,12 @@ export function shortSha(sha: string): string {
 }
 
 /** What the models read, where it came from, and the honest limits of what they read. */
-export function sourceView(kind: PanelConclusionDto["kind"], subject: Exclude<PanelSubjectDto, { kind: "question" }>): SourceView {
+export function sourceView(kind: PanelConclusionDto["kind"], subject: PanelSubjectDto): SourceView {
   const guide: SourceRef | undefined =
     subject.guide == null ? undefined : { kind: "doc", ref: subject.guide.doc, text: `${subject.guide.doc} v${subject.guide.version}` };
   const unfetched = subject.unfetched_urls ?? [];
   const advisory = kind === "review" ? ["Advisory only"] : [];
   switch (subject.kind) {
-    case "message":
-      return {
-        lead: "On",
-        ref: { kind: "target", ref: subject.source_target, text: subject.source_target },
-        parts: [],
-        guide,
-        warnings: [],
-        limits: advisory,
-        unfetched,
-      };
     case "plan_message":
       return {
         lead: "Plan",
@@ -132,10 +126,24 @@ export function sourceView(kind: PanelConclusionDto["kind"], subject: Exclude<Pa
         unfetched,
       };
     }
+    case "exec": {
+      const { code, not_given: notGiven } = subject;
+      const parts = code === undefined ? [] : [code.repo, shortSha(code.commit)];
+      if (code?.pr_number !== undefined) parts.push(`PR #${code.pr_number}`);
+      if (code?.prior_commit !== undefined) parts.push(`last looked at ${shortSha(code.prior_commit)}`);
+      return {
+        lead: code === undefined ? "No code" : "Code",
+        parts,
+        guide,
+        warnings: notGiven.map(({ ref, reason, names }) => `Not given${names === undefined ? "" : ` to ${names.join(", ")}`}: ${ref}, as ${reason}.`),
+        limits: [],
+        unfetched,
+      };
+    }
   }
 }
 
-/** The verdict at the head of a card: a review's, or a discussion's when it failed. */
+/** The verdict at the head of a card: a review's, or a call's when it failed. */
 export function cardBadge(panel: Pick<PanelConclusionDto, "kind" | "status" | "verdict">): Badge | undefined {
   if (panel.kind === "review") return verdictBadge(panel.verdict ?? (panel.status === "failed" ? "error" : undefined));
   return panel.status === "failed" ? { label: "Failed", tone: "amber" } : undefined;
@@ -192,9 +200,8 @@ export function absenceReason(run: Pick<PanelModelRunDto, "status" | "reason">):
 }
 
 /** What the card is called in its header and in screen readers. */
-export function cardTitle(panel: Pick<PanelConclusionDto, "kind" | "trigger" | "subject">): string {
-  if (panel.kind === "discuss") return "Multi-model discussion";
-  if (panel.subject.kind === "question") return `Consult with ${panel.subject.channel} advisors`;
+export function cardTitle(panel: Pick<PanelConclusionDto, "kind" | "trigger" | "subject"> & { readonly models: readonly unknown[] }): string {
+  if (panel.subject.kind === "exec") return panel.models.length === 1 ? "Executor" : "Executors";
   const what = panel.subject.kind === "code" ? "Code review" : "Plan review";
   return panel.trigger === "pr" ? `${what} of a new pull request` : what;
 }

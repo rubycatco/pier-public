@@ -106,6 +106,7 @@ const otherChanges = {
   "channels:updated": true,
   "inbox:updated": true,
   "trace:new": true,
+  "github:updated": true,
 } satisfies Record<Exclude<ChangeEvent, ConversationChange | { type: "thread:deleted" }>["type"], true>;
 
 function hasType<K extends string>(types: Record<K, true>, type: unknown): type is K {

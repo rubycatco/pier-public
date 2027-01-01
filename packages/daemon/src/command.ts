@@ -17,6 +17,7 @@ import { currentBuild, type Build } from "./build.ts";
 import { startDaemon } from "./daemon.ts";
 import { login, readSavedRunner, savedRunnerPath } from "./link/login.ts";
 import { ORPHAN_LIMIT_MS } from "./runs/host/runProcess.ts";
+import { endExecs } from "./execs/endExecs.ts";
 import { endRunProcesses } from "./runs/host/endRunProcesses.ts";
 import type { ServiceManager } from "./service/serviceManager.ts";
 import { readService, removeServiceFiles, systemService, writeService } from "./service/services.ts";
@@ -205,6 +206,9 @@ async function run({ args, env, pierHome, build, print }: Context): Promise<numb
   }
 
   const { serverUrl, runnerToken } = await runnerLogin(env, pierHome, build);
+  // Before the daemon starts any process, each of which would be given it too.
+  const tokenFromEnvironment = Boolean(env.PIER_RUNNER_TOKEN);
+  delete env.PIER_RUNNER_TOKEN;
   if (!existsSync(build.cliEntry)) {
     throw new Refusal(
       build.packaged
@@ -219,6 +223,7 @@ async function run({ args, env, pierHome, build, print }: Context): Promise<numb
   const daemon = await startDaemon({
     serverUrl,
     runnerToken,
+    tokenFromEnvironment,
     pierHome,
     cliEntry: build.cliEntry,
     runProcess: { processEntry: build.processEntry },
@@ -514,8 +519,8 @@ async function uninstall({ args, pierHome, platform, service: serviceOf, print }
   await service.bootout();
   await removeServiceFiles(service);
   // No daemon takes its Runs over: each stops as the daemon's going stopped it before Runs had processes (T-1138).
-  const ended = await endRunProcesses(pierHome);
-  print(`Removed ${service.label}; the daemon is stopped${ended > 0 ? `, and ${ended} Run(s) with it` : ""}. The versions in the runner directory stay.`);
+  const ended = [`${await endRunProcesses(pierHome)} Run(s)`, `${await endExecs(pierHome)} called model(s)`].filter((what) => !what.startsWith("0 "));
+  print(`Removed ${service.label}; the daemon is stopped${ended.length > 0 ? `, and ${ended.join(" and ")} with it` : ""}. The versions in the runner directory stay.`);
   return EXIT.done;
 }
 

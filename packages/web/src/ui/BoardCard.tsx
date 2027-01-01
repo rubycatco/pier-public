@@ -11,7 +11,6 @@ import {
   Working,
 } from "@pier/design/bits";
 
-import { Markdown } from "../messages/Markdown.tsx";
 import { LaterMenuSlot } from "./LazyLater.tsx";
 import { taskLaterTarget } from "../later.ts";
 import { hashForTarget, isPlainLeftClick } from "../routes.ts";
@@ -30,11 +29,13 @@ import { requestKeyForTask, shortenPullRequestLinks, splitWaitingPrompt, waiting
 import { formatTime } from "../time.ts";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { CardAsks } from "./CardAsks.tsx";
+import { ModelName } from "./ModelName.tsx";
 import { OutcomeDocLink } from "./TaskLabels.tsx";
 import { boardStageStep, taskStage } from "../tasks/stage.ts";
 import { BoardStageStep } from "./TaskStage.tsx";
 import { Who, WhoText } from "./Who.tsx";
 import { RefStub } from "./RefStub.tsx";
+import { RequestText } from "./RequestText.tsx";
 
 const SECONDARY = "mt-[5px] text-xs leading-[17px] text-ink-500 dark:text-ink-300";
 const FOLLOW_UP = "mt-[5px] flex min-w-0 gap-[5px] text-xs leading-[17px] font-semibold text-ink-900 dark:text-ink-50";
@@ -101,8 +102,8 @@ export function Card({
   // Keep preset requests intact, including controls for diagrams and Task views in their text.
   const whole = task.waiting_action != null || (boardRequest && Boolean(task.waiting_options?.length));
   const prompt = useMemo(
-    () => (isWaiting ? splitWaitingPrompt(task.waiting_note, { whole }) : { headline: null, full: null, hasMore: false }),
-    [isWaiting, task.waiting_note, whole],
+    () => (isWaiting ? splitWaitingPrompt(task.waiting_note, { whole: whole || task.waiting_on === "approval" }) : { headline: null, full: null, hasMore: false }),
+    [isWaiting, task.waiting_note, task.waiting_on, whole],
   );
   // A question to an agent reads as handed to it, in Running and in Waiting alike (D-166 ①).
   const handoff = asking ? handoffLabel(agentsAsked(task), card.handedOffAtWork) : null;
@@ -230,7 +231,7 @@ export function Card({
         asking ? "text-ink-700 dark:text-ink-200" : "text-ink-800 dark:text-ink-100"
       }`}
     >
-      <Markdown text={shortenPullRequestLinks(shownPrompt)} deferMedia deferBlocks />
+      <RequestText task={task} text={shortenPullRequestLinks(shownPrompt)} deferMedia deferBlocks />
     </div>
   );
   const details = canExpand && !several && (
@@ -259,6 +260,7 @@ export function Card({
           <span className="inline-flex [&_[role=status]>span]:size-1 dark:[&_[role=status]>span]:bg-purple-300">
             <Working label={`@${liveActivity.agentHandle} is working on ${task.ref}`} />
           </span>
+          {card.activeRun?.model && <ModelName model={card.activeRun.model} words="text-[0px]" className="pointer-events-none shrink-0" />}
           <span className="min-w-0 truncate font-semibold text-working dark:text-purple-300">{activityText}</span>
           {liveActivity.age !== null && (
             <span className={`shrink-0 ${liveActivity.stale ? "font-medium text-amber-700 dark:text-amber-400" : ""}`}>

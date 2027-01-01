@@ -7,15 +7,15 @@ import { Component, type RefObject } from "react";
 
 import { matchTexts } from "@pier/shared/protocol";
 
-import { renderedBlock } from "../docs/docBlocks.ts";
-import type { DocReadingScope } from "../docs/toc.ts";
+import { renderedBlock } from "@pier/editor/docBlocks";
+import type { PassageScope } from "@pier/editor/passages";
 import { scrollItself } from "./pageScroll.ts";
 import { scrollerOf } from "./requestLayout.ts";
 
 /** A Doc's text as it is drawn. */
 interface DrawnText {
   readonly prose: RefObject<HTMLElement | null>;
-  readonly scope: DocReadingScope;
+  readonly scope: PassageScope;
   readonly content: string;
 }
 
@@ -81,21 +81,6 @@ export class StillText extends Component<DrawnText & { readonly on: boolean }> {
   override componentDidUpdate(_before: unknown, _state: unknown, held: HeldBlocks | undefined): void {
     if (held !== undefined) keepBlocks(held, this.props);
   }
-
-  override render(): null {
-    return null;
-  }
-}
-
-/** Tells the editor right before React changes the page, when that places the block being written again. */
-export class BeforePlaced extends Component<{ readonly scope: DocReadingScope; readonly tell: (scope: DocReadingScope) => void }> {
-  override getSnapshotBeforeUpdate(before: { readonly scope: DocReadingScope }): null {
-    if (before.scope !== this.props.scope) this.props.tell(before.scope);
-    return null;
-  }
-
-  /** React wants one beside the other. The editor puts the text back itself, once the block is in its place. */
-  override componentDidUpdate(): void {}
 
   override render(): null {
     return null;

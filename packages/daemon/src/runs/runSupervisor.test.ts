@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -15,7 +15,7 @@ import { heldTurns, scriptedDriver, type ScriptedTurn } from "../runtime/testing
 import { startBackgroundProcesses } from "../background/backgroundProcesses.ts";
 import { fileMemory } from "../memory/agentMemory.ts";
 import { pierVersions } from "../release/pierVersions.ts";
-import { changes } from "../testing.ts";
+import { authorizationOf, changes } from "../testing.ts";
 import { ensureTaskWorktree } from "../workspaces/taskWorktree.ts";
 import { commitFile, git, makeRepository } from "../workspaces/testing.ts";
 import { endRunsInThisProcess, runInThisProcess } from "./host/launchRunProcess.ts";
@@ -196,7 +196,10 @@ describe("starting a Run", () => {
     expect(turn.options.model).toBe("some-model");
     expect(turn.options.appendSystemPrompt).toBe(pierSystemPrompt({ handle: "scout", inTask: false }));
     expect(environment.PIER_RUN_ID).toBe(RUN_ID);
-    expect(environment.PIER_RUN_TOKEN).toMatch(/^pier_run_/);
+    // Its key is in a file only this user reads, and in nothing its processes are given.
+    expect(authorizationOf(environment)).toMatch(/^Bearer pier_run_/);
+    expect((await stat(join(home, "runs", RUN_ID, "authorization"))).mode & 0o777).toBe(0o600);
+    expect(JSON.stringify(turn.options)).not.toContain("pier_run_");
     expect(environment.PIER_PROXY_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(environment.PIER_STATE_DIR).toBe(join(home, "runs", RUN_ID));
     expect(environment.PATH?.split(delimiter)[0]).toBe(join(home, "runs", RUN_ID, "bin"));
@@ -204,6 +207,16 @@ describe("starting a Run", () => {
     expect(JSON.stringify(turn.options)).not.toContain("pier_rnr_the-daemons-own");
     expect(await exists(join(home, "runs", RUN_ID, "bin", "pier"))).toBe(true);
     expect(await activeRunIds()).toEqual([RUN_ID]);
+  });
+
+  it("does not start, and leaves nothing, when the Run's key cannot be written", async () => {
+    // Something else is where the file goes, which cannot be taken away as a file.
+    await mkdir(join(home, "runs", RUN_ID, "authorization", "in-the-way"), { recursive: true });
+    const runtime = heldTurns();
+    const { supervising } = await supervisor(runtime.driver);
+    await expect(supervising.start(spec())).rejects.toThrow();
+    expect(await exists(join(home, "runs", RUN_ID))).toBe(false);
+    expect(await supervising.deliver(RUN_ID, { text: "@scout hello", urgent: true })).toBe("closed");
   });
 
   it("shows a new session the MEMORY.md of the agent's directory", async () => {
@@ -362,7 +375,7 @@ onThisPlatform("stopping a Run", () => {
     // What `pier send` does from inside the Run.
     const response = await fetch(`${environment.PIER_PROXY_URL}${MESSAGES}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${environment.PIER_RUN_TOKEN}`, "content-type": "application/json" },
+      headers: { authorization: authorizationOf(environment), "content-type": "application/json" },
       body: JSON.stringify({ content: "done" }),
     });
     await until("stopped");
@@ -487,6 +500,19 @@ function compactingRuntime() {
   return Object.assign(runtime, { driver });
 }
 
+describe("starting", () => {
+  it("closes to other users what an earlier version kept of each session's guide", async () => {
+    await mkdir(join(home, "guides"));
+    await chmod(join(home, "guides"), 0o755);
+    const supervising = await startRunSupervisor({
+      serverUrl: "http://127.0.0.1:9", runnerToken: RUNNER_TOKEN, pierHome: home, cliEntry: join(home, "pier.js"),
+      openMemory: ({ directory }) => fileMemory(directory), onEvent: () => undefined,
+    });
+    cleanups.push(() => supervising.close());
+    expect((await stat(join(home, "guides"))).mode & 0o777).toBe(0o700);
+  });
+});
+
 describe("a running Run", () => {
   it.each([
     ["starts its runtime in a sandbox of the Run's own where there is one (T-1138)", true],
@@ -521,7 +547,7 @@ describe("a running Run", () => {
     const send = () =>
       fetch(`${env.PIER_PROXY_URL}${MESSAGES}`, {
         method: "POST",
-        headers: { authorization: `Bearer ${env.PIER_RUN_TOKEN}`, "content-type": "application/json" },
+        headers: { authorization: authorizationOf(env), "content-type": "application/json" },
         body: JSON.stringify({ content: "done" }),
       });
 
@@ -560,7 +586,7 @@ describe("a running Run", () => {
     const send = () =>
       fetch(`${env.PIER_PROXY_URL}${MESSAGES}`, {
         method: "POST",
-        headers: { authorization: `Bearer ${env.PIER_RUN_TOKEN}`, "content-type": "application/json" },
+        headers: { authorization: authorizationOf(env), "content-type": "application/json" },
         body: JSON.stringify({ content: "done" }),
       });
     const id = "30000000-0000-4000-8000-000000000003";
@@ -589,7 +615,7 @@ describe("a running Run", () => {
     expect(await supervising.deliver(RUN_ID, { text: "notice 2", urgent: false })).toBe("folded");
     // What `pier read '#general'` does from inside the Run.
     const read = await fetch(`${environment.PIER_PROXY_URL}${MESSAGES}`, {
-      headers: { authorization: `Bearer ${environment.PIER_RUN_TOKEN}` },
+      headers: { authorization: authorizationOf(environment) },
     });
     expect(read.status).toBe(200);
     expect(await supervising.deliver(RUN_ID, { text: "notice 3", urgent: false })).toBe("added_to_turn");
@@ -743,7 +769,7 @@ async function atWork(runSpec: RunSpec, server: { status: number; body: unknown 
   const ask = async (path: unknown, method = "POST", route = "/local/task/workspace") => {
     const response = await fetch(`${environment.PIER_PROXY_URL}${route}`, {
       method,
-      headers: { authorization: `Bearer ${environment.PIER_RUN_TOKEN}`, "content-type": "application/json" },
+      headers: { authorization: authorizationOf(environment), "content-type": "application/json" },
       ...(method === "POST" ? { body: JSON.stringify({ path }) } : {}),
     });
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
@@ -882,7 +908,7 @@ onThisPlatform("the worktree of a closed Task", () => {
     const environment = environmentOf(await runtime.untilTurn(1));
     await fetch(`${environment.PIER_PROXY_URL}/local/task/workspace`, {
       method: "POST",
-      headers: { authorization: `Bearer ${environment.PIER_RUN_TOKEN}`, "content-type": "application/json" },
+      headers: { authorization: authorizationOf(environment), "content-type": "application/json" },
       body: JSON.stringify({ path: repo }),
     });
     const path = join(home, "worktrees", "T-42", "app");
@@ -921,7 +947,7 @@ onThisPlatform("a Run's pier bg", () => {
     const ask = async (route: string, body: unknown) => {
       const response = await fetch(`${environment.PIER_PROXY_URL}/local/bg/${route}`, {
         method: "POST",
-        headers: { authorization: `Bearer ${environment.PIER_RUN_TOKEN}`, "content-type": "application/json" },
+        headers: { authorization: authorizationOf(environment), "content-type": "application/json" },
         body: JSON.stringify(body),
       });
       return { status: response.status, body: (await response.json()) as { processes?: { name: string; agent_handle: string }[] } };
@@ -959,7 +985,7 @@ onThisPlatform("a renamed agent's pier bg", () => {
     const ask = async (route: string, body: unknown) => {
       const response = await fetch(`${environment.PIER_PROXY_URL}/local/bg/${route}`, {
         method: "POST",
-        headers: { authorization: `Bearer ${environment.PIER_RUN_TOKEN}`, "content-type": "application/json" },
+        headers: { authorization: authorizationOf(environment), "content-type": "application/json" },
         body: JSON.stringify(body),
       });
       return { status: response.status, body: (await response.json()) as { processes?: { id: string }[] } };

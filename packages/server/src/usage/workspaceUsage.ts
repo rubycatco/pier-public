@@ -3,8 +3,8 @@
  * bucketed by calendar day in a chosen IANA time zone and broken down by model, agent, runtime, and computer.
  *
  * Uses the exact same per-Run counting and pricing rules as `agentUsage.ts` (`countsOfRun`, `costOf`,
- * `sumSplitTokens`, `sumCosts`). Tokens count on the calendar day they were used, by the rule Day recap shares
- * (`spentByDay.ts`). A Run counts on each day it used tokens and once in the period total.
+ * `sumSplitTokens`, `sumCosts`). Tokens count on the calendar day they were used (`spentByDay.ts`). A Run counts on
+ * each day it used tokens and once in the period total.
  */
 
 import {

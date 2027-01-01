@@ -10,7 +10,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -19,7 +19,7 @@ import { promisify } from "node:util";
 
 import { eq, inArray, sql } from "drizzle-orm";
 
-import { ACTIVE_RUN_STATUSES, CLAUDE_ACCOUNTS_FEATURE, outcomeOf, OWN_CLAUDE_ACCOUNT, REFS_PATH, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER } from "@pier/shared/protocol";
+import { ACTIVE_RUN_STATUSES, CLAUDE_ACCOUNT_UNCONFIRMED, CLAUDE_ACCOUNTS_FEATURE, outcomeOf, OWN_CLAUDE_ACCOUNT, REFS_PATH, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER } from "@pier/shared/protocol";
 import type { AgentMemoryFileResponse, AgentMemoryLogResponse, AgentMemoryResponse, DeliveredMessages, MessageDto, ReadMessagesResponse, RefsResponse, RunDeliverFrame, RunStartFrame, ServerFrame, TaskDto, TokenUsage, UnseenMessagesResponse } from "@pier/shared/protocol";
 
 import { gitMemory, type AgentMemory } from "../../daemon/src/memory/agentMemory.ts";
@@ -31,6 +31,7 @@ import { createApp } from "../src/http/app.ts";
 import { apiClient, type ApiResult } from "../src/http/testing.ts";
 import { createOrchestrator } from "../src/runs/orchestrator.ts";
 import { createWaitingWakesRegistry } from "../src/runs/waitingWakes.ts";
+import { calledModels, fullName } from "./pierModels.ts";
 
 const NO_USAGE: TokenUsage = { input_new: 0, cache_read: 0, cache_write: 0, output: 0 };
 /** What the spec calls Pier's reasons. */
@@ -84,6 +85,12 @@ interface Kept {
   readonly turns: Record<string, Turn>;
   /** Who is signed in to each account of the machine, its own first; none for a scenario that has no accounts. */
   readonly accounts: Record<string, { who: string; gone: boolean }>;
+  /** The models that can be called; none for a scenario that has none. */
+  readonly models: readonly string[];
+  /** The calls of models, by the line that records each. */
+  readonly calls: Record<string, string>;
+  /** How many seats an agent has for everything but its own Tasks, where the scenario says so. */
+  talks?: number;
   /** How far the clock is ahead of the computer's, in ms: `pass` moves it. */
   ahead: number;
   /** What each Run saw, in order. */
@@ -135,7 +142,7 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
   const clock = (): Date => new Date(Date.now() + (kept?.ahead ?? 0));
   const database = connectDatabase(databaseUrl, { maxConnections: 4 });
   const waitingWakes = createWaitingWakesRegistry();
-  const orchestrator = createOrchestrator({
+  const orchestratorFor = (talks: number | undefined) => createOrchestrator({
     db: database.db,
     accountUsage: {
       // Every account has plenty left as far as it can be read: here the agent program alone says that one ran out.
@@ -146,11 +153,14 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
       frames.push(frame);
       return true;
     },
-    config: { backoffBaseMs: 1, backoffMaxMs: 1, defaultTaskSlots: 50, now: clock },
+    config: { backoffBaseMs: 1, backoffMaxMs: 1, defaultTaskSlots: 50, talksPerAgent: talks ?? 1, now: clock },
     waitingWakes,
   });
+  let orchestrator = orchestratorFor(kept?.talks);
+  const called = calledModels(database.db, clock);
   // Nothing asks for a pass here: `wakes` alone does, so that what is under way does not depend on timing.
-  const api = apiClient(createApp({ db: database.db, isDraining: () => false, waitingWakes, isRunnerOnline: () => true, runnerPauses: orchestrator, defaultTaskSlots: 50, memoryRoot, now: clock }));
+  const apiFor = () => apiClient(createApp({ db: database.db, isDraining: () => false, waitingWakes, isRunnerOnline: () => true, runnerPauses: orchestrator, defaultTaskSlots: 50, memoryRoot, now: clock, execs: called.execs }));
+  let api = apiFor();
 
   const liveRuns = async (): Promise<string[]> => (await database.db.select({ id: runs.id }).from(runs).where(inArray(runs.status, [...ACTIVE_RUN_STATUSES]))).map((run) => run.id);
   const hasAccounts = (): boolean => Object.keys(world().accounts).length > 0;
@@ -312,12 +322,18 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
         }
         if (typeof request.slots === "number") await tx.update(runners).set({ config: { task_slots: request.slots } }).where(eq(runners.id, workspace.runnerId));
         return {
-          runnerId: workspace.runnerId, runnerToken: workspace.runnerToken, tokens, sent: [], turns: {}, seen: {}, late: [], runs: {}, sessions: {}, ahead: 0,
+          runnerId: workspace.runnerId, runnerToken: workspace.runnerToken, tokens, sent: [], turns: {}, seen: {}, late: [], runs: {}, sessions: {}, ahead: 0, calls: {}, models: (request.models as string[] | undefined) ?? [],
           agents: Object.fromEntries(agents.map((handle) => [handle, ids[handle] ?? ""])),
           accounts: Object.fromEntries(((request.accounts as string[] | undefined) ?? []).map((name) => [name, { who: `whoever has ${name}`, gone: false }])),
         };
       });
+      if (typeof request.talks === "number") {
+        await orchestrator.stop();
+        orchestrator = orchestratorFor((kept.talks = request.talks));
+        api = apiFor();
+      }
       if (hasAccounts()) await reportAccounts();
+      if (world().models.length > 0) await called.install(world().runnerId, world().models);
       return {};
     },
 
@@ -551,6 +567,7 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
         type: "run:turn_end", run_id: turn.runId, turn_seq: turn.number, outcome: request.ok === false ? "error" : "ok", usage: NO_USAGE, delivered_through: took.at(-1)?.seq ?? 0, ended_at: clock().toISOString(),
         ...(run === undefined ? {} : { runtime_session_id: run.session }),
         ...(request.ok === false ? { reason: "it failed" } : {}),
+        ...(request.unconfirmed === true ? { error_class: CLAUDE_ACCOUNT_UNCONFIRMED } : {}),
         ...(request.limit === undefined ? {} : { error_class: "quota", resets_at: new Date(clock().getTime() + Number(request.limit) * 60_000).toISOString() }),
       });
       if (run?.leaves === true) await stopped(turn.runId);
@@ -576,14 +593,27 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
       const body = { reason: text(request.text), ...(request.again === true ? { every: `${seconds / 3600}h` } : { in_seconds: seconds }) };
       return { id: String(done(await api.setWake(callerOf(request), body as Parameters<typeof api.setWake>[1])).wake.number) };
     },
+    async call_models(request) {
+      await called.connect(world().runnerId, world().models);
+      const { exec } = done(await api.exec(callerOf(request), { names: (request.models as string[]).map(fullName), ask: text(request.text) }));
+      world().calls[exec.line] = exec.id;
+      return { id: exec.line };
+    },
+    async report(request) {
+      await called.report(world().runnerId, world().calls[text(request.call)] ?? "", text(request.model), request.text === undefined ? undefined : text(request.text));
+      return {};
+    },
     async call_off(request) {
-      done(await api.cancelWake(callerOf(request), Number(request.return)));
+      const line = text(request.return);
+      if (line in world().calls) done(await api.stopExec(callerOf(request), line));
+      else done(await api.cancelWake(callerOf(request), Number(request.return)));
       return {};
     },
     async pass(request) {
       world().ahead += Number(request.minutes) * 60_000;
       // The daemon has said all the while that its Runs are there.
       for (const id of await liveRuns()) await orchestrator.handleFrame(world().runnerId, { type: "run:event", run_id: id });
+      if (world().models.length > 0) await called.sweep();
       return {};
     },
     async choose_account(request) {
@@ -629,6 +659,16 @@ export function openPierDriver(databaseUrl: string, stateFile?: string): PierDri
       await git("-C", copy, "-c", `user.name=@${me}`, "-c", `user.email=${me}@people.invalid`, "commit", "--quiet", "--message", `@${me} changed ${file}`);
       await git("-C", copy, "push", "--quiet", "origin", "HEAD:refs/heads/main");
       await rm(copy, { recursive: true, force: true });
+      return {};
+    },
+    async memory_store(request) {
+      const [store, away] = [memoryRoot, `${memoryRoot}-away`];
+      if (request.now === "away") await rename(store, away);
+      else {
+        await rename(away, store);
+        // As the daemon does once it is welcomed (giveLeftBehind.ts).
+        for (const memory of memories.values()) await memory.giveRecorded();
+      }
       return {};
     },
     async read_memory(request) {

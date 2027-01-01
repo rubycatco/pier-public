@@ -11,7 +11,9 @@ allowBuilds:
 # pnpm holds back versions published in the last day. Pier pins this exact
 # version on purpose (docs/SUBSTRATE_AND_STACK.md §1.2).
 minimumReleaseAgeExclude:
-  - '@botiverse/oar@0.154.0 || 0.154.0'
+  - '@botiverse/oar@0.160.0 || 0.160.0'
+  # Our own package, taken out of packages/web and published on 2026-12-31.
+  - '@rubycatco/ios-keyboard-viewport@0.1.0'
 
 # @botiverse/oar declares three optional dependencies. Pier never loads
 # Bottega, so it is removed: `ignoredOptionalDependencies` has no effect on

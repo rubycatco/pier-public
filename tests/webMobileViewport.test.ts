@@ -659,8 +659,8 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.getByRole("button", { name: "Ask" }).first().click();
       await assertNoHorizontalOverflowAndValidInputs("Runs");
 
-      // 10. The retired Debug link lands on the conversation list.
-      await page.goto(`${server.url}/#/debug?run_id=${liveRunId}`, { waitUntil: "networkidle" });
+      // 10. An address that names no page lands on the conversation list.
+      await page.goto(`${server.url}/#/nowhere?run_id=${liveRunId}`, { waitUntil: "networkidle" });
       await sidebarNav.waitFor();
 
       // 11. Computers and Manage with forms and details expanded.
@@ -771,7 +771,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       const desktopSidebar = page.locator('nav[aria-label="Conversations"]');
       const desktopPlaces = desktopSidebar.getByRole("navigation", { name: "Workspace tools" });
       expect(await desktopSidebar.getByRole("link", { name: "Debug", exact: true }).count()).toBe(0);
-      expect(await desktopPlaces.getByRole("link").count()).toBe(7);
+      expect(await desktopPlaces.getByRole("link").count()).toBe(6);
       const desktopAccountButton = desktopSidebar.getByRole("button", { name: `@${workspace.owner.handle}` });
       await desktopAccountButton.click();
       expect(await page.getByRole("menuitem", { name: "Debug", exact: true }).count()).toBe(0);

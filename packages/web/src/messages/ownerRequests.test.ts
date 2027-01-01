@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { inboxAttentionCount, type MessageDto, type MessageRequestDto } from "@pier/shared/protocol";
 
-import { decisionsWaitingNow, liveRequests, mayDecideRequest, requestHeadline, requestStandingText, requestValueLines } from "./ownerRequests.ts";
+import { decisionsWaitingNow, liveRequests, mayDecideRequest, requestHeadline, requestStandingText } from "./ownerRequests.ts";
 
 const options = [{ text: "Create @keel", decision: "approved" as const }, { text: "Don't", decision: "declined" as const }];
 const open: MessageRequestDto = { kind: "create_agent", options, state: "open" };
@@ -85,14 +85,6 @@ describe("how requests stand as the page holds them", () => {
     expect(decisionsWaitingNow(tasks, undefined).count).toBe(1);
     expect(decisionsWaitingNow(undefined, requests).count).toBe(2);
     expect(decisionsWaitingNow(undefined, undefined).count).toBe(0);
-  });
-
-  it("shows a request's values as plain lines on a card", () => {
-    expect(requestValueLines({ content: "Create agent @keel:\n\n- runtime: codex\n- channels: `#general`\n\nWhy: Reviews" })).toEqual([
-      "runtime: codex",
-      "channels: #general",
-      "Why: Reviews",
-    ]);
   });
 
   it("counts a request in the badge once, read or not, and not once put off", () => {

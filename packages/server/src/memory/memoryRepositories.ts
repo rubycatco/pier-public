@@ -10,8 +10,9 @@
  *
  * Only `info/refs`, `git-upload-pack` and `git-receive-pack` are routed; no file is ever served by path. The
  * caller gives a Pier API token as the git password, with any user name. Allowed are the agent itself, the
- * workspace's owner, and the runner token of the agent's default machine; any other runner gets 403. A later
- * phase may archive object packs to S3 or R2; a FUSE mount such as `s3fs` is never used.
+ * workspace's owner, the runner token of the agent's default machine, and that of a machine the server sent a Run of
+ * the agent to (`sentTo`); any other runner gets 403. A later phase may archive object packs to S3 or R2; a FUSE mount
+ * such as `s3fs` is never used.
  */
 
 import { execFile, spawn } from "node:child_process";
@@ -19,13 +20,15 @@ import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt, inArray, or, sql } from "drizzle-orm";
 import type { Hono } from "hono";
+
+import { ACTIVE_RUN_STATUSES } from "@pier/shared/protocol";
 
 import { canAccessMemory } from "../auth/permissions.ts";
 import { hashToken } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
-import { actors, runners } from "../db/schema.ts";
+import { actors, runners, runs } from "../db/schema.ts";
 import { callerKind, noteCaller } from "../slowOperations.ts";
 import { actorNamed } from "../actors/handles.ts";
 
@@ -63,8 +66,35 @@ type Access =
   | { readonly allowed: false; readonly status: 401 | 403 | 404; readonly reason: string };
 
 /**
+ * How long a computer may still save the memory of an agent that worked there away from its own: what it wrote last may
+ * not have reached the server when its Run ended, as with the network gone.
+ */
+const SAVES_AFTER_AWAY = sql`interval '7 days'`;
+
+/**
+ * Whether the server sent the agent to this computer, away from its own, and that still counts: while such a Run is live,
+ * as its memory is read before it starts, and for a while after one in which a turn began. Not after one that never got so
+ * far, nor for a Run on what was then the agent's own computer. Closing a computer changes none of this.
+ */
+async function sentTo(db: DbPool, agentId: string, runnerId: string): Promise<boolean> {
+  const [run] = await db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(
+      and(
+        eq(runs.agentId, agentId),
+        eq(runs.runnerId, runnerId),
+        eq(runs.away, true),
+        or(inArray(runs.status, ACTIVE_RUN_STATUSES), and(eq(runs.turnBegan, true), gt(runs.endedAt, sql`now() - ${SAVES_AFTER_AWAY}`))),
+      ),
+    )
+    .limit(1);
+  return run !== undefined;
+}
+
+/**
  * Who may read and write an agent's memory: the daemon of the machine the agent
- * runs on, the agent itself, and the people who run the workspace. It may hold
+ * runs on, or was sent to for a Task, the agent itself, and the people who run the workspace. It may hold
  * what the agent took from private conversations, so nobody else.
  */
 async function accessTo(db: DbPool, authorization: string | undefined, handle: string): Promise<Access> {
@@ -88,7 +118,7 @@ async function accessTo(db: DbPool, authorization: string | undefined, handle: s
   if (agent === undefined) return { allowed: false, status: 404, reason: `There is no agent @${handle}.` };
 
   if (runner !== undefined) {
-    return runner.id === agent.defaultRunnerId
+    return runner.id === agent.defaultRunnerId || (await sentTo(db, agent.id, runner.id))
       ? { allowed: true, agentId: agent.id, as: `runner ${runner.name}` }
       : { allowed: false, status: 403, reason: `@${handle} does not run on this machine.` };
   }

@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 
-import type { EditPoint, Span } from "../docs/docBlocks.ts";
+import type { EditPoint, Span } from "@pier/editor/docBlocks";
 import type { QuoteCheck } from "../docs/docPage.ts";
-import type { Format } from "../docs/liveWrite.ts";
+import type { Format } from "@pier/editor/liveWrite";
 
 /** What stands beside and above a Doc's text, and depends on it. */
 interface Around {

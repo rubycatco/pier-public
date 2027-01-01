@@ -24,16 +24,16 @@
  * A server that is restarting closes the connection with 1012 (Service Restart), and the proxy in front of it may
  * refuse a new one with 503 until it is back: the link reconnects at once and says nothing alarming.
  *
- * With `outboxPath`, what is kept is also written there (T-1138): a daemon that stops or dies before the server
+ * With an `outbox`, what is kept is also written there (T-1138): a daemon that stops or dies before the server
  * confirmed a frame leaves it for the next daemon, whose Runs went on meanwhile. The next sends it first.
  */
 
-import { readFileSync } from "node:fs";
-import { rename, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import WebSocket from "ws";
 
-import { parseFrame, serverFrameSchema } from "@pier/shared/core";
+import { panelAnswerFrameSchema, parseFrame, serverFrameSchema } from "@pier/shared/core";
 import {
   DAEMON_CONNECT_PATH,
   HEARTBEAT_INTERVAL_MS,
@@ -60,8 +60,8 @@ export interface ServerLinkOptions {
   readonly handshakeMs?: number;
   /** How long it may then take to answer the announcement. */
   readonly welcomeMs?: number;
-  /** Where the frames still to be sent are kept for the next daemon, and read from at the start. */
-  readonly outboxPath?: string;
+  /** Where the frames still to be sent are kept for the next daemon, with what the last one left there (`openOutbox`). */
+  readonly outbox?: Outbox;
 }
 
 export interface ServerLink {
@@ -76,7 +76,7 @@ export interface ServerLink {
   send(frame: DaemonFrame, options?: { readonly keep: boolean; readonly repeatAs?: string; readonly keepUntil?: number }): void;
   /** Closes the link for good, after trying to send `last`. */
   close(last?: DaemonFrame): Promise<void>;
-  /** Settles once what is kept now is written to `outboxPath`, also after `close`; fails while it cannot be, and tries again. */
+  /** Settles once what is kept now is written to the `outbox`, also after `close`; fails while it cannot be, and tries again. */
   flushed(): Promise<void>;
 }
 
@@ -101,22 +101,52 @@ interface KeptFrame {
 /** Whether a kept frame is still to be sent on a new connection. */
 const stillKept = (each: KeptFrame, now: number): boolean => !each.arrived || (each.keepUntil !== undefined && each.keepUntil > now);
 
-/** What an earlier daemon left to be sent; nothing when there is no such file or it cannot be read. */
+/** Between two tries to read what an earlier daemon left, and how many there are: a busy disk, or too many open files, pass. */
+const READ_AGAIN_MS = 500;
+const READ_TRIES = 10;
+
+export interface Outbox {
+  readonly path: string;
+  /** What an earlier daemon left to be sent, as it was read once: whoever goes by it goes by the same as the link that sends it. */
+  readonly left: readonly KeptFrame[];
+  /** Whether there is a file that could not be read: it is put beside before another is written in its place. */
+  readonly unread: boolean;
+}
+
 /** `outbox.json`: what is kept, with the runner it was kept for (`runnerDigest` of its token). */
-interface Outbox {
+interface OutboxFile {
   readonly runner: string;
   readonly frames: readonly { frame: DaemonFrame; repeatAs?: string | null | undefined; keepUntil?: number | null | undefined }[];
 }
 
 /**
- * What a daemon before kept for the same runner. A machine paired anew, with another token, sends nothing kept for
+ * Opens the outbox, with what a daemon before kept for the same runner. A machine paired anew, with another token, sends nothing kept for
  * the pairing before: it may carry what one server's agents said, such as a side question's answer, to another.
  */
-function readOutbox(path: string | undefined, runner: string): KeptFrame[] {
-  if (path === undefined) return [];
-  let outbox: Partial<Outbox>;
+export async function openOutbox(path: string, runnerToken: string, againMs = READ_AGAIN_MS): Promise<Outbox> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      // oxlint-disable-next-line no-await-in-loop
+      return { path, left: leftIn(path, await readFile(path, "utf8"), runnerDigest(runnerToken)), unread: false };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { path, left: [], unread: false };
+      if (tries === READ_TRIES) {
+        console.error(`Reading ${path} failed ${READ_TRIES} times; what an earlier daemon left to be sent is not sent:`, error);
+        return { path, left: [], unread: true };
+      }
+      // oxlint-disable-next-line no-await-in-loop
+      await sleep(againMs);
+    }
+  }
+}
+
+/** The server drops an answer it does not take without a word, while its call would count as answered. */
+const canBeSent = (frame: DaemonFrame | undefined): frame is DaemonFrame => frame != null && (frame.type !== "panel:answer" || panelAnswerFrameSchema.safeParse(frame).success);
+
+function leftIn(path: string, text: string, runner: string): KeptFrame[] {
+  let outbox: Partial<OutboxFile>;
   try {
-    outbox = JSON.parse(readFileSync(path, "utf8")) as Partial<Outbox>;
+    outbox = (JSON.parse(text) ?? {}) as Partial<OutboxFile>;
   } catch {
     return [];
   }
@@ -124,12 +154,39 @@ function readOutbox(path: string | undefined, runner: string): KeptFrame[] {
     if (outbox.runner !== undefined && outbox.runner !== runner) console.warn(`${path} was kept for another runner token; it is not sent.`);
     return [];
   }
-  return outbox.frames.map(({ frame, repeatAs, keepUntil }) => ({ frame, repeatAs: repeatAs ?? undefined, ...(keepUntil == null ? {} : { keepUntil }) }));
+  return (outbox.frames as readonly (OutboxFile["frames"][number] | null)[]).flatMap((each) => {
+    if (!canBeSent(each?.frame)) {
+      console.error(`Something kept in ${path} is not what it should be; it is not sent.`);
+      return [];
+    }
+    const { frame, repeatAs, keepUntil } = each!;
+    return [{ frame, repeatAs: repeatAs ?? undefined, ...(keepUntil == null ? {} : { keepUntil }) }];
+  });
+}
+
+/** Puts a file that could not be read where nothing takes its place. */
+async function putBeside(path: string): Promise<void> {
+  const beside = `${path}.unread-${Date.now()}`;
+  try {
+    await rename(path, beside);
+    console.error(`${path}, which could not be read, is ${beside} now.`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
 }
 
 /** The names (`repeatAs`) of what an earlier daemon left to be sent for this runner. */
-export const leftToSend = (outboxPath: string, runnerToken: string): ReadonlySet<string> =>
-  new Set(readOutbox(outboxPath, runnerDigest(runnerToken)).flatMap(({ repeatAs }) => (repeatAs === undefined ? [] : [repeatAs])));
+export const leftToSend = ({ left }: Outbox): ReadonlySet<string> => new Set(left.flatMap(({ repeatAs }) => (repeatAs === undefined ? [] : [repeatAs])));
+
+/** A failure without a report can still be followed by what the model wrote. Even a partial report counts. */
+export function leftAnswers({ left }: Outbox): ReadonlyMap<string, "report" | "empty"> {
+  const answers = new Map<string, "report" | "empty">();
+  for (const { frame } of left) {
+    if (frame.type !== "panel:answer" || answers.get(frame.panel_run_id) === "report") continue;
+    answers.set(frame.panel_run_id, frame.output?.trim() ? "report" : "empty");
+  }
+  return answers;
+}
 
 /** Service Restart's wait: short, and spread so that daemons do not all come back at once. */
 const restartWaitMs = (): number => 50 + 200 * Math.random();
@@ -147,26 +204,30 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
 
   /** In the order they were sent. Those without `repeatAs` are here only while there is no connection. */
   const runner = runnerDigest(options.runnerToken);
-  let kept: KeptFrame[] = readOutbox(options.outboxPath, runner);
-  /** Writes to `outboxPath`, one at a time, each with what is kept when it begins. Never rejects: see `unwritten`. */
+  let kept: KeptFrame[] = [...(options.outbox?.left ?? [])];
+  /** Writes to the `outbox`, one at a time, each with what is kept when it begins. Never rejects: see `unwritten`. */
   let written: Promise<void> = Promise.resolve();
   let writing = false;
   let changed = false;
   /** Why the last write failed, while what is kept is not on disk: `flushed` fails, and tries again, until one works. */
   let unwritten: Error | undefined;
+  let unread = options.outbox?.unread === true;
   const keepWritten = (): void => {
-    if (options.outboxPath === undefined) return;
+    if (options.outbox === undefined) return;
     changed = true;
     if (writing) return;
     writing = true;
-    const path = options.outboxPath;
+    const { path } = options.outbox;
     written = (async () => {
       try {
         while (changed) {
           changed = false;
           const now = Date.now();
           const frames = kept.filter((each) => stillKept(each, now)).map(({ frame, repeatAs, keepUntil }) => ({ frame, repeatAs, keepUntil }));
-          const outbox: Outbox = { runner, frames };
+          const outbox: OutboxFile = { runner, frames };
+          // Until that works, nothing counts as kept: `flushed` tries again.
+          if (unread) await putBeside(path);
+          unread = false;
           await writeFile(`${path}.tmp`, `${JSON.stringify(outbox)}\n`, { mode: 0o600 });
           await rename(`${path}.tmp`, path);
         }
@@ -310,8 +371,8 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
 
     send(frame, { keep, repeatAs, keepUntil } = { keep: false }) {
       if (closed) {
-        // Nothing more is sent: what is kept is only for the next daemon, in `outboxPath`.
-        if (!keep || options.outboxPath === undefined) return;
+        // Nothing more is sent: what is kept is only for the next daemon, in the `outbox`.
+        if (!keep || options.outbox === undefined) return;
       } else {
         if (open) transmit(frame);
         if (repeatAs === undefined && (open || !keep)) return;

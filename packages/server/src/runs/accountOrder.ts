@@ -6,6 +6,10 @@
  * An account counts as used up at `USED_UP`, before it is full: past its included usage it may go on at the owner's expense,
  * and nothing Claude Code says tells for certain that it does not. An agent with no order of its own is none of this: it
  * uses its computer's default until that reaches its limit, as before (claudeAccounts.ts).
+ *
+ * A reading that is no longer recent still begins a turn while the account is far from used up (T-2589): each window, with
+ * what may have been used of it since, is under `NEARLY`. It is read again meanwhile, and that this fails changes nothing: a
+ * busy computer once held up twelve conversations on accounts with more than half of everything left.
  */
 
 import type { ClaudeAccountObstacle, ClaudeAccountRef, RuntimeUsageDto, RuntimeUsageWindowDto } from "@pier/shared/protocol";
@@ -15,10 +19,16 @@ import type { AccountWait } from "./credentialLimits.ts";
 
 /** How much of a window makes an account used up. Only readings are judged by it: none of it is written to `credential_limits`. */
 export const USED_UP = 0.95;
-/** A reading counts for this long, and for the shorter time once a window is past `NEARLY`. */
-const COUNTS_FOR_MS = 5 * 60_000;
+/** A reading is recent for this long, and for the shorter time once a window is past `NEARLY`. */
+const RECENT_FOR_MS = 5 * 60_000;
 const NEARLY = 0.8;
-const NEARLY_COUNTS_FOR_MS = 60_000;
+const NEARLY_RECENT_FOR_MS = 60_000;
+/**
+ * How much more of a window is taken to be used with each minute since it was read. An estimate, not a bound: the fastest seen
+ * in 1,128 readings of two accounts (2026-12-28 to 31) was 21 points of the five hours in 10 minutes, 51 in 30 and 70 in 50,
+ * and 13 of a week in 60. At one point a minute that rush went past `USED_UP`; at this rate it ends below. A faster one does not.
+ */
+const RISES_BY_THE_MINUTE = { fiveHours: 0.015, week: 0.001 } as const;
 
 /** What Claude Code last said an account has used. */
 export interface AccountReading {
@@ -30,13 +40,14 @@ export interface AccountReading {
 export interface AccountUsage {
   /** The last read that said it, however old. */
   readonly last?: AccountReading | undefined;
-  /** It was given up since `last`, as reads of it said nothing: it is not asked again before then. */
+  /** Reads of it said nothing since `last`: it is not asked again before then. */
   readonly failedUntil?: number | undefined;
 }
 
 export type AccountStanding =
-  | { readonly kind: "usable" }
-  /** Nothing recent enough is known: it is read before a turn begins on it. */
+  /** `old`: by a reading that is not recent. A turn begins on it, and it is read again meanwhile. */
+  | { readonly kind: "usable"; readonly old?: true }
+  /** Too little is known: it is read before a turn begins on it. */
   | { readonly kind: "to_read" }
   | { readonly kind: "used_up"; readonly until?: Date | undefined }
   /** Held back for a moment, which is waited for: no reason to go to another account. */
@@ -52,10 +63,14 @@ function familyOf(name: string | null | undefined): string | undefined {
   return named.length === 1 ? named[0] : undefined;
 }
 
+/** The windows of all the account does, whichever model or app does it. */
+const OWN_WINDOWS = ["five_hour", "seven_day"];
+const isOwnWindow = (id: string | undefined): boolean => id !== undefined && OWN_WINDOWS.includes(id);
+
 /** Whether a window holds up turns of `model`: the account's own, and the week of that model. Of a model it cannot tell, every model's. */
 function counts(window: RuntimeUsageWindowDto, model: string | null): boolean {
   const { id = "", scope } = window;
-  if (id === "five_hour" || id === "seven_day") return true;
+  if (isOwnWindow(id)) return true;
   const ofModels = id.startsWith("model_scoped:") || id === "seven_day_opus" || id === "seven_day_sonnet";
   if (!ofModels) return false;
   const [its, wanted] = [familyOf(scope === undefined || scope.kind === "account" ? id.replaceAll("_", " ") : scope.name), familyOf(model)];
@@ -64,7 +79,7 @@ function counts(window: RuntimeUsageWindowDto, model: string | null): boolean {
 
 /** Whether a reading says what the account has used: one with neither of its own windows, only a model's or another app's, does not. */
 export const tellsUsage = (usage: RuntimeUsageDto): usage is Extract<RuntimeUsageDto, { readonly status: "available" }> =>
-  usage.status === "available" && usage.windows.some(({ id }) => id === "five_hour" || id === "seven_day");
+  usage.status === "available" && usage.windows.some(({ id }) => isOwnWindow(id));
 
 /** When a window resets; not a number where the runtime does not say. */
 const resets = (window: RuntimeUsageWindowDto): number => Date.parse(window.resets_at ?? "");
@@ -72,16 +87,25 @@ const resets = (window: RuntimeUsageWindowDto): number => Date.parse(window.rese
 /** What a reading says of an account now, for turns of `model`. */
 export function standingBy({ usage, readAt }: AccountReading, model: string | null, now: number): Extract<AccountStanding, { readonly kind: "usable" | "to_read" | "used_up" }> {
   if (!tellsUsage(usage)) return { kind: "to_read" };
-  const windows = usage.windows.filter((window) => counts(window, model));
-  const full = windows.filter((window) => window.used_ratio >= USED_UP);
+  // One that has reset since was empty then, whatever was read of it. The others are as they were read.
+  const windows = usage.windows
+    .filter((window) => counts(window, model))
+    .map((window) => {
+      const resetsAt = resets(window);
+      const hasReset = resetsAt > readAt && resetsAt <= now;
+      return { id: window.id, resetsAt, hasReset, used: hasReset ? 0 : window.used_ratio, knownAt: hasReset ? resetsAt : readAt };
+    });
+  const full = windows.filter(({ used }) => used >= USED_UP);
   // Until the last of them resets, and not asked meanwhile: it says when that is.
-  const ahead = full.map(resets).filter((at) => at > now);
+  const ahead = full.map(({ resetsAt }) => resetsAt).filter((at) => at > now);
   if (full.length > 0 && ahead.length === full.length) return { kind: "used_up", until: new Date(Math.max(...ahead)) };
-  const countsFor = windows.some((window) => window.used_ratio > NEARLY) ? NEARLY_COUNTS_FOR_MS : COUNTS_FOR_MS;
-  // What a window held before it reset says nothing of what it holds now.
-  const outdated = now - readAt >= countsFor || windows.some((window) => resets(window) > readAt && resets(window) <= now);
-  if (outdated) return { kind: "to_read" };
-  return full.length > 0 ? { kind: "used_up" } : { kind: "usable" };
+  const recentFor = windows.some(({ used }) => used > NEARLY) ? NEARLY_RECENT_FOR_MS : RECENT_FOR_MS;
+  if (now - readAt < recentFor && !windows.some(({ hasReset }) => hasReset)) return full.length > 0 ? { kind: "used_up" } : { kind: "usable" };
+  // Without both of the account's own windows nothing says how far it is: a week at zero may hide five full hours.
+  const hasBoth = OWN_WINDOWS.every((own) => windows.some(({ id }) => id === own));
+  const mayBeUsed = ({ id, used, knownAt }: (typeof windows)[number]): number =>
+    used + ((now - knownAt) / 60_000) * (id === "five_hour" ? RISES_BY_THE_MINUTE.fiveHours : RISES_BY_THE_MINUTE.week);
+  return hasBoth && windows.every((window) => mayBeUsed(window) < NEARLY) ? { kind: "usable", old: true } : { kind: "to_read" };
 }
 
 export interface OrderedAccount {

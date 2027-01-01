@@ -1,0 +1,43 @@
+{
+  "name": "@pier/editor",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./docBlocks": "./src/docBlocks.ts",
+    "./docFormat": "./src/docFormat.ts",
+    "./docOutlineEdit": "./src/docOutlineEdit.ts",
+    "./docText": "./src/docText.ts",
+    "./LiveEditor": "./src/LiveEditor.tsx",
+    "./liveDoc": "./src/liveDoc.ts",
+    "./liveLine": "./src/liveLine.ts",
+    "./liveWrite": "./src/liveWrite.ts",
+    "./passages": "./src/passages.ts",
+    "./slash": "./src/slash.ts",
+    "./undoSteps": "./src/undoSteps.ts",
+    "./editor.css": "./src/editor.css",
+    "./markdown.css": "./src/markdown.css",
+    "./reading.css": "./src/reading.css"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "micromark-util-decode-string": "^2.0.1",
+    "react": "^19.3.1",
+    "remark-gfm": "^4.0.1",
+    "remark-parse": "^11.0.0",
+    "unified": "^11.0.5"
+  },
+  "devDependencies": {
+    "@pier/design": "workspace:*",
+    "@types/react": "^19.3.3",
+    "tailwindcss": "^4.3.5"
+  }
+}

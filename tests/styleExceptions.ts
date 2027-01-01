@@ -8,16 +8,19 @@
 export const OFF_SCALE: Readonly<Record<string, readonly string[]>> = {
   "index.css": [
     ".doc-print-colophon { font-size: 9.5pt }", ".doc-print-colophon { line-height: 1.4 }", ".doc-print-colophon { margin-top: 2.25rem }",
-    ".doc-prose .markdown > :is(h1, h2, h3, h4, h5, h6) + * { margin-top: 0.6em }",
     ".doc-prose { font-size: 11pt !important }",
     ".doc-prose { line-height: 1.75 !important }", "@page { margin: 18mm 16mm }",
     "[data-doc-masthead] { padding-bottom: 0.85rem !important }",
     'input, textarea, select, [contenteditable="true"], .doc-editor .cm-editor { font-size: max(16px, 1rem) }',
-    "leading-[1.65]", "leading-[34px]",
-    "mx-[0.1em]", "px-[0.3em]", "py-[0.1em]", "text-[0.81em]", "text-[0.875em]",
-    "text-[0.8em]",
+    "text-[0.81em]",
+  ],
+  "editor/markdown.css": ["text-[0.875em]"],
+  "editor/reading.css": [
+    ".doc-prose .markdown > :is(h1, h2, h3, h4, h5, h6) + * { margin-top: 0.6em }",
+    "leading-[1.65]", "mx-[0.1em]", "px-[0.3em]", "py-[0.1em]", "text-[0.8em]",
   ],
   "messages/Markdown.tsx": ["mr-[0.2em]"],
+  "prose.css": ["leading-[34px]"],
   "ui/activity.css": [
     ".activity > header { column-gap: 5px }", ".activity > header { padding: 6px var(--pad) }",
     ".activity-filters [role=group] { gap: 11px }", ".activity-filters [role=group] { gap: clamp(12px, 4vw, 20px) }",
@@ -73,11 +76,11 @@ export const OFF_SCALE: Readonly<Record<string, readonly string[]>> = {
 
 /** `PRESET + classes` put on a shared control, `selector { property }` in stylesheets, and arbitrary variants. */
 export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
-  "index.css": [
+  "index.css": ["input, textarea, select { font-size: max(16px, 1rem) }"],
+  "prose.css": [
     ".markdown .chat-images > button::after { border-radius: inherit }",
     ".markdown .chat-images > button::after { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-ink-500) 30%, transparent) }",
     ".markdown .chat-images > button:hover::after { box-shadow: inset 0 0 0 2px var(--color-ink-400) }",
-    "input, textarea, select { font-size: max(16px, 1rem) }",
   ],
   "ui/activity.css": [
     ".activity-filters [role=group] button { font-size: 12px }", ".activity-filters [role=group] button { font-size: 13px }",

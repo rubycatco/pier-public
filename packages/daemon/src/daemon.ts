@@ -30,16 +30,17 @@ import {
   type RunStartFrame, type ServerFrame,
   STEERS_PER_END,
   TASK_PR_WATCH_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_LOGIN_FEATURE,
-  LIMIT_RESET_FEATURE, PANEL_RUN_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, TASK_PRS_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE,
-  CLAUDE_ACCOUNT_CHANGED, CLAUDE_ACCOUNTS_FEATURE, CLAUDE_HANDOVER_FEATURE,
+  LIMIT_RESET_FEATURE, PANEL_RUN_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, TASK_PRS_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE, REPO_ITEMS_FEATURE,
+  CLAUDE_ACCOUNT_CHANGED, CLAUDE_ACCOUNTS_FEATURE, CLAUDE_HANDOVER_FEATURE, AWAY_RUNS_FEATURE, EXEC_FEATURE,
   type TaskPrsRequestFrame, type TaskPrWatchRequestFrame, type TaskReviewMaterialRequestFrame,
   type TokenUsage, type WorkspaceSettleFrame,
 } from "@pier/shared/protocol";
 
 import { startBackgroundProcesses, startMarkOf } from "./background/backgroundProcesses.ts";
 import { createWakeReports } from "./background/wakeReports.ts";
+import { startDaemonExecs, type ExecStandIns } from "./execs/daemonExecs.ts";
 import { runnerDigest } from "./link/runnerDigest.ts";
-import { connectToServer, leftToSend, type ServerLinkOptions } from "./link/serverLink.ts";
+import { connectToServer, leftAnswers, leftToSend, openOutbox, type ServerLinkOptions } from "./link/serverLink.ts";
 import { timeLogLines } from "./logTimes.ts";
 import { createPanelRunner } from "./panels/panelRunner.ts";
 import { loadRuntimeDriver } from "./runtime/oarAdapter.ts";
@@ -66,9 +67,11 @@ import { stepTimes } from "./stepTimes.ts";
 import { followMainCheckouts } from "./workspaces/mainCheckouts.ts";
 import { watchPullRequests } from "./workspaces/prWatch.ts";
 import { answerReleaseWatch } from "./workspaces/releaseWatch.ts";
+import { answerRepoItems } from "./workspaces/repoItems.ts";
 import { answerRepoPulls } from "./workspaces/repoPulls.ts";
 import { extractReviewMaterial } from "./workspaces/reviewMaterial.ts";
 import { readPullRequests } from "./workspaces/taskPrs.ts";
+import { usableRepos } from "./workspaces/taskRepos.ts";
 
 // As this loads, not in `startDaemon`: why `pier daemon run` refuses to start is in the service's log too.
 timeLogLines(process.env.PIER_HOME || join(homedir(), ".pier"));
@@ -77,6 +80,11 @@ export interface DaemonOptions {
   /** Base URL of the Pier server. */
   readonly serverUrl: string;
   readonly runnerToken: string;
+  /**
+   * The token was in the environment this process was started with. The system shows that to every process of this user for as
+   * long as this one runs, whatever is changed since, so no model is called here (`pier exec`).
+   */
+  readonly tokenFromEnvironment?: boolean;
   /** The daemon's state directory, normally `~/.pier`. */
   readonly pierHome: string;
   /** Absolute path of the built CLI, `packages/cli/dist/pier.js`. */
@@ -114,6 +122,8 @@ export interface DaemonOptions {
   readonly machineReportMs?: number;
   /** How often the runtimes are asked again what they offer while connected. Default `RUNTIME_MODELS_INTERVAL_MS`. */
   readonly runtimeModelsMs?: number;
+  /** Tests: called models without a sandbox. */
+  readonly execs?: ExecStandIns;
   /** How often the folders of the Claude accounts are looked at. Default `CLAUDE_ACCOUNTS_LOOK_MS`. */
   readonly claudeAccountsLookMs?: number;
 }
@@ -161,7 +171,6 @@ const wireUsageByModel = (parts: readonly ModelUsage[] | undefined): { by_model?
       };
 
 const wireModel = (model: string | undefined): { model?: string } => (model === undefined || model === "" ? {} : { model: model.slice(0, 200) });
-
 
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const heartbeatMs = options.runHeartbeatMs ?? 20_000;
@@ -246,8 +255,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const gates = loginGates();
   const gateOf = (runtime: string): LoginGate | undefined => gates.get(runtime);
   // Signing a runtime in by a code, also what became of one an earlier daemon left (runtimeLogins.ts).
-  const outboxPath = join(options.pierHome, "outbox.json");
-  const leftReports = leftToSend(outboxPath, options.runnerToken);
+  const outbox = await openOutbox(join(options.pierHome, "outbox.json"), options.runnerToken);
+  const leftReports = leftToSend(outbox);
   const logins = await createRuntimeLogins({
     pierHome: options.pierHome, runner: runnerDigest(options.runnerToken),
     gateOf, settled: (runtime) => resetsByRuntime.get(runtime) ?? Promise.resolve(),
@@ -299,17 +308,24 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   // Only where Runs have processes of their own, which are what is put in a sandbox: not in tests.
   const sandboxCheck = options.runProcess?.processEntry === undefined ? undefined : checkSandboxOnce({ pierHome: options.pierHome, onOpen: () => debugLog.recordSandboxOpen() });
 
-  const panels = createPanelRunner({
-    pierHome: options.pierHome, loginOf: gateOf,
-    loadDriver,
-    wireUsage,
-    send(frame, sendOptions) {
+  /** What the runs of reviews and of called models have in common. */
+  const answering = {
+    pierHome: options.pierHome, loginOf: gateOf, loadDriver, wireUsage,
+    send(...[frame, sendOptions]: Parameters<typeof link.send>) {
       if (frame.type === "panel:answer" && frame.error_class === CLAUDE_ACCOUNT_CHANGED) runtimeModels.again();
       link.send(frame, sendOptions);
     },
     connected: () => linked && link.connected,
     activityThrottleMs,
     ...(options.killGraceMs === undefined ? {} : { killGraceMs: options.killGraceMs }),
+  };
+  const execs = await startDaemonExecs({
+    ...answering, wireUsageByModel, serverUrl: options.serverUrl, runnerToken: options.runnerToken,
+    persisted: () => link.flushed(), answered: leftAnswers(outbox), changed: () => runtimeModels.again(), processEntry: options.runProcess?.processEntry, standIns: options.execs,
+    tokenFromEnvironment: options.tokenFromEnvironment,
+  });
+  const panels = createPanelRunner({
+    ...answering,
     onCountChanged: () => {
       if (drain !== undefined) writeStanding();
     },
@@ -321,7 +337,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     ready: () => {
       const activities = supervisor.activity();
       const runIds = [...new Set([...activities.map((run) => run.runId), ...starting])];
-      const panelRunIds = panels.activeIds();
+      const panelRunIds = [...panels.activeIds(), ...execs.activeIds()];
       const now = Date.now();
       const runActivities: Record<string, RunActivityReport> = {};
       idleReportMs = undefined;
@@ -352,13 +368,13 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         background: background.list(),
         background_ended: background.ended(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
-        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_LOGIN_FEATURE, LIMIT_RESET_FEATURE, PANEL_RUN_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE, CLAUDE_ACCOUNTS_FEATURE, CLAUDE_HANDOVER_FEATURE],
+        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_LOGIN_FEATURE, LIMIT_RESET_FEATURE, PANEL_RUN_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE, REPO_ITEMS_FEATURE, CLAUDE_ACCOUNTS_FEATURE, CLAUDE_HANDOVER_FEATURE, AWAY_RUNS_FEATURE, EXEC_FEATURE],
         protocols: RUNNER_PROTOCOLS,
         ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
       };
     },
     onFrame: handle,
-    outboxPath,
+    outbox,
     ...options.link,
   });
   linked = true;
@@ -431,8 +447,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
 
   /** What each runtime here offers: asked on each connection and every `runtimeModelsMs` (`runtimeModels.ts`). */
   const claudeAccounts = followClaudeAccounts({ pierHome: options.pierHome, loadDriver, fitted, listTimeoutMs: LIST_MODELS_TIMEOUT_MS, changed: () => runtimeModels.again(), lookMs: options.claudeAccountsLookMs });
+  const listModels = runtimeModelsLister(loadDriver, options.pierHome, LIST_MODELS_TIMEOUT_MS, claudeAccounts.report);
   const runtimeModels = reportRuntimeModels({
-    list: runtimeModelsLister(loadDriver, options.pierHome, LIST_MODELS_TIMEOUT_MS, claudeAccounts.report),
+    list: () => listModels().then(execs.offered),
     connected: () => linked && link.connected,
     send: (frame) => link.send(frame),
     everyMs: options.runtimeModelsMs ?? RUNTIME_MODELS_INTERVAL_MS,
@@ -443,11 +460,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   function sendMachine(): void {
     if (readingMachine || !linked || !link.connected) return;
     readingMachine = true;
-    readMachine(options.pierHome)
-      .then((reading) => {
-        if (link.connected) link.send({ type: "runner:machine", ...reading });
+    Promise.all([readMachine(options.pierHome), usableRepos(options.pierHome)])
+      .then(([reading, repositories]) => {
+        if (link.connected) link.send({ type: "runner:machine", ...reading, repositories });
       })
-      .catch((error: unknown) => console.error("Reading the machine's memory and disk failed:", error))
+      .catch((error: unknown) => console.error("Reading the machine's memory, disk and repositories failed:", error))
       .finally(() => {
         readingMachine = false;
       });
@@ -600,6 +617,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         ...(frame.repo === undefined ? {} : { repo: frame.repo }),
         ...(frame.claude_account === undefined ? {} : { account: frame.claude_account }),
         ...(frame.resume_account === undefined ? {} : { resumeAccount: frame.resume_account }),
+        ...(frame.away === undefined ? {} : { away: frame.away }),
       });
     } catch (error) {
       refuse("start_failed", error instanceof Error ? error.message : String(error));
@@ -773,7 +791,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const busy = drain?.pause.by === "upgrade" ? [] : supervisor.busy();
     const inHand =
       workByRun.size > 0 ||
-      panels.count() > 0 ||
+      panels.count() > 0 || execs.preparing() ||
       inFlight.sideQuestions > 0 ||
       inFlight.limitResets > 0 ||
       inFlight.settles > 0 ||
@@ -847,6 +865,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
           if (!live.has(runId)) stopInRunOrder(runId, "fenced");
         }
         panels.reconcileWelcome(frame.live_panel_run_ids);
+        execs.reconcileWelcome(frame.live_panel_run_ids);
         break;
       }
       case "runner:paused":
@@ -900,6 +919,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       case "repo:pulls_request":
         void answerRepoPulls(frame).then((answer) => link.send(answer));
         break;
+      case "repo:items_request":
+        void answerRepoItems(frame).then((answer) => link.send(answer));
+        break;
       case "task:review_material_request":
         void sendReviewMaterial(frame);
         break;
@@ -907,7 +929,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         panels.start(frame);
         break;
       case "panel:stop":
-        panels.stop(frame.panel_run_id);
+        if (!execs.stop(frame.panel_run_id)) panels.stop(frame.panel_run_id);
+        break;
+      case "exec:code_request":
+      case "exec:start":
+        execs.handle(frame);
         break;
       case "run:side_question":
         void counted("sideQuestions", () => answerSideQuestion(frame));
@@ -987,7 +1013,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         // Until the link is closed, what the server sends still goes to the Runs, whose processes go on (T-1138).
         await link.close();
         await Promise.allSettled(workByRun.values());
-        await panels.close();
+        await Promise.all([panels.close(), execs.close()]);
         await supervisor.close();
         // After the last settle: a merge already begun is waited for, never cut off.
         await mainCheckouts.close();

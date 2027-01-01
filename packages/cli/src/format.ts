@@ -21,6 +21,7 @@ import {
   type WakeResponse, type WakesResponse, type WatchResponse,
 } from "@pier/shared/protocol";
 import { formatLivePanelRuns, formatTaskActivePanel } from "./panels.ts";
+import { placeLines } from "./taskPlace.ts";
 
 /** A message's receipt, and after it a line naming those its mentions put in the channel, if any. */
 export const withJoined = (receipt: string, response: Pick<SendMessageResponse, "joined">): string =>
@@ -572,7 +573,7 @@ export function formatTask(task: TaskDto, now: Date = new Date()): string {
             ...(each.note === null ? [] : [`    ${each.decision === "approved" ? "note" : "reason"}: ${each.note}`]),
           ]),
         ]),
-    ...task.workspaces.map((workspace) => `  workspace   ${workspace.path} (branch ${workspace.branch} of ${workspace.repo_path})`),
+    ...placeLines(task),
     `  workroom    pier read ${task.ref}`,
   ];
   return lines.join("\n");

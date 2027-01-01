@@ -189,15 +189,16 @@ describeWeb("putting the sidebar in one's own order in WebKit (T-421)", () => {
       const dragged = [...stepped.slice(1), stepped[0]!];
       await expect.poll(() => rowsOf(pinned)).toEqual(dragged);
 
-      // Done: the list is back, Pinned in the new order, and the server has it.
+      // Done: the list is back, Pinned in the new order, and the server has it once the page has sent it.
       await sidebar.getByRole("button", { name: "Done" }).tap();
       await view.waitFor({ state: "detached" });
-      const { channels } = await api<ChannelsResponse>("GET", "/api/channels");
-      const order = channels
-        .filter((channel) => channel.pinned_at !== null && channel.pinned_at !== undefined)
-        .toSorted((a, b) => (a.sidebar_position ?? 99) - (b.sidebar_position ?? 99))
-        .map((channel) => `Move ${channel.target}`);
-      expect(order).toEqual(dragged);
+      await expect.poll(async () => {
+        const { channels } = await api<ChannelsResponse>("GET", "/api/channels");
+        return channels
+          .filter((channel) => channel.pinned_at !== null && channel.pinned_at !== undefined)
+          .toSorted((a, b) => (a.sidebar_position ?? 99) - (b.sidebar_position ?? 99))
+          .map((channel) => `Move ${channel.target}`);
+      }).toEqual(dragged);
     } finally {
       await context.close();
     }

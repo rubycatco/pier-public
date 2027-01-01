@@ -60,7 +60,7 @@ export const MANAGE_HELP = `  agents create <handle> --runtime <runtime> --in <t
                                  request, made once this one is decided
       --model <model|default>      its model, or default to leave it to the runtime
       --effort <effort|default>    its effort, or default
-      --runner <name>              move it to this machine
+      --runner <name>              move it to this machine; Tasks it has begun in a worktree go on where that is
       --handle <new>               rename it: its old handle still names it, and no one else may take it
       --reason <text>              why
   agents describe @handle "<text>"
@@ -72,7 +72,8 @@ export const MANAGE_HELP = `  agents create <handle> --runtime <runtime> --in <t
                                  lists leave it out; its Runs end and its pier wake returns are called off. Refused
                                  while it has a Task that is not closed, or a Task waits for its answer
   agents unarchive @handle       Owners: unarchive it, with all it had. What was left for it meanwhile may wake it
-  runners                        Owners and admin agents: the machines, whether each is online or paused, and its agents
+  runners                        Owners and admin agents: the machines, whether each is online or paused and shares
+                                 new Tasks with others, its agents, runtimes and repositories
       --usage                      and each runtime's account: how much of each window is used, when it resets,
                                    credits. Shown as last read, with when; a runtime never read is read now
       --refresh                    with --usage: read each runtime again (it starts the runtime on the machine;
@@ -321,5 +322,6 @@ function formatRunner(runner: RunnerDto): string {
   const agents = runner.agents.length === 0 ? "no agents" : runner.agents.map((handle) => `@${handle}`).join(", ");
   const names = new Set([...Object.keys(runner.runtimes ?? {}), ...(runner.disabled_runtimes ?? [])]);
   const runtimes = names.size === 0 ? "" : `; runtimes ${[...names].map((name) => runner.disabled_runtimes?.includes(name) ? `${name} (off)` : name).join(", ")}`;
-  return `${runner.name}  ${state}; ${agents}${runtimes}`;
+  const repositories = (runner.repositories ?? []).length === 0 ? "" : `; repositories ${runner.repositories?.join(", ")}`;
+  return `${runner.name}  ${state}${runner.open === true ? ", shares new Tasks" : ""}; ${agents}${runtimes}${repositories}`;
 }

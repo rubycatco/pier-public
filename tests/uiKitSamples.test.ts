@@ -19,7 +19,7 @@ const repo = join(import.meta.dirname, "..");
 const read = (path: string) => readWebSource(repo, path);
 const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const KIT_FILES = ["design/bits.tsx", "design/charts.tsx", "design/kit.tsx", "design/kitSelect.tsx", "design/Segmented.tsx", "design/brand.tsx", "ui/PageSky.tsx", "ui/ChannelViewSwitch.tsx", "ui/Avatar.tsx", "ui/RuntimeIcon.tsx", "ui/RefStub.tsx", "ui/ReturningBackLink.tsx"] as const;
+const KIT_FILES = ["design/bits.tsx", "design/charts.tsx", "design/kit.tsx", "design/kitSelect.tsx", "design/Segmented.tsx", "design/brand.tsx", "ui/PageSky.tsx", "ui/ChannelViewSwitch.tsx", "ui/Avatar.tsx", "ui/RuntimeIcon.tsx", "ui/ModelName.tsx", "ui/RefStub.tsx", "ui/ReturningBackLink.tsx"] as const;
 /** Exports that are not controls of their own, with where they show instead. */
 const NOT_SAMPLED: Readonly<Record<string, string>> = {
   BACKDROP: "the page behind a dialog; ModalDialog has the sample",
@@ -38,6 +38,7 @@ const NOT_SAMPLED: Readonly<Record<string, string>> = {
   TASK_MARK: "the icons TaskMark draws",
   TaskMark: "the mark in a RefStub, which has the sample",
   RefParts: "the mark and words in a stub; RefStub has the sample",
+  MODEL_IN_LINE: "how ModelName draws its words in a list of messages; ModelName has the sample",
   toasts: "the toast manager behind reportFailure, which has the sample",
 };
 

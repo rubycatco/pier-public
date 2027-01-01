@@ -50,6 +50,7 @@ describe("pier daemon login", () => {
     expect(saved).toEqual({ server_url: "https://pier.example", runner_name: "air", runner_token: "pier_rnr_x" });
     expect(await readSavedRunner(pierHome)).toEqual(saved);
     expect((await stat(savedRunnerPath(pierHome))).mode & 0o777).toBe(0o600);
+    expect((await stat(pierHome)).mode & 0o777).toBe(0o700);
   });
 
   it("says why the server refused, and keeps nothing", async () => {

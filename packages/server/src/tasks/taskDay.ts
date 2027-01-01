@@ -6,15 +6,14 @@
  * Where a Task stood at the day's end decides how it counts, once: closed by the last change of status in the day →
  * `done` or `canceled`; in progress or waiting → `moving`; anything else (to do, the backlog, or closed before the day
  * and only talked about in it) → left out. Where it stood at the end is what its first change of status after the end
- * changed it from, or what it is now when none came since. Changes are read with T-250's `readEvent`, so only what the
- * server's writers put there for sure counts.
+ * changed it from, or what it is now when none came since. Changes are read as the server recorded them (taskChange.ts).
  *
  * The same events say who was asked what (`asksOf`), for the trends' requests made of the owner.
  */
 
 import type { TaskStatus } from "@pier/shared/protocol";
 
-import { readEvent, stillAskedAfter } from "./taskFlow.ts";
+import { readChange, stillAskedAfter } from "./taskChange.ts";
 
 /** A workroom event, as the day reads it. */
 export interface DayEvent {
@@ -47,17 +46,13 @@ export function readDay(events: readonly DayEvent[], status: TaskStatus | undefi
   for (const event of events) {
     const inSpan = event.at.getTime() < until.getTime();
     if (!inSpan && leftAs !== undefined) break;
-    const read = readEvent(event.content, event.metadata);
-    if (!read.about) continue;
-    for (const effect of read.effects) {
-      if (inSpan) {
-        if (effect.kind === "status") lastChange = { to: effect.to, at: event.at };
-        else if (effect.kind === "unknown") lastChange = { to: undefined, at: event.at };
-        else if (effect.kind === "merged") for (const pr of effect.prs) merged.add(pr.toLowerCase());
-      } else if (leftAs === undefined && (effect.kind === "status" || effect.kind === "unknown")) {
-        leftAs = effect.kind === "status" ? effect.from : null;
-      }
+    const { status: moved, merged: prs = [], unreadable = false } = readChange(event);
+    if (!inSpan) {
+      if (moved !== undefined || unreadable) leftAs = moved?.from ?? null;
+      continue;
     }
+    if (moved !== undefined || unreadable) lastChange = { to: unreadable ? undefined : moved?.to, at: event.at };
+    for (const pr of prs) merged.add(pr.toLowerCase());
   }
   // An unreadable change after the span says nothing for sure: what the Task is now is the best word left.
   // Weekly counts read only events within each day. Only the last closing transition matters for those counts.
@@ -75,6 +70,8 @@ export function readDay(events: readonly DayEvent[], status: TaskStatus | undefi
 export interface AskEvent extends DayEvent {
   readonly seq: number;
   readonly by: string | null;
+  /** Whom the change asks (`asks`), by handle; null when nobody, and for an older event, whose sentence names them. */
+  readonly asks: string | null;
 }
 
 /** One ask: of whom, and how long it waited, up to `until` while it still waits. */
@@ -94,17 +91,15 @@ export function asksOf(events: readonly AskEvent[], until: Date): Ask[] {
   const asks: { readonly seq: number; readonly to: string; readonly at: Date; end: Date }[] = [];
   let open: typeof asks = [];
   for (const event of events) {
-    const read = readEvent(event.content, event.metadata);
-    const still = stillAskedAfter(open, read);
+    const change = readChange(event);
+    const still = stillAskedAfter(open, change);
     for (const ask of open) if (!still.includes(ask)) ask.end = event.at;
     open = still;
-    if (event.by === null) continue;
-    for (const change of read.changes) {
-      if (change.kind !== "asked" || change.whom === null || change.whom === event.by) continue;
-      const ask = { seq: event.seq, to: change.whom, at: event.at, end: until };
-      asks.push(ask);
-      open.push(ask);
-    }
+    const to = event.asks ?? change.asked?.whom ?? null;
+    if (event.by === null || to === null || to === event.by) continue;
+    const ask = { seq: event.seq, to, at: event.at, end: until };
+    asks.push(ask);
+    open.push(ask);
   }
   return asks.map(({ to, at, end }) => ({ to, waitedMs: Math.max(0, end.getTime() - at.getTime()) }));
 }

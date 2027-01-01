@@ -32,12 +32,14 @@ import {
   type DocResponse,
   type DocsResponse,
   type EditDocResponse,
+  type ExecNamesResponse,
+  type ExecResponse,
+  type ExecStopResponse,
   type MarkAllReadResponse,
   type MarkDocReadResponse,
   type MarkReadResponse,
   type MeResponse,
   type PinChannelResponse,
-  type RecapResponse,
   type SidebarOrderResponse,
   type RunsResponse,
   type InboxResponse,
@@ -49,6 +51,7 @@ import {
   type TaskBlockedResponse,
   type LinksResponse,
   type TaskTrendsResponse,
+  type TaskModelsResponse,
   type TaskResponse,
   type ThreadsResponse,
   type TasksResponse,
@@ -208,12 +211,14 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
       call<TaskResponse>(caller.token, "PUT", `/api/tasks/${reference}/workspaces`, { body, headers: credentials(caller) }),
     task: (caller: Caller, reference: string) =>
       call<TaskResponse>(caller.token, "GET", `/api/tasks/${reference}`, { headers: credentials(caller) }),
+    /** `query` is a raw query string such as `?task=T-1`. */
+    taskModels: (caller: Caller, query: string) =>
+      call<TaskModelsResponse>(caller.token, "GET", `/api/task-models${query}`, { headers: credentials(caller) }),
     links: (caller: Caller, center: string) =>
       call<LinksResponse>(caller.token, "GET", `/api/links?center=${encodeURIComponent(center)}`, { headers: credentials(caller) }),
     /** `query` is a raw query string such as `?since=…`. */
     taskTrends: (caller: AnyCaller, query: string) =>
       call<TaskTrendsResponse>(bearerOf(caller), "GET", `/api/tasks/day/trends${query}`, { headers: credentials(caller) }),
-    recap: (caller: AnyCaller, query: string) => call<RecapResponse>(bearerOf(caller), "GET", `/api/recap${query}`, { headers: credentials(caller) }),
     /** `query` is a raw query string such as `?ready=true`. */
     tasks: (caller: Caller, query = "") =>
       call<TasksResponse>(caller.token, "GET", `/api/tasks${query}`, { headers: credentials(caller) }),
@@ -330,6 +335,9 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
       call<PanelResponse>(caller.token, "GET", `/api/panels/${encodeURIComponent(id)}${query}`, {
         headers: credentials(caller),
       }),
+    execNames: (caller: Caller) => call<ExecNamesResponse>(caller.token, "GET", "/api/execs", { headers: credentials(caller) }),
+    exec: (caller: Caller, body: unknown) => call<ExecResponse>(caller.token, "POST", "/api/execs", { body, headers: credentials(caller) }),
+    stopExec: (caller: Caller, line: string) => call<ExecStopResponse>(caller.token, "POST", "/api/execs/stop", { body: { line }, headers: credentials(caller) }),
     /** `query` is a raw query string such as `?after=3&limit=10`. */
     read: (caller: AnyCaller, target: string, query = "") =>
       call<ReadMessagesResponse>(bearerOf(caller), "GET", messagesPath(target) + query, { headers: credentials(caller) }),

@@ -141,7 +141,7 @@ export const RESUME_FALLBACK_QUERIES: QueryFilters = {
     if (root === "me") return queryKey.length === 1 || (queryKey.length === 2 && second === "email");
     // Channel creation emits only `conv:updated` on the server, not `channels:updated`.
     if (root === "channels") return true;
-    if (root === "saved" || root === "search") return true;
+    if (root === "search") return true;
     if (root === "conversation-context" || root === "agent-mcp") return true;
     if (root === "runs" && (second === "workspace-usage" || second === "agent")) return true;
     if (root === "push-outcomes" && queryKey.length === 1) return true;

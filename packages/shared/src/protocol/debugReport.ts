@@ -42,6 +42,7 @@ export const DEBUG_REPORT_CODES = [
   ...WAKE_TRACE_WAIT_REASONS,
   // Why a Run was stopped.
   "other_conversation",
+  "other_model",
   "task_closed",
   "task_reassigned",
   "channel_archived",
@@ -80,6 +81,7 @@ export const DEBUG_REPORT_CODES = [
   "hop_limit",
   // A session that would not take a turn's input.
   "open_failed",
+  "account_unconfirmed",
   "input_failed",
   "refused",
   // What the daemon itself ran into with a Run's frames.

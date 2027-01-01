@@ -4,9 +4,10 @@
  * reference lands is `landDocSection`'s to say, here as on the page.
  */
 
-import { docBlocks, type DocBlock, type Span } from "./docBlocks.ts";
+import { docBlocks, type DocBlock, type Span } from "@pier/editor/docBlocks";
+import { parseDoc, type MdastNode } from "@pier/editor/passages";
 import { landDocSection, type SectionLanding } from "./sectionLanding.ts";
-import { extractDocOutline, parseDoc, type DocHeading, type MdastNode } from "./toc.ts";
+import { extractDocOutline, type DocHeading } from "./toc.ts";
 
 /** Where the section under `heading` ends in a text of `length` characters. */
 export function sectionEnd(headings: readonly DocHeading[], heading: DocHeading, length: number): number {

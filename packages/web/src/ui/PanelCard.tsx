@@ -1,16 +1,19 @@
 /**
- * The card a settled multi-model discussion, Task review or consult leaves in its conversation (`MessageDto.panel`, T-1229),
- * drawn from its structure rather than its text (T-1231): what the models read and what they could not, then each
- * model's position and what would flip it, or a review's open findings with their reproductions first.
+ * The card a settled Task review or call of executors leaves in its conversation (`MessageDto.panel`, T-1229), drawn from its
+ * structure rather than its text (T-1231): what the models read and what they could not, then a review's open findings with
+ * their reproductions first. Of executors (`pier exec`, T-2544), what each concluded, its time and cost, its report, and for
+ * the owner its transcript (T-2597).
  * Loaded only where such a card is shown (`PanelRow.tsx`).
  */
 
 import { createContext, use, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-import { consultRunLine, type ConsultSubjectDto, type PanelConclusionDto, type PanelFindingDto, type PanelModelRunDto } from "@pier/shared/protocol";
+import type { ExecSubjectDto, PanelConclusionDto, PanelFindingDto, PanelModelRunDto } from "@pier/shared/protocol";
 import { ALERT_TEXT, CHIP, Icon, QUIET_BUTTON, TONE, INSET, PANEL } from "@pier/design/bits";
 
+import { ApiError } from "../api/client.ts";
 import { Markdown } from "../messages/Markdown.tsx";
+import { execRunFacts, partsOfReport, reportLead, transcriptMissing } from "../panels/execCard.ts";
 import { panelRuntimeName } from "../panels/livePanels.ts";
 import {
   absenceReason,
@@ -30,6 +33,7 @@ import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 import { useSession } from "./session.ts";
 import { RefStub } from "./RefStub.tsx";
+import { TranscriptView, useRunLogs } from "./RunTranscript.tsx";
 
 const LABEL = "text-xs font-semibold text-ink-600 dark:text-ink-300";
 const NOTE = "text-xs leading-5 text-ink-600 dark:text-ink-300";
@@ -47,11 +51,7 @@ export function PanelCard({ panel, onResize }: { readonly panel: PanelConclusion
         data-panel-id={panel.panel_id}
         className={`${PANEL} @container mt-1 max-w-[55rem] min-w-0 px-3 py-2.5 text-sm`}
       >
-        {panel.subject.kind === "question" ? (
-          <ConsultResult panel={panel} subject={panel.subject} />
-        ) : (
-          <PanelResult panel={panel} title={title} source={sourceView(panel.kind, panel.subject)} />
-        )}
+        <PanelResult panel={panel} title={title} source={sourceView(panel.kind, panel.subject)} />
       </article>
     </FoldResized>
   );
@@ -59,6 +59,7 @@ export function PanelCard({ panel, onResize }: { readonly panel: PanelConclusion
 
 function PanelResult({ panel, title, source }: { readonly panel: PanelConclusionDto; readonly title: string; readonly source: SourceView }) {
   const badge = cardBadge(panel);
+  const summary = cardSummary(panel);
   return (
     <>
       <header className="space-y-1">
@@ -80,11 +81,13 @@ function PanelResult({ panel, title, source }: { readonly panel: PanelConclusion
           </p>
         )}
       </header>
-      <p data-panel-summary className="mt-2 leading-snug break-words text-ink-900 dark:text-ink-100">
-        {cardSummary(panel)}
-      </p>
-      {panel.kind === "discuss" ? (
-        <DiscussAnswers models={panel.models} />
+      {summary !== "" && (
+        <p data-panel-summary className="mt-2 leading-snug break-words text-ink-900 dark:text-ink-100">
+          {summary}
+        </p>
+      )}
+      {panel.subject.kind === "exec" ? (
+        <CalledModels models={panel.models} subject={panel.subject} />
       ) : (
         <ReviewResult panel={panel} />
       )}
@@ -100,7 +103,7 @@ function BadgeChip({ badge, ...rest }: { readonly badge: Badge; readonly "data-p
   );
 }
 
-/** `On #general:12 · Guide D-2 v63`, `Diff rubycatco/pier abc1234..def5678 · PR #81`, and what the result cannot be taken for. */
+/** `Plan T-42:5 · Guide D-2 v63`, `Diff rubycatco/pier abc1234..def5678 · PR #81`, and what the result cannot be taken for. */
 function SourceLine({ source }: { readonly source: SourceView }) {
   return (
     <p data-panel-source className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-ink-600 dark:text-ink-300">
@@ -149,55 +152,88 @@ function ModelName({ run }: { readonly run: PanelModelRunDto }) {
   );
 }
 
-/** Each model's answer side by side when the card is wide, one under the other when not. */
-function DiscussAnswers({ models }: { readonly models: readonly PanelModelRunDto[] }) {
+/** What was asked, then each executor. */
+function CalledModels({ models, subject }: { readonly models: readonly PanelModelRunDto[]; readonly subject: ExecSubjectDto }) {
   return (
-    <div className="mt-2.5 grid gap-2 @2xl:grid-cols-2">
-      {models.map((run) => (
-        <section
-          key={run.id}
-          aria-label={`${panelRuntimeName(run.runtime)}'s answer`}
-          data-panel-model={run.runtime}
-          data-panel-model-status={run.status}
-          className={`${INSET} min-w-0 px-2.5 py-2`}
-        >
-          <h4 className="text-xs">
-            <ModelName run={run} />
-          </h4>
-          {run.status === "completed" ? (
-            <>
-              {run.position != null && run.position !== "" && (
-                <Labelled label="Position" data="position">
-                  {run.position}
-                </Labelled>
-              )}
-              {run.flip_condition != null && run.flip_condition !== "" && (
-                <Labelled label="Would change its mind if" data="flip">
-                  {run.flip_condition}
-                </Labelled>
-              )}
-              {run.body != null && run.body !== "" && (
-                <Fold show="Show analysis" hide="Hide analysis">
-                  <Markdown text={run.body} />
-                </Fold>
-              )}
-            </>
-          ) : (
-            <p data-panel-reason className={`mt-1 break-words ${NOTE}`}>
-              {absenceReason(run)}
-            </p>
-          )}
-        </section>
-      ))}
-    </div>
+    <>
+      <Fold show="Show what was asked" hide="Hide what was asked">
+        <div data-panel-question>
+          <Markdown text={subject.ask} />
+        </div>
+      </Fold>
+      <ul aria-label="Executors" className="mt-2 space-y-2">
+        {models.map((run) => <CalledModel key={run.id} run={run} />)}
+      </ul>
+    </>
   );
 }
 
-function Labelled({ label, data, children }: { readonly label: string; readonly data: string; readonly children: ReactNode }) {
+/**
+ * An executor by its full name, after the one that the channel's guide gives it when it was called by that: how it ended,
+ * what it concluded, and its report, also a part of one, on request. The owner, who alone may read it, can open what it did
+ * on the way there too, however it ended.
+ */
+function CalledModel({ run }: { readonly run: PanelModelRunDto }) {
+  const { me } = useSession();
+  const owner = me.kind === "human" && me.role === "owner";
+  // One at a time: a long report would stand between the button and the transcript it opened.
+  const fold = useFolds<"report" | "transcript">();
+  const full = run.name ?? panelRuntimeName(run.runtime);
+  const name = run.called_as ?? full;
+  const status = runStatusBadge(run.status);
+  const { text: report, pictures } = partsOfReport(run.body);
+  const lead = reportLead(report);
+  const hasReport = report.trim() !== "";
   return (
-    <div className="mt-1.5" data-panel-field={data}>
-      <p className={LABEL}>{label}</p>
-      <p className="leading-snug break-words text-ink-900 dark:text-ink-100">{children}</p>
+    <li data-panel-model={run.runtime} data-panel-model-status={run.status} className={`${INSET} min-w-0 px-2.5 py-2`}>
+      <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+        <RuntimeIcon runtime={run.runtime} className="size-3.5" />
+        <span className="min-w-0 font-semibold wrap-anywhere text-ink-900 dark:text-ink-50">{name}</span>
+        {name !== full && <span data-panel-full-name className="min-w-0 font-mono text-[11px] wrap-anywhere text-ink-500 dark:text-ink-400">{full}</span>}
+        {status !== undefined && <BadgeChip badge={status} />}
+        <span data-panel-facts className="text-ink-500 dark:text-ink-400">{execRunFacts(run)}</span>
+      </p>
+      {run.status !== "completed" && <p data-panel-reason className={`mt-1 wrap-anywhere ${NOTE}`}>Not checked: {absenceReason(run)}</p>}
+      {lead !== "" && <p data-panel-lead className="mt-1 leading-snug wrap-anywhere text-ink-900 dark:text-ink-100">{lead}</p>}
+      {pictures !== "" && (
+        <div data-panel-pictures className="mt-1.5">
+          <Markdown text={pictures} chat />
+        </div>
+      )}
+      {(hasReport || owner) && (
+        <div className="mt-1.5 -ml-2 flex flex-wrap">
+          {hasReport && <FoldButton fold={fold} part="report" what={run.status === "completed" ? "report" : "unfinished report"} of={name} />}
+          {owner && <FoldButton fold={fold} part="transcript" what="transcript" of={name} />}
+        </div>
+      )}
+      <FoldContent fold={fold} part="report">
+        <Markdown text={report} />
+      </FoldContent>
+      <FoldContent fold={fold} part="transcript">
+        <EndedTranscript run={run} name={name} />
+      </FoldContent>
+    </li>
+  );
+}
+
+/**
+ * What an executor said and ran, in a box that scrolls by itself: it can be many times as long as the conversation. The
+ * box has its full height while the transcript is on its way. At the end of the list it would otherwise open below the
+ * window, when it takes the place of a report that is longer.
+ */
+function EndedTranscript({ run, name }: { readonly run: PanelModelRunDto; readonly name: string }) {
+  const logs = useRunLogs(run.id, false);
+  const missing = transcriptMissing(run, logs.data?.total, logs.error instanceof ApiError ? logs.error.code : undefined);
+  const resized = use(FoldResized);
+  // It comes after the fold has opened, and makes the card longer once more.
+  const answered = logs.data !== undefined || logs.error !== null;
+  useLayoutEffect(() => {
+    if (answered) resized?.();
+  }, [answered, resized]);
+  if (missing !== undefined) return <p data-panel-transcript-missing className={NOTE}>{missing}</p>;
+  return (
+    <div role="group" tabIndex={0} aria-label={`What ${name} did`} data-panel-transcript className={`${INSET} max-h-[45dvh] overflow-y-auto px-2.5 py-2 ${answered ? "" : "min-h-[45dvh]"}`}>
+      <TranscriptView runId={run.id} logs={logs} live={false} />
     </div>
   );
 }
@@ -268,49 +304,6 @@ function ReviewResult({ panel }: { readonly panel: PanelConclusionDto }) {
   );
 }
 
-/** The server's summary already names the asker and advisors and quotes the question's first line. */
-function ConsultResult({ panel, subject }: { readonly panel: PanelConclusionDto; readonly subject: ConsultSubjectDto }) {
-  const summary = (
-    <p data-panel-summary className="min-w-0 leading-snug wrap-anywhere text-ink-900 dark:text-ink-100">
-      {panel.status === "failed" && <span className={`${CHIP} ${TONE.amber} mr-1.5`}>Failed</span>}
-      {panel.summary}
-    </p>
-  );
-  return (
-    <>
-      <Fold show="Show the question" hide="Hide the question" row={{ lead: summary, label: "Question" }}>
-        <div data-panel-question>
-          <Markdown text={subject.question} />
-          {subject.files?.map((file, index) => (
-            <p key={index} className={`${NOTE} wrap-anywhere`}><code>{file.name}</code> · {file.length} characters</p>
-          ))}
-          <p className={`mt-1 ${NOTE}`}>Advisors only see what the agent sends them.</p>
-        </div>
-      </Fold>
-      <ul aria-label="Advisors" className="mt-2 space-y-2">
-        {panel.models.map((run) => {
-          const name = run.advisor ?? panelRuntimeName(run.runtime);
-          const line = (
-            <div className="flex min-w-0 items-start gap-1.5">
-              <RuntimeIcon runtime={run.runtime} className="mt-0.5 size-3.5 shrink-0" />
-              <p data-panel-consult-line className={`min-w-0 wrap-anywhere ${NOTE}`}>{consultRunLine(run)}</p>
-            </div>
-          );
-          return (
-            <li key={run.id} data-panel-model={run.runtime} data-panel-model-status={run.status}>
-              {run.status === "completed" && run.body ? (
-                <Fold show={`Show ${name}'s answer`} hide={`Hide ${name}'s answer`} row={{ lead: line, label: "Answer" }}>
-                  <Markdown text={run.body} />
-                </Fold>
-              ) : line}
-            </li>
-          );
-        })}
-      </ul>
-    </>
-  );
-}
-
 function Finding({ finding }: { readonly finding: PanelFindingDto }) {
   return (
     <li data-panel-finding={finding.id} data-panel-finding-status={finding.status} className="flex min-w-0 gap-2">
@@ -340,47 +333,75 @@ function Finding({ finding }: { readonly finding: PanelFindingDto }) {
   );
 }
 
+interface Folds<Part extends string> {
+  /** The part that is open: opening another closes it. */
+  readonly open: Part | undefined;
+  readonly id: string;
+  readonly toggle: (part: Part, button: HTMLElement) => void;
+}
+
 /**
- * A part of the card shown on request. Opening it keeps its button where it was on the screen, also at the end of the
- * list, which would otherwise follow the new end past the text that opened (as `MessageBody` does).
+ * Parts of the card shown on request, one at a time. Opening one keeps its button where it was on the screen, also at the
+ * end of the list, which would otherwise follow the new end past the text that opened (as `MessageBody` does).
  */
-function Fold({ show, hide, row, children }: {
-  readonly show: string;
-  readonly hide: string;
-  readonly row?: { readonly lead: ReactNode; readonly label: string };
-  readonly children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
+function useFolds<Part extends string>(): Folds<Part> {
+  const [open, setOpen] = useState<Part>();
   const id = useId();
-  const button = useRef<HTMLButtonElement>(null);
-  const pending = useRef<PendingFold | undefined>(undefined);
+  const pressed = useRef<{ readonly button: HTMLElement; readonly fold: PendingFold } | undefined>(undefined);
   const resized = use(FoldResized);
   useLayoutEffect(() => {
-    const fold = pending.current;
-    if (fold === undefined) return;
-    pending.current = undefined;
-    keepReadingPlace(button.current, fold);
+    if (pressed.current === undefined) return;
+    const { button, fold } = pressed.current;
+    pressed.current = undefined;
+    keepReadingPlace(button, fold);
     resized?.();
   }, [open, resized]);
-  const toggle = (): void => {
-    pending.current = open ? { kind: "collapse" } : { kind: "expand", topBefore: button.current?.getBoundingClientRect().top };
-    setOpen(!open);
+  const toggle = (part: Part, button: HTMLElement): void => {
+    const closes = open === part;
+    pressed.current = { button, fold: closes ? { kind: "collapse" } : { kind: "expand", topBefore: button.getBoundingClientRect().top } };
+    setOpen(closes ? undefined : part);
   };
+  return { open, id, toggle };
+}
+
+function FoldContent<Part extends string>({ fold, part, children }: { readonly fold: Folds<Part>; readonly part: Part; readonly children: ReactNode }) {
+  if (fold.open !== part) return null;
   return (
-    <div className={row ? undefined : "mt-1.5"}>
-      <div className={row ? "flex items-start justify-between gap-2" : undefined}>
-        {row?.lead}
-        <button ref={button} type="button" aria-expanded={open} aria-controls={id} aria-label={open ? hide : show}
-          onClick={toggle} className={`${QUIET_BUTTON} ${row ? "-mr-2 shrink-0" : "-ml-2"}`}>
-          <Icon name="chevronDown" className={`size-3.5 text-ink-400 transition-transform ${open ? "rotate-180" : ""}`} />
-          {row?.label ?? (open ? hide : show)}
-        </button>
-      </div>
-      {open && (
-        <div id={id} className="mt-1 min-w-0 text-sm">
-          {children}
-        </div>
-      )}
+    <div id={`${fold.id}${part}`} className="mt-1 min-w-0 text-sm">
+      {children}
+    </div>
+  );
+}
+
+function FoldChevron({ open }: { readonly open: boolean }) {
+  return <Icon name="chevronDown" className={`size-3.5 text-ink-400 transition-transform ${open ? "rotate-180" : ""}`} />;
+}
+
+/** `Show report`, beside others of its kind under the name it is of, which only its accessible name repeats. */
+function FoldButton<Part extends string>({ fold, part, what, of }: { readonly fold: Folds<Part>; readonly part: Part; readonly what: string; readonly of: string }) {
+  const open = fold.open === part;
+  const label = `${open ? "Hide" : "Show"} ${what}`;
+  return (
+    <button type="button" aria-expanded={open} aria-controls={`${fold.id}${part}`} aria-label={`${label} of ${of}`}
+      onClick={(event) => fold.toggle(part, event.currentTarget)} className={QUIET_BUTTON}>
+      <FoldChevron open={open} />
+      {label}
+    </button>
+  );
+}
+
+/** A fold with a line of its own. */
+function Fold({ show, hide, children }: { readonly show: string; readonly hide: string; readonly children: ReactNode }) {
+  const fold = useFolds<"all">();
+  const open = fold.open !== undefined;
+  return (
+    <div className="mt-1.5">
+      <button type="button" aria-expanded={open} aria-controls={`${fold.id}all`} onClick={(event) => fold.toggle("all", event.currentTarget)}
+        className={`${QUIET_BUTTON} -ml-2`}>
+        <FoldChevron open={open} />
+        {open ? hide : show}
+      </button>
+      <FoldContent fold={fold} part="all">{children}</FoldContent>
     </div>
   );
 }

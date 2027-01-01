@@ -225,4 +225,5 @@ export const panelAnswerFrameSchema = z.object({
   usage: panelTokenUsageSchema.optional(),
   by_model: panelModelUsageSchema.optional(),
   ended_at: z.iso.datetime({ offset: true }).optional(),
+  missing_pictures: z.array(z.object({ name: z.string().max(300).optional(), why: z.string().max(300), place: z.int().min(1).max(20).optional() })).max(20).optional(),
 });

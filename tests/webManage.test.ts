@@ -868,7 +868,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       expect(receiptTitleSh).not.toBe(receiptTitleLa);
 
       // Workspace usage page requests and renders the selected time zone.
-      await settingsPage.goto(`${server.url}/#/manage/usage`, { waitUntil: "networkidle" });
+      await settingsPage.goto(`${server.url}/#/usage`, { waitUntil: "networkidle" });
       await settingsPage.getByText("Tokens count on the day they were used").waitFor();
       expect(requestedUsageTzs).toContain("Asia/Shanghai");
       expect(await settingsPage.locator("code", { hasText: "Asia/Shanghai" }).first().isVisible()).toBe(true);
@@ -1016,7 +1016,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await expect.poll(() => computersSection.textContent()).toContain("2% left");
 
       // Token usage is read again with the Runs, unseen: Reload neither greys out nor says "Reading…".
-      await page.goto(`${server.url}/#/manage/usage`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/#/usage`, { waitUntil: "networkidle" });
       const reload = page.getByRole("button", { name: "Reload" });
       await reload.waitFor();
       await expect.poll(() => reload.isEnabled()).toBe(true);

@@ -17,7 +17,7 @@ import { STEER_FEATURE, type ServerFrame } from "@pier/shared/protocol";
 
 import { diskStore } from "../attachments/store.ts";
 import type { Database } from "../db/client.ts";
-import { attachments, conversations, messages, readStates, runs, savedMessages, tasks, wakeTraces, wakeTraceSources } from "../db/schema.ts";
+import { attachments, conversations, messages, readStates, runs, tasks, wakeTraces, wakeTraceSources } from "../db/schema.ts";
 import { createRealPgDatabase, seedWorkspace, startRun, type RealPgDatabase, type Workspace } from "../db/testing.ts";
 import { ConversationNotFoundError, TryAgainError } from "../errors.ts";
 import { createApp } from "../http/app.ts";
@@ -168,15 +168,6 @@ describe("deleting a thread while others work in it", () => {
     const { outcome } = await whileDeleting(threadId, () => api.markRead(workspace.owner, at, { up_to_seq: 1 }));
     expect(outcome.status).toBe("fulfilled");
     expect(await database.db.select().from(readStates).where(eq(readStates.targetId, threadId))).toEqual([]);
-  });
-
-  it("does not find the message a save waited on, rather than fail on it", async () => {
-    const { threadId, rootId } = await aThread();
-    const { outcome } = await whileDeleting(threadId, async () =>
-      (await api.call<unknown>(workspace.owner.token, "POST", "/api/saved", { body: { message_id: rootId } })).status,
-    );
-    expect(outcome).toEqual({ status: "fulfilled", value: 404 });
-    expect(await database.db.select().from(savedMessages).where(eq(savedMessages.actorId, workspace.ownerId))).toEqual([]);
   });
 
   it("does not find a thread whose references a reader waited on, rather than fail on it", async () => {

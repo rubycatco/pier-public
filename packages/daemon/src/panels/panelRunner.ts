@@ -105,8 +105,8 @@ export function fitStructuredPanelOutput(
   }
 
   const obj: Record<string, unknown> = { ...(parsed as Record<string, unknown>) };
-  for (const key of ["position", "flip_condition", "summary"] as const) {
-    if (typeof obj[key] === "string") obj[key] = clipWellFormed(obj[key], PANEL_LIMITS.summaryLength);
+  if (typeof obj.summary === "string") {
+    obj.summary = clipWellFormed(obj.summary, PANEL_LIMITS.summaryLength);
   }
   if (typeof obj.body === "string") {
     obj.body = clipWellFormed(obj.body, PANEL_LIMITS.bodyLength);

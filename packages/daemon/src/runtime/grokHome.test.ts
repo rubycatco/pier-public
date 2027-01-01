@@ -6,7 +6,7 @@ import { grokRuntime } from "@botiverse/oar/runtimes/grok";
 import { scriptedRuntime, type ScriptedTurn } from "@botiverse/oar/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { grokEnv, grokHome, inPiersGrokHome, prepareGrokHome } from "./grokHome.ts";
+import { grokEnv, grokHome, grokSignInEndsEarly, inPiersGrokHome, prepareGrokHome } from "./grokHome.ts";
 import { loadRuntimeDriver, oarDriver } from "./oarAdapter.ts";
 import type { OpenSessionOptions, RuntimeDriver } from "./runtimeSession.ts";
 
@@ -96,15 +96,20 @@ describe("what Grok's processes are given", () => {
     expect(Object.keys(seen).toSorted()).toEqual(["accountUsage", "authStatus", "installation", "listModels", "login", "session"]);
     for (const env of Object.values(seen)) expect(env).toMatchObject(grokEnv(pierHome));
     expect(seen.session).toMatchObject({ PIER_RUN_ID: "run" });
+
+    // What a listing is given besides reaches the check of the sign-in too: that one starts Grok first, and so renews it.
+    await driver.listModels?.(process.cwd(), grokSignInEndsEarly(1_800_001));
+    for (const env of [seen.authStatus, seen.listModels]) expect(env).toMatchObject({ ...grokEnv(pierHome), GROK_AUTH_EARLY_INVALIDATION_SECS: "1801" });
   });
 });
 
-/** What Pier's list says of a Grok that lists a model, and says `status` of its sign-in. */
-const listedBy = (status: AuthStatus) => {
+/** What Pier's list says of a Grok that lists a model, and says `status` of its sign-in, and `then` when asked again. */
+const listedBy = (status: AuthStatus, then = status) => {
+  const says = [status];
   const runtime: Runtime = {
     ...scriptedRuntime({ id: "grok", turn: () => {} }),
     installation: async () => ({ kind: "available", via: "executable", command: "/nowhere/grok", version: "1.0.116" }),
-    authStatus: async () => status,
+    authStatus: async () => says.pop() ?? then,
     listModels: async () => ({ kind: "ok", models: [{ id: "grok-4.6" }] }),
   };
   return oarDriver(inPiersGrokHome(runtime, pierHome)).listModels?.(process.cwd());
@@ -113,6 +118,10 @@ const listedBy = (status: AuthStatus) => {
 describe("the models of a Grok", () => {
   it("are none while it is signed in nowhere, though Grok lists some, so that the computer is given no work for it", async () => {
     expect(await listedBy({ kind: "logged_out", source: "grok models" })).toEqual({ status: "unavailable", reason: "It is not logged in on this computer.", signed_out: true });
+  });
+
+  it("are Grok's own when it has just renewed its sign-in, which it calls signed out that once", async () => {
+    expect(await listedBy({ kind: "logged_out", source: "grok models" }, { kind: "logged_in", source: "grok models" })).toMatchObject({ status: "ok", models: [{ id: "grok-4.6" }] });
   });
 
   it("are Grok's own when it is signed in, or does not say, as with an API key", async () => {

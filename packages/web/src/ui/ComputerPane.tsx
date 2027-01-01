@@ -46,6 +46,7 @@ import { NOTE, useKeepRunner, useRefresh } from "./ManageShared.tsx";
 import { messageOf, useActors, useRunners, useServerVersion, useSession } from "./session.ts";
 import { usePane } from "./PaneContext.ts";
 import { SidePane } from "./SidePane.tsx";
+import { TaskSharing } from "./TaskSharing.tsx";
 import { Who } from "./Who.tsx";
 
 export function useAgentChanges(runner: RunnerDto) {
@@ -117,7 +118,7 @@ export function ComputerPane({ runnersQuery, onFilter, ...work }: Work & {
           </>
         ) : (
           <ComputerDetails
-            runner={runner} usage={runnersQuery.data?.usage ?? []}
+            runner={runner} runners={runnersQuery.data?.runners ?? []} usage={runnersQuery.data?.usage ?? []}
             onFilterAgents={onFilter ? () => onFilter(runner.id) : undefined} {...work}
           />
         )}
@@ -136,6 +137,7 @@ function quiet(group: ComputerRuntimeSlotGroup): boolean {
 
 function ComputerDetails({
   runner,
+  runners,
   agents,
   runs,
   queued,
@@ -145,6 +147,7 @@ function ComputerDetails({
   onFilterAgents,
 }: Work & {
   readonly runner: RunnerDto;
+  readonly runners: readonly RunnerDto[];
   readonly usage: readonly CachedRuntimeUsageDto[];
   readonly onFilterAgents: (() => void) | undefined;
 }) {
@@ -384,7 +387,9 @@ function ComputerDetails({
         )}
       </div>
 
-      {/* The one setting: how many Task turns each runtime may run at once. */}
+      <TaskSharing runner={runner} runners={runners} />
+
+      {/* How many Task turns each runtime may run at once. */}
       <form className="flex flex-wrap items-center gap-x-2.5 gap-y-2 border-t border-hairline pt-3" onSubmit={saveSlots}>
         <label className="flex flex-wrap items-center gap-2 text-xs font-medium text-ink-700 dark:text-ink-300">
           <span>Task slots per runtime</span>

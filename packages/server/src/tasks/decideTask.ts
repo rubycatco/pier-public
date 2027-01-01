@@ -8,7 +8,7 @@
  * displays.
  *
  * Each decision is a row of `task_decisions` (`decision`: `approved` / `declined`): the Task, the request text (its
- * note at the time), the requester (its assignee at the time), who decided, when, and a note (a condition
+ * note at the time), the requester (whoever asked it), who decided, when, and a note (a condition
  * when approving, a reason when declining). Either way the Task returns to `in_progress`, unless it asks something else
  * too, the workroom gets `approved: <request>` or `declined: <request> (reason: …)`, and the assignee is woken; after a
  * decline it finds another way. Resuming the Task directly also returns it to work, but is not a decision and leaves no
@@ -87,7 +87,8 @@ export async function decideTask(
     taskId: task.id,
     decision,
     request: ask.note,
-    requestedBy: task.assigneeId,
+    // Its assignee, for a request from before who asked was kept.
+    requestedBy: ask.byId ?? task.assigneeId,
     decidedBy: actor.id,
     note: body.note ?? null,
   });
@@ -100,7 +101,7 @@ export async function decideTask(
     carriedOut = await doWhatWasAsked(tx, actor, asked, ask.eventId, context);
   }
   const outcome = carriedOut === undefined ? "" : `\n\n${carriedOut.done ? "Done" : "Not done"}: ${carriedOut.said}`;
-  const change = await updateTask(tx, actor, ref, { status: "in_progress" }, { lead: `${decision}${askNamed(open, ask)}${ask.note === null ? "" : `: ${ask.note}`}${why}${outcome}`, settles: ask });
+  const change = await updateTask(tx, actor, ref, { status: "in_progress" }, { lead: `${decision}${askNamed(open, ask)}${ask.note === null ? "" : `: ${ask.note}`}${why}${outcome}`, settles: { ask, as: decision, words: body.note } });
   return { ...change, carriedOut };
 }
 

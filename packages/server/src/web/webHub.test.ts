@@ -514,6 +514,18 @@ describe("a new record of what messages led to", () => {
   });
 });
 
+describe("news of pull requests and issues (T-2720)", () => {
+  it("is announced to the owner alone, without saying of what", async () => {
+    const owner = await connect({ token: workspace.owner.token });
+    const agent = await connect({ token: workspace.agent.token });
+    hub.githubChanged();
+    await eventually(() => events(owner).length > 0);
+    await settle();
+    expect(events(owner)).toEqual([{ type: "github:updated" }]);
+    expect(events(agent)).toEqual([]);
+  });
+});
+
 describe("a browser's connection", () => {
   it("is pinged, has its own pings answered, and is kept while the page answers", async () => {
     const client = await connect({ token: workspace.owner.token });

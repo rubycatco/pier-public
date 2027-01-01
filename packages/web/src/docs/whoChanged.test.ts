@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { docBlocks } from "./docBlocks.ts";
+import { docBlocks } from "@pier/editor/docBlocks";
 import { whoChanged } from "./whoChanged.ts";
 
 const content = "# Plan\n\nFirst.\n\nSecond.\n\n- One\n- Two\n";

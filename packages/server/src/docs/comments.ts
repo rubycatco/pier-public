@@ -72,8 +72,6 @@ export function isDocVersionOrStatusEventSql(docIdExpr: SQL | AnyColumn): SQL {
   return sql`(${messages.kind} = 'event' AND (
     ${messages.metadata} ? ${DOC_STATUS_EVENT_KEY}
     OR ${messages.convSeq} = ANY(ARRAY(SELECT ${docVersions.eventSeq} FROM ${docVersions} WHERE ${docVersions.docId} = ${docIdExpr}))
-    OR ${messages.content} ~ '^Settled D-[0-9]+ at version [0-9]+$'
-    OR ${messages.content} ~ '^D-[0-9]+ is working again$'
   ))`;
 }
 
@@ -358,7 +356,7 @@ async function advanceHumanDocSeen(
             and(
               eq(messages.conversationId, doc.conversation_id),
               eq(messages.kind, "event"),
-              sql`(${messages.metadata}->>${DOC_STATUS_EVENT_KEY} = 'settled' OR ${messages.content} ~ '^Settled D-[0-9]+ at version [0-9]+$')`,
+              sql`${messages.metadata}->>${DOC_STATUS_EVENT_KEY} = 'settled'`,
               sql`${messages.convSeq} > ${shownRow.seq}`,
               nextVersionSeq === null ? undefined : sql`${messages.convSeq} < ${nextVersionSeq}`,
             ),

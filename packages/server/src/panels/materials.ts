@@ -1,7 +1,6 @@
 /**
  * Trusted static material assembly, scope-checked reference expansion (`sameRoot || everyoneSees`), external URL
- * disclosure (`Not fetched: ...`), and deterministic Markdown synthesis for isolated `review` panels (T-1229). Cards of
- * the retired `pier discuss` (T-1397) still read through `panelConclusionOf`.
+ * disclosure (`Not fetched: ...`), and deterministic Markdown synthesis for isolated `review` panels (T-1229).
  */
 
 import { createHash } from "node:crypto";
@@ -12,6 +11,7 @@ import { alias } from "drizzle-orm/pg-core";
 import {
   docNumberOf,
   docRef,
+  PANEL_KINDS,
   PANEL_LIMITS,
   taskNumberOf,
   taskRef,
@@ -34,10 +34,16 @@ export function panelConclusionOf(metadata: Readonly<Record<string, unknown>>): 
   const value = metadata[PANEL_CONCLUSION_KEY];
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
-  return typeof record.panel_id === "string" && (record.kind === "discuss" || record.kind === "review" || record.kind === "consult")
-    ? (value as PanelConclusionDto)
-    : undefined;
+  return typeof record.panel_id === "string" && (PANEL_KINDS as readonly unknown[]).includes(record.kind) ? (value as PanelConclusionDto) : undefined;
 }
+
+/** Whether a message is the card of a panel of any kind: what models found that Pier called in. */
+export const isPanelCard = (metadata: Readonly<Record<string, unknown>>): boolean => panelConclusionOf(metadata) !== undefined;
+
+/** Whether a message is what models called with `pier exec` reported. */
+export const isExecReport = (metadata: Readonly<Record<string, unknown>>): boolean => panelConclusionOf(metadata)?.kind === "exec";
+/** The same of a row of `messages`. */
+export const execReportInSql = sql`${messages.metadata} -> ${PANEL_CONCLUSION_KEY}::text ->> 'kind' = 'exec'`;
 
 const [U_RE, H_RE, C_RE, G_RE, GQ_RE, AS_RE] = [/https?:\/\//gi, /[\s<>"`|\\\u3000]/u, /[\u3001\u3002\u3008-\u3011\u3014-\u301f\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f]/u, /(?:\[!)?\[[^[\]\r\n]*\]\([ \t]*<?https?:\/\//iy, /'[,;|]*'https?:\/\//iy, /(?:(?:!|\[!)?\[[^[\]\r\n]*\]\([ \t]*<?|\([ \t]*<?|<)?https?:\/\//iy];
 const [clP, isHs] = [(u: string): string => { let e = u.length; while (e > 0 && ".,;:!?".includes(u[e - 1]!)) e -= 1; return e === u.length ? u : u.slice(0, e); }, (c?: string) => c === " " || c === "\t"];
@@ -125,11 +131,12 @@ export interface LoadedGuide {
 
 const guideHome = alias(conversations, "panel_guide_home");
 
-/** Loads the root channel's bound guide Doc if visible to `actorId`, unarchived, and in-scope. */
+/** Loads the root channel's bound guide Doc if visible to `actorId`, unarchived, and in-scope: at most `length` characters of it. */
 export async function loadChannelGuideForPanel(
   executor: DbPool | DbTx,
   actorId: string,
   conversationId: string,
+  length: number = PANEL_LIMITS.guideLength,
 ): Promise<LoadedGuide | null> {
   const [bound] = await executor
     .select({ rootId: root.id, guideDocId: root.guideDocId })
@@ -165,7 +172,7 @@ export async function loadChannelGuideForPanel(
   return {
     ref: { doc: docRef(doc.number), version: doc.version },
     title: doc.title,
-    content: clipMaterial(ver.content, PANEL_LIMITS.guideLength).text,
+    content: clipMaterial(ver.content, length).text,
   };
 }
 
@@ -479,8 +486,6 @@ function modelLabel(run: PanelModelRunDto): string {
 function subjectHeaderLine(subject: PanelSubjectDto): string {
   const guidePart = subject.guide ? ` · guide ${subject.guide.doc} v${subject.guide.version}` : "";
   switch (subject.kind) {
-    case "message":
-      return `Target: ${subject.source_target}${guidePart}`;
     case "plan_message":
       return `Plan review: ${subject.source_ref}${subject.truncated ? " (plan truncated)" : ""}${guidePart}`;
     case "plan_doc":
@@ -492,8 +497,8 @@ function subjectHeaderLine(subject: PanelSubjectDto): string {
       const trunc = subject.diff_truncated ? " · Diff truncated" : "";
       return `Static diff review: ${subject.repo} ${range}${baseRef}${pr}${trunc} · Tests not executed${guidePart}`;
     }
-    case "question":
-      return `Consult in ${subject.channel}: ${subject.advisors.map((advisor) => advisor.name).join(", ")}`;
+    case "exec":
+      return `${subject.code === undefined ? "No code" : `${subject.code.repo} at ${subject.code.commit.slice(0, 10)}`}${guidePart}`;
   }
 }
 

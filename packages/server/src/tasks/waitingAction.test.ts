@@ -198,6 +198,14 @@ describe("asking an owner to approve what the server is to do", () => {
       missing.error?.code,
       missing.error?.message.replace("no-such-channel", "<name>"),
     ]);
+    // A line of its own there could stand in for those the server writes after it.
+    for (const more of [{ model: "gpt\n```mermaid" }, { effort: "high\r- runner: another" }, { model: "gpt\u2028x" }, { model: "gpt\u202ex" }]) {
+      const [field] = Object.keys(more);
+      for (const action of [createAgent(fresh("a"), more), { kind: "update_agent", handle: member.handle, ...more }]) {
+        const refused = await ask(admin, action);
+        expect([refused.status, refused.error?.message]).toEqual([400, expect.stringContaining(field!)]);
+      }
+    }
     // One it sees is not named in a request that the Task's audience reads: it adds the agent itself afterwards.
     expect((await ask(admin, createAgent(fresh("a"), { channels: [seen.name] }))).error?.message).toContain("pier channels add");
   });
@@ -321,6 +329,8 @@ describe("changing an agent", () => {
     // Moved and changed together: a Run it did not have when asked refuses the move, and the model stays too.
     const both = (await ask(admin, { kind: "update_agent", handle: target.handle, model: "sonnet", runner: other.name })).body.task;
     expect(both.waiting_note).toContain(`- runner: laptop-${workspace.owner.handle} → ${other.name}`);
+    // What the move leaves behind, and that the computer left still reaches the memory for it, is there to approve.
+    expect(both.waiting_note).toMatch(/- what stays on laptop-.*: the Tasks it has begun in a worktree there, .* still reads and saves its memory, until 7 days after /u);
     expect(both.waiting_note).toContain("- Runs it ends: none (it has no Run now).");
     const late = await database.db.transaction((tx) => startRun(tx, workspace, { status: "idle" }));
     await approve(workspace.owner, both);
@@ -405,6 +415,13 @@ describe("pausing and resuming a runner", () => {
     expect(reason.length).toBeLessThanOrEqual(RUNNER_PAUSE_LIMITS.reason);
     expect(reason).toMatch(new RegExp(`… \\(asked by @${admin.handle}, approved by @${workspace.owner.handle}\\)$`));
     expect(pauseChanges[0]).toMatchObject({ kind: "paused", pause: { reason } });
+  });
+
+  it("takes a reason of several lines, and still says after it whom the pause stops", async () => {
+    const reason = "The disk is full:\n```mermaid\n%% nothing else";
+    const { waiting_note: note } = (await ask(admin, { kind: "pause_runner", runner: other.name, reason })).body.task;
+    expect(note).toContain(`- reason: ${reason}\n- agents on it: `);
+    expect(note).toContain("\n- Runs on it now: ");
   });
 
   it("says when the agent that asks is on the runner it pauses", async () => {

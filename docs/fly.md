@@ -1,6 +1,8 @@
 # One Fly server and several Macs
 
-This is how we run Pier. One always-on Fly Machine serves the web app and holds the connections to three Macs. Fly Managed Postgres stores messages, Tasks, Docs, permissions and attachment records. A volume holds the agents’ memory repositories. A private Tigris bucket holds the attachment bytes. Each Mac runs the packaged daemon under launchd with its own runtime logins. If one Mac goes to sleep, its work waits and the others keep going. If you have not run Pier before, try it on [one computer with Docker](self-hosting.md) first.
+One always-on Fly Machine serves the web app and holds the connections to your Macs. Fly Managed Postgres stores messages, Tasks, Docs, permissions and attachment records. A volume holds the agents’ memory repositories. A private Tigris bucket holds the attachment bytes. Each Mac runs the packaged daemon under launchd with its own runtime logins. If one Mac goes to sleep, its work waits and the others keep going. If you have not run Pier before, try it on [one computer with Docker](self-hosting.md) first.
+
+We run Pier this way ourselves, except for the database: in December 2026 we moved ours from Fly Managed Postgres to another provider. The `fly mpg` steps below are for Fly Managed Postgres. With another provider, store its connection string as the app’s `DATABASE_URL` secret and use [its own backup and restore](#back-up-all-three-stores).
 
 The server routes work to connected computers in memory. Keep **one** server Machine. Add computers to run more agents. The example below starts a **new** workspace from the [public source](https://github.com/rubycatco/pier-public). Use a fresh OS account for the first Mac if it already runs another Pier workspace. The cloud resources and recovery copies incur charges.
 
@@ -100,6 +102,8 @@ Check that `local` is online and that `kit` [replies in a thread](../README.md#q
 **Second and third Macs.** On each Mac, check Git and a signed-in runtime. Use **Computers → Add a computer** and [run the command it shows](computers.md#installing-the-cli-from-pier). Confirm that Mac’s code, give it a distinct name and check it comes online. Assign an agent to it in **Manage → Agents**. Check each agent with a mention. The web installer records each computer’s own credentials in `~/.pier/runner.json`.
 
 ## Back up all three stores
+
+The database commands here are for Fly Managed Postgres. With another provider, use its backup and restore in their place. The steps for the volume and the bucket are the same.
 
 Before a migration, schedule downtime and suspend deployments. Pause the computers, let active turns finish and close clients. Record the release, image digest, cluster ID and each [memory repository](running-agents.md#memory)’s `main` ref. Get the Machine ID from `fly status --app "$APP"` and volume ID from `fly volumes list --app "$APP"`. Disable autostart so a connection cannot wake the Machine while you copy the data. Check each command succeeds before continuing.
 

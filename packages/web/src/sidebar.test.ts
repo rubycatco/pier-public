@@ -274,7 +274,6 @@ describe("sidebarFooterPlaces", () => {
       { kind: "scheduled", href: "#/scheduled", label: "Scheduled", open: false },
       { kind: "computers", href: "#/computers", label: "Computers", open: false },
       { kind: "usage", href: "#/usage", label: "Token usage", open: false },
-      { kind: "recap", href: "#/recap", label: "Day recap", open: false },
       { kind: "manage", href: "#/manage", label: "Manage", open: false },
       { kind: "settings", href: "#/settings", label: "Settings", open: false },
     ]);
@@ -654,7 +653,6 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
     expect(mobileNavActiveTab({ kind: "manage" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "computers" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "usage", filters: {} })).toBe("more");
-    expect(mobileNavActiveTab({ kind: "recap" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "scheduled", filters: {} })).toBe("more");
   });
 

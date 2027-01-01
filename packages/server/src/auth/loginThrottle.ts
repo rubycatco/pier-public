@@ -6,6 +6,9 @@
  * - after `overall` failures in the window, across all handles (guessing at
  *   many handles, or at ones that do not exist), every password sign-in is;
  * - at most `concurrent` passwords are checked at once.
+ * A browser the person has signed in with before (knownBrowsers.ts) has a count of its own, with the same `perHandle`
+ * limit, and neither of the first two refuses it: otherwise what others type would keep the person out. Its failures
+ * still go into the overall count, and its success clears its own count only, so nobody else gets a guess more.
  * Signing in with an API token is not limited: a token is not guessed. The code
  * of two-factor sign-in is, on either way in, and so is the password checked
  * again to turn two-factor sign-in on (auth/twoFactor.ts).
@@ -22,14 +25,16 @@ export interface LoginThrottle {
    * Checks a password for `handle` with `verify` unless a limit refuses it, and
    * records the outcome: true clears the handle's failures, false is one more,
    * undefined neither (the password was right but a code is still to come).
+   * `browser` is the id of a browser known to be that person's: its count is used instead of the handle's.
    * Returns undefined when it went ahead, or else in how many seconds to try again.
    */
-  attempt(handle: string, verify: () => Promise<boolean | undefined>): Promise<number | undefined>;
+  attempt(handle: string, verify: () => Promise<boolean | undefined>, browser?: string): Promise<number | undefined>;
 }
 
 export function loginThrottle(limits: ThrottleLimits = LOGIN_LIMITS): LoginThrottle {
-  /** Times of recent failures, oldest first: for each handle, and for all of them. */
+  /** Times of recent failures, oldest first: for each handle, for each known browser, and for all of them. */
   const byHandle = new Map<string, number[]>();
+  const byBrowser = new Map<string, number[]>();
   let overall: number[] = [];
   let checking = 0;
 
@@ -41,14 +46,15 @@ export function loginThrottle(limits: ThrottleLimits = LOGIN_LIMITS): LoginThrot
   };
 
   return {
-    async attempt(handle, verify) {
+    async attempt(handle, verify, browser) {
+      const [counts, whose] = browser === undefined ? [byHandle, handle] : [byBrowser, browser];
       const now = Date.now();
       overall = recent(overall, now);
-      const mine = recent(byHandle.get(handle) ?? [], now);
-      if (mine.length === 0) byHandle.delete(handle);
-      else byHandle.set(handle, mine);
+      const mine = recent(counts.get(whose) ?? [], now);
+      if (mine.length === 0) counts.delete(whose);
+      else counts.set(whose, mine);
 
-      const refusal = wait(mine, limits.perHandle, now) ?? wait(overall, limits.overall, now);
+      const refusal = wait(mine, limits.perHandle, now) ?? (browser === undefined ? wait(overall, limits.overall, now) : undefined);
       if (refusal !== undefined) return refusal;
       if (checking >= limits.concurrent) return 1;
 
@@ -56,10 +62,10 @@ export function loginThrottle(limits: ThrottleLimits = LOGIN_LIMITS): LoginThrot
       try {
         const outcome = await verify();
         if (outcome === true) {
-          byHandle.delete(handle);
+          counts.delete(whose);
         } else if (outcome === false) {
           const at = Date.now();
-          byHandle.set(handle, [...(byHandle.get(handle) ?? []), at]);
+          counts.set(whose, [...(counts.get(whose) ?? []), at]);
           overall.push(at);
         }
         return undefined;

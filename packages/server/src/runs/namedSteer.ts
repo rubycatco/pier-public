@@ -21,7 +21,9 @@ import { markdownRefs } from "../refs/markdownRefs.ts";
 import type { ChoosingAgent } from "./accountChoice.ts";
 import { namedElsewhere } from "./namedElsewhere.ts";
 import type { AdmittedRun } from "./runLifecycle.ts";
-import { stillPicks } from "./stillStands.ts";
+import { modelOfRun } from "./liveRun.ts";
+import { choiceIn, startedWithColumns } from "../tasks/taskModel.ts";
+import { stillPicks, stillWrites } from "./stillStands.ts";
 
 /** What tells whether a Run may be told more. */
 export interface SteeredRun extends AdmittedRun, ChoosingAgent {
@@ -61,7 +63,7 @@ async function steerInto({ db, steers, send }: SteerDeps, sent: MessageDto): Pro
   ];
   if (numbers.length === 0) return;
   const running = await db
-    .select({ runId: runs.id, runnerId: runs.runnerId, runtime: runs.runtime, credentialKey: runs.credentialKey, startedAt: runs.startedAt, claudeAccounts: actors.claudeAccounts, model: actors.model, agentId: actors.id, handle: actors.handle, workroomId: tasks.workroomConversationId, pending: runs.pendingDeliveries })
+    .select({ runId: runs.id, runnerId: runs.runnerId, runtime: runs.runtime, credentialKey: runs.credentialKey, startedAt: runs.startedAt, claudeAccounts: actors.claudeAccounts, model: modelOfRun, startedWith: startedWithColumns, agentId: actors.id, handle: actors.handle, workroomId: tasks.workroomConversationId, pending: runs.pendingDeliveries })
     .from(tasks)
     .innerJoin(runs, and(eq(runs.taskId, tasks.id), eq(runs.agentId, tasks.assigneeId), eq(runs.targetConversationId, tasks.workroomConversationId)))
     .innerJoin(actors, eq(actors.id, runs.agentId))
@@ -71,7 +73,7 @@ async function steerInto({ db, steers, send }: SteerDeps, sent: MessageDto): Pro
     // A turn the runtime began itself, with nothing of Pier's in flight, is left alone: the next delivery lists it.
     const inFlight = run.pending[run.workroomId];
     // oxlint-disable-next-line no-await-in-loop -- as below.
-    if (inFlight === undefined || !(await steers(run))) continue;
+    if (inFlight === undefined || !(await steers({ ...run, needs: choiceIn(run.startedWith) }))) continue;
     // oxlint-disable-next-line no-await-in-loop -- one Run after the other, each with its own lock.
     const steered = await steerOne(db, run, sent.id, inFlight);
     if (steered === undefined) continue;
@@ -107,6 +109,8 @@ async function steerOne(
       const [now] = await tx.select({ status: runs.status, pending: runs.pendingDeliveries }).from(runs).where(eq(runs.id, run.runId)).for("update");
       const there = now?.pending[run.workroomId];
       if (now === undefined || !atWork(now.status) || there === undefined || !(await stillPicks(tx, run.agentId, run.claudeAccounts))) return "no";
+      // One that makes way for another model is told no more of what is said elsewhere (makeWay.ts): the next Run is.
+      if (!(await stillWrites(tx, run.runId))) return "no";
       const ids = [...new Set(listed.ids)];
       const held = await tx.select({ id: messages.id }).from(messages).where(inArray(messages.id, ids)).orderBy(asc(messages.id)).for("key share");
       if (held.length !== ids.length) return "again";

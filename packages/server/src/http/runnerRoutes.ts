@@ -52,8 +52,8 @@ export function serveRunners(
     const runnerId = c.req.param("id").toLowerCase();
     if (!isUuid(runnerId)) throw new RunnerNotFoundError("No such computer.");
     const save = () => updateRunner(db, c.var.actor, runnerId, changes, liveness);
-    // The dispatcher keeps to both, and learns of them in order with its passes.
-    const updated = (changes.runtime_change || changes.claude_default_account !== undefined) && runnerPauses ? await runnerPauses.changeRuntimeInOrder(save) : await save();
+    // The dispatcher keeps to these, and learns of them in order with its passes.
+    const updated = (changes.runtime_change || changes.claude_default_account !== undefined || changes.open !== undefined) && runnerPauses ? await runnerPauses.changeRuntimeInOrder(save) : await save();
     onRunnerChanged?.();
     return c.json(updated);
   });

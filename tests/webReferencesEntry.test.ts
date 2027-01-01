@@ -74,12 +74,6 @@ describeWeb("References entries in WebKit", () => {
       expect(page.url()).toBe(`${server.url}/#/t/${task.ref}`);
       expect((await page.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
 
-      // The retired Map's address (T-1210) opens the conversation, with no way back to a Map.
-      await page.goto(`${server.url}/#/t/${task.ref}?v=links`, { waitUntil: "networkidle" });
-      await page.locator(stripEntry).waitFor();
-      await page.getByText("Workroom note 40.").first().waitFor();
-      expect(await page.getByRole("button", { name: "Map", exact: true }).count()).toBe(0);
-
       // The Task in a channel's side pane: on a phone the header keeps the Task's number, its status, More and Close,
       // and the count is the first item of More (T-853).
       await page.goto(`${server.url}/#/c/${workspace.channelName}?task=${task.ref}`, { waitUntil: "networkidle" });
@@ -121,11 +115,6 @@ describeWeb("References entries in WebKit", () => {
       expect(await desk.locator(`[data-referenced-in="${doc.ref}"]`).count()).toBe(1);
       expect(await listedFrom(desk, docEntry)).toEqual([`${channel}:${citing}`]);
       expect(desk.url()).toBe(`${server.url}/#/d/${doc.ref}`);
-
-      // The retired Map's address (T-1210) opens the text, its references at the end, with no way to a Map.
-      await desk.goto(`${server.url}/#/d/${doc.ref}?v=links`, { waitUntil: "networkidle" });
-      await desk.locator(`[data-referenced-in="${doc.ref}"]`).waitFor();
-      expect(await desk.getByRole("link", { name: "Map", exact: true }).count()).toBe(0);
 
       // The Docs index fills a wide screen: the list is no longer held to 67rem.
       await desk.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });

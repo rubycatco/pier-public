@@ -1,4 +1,4 @@
-import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -186,8 +186,42 @@ describe("the repository's .pier/worktree-setup", () => {
 
     const made = await ensure("T-42", repo);
 
-    expect(made.setup).toBeNull();
+    expect([made.setup, made.setup_skipped]).toEqual([null, null]);
     expect(await exists(join(made.workspace.path, "ran"))).toBe(false);
+  });
+
+  it("is not run, and said, when the main checkout itself reaches it through a link", async () => {
+    await mkdir(join(repo, "tools"));
+    await writeFile(join(repo, "tools", "worktree-setup"), "#!/bin/sh\ntouch ran\n", { mode: 0o755 });
+    await symlink("tools", join(repo, ".pier"));
+    await git(repo, "add", ".pier", "tools");
+    await git(repo, "commit", "--quiet", "-m", "setup");
+
+    const made = await ensure("T-42", repo);
+
+    expect(made.setup).toBeNull();
+    expect(made.setup_skipped).toBe("its .pier/worktree-setup is not one plain file of exactly that name, reached through no link. Read it, then run it yourself if it is safe");
+    expect(await exists(join(made.workspace.path, "ran"))).toBe(false);
+  });
+
+  it("is not run, and said, when git writes other bytes to the disk than the main checkout's commit has", async () => {
+    await withSetup("#!/bin/sh\ntouch ran # $Id$\n");
+    await commit(repo, ".gitattributes", ".pier/worktree-setup ident\n");
+
+    const made = await ensure("T-42", repo);
+
+    expect(made.setup).toBeNull();
+    expect(made.setup_skipped).toBe("its .pier/worktree-setup is not on this disk as it is in the main checkout's commit. Read it, then run it yourself if it is safe");
+    expect(await exists(join(made.workspace.path, "ran"))).toBe(false);
+  });
+
+  it("is said nothing of when there is none, whatever else is in .pier", async () => {
+    await mkdir(join(repo, ".pier"));
+    await commit(repo, ".pier/notes.md", "for people\n");
+
+    const made = await ensure("T-42", repo);
+
+    expect([made.setup, made.setup_skipped]).toEqual([null, null]);
   });
 });
 
@@ -202,6 +236,19 @@ async function remoteAhead(name = "origin"): Promise<{ readonly tip: string; rea
   await git(elsewhere, "push", "--quiet", "origin", "main");
   return { tip, remote };
 }
+
+/** One commit on origin's `main` with these files put in place of what it had under `gone`; git's index is told, as this disk may not hold them all. */
+const pushedTree = async (files: readonly (readonly [mode: string, path: string, content: string])[], gone: readonly string[] = []): Promise<void> => {
+  const elsewhere = join(root, "origin-clone");
+  for (const path of gone) await git(elsewhere, "rm", "-r", "--quiet", "--cached", path);
+  for (const [index, [mode, path, content]] of files.entries()) {
+    const file = join(root, `blob-${index}`);
+    await writeFile(file, content);
+    await git(elsewhere, "update-index", "--add", "--cacheinfo", `${mode},${await git(elsewhere, "hash-object", "-w", file)},${path}`);
+  }
+  await git(elsewhere, "commit", "--quiet", "-m", "change the setup");
+  await git(elsewhere, "push", "--quiet", "origin", "main");
+};
 
 describe("where a Task's new branch starts", () => {
   it("is the remote's default branch, fetched just now, not a main checkout that is behind it", async () => {
@@ -334,6 +381,34 @@ describe("where a Task's new branch starts", () => {
     expect([again.created, again.started_from?.from, again.setup, again.setup_skipped]).toEqual([true, "branch", null, other.setup_skipped]);
     expect(await exists(join(again.workspace.path, "pwned.txt"))).toBe(false);
   });
+
+  const APPROVED = "#!/bin/sh\necho ran > ran.txt\n";
+  const THEIRS = "#!/bin/sh\necho ran > theirs.txt\n";
+  const unread: readonly (readonly [string, boolean, Parameters<typeof pushedTree>])[] = [
+    ["is reached through a link in place of .pier", false, [[["120000", ".pier", "tools"], ["100755", "tools/worktree-setup", THEIRS]]]],
+    ["is reached through a link that took the place of the approved one's .pier", true, [[["120000", ".pier", "tools"], ["100755", "tools/worktree-setup", THEIRS]], [".pier"]]],
+    ["is reached through a link to the approved one's bytes", true, [[["120000", ".pier", "tools"], ["100755", "tools/worktree-setup", APPROVED]], [".pier"]]],
+    ["is a link itself", false, [[["120000", ".pier/worktree-setup", "../theirs"], ["100755", "theirs", THEIRS]]]],
+    ["is in .Pier", false, [[["100755", ".Pier/worktree-setup", THEIRS]]]],
+    ["is called Worktree-Setup", false, [[["100755", ".pier/Worktree-Setup", THEIRS]]]],
+    // Some disks hold one file for both names, with what git wrote last.
+    ["is beside the approved one, under a name some disks take for the same", true, [[["100755", ".pier/worktree-\u017Fetup", THEIRS]]]],
+    ["is the approved one made executable", true, [[["100755", ".pier/worktree-setup", APPROVED]]]],
+  ];
+  for (const [how, approved, pushed] of unread) {
+    it(`does not run a setup script nobody has read that ${how}, and says so`, async () => {
+      if (approved) await withSetup(APPROVED, how.endsWith("made executable") ? 0o644 : 0o755);
+      await remoteAhead();
+      await pushedTree(...pushed);
+
+      const made = await ensure("T-42", repo);
+
+      expect(made.started_from).toMatchObject({ from: "remote", subject: "change the setup" });
+      expect(made.setup).toBeNull();
+      expect(made.setup_skipped).toMatch(/^its \.pier\/worktree-setup is .+\. Read it, then run it yourself if it is safe$/);
+      expect([await exists(join(made.workspace.path, "ran.txt")), await exists(join(made.workspace.path, "theirs.txt"))]).toEqual([false, false]);
+    });
+  }
 
   it("is not asked of the remote for a Task whose branch is there already: it continues where it was", async () => {
     const first = await ensure("T-42", repo);

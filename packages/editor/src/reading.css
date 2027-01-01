@@ -1,0 +1,147 @@
+/* A long text as it is read, and the editor over the block being written, which has to look the same. */
+/* The masthead and article share a measure, with room for comment markers alongside. */
+.doc-prose {
+  @apply mx-auto max-w-[43rem] font-reading text-[15px] leading-relaxed text-ink-900 dark:text-ink-100;
+  text-autospace: normal;
+}
+.doc-prose .markdown {
+  line-height: inherit;
+}
+.doc-prose .markdown > * + * {
+  margin-top: .75rem;
+}
+.doc-prose .markdown li + li {
+  margin-top: .25rem;
+}
+.doc-prose .markdown li::marker {
+  @apply text-ink-400 dark:text-ink-500;
+}
+.doc-prose .markdown strong {
+  @apply font-semibold text-ink-950 dark:text-ink-50;
+}
+.doc-prose .markdown :is(h1, h2, h3) {
+  @apply title-type mt-6 leading-snug text-ink-950 dark:text-ink-50;
+}
+.doc-prose .markdown > :is(h1, h2, h3, h4, h5, h6) + * {
+  margin-top: 0.6em;
+}
+.doc-prose .markdown > :first-child {
+  margin-top: 0;
+}
+.doc-prose .markdown > h1 + h2 {
+  @apply mt-2.5 md:mt-3.5;
+}
+.doc-prose .markdown h1 {
+  @apply text-2xl leading-snug text-balance;
+}
+.doc-prose .markdown > h2 {
+  @apply text-xl leading-snug;
+}
+.doc-prose .markdown h3 {
+  @apply text-[17px];
+}
+/*
+ * Opening status / conclusion / next-step summary callouts (either the very first block
+ * or immediately following a leading H1, as in D-1, D-7 and D-18).
+ */
+.doc-prose .markdown > blockquote:first-child,
+.doc-prose .markdown > h1:first-child + blockquote {
+  @apply rounded-xl border-l-0 bg-ink-50 px-4 py-3 text-sm leading-relaxed text-ink-800 dark:bg-ink-800 dark:text-ink-100;
+}
+/*
+ * Keep multi-column tables readable on narrow viewports by scrolling horizontally inside
+ * the table box rather than crushing CJK columns into 1-character vertical strips.
+ */
+.doc-prose .markdown table {
+  @apply text-[0.875rem] leading-[1.65];
+}
+.doc-prose .markdown :is(th, td) {
+  @apply px-2.5 py-1.5 align-top;
+  min-width: 5.5rem;
+}
+.doc-prose .markdown table:has(th:nth-child(4)) :is(th, td) {
+  min-width: 8.5rem;
+}
+.doc-prose :is(code, pre) {
+  @apply font-reading-mono;
+}
+@media screen {
+  .doc-prose .markdown :not(pre) > code,
+  .doc-editor .live-code {
+    @apply mx-[0.1em] rounded-[3px] bg-ink-100/80 px-[0.3em] py-[0.1em] text-[0.8em] text-ink-900 ring-0 dark:bg-ink-800/80 dark:text-ink-100;
+    overflow-wrap: anywhere;
+  }
+}
+@media screen and (width < 48rem) {
+  .doc-prose .markdown > ul {
+    padding-left: 1.25rem;
+  }
+}
+/* A single editor moves between blocks. Keep the rest of the article in place. */
+[data-doc-covered] {
+  display: none !important;
+}
+.doc-prose {
+  position: relative;
+}
+.doc-prose .doc-editor {
+  @apply absolute z-10;
+}
+.doc-prose .markdown [data-doc-source] {
+  list-style: none;
+}
+.doc-editor .cm-editor {
+  font: inherit;
+  background: transparent;
+}
+.doc-editor .cm-editor .cm-scroller,
+.doc-editor .cm-editor .cm-content {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+}
+.doc-editor .cm-editor .cm-line {
+  padding: 0;
+}
+/* The blank line between two selected paragraphs takes the same space as in prose. */
+.doc-editor .cm-line:has(> br:only-child):not(:only-child) {
+  height: 0.75rem;
+}
+.doc-editor .cm-editor .cm-content {
+  caret-color: var(--color-line);
+}
+.doc-editor .cm-tooltip.doc-completion {
+  @apply z-40 max-w-[min(26rem,80vw)] overflow-hidden border-2 border-line bg-paper text-sm text-ink-900 shadow-sheet-sm dark:text-ink-100;
+}
+.doc-editor .cm-tooltip.doc-completion > ul > li {
+  @apply truncate px-3 py-1.5 font-sans;
+}
+.doc-editor .cm-tooltip.doc-completion > ul > li[aria-selected] {
+  @apply bg-ink-100 text-ink-950 dark:bg-ink-800 dark:text-ink-50;
+}
+.doc-editor .cm-gutters {
+  @apply border-ink-200 bg-ink-50 text-ink-500;
+}
+.doc-editor .cm-activeLine,
+.doc-editor .cm-activeLineGutter {
+  @apply bg-ink-100/70;
+}
+.doc-editor .cm-editor.cm-focused {
+  outline: none;
+}
+:where([data-scheme="dark"]) {
+  .doc-editor .cm-gutters {
+    @apply border-ink-800 bg-ink-950 text-ink-400;
+  }
+  .doc-editor .cm-activeLine,
+  .doc-editor .cm-activeLineGutter {
+    @apply bg-ink-800/50;
+  }
+  .doc-editor .cm-editor .cm-selectionLayer .cm-selectionBackground,
+  .doc-editor .cm-editor.cm-focused .cm-scroller .cm-selectionLayer .cm-selectionBackground {
+    @apply bg-sky-900;
+  }
+  .doc-editor .cm-cursor {
+    @apply border-ink-100;
+  }
+}

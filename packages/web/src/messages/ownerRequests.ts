@@ -69,11 +69,3 @@ export function decisionsWaitingNow<T extends Pick<TaskDto, "status" | "waiting_
   const messages = (requests ?? []).filter((request) => request.later_until === undefined);
   return { tasks, messages, count: tasks.length + messages.length };
 }
-
-/** The value lines of a request, as plain text for a card: `runtime: codex`, without the list's marks. */
-export const requestValueLines = (message: Pick<MessageDto, "content">): readonly string[] =>
-  message.content
-    .split("\n")
-    .slice(1)
-    .filter((line) => line.trim() !== "")
-    .map((line) => line.replace(/^- /, "").replaceAll("`", ""));

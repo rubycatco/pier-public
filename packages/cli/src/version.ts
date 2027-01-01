@@ -13,6 +13,8 @@ import { join } from "node:path";
 
 import { LOCAL_VERSION_PATH, underServer, type BuildVersion, type DiscoveryResponse, type RunnerSelfResponse, type VersionReport } from "@pier/shared/protocol";
 
+import { runToken } from "./runAuthorization.ts";
+
 /** Set by the npm package's build, to the stamped version; absent when a checkout's build runs. */
 declare const PIER_PACKAGE_BUILD: { readonly version: string; readonly sha: string } | undefined;
 
@@ -56,7 +58,7 @@ export async function versionReport({ env, cli = cliBuild(), fetch: fetchFn = fe
   const inRun = env.PIER_PROXY_URL !== undefined;
   const runner = inRun ? undefined : savedRunner(env);
   const base = (inRun ? env.PIER_PROXY_URL : (env.PIER_URL ?? runner?.serverUrl)) ?? "http://127.0.0.1:3000";
-  const token = text(inRun ? env.PIER_RUN_TOKEN : env.PIER_TOKEN);
+  const token = inRun ? runToken(env) : text(env.PIER_TOKEN);
 
   /** The JSON answer, or undefined for none: unreachable, refused, or not JSON. */
   const ask = async (url: URL, init: { method?: string; token?: string | undefined } = {}): Promise<unknown> => {

@@ -7,7 +7,7 @@ import type { Database } from "../db/client.ts";
 import { panelRuns, panels, runs, runTurnUsage, type ModelTokens } from "../db/schema.ts";
 import { createActor, createPgliteDatabase, emptyDatabase, firstRow, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
-import { apiClient, type ApiClient, type WebSessionCaller } from "../http/testing.ts";
+import { apiClient, type ApiClient } from "../http/testing.ts";
 import { CURRENT_PRICE_VERSION } from "./prices.ts";
 import { HEADLESS_PANELS_SERIES_KEY } from "./workspaceUsage.ts";
 
@@ -18,7 +18,6 @@ const time = (text: string): Date => new Date(`2026-12-${text}:00Z`);
 let database: Database;
 let api: ApiClient;
 let workspace: Workspace;
-let page: WebSessionCaller;
 let now: Date;
 
 beforeAll(async () => {
@@ -30,7 +29,6 @@ beforeEach(async () => {
   now = time("27T12:00");
   await emptyDatabase(database.db);
   workspace = await database.db.transaction(seedWorkspace);
-  page = await api.webLogin(workspace.owner);
 });
 
 /** What a Run had spent by then: by the model named for it, and by its sub-agents beside that. */
@@ -64,8 +62,6 @@ async function run(started: Date, ended: Date | null, total: Total, turns: reado
   }
   return id;
 }
-/** A turn long before, so that turns count as recorded on every day looked at. */
-const recordedSince = (at: Date): Promise<string> => run(at, at, { input: 1, output: 0 }, [[1, at, { input: 1, output: 0 }]]);
 
 const tokensIn = ({ tokens }: UsageSummaryDto): number => tokens.input.value! + tokens.output.value!;
 async function usage(query = "?period=7d&tz=UTC"): Promise<WorkspaceUsageResponse> {
@@ -73,19 +69,13 @@ async function usage(query = "?period=7d&tz=UTC"): Promise<WorkspaceUsageRespons
   expect(status).toBe(200);
   return body;
 }
-/** The days with something on them, `12-26: 300`, after checking that both pages say so of each day, whatever the period. */
+/** The days with something on them, `12-26: 300`, after checking that each says so whatever the period. */
 async function days(tz = "UTC"): Promise<Record<string, number>> {
   const answer = await usage(`?period=7d&tz=${tz}`);
   expect((await usage(`?period=14d&tz=${tz}`)).days.slice(7)).toEqual(answer.days);
-  for (const { date, total } of answer.days) {
-    const { tokens } = (await api.recap(page, `?day=${date}&tz=${tz}`)).body;
-    // Of a day without tokens, Day recap gives no cache count.
-    expect([date, tokens?.total, tokens?.cache_read ?? 0]).toEqual([date, tokensIn(total), total.tokens.cache_read.value]);
-  }
   expect(answer.days.reduce((sum, { total }) => sum + tokensIn(total), 0)).toBe(tokensIn(answer.total));
   return Object.fromEntries(answer.days.flatMap(({ date, total }) => (tokensIn(total) === 0 ? [] : [[date.slice(5), tokensIn(total)]])));
 }
-const recapOf = async (day: string) => (await api.recap(page, `?day=2026-12-${day}`)).body.tokens;
 const byModelIn = async (query?: string): Promise<Record<string, number>> => Object.fromEntries((await usage(query)).by_model.map(({ key, summary }) => [key, tokensIn(summary)]));
 
 /** A Headless panel's Runs, all from 23:50 on the 26th to 00:10 on the 27th. */
@@ -94,7 +84,8 @@ async function panelOf(...spent: readonly Partial<typeof panelRuns.$inferInsert>
     await database.db
       .insert(panels)
       .values({
-        kind: "discuss", conversationId: workspace.channelId, requestedBy: workspace.ownerId, subjectKind: "question", subject: { question: "Which one?" } as never,
+        kind: "exec", conversationId: workspace.channelId, requestedBy: workspace.ownerId, subjectKind: "exec",
+        subject: { kind: "exec", ask: "Which one?", materials: [], not_given: [], origins: [] },
         deadlineAt: now,
       })
       .returning({ id: panels.id }),
@@ -106,9 +97,7 @@ async function panelOf(...spent: readonly Partial<typeof panelRuns.$inferInsert>
   );
 }
 
-describe("what was spent on a day, on Token usage and Day recap alike", () => {
-  beforeEach(() => recordedSince(time("01T00:00")));
-
+describe("what was spent on a day", () => {
   it("shares a Run over midnight between its days, with its cost and its models", async () => {
     await run(time("25T22:00"), time("26T02:00"), { input: 1_000, output: 100, named: { [OPUS]: [700, 80], [SONNET]: [200, 20] } }, [
       [1, time("25T23:00"), { input: 300, output: 10, named: { [OPUS]: [300, 10] } }],
@@ -156,7 +145,7 @@ describe("what was spent on a day, on Token usage and Day recap alike", () => {
     expect(await days()).toEqual({ "12-24": 100, "12-26": 850 });
   });
 
-  it("counts turns that are not on record with the next one that is, and says so of the days they may belong to", async () => {
+  it("counts turns that are not on record with the next one that is", async () => {
     await run(time("24T22:00"), time("26T05:00"), { input: 900, output: 0 }, [
       [1, time("24T23:00"), { input: 100, output: 0 }],
       [4, time("26T01:00"), { input: 800, output: 0 }],
@@ -165,8 +154,6 @@ describe("what was spent on a day, on Token usage and Day recap alike", () => {
     // Missing within one day: all of it is that day's, whichever turn it was.
     await run(time("23T10:00"), time("23T12:00"), { input: 70, output: 0 }, [[3, time("23T12:00"), { input: 70, output: 0 }]]);
     expect(await days()).toEqual({ "12-23": 70, "12-24": 100, "12-26": 800 });
-    const partial = await Promise.all(["23", "24", "25", "26", "27"].map(async (day) => (await recapOf(day))?.partial));
-    expect(partial).toEqual([false, true, true, true, false]);
   });
 
   it("counts of a Run from before the period only what it used in it", async () => {
@@ -262,7 +249,6 @@ describe("what was spent on a day, on Token usage and Day recap alike", () => {
     await run(time("25T10:00"), time("25T11:00"), total, [[1, time("25T11:00"), total]]);
     expect(await days()).toEqual({ "12-25": 1_010 });
     expect((await usage()).total.tokens.cache_read).toEqual({ value: 500, status: "partial" });
-    expect((await recapOf("25"))?.cache_read).toBe(500);
   });
 
   it("takes each count from the Run where it knows it, and from its models where only they do", async () => {
@@ -285,18 +271,16 @@ describe("what was spent on a day, on Token usage and Day recap alike", () => {
     expect(await byModelIn()).toEqual(apart ? { [`model:${OPUS}`]: opus[0], [`model:${SONNET}`]: sonnet[0] } : { no_model: 1_000 });
   });
 
-  it("counts Headless panels in the day's total on both, and as no agent's", async () => {
+  it("counts Headless panels in the day's total, and as no agent's", async () => {
     await panelOf({ inputTokens: 40, inputNewTokens: 40, outputTokens: 2 }, {});
     await run(time("26T10:00"), time("26T11:00"), { input: 58, output: 0 }, [[1, time("26T11:00"), { input: 58, output: 0 }]]);
     expect(await days()).toEqual({ "12-26": 100 });
-    expect(await recapOf("26")).toMatchObject({ total: 100, agents: [{ handle: workspace.agent.handle, tokens: 58 }] });
-    expect((await usage()).by_agent.map(({ key, summary }) => [key, summary.runs])).toEqual([[`agent:${workspace.agent.handle}`, 1], [HEADLESS_PANELS_SERIES_KEY, 1]]);
+    expect((await usage()).by_agent.map(({ key, summary }) => [key, summary.runs, tokensIn(summary)])).toEqual([[`agent:${workspace.agent.handle}`, 1, 58], [HEADLESS_PANELS_SERIES_KEY, 1, 42]]);
   });
 });
 
 it("ends a day when the zone's does, on the days the clocks change too", async () => {
   const zone = "America/Los_Angeles";
-  await recordedSince(new Date("2026-01-01T00:00:00Z"));
   for (const [today, before, midnight] of [
     // 23 hours long, then 25.
     ["2026-03-09T20:00:00Z", "03-08", "2026-03-09T07:00:00Z"],
@@ -312,8 +296,7 @@ it("ends a day when the zone's does, on the days the clocks change too", async (
   }
 });
 
-it("loses and doubles nothing, whatever the turns: the days add up to the Runs, and both pages agree", async () => {
-  await recordedSince(time("01T00:00"));
+it("loses and doubles nothing, whatever the turns: the days add up to the Runs", async () => {
   const ada = await database.db.transaction((tx) => createActor(tx, "agent", { runtime: "claude", defaultRunnerId: workspace.runnerId }));
   // A fixed sequence, so that a failure can be run again.
   let seed = 2_386;

@@ -14,6 +14,7 @@
  * - Each report is acknowledged once `persisted` says the frame made of it is kept where the next daemon finds it,
  *   which is tried again until it is: a process that has stopped waits for that to exit.
  * - The process asks here for what the machine's Runs share: the agent's memory, `pier bg`, the sign-in gate.
+ * - A Run away from its agent's own computer has no process before the agent's memory was read from the server.
  * - Once a process has gone, everything still carrying its Run's id is killed (`processSweep.ts`), again and again
  *   while some of it outlives that (`leftovers.ts`), and its directory removed.
  * - A Run whose stop is asked for has a limit to end by, whatever it does not answer, and its Task's next Run waits
@@ -29,6 +30,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { SIDE_QUESTION_LIMITS } from "@pier/shared/protocol";
 
 import type { MaintenanceNote } from "../../memory/agentMemory.ts";
+import { giveLeftBehind } from "../../memory/giveLeftBehind.ts";
+import { memorySignIn } from "../../memory/memorySignIn.ts";
 import type { DebugLog } from "../debugLog.ts";
 import type { BackgroundProcesses } from "../../background/backgroundProcesses.ts";
 import { runnerDigest } from "../../link/runnerDigest.ts";
@@ -108,6 +111,8 @@ export interface RunProcessesOptions extends Omit<RunSupervisorOptions, "loginOf
   readonly orphanLimitMs?: number;
   /** Tests only: the module a Run's process loads its scripted runtime from. */
   readonly driverModule?: string;
+  /** How often memory the server never got is looked for. Default `GIVE_LEFT_BEHIND_MS`. */
+  readonly giveMemoryEveryMs?: number;
   /** Tests only: shorter limits. */
   readonly stopLimits?: Partial<typeof STOP_LIMITS>;
 }
@@ -131,7 +136,7 @@ export interface RunProcesses extends RunSupervisor {
   close(): Promise<void>;
   /** The `delivery_seq` of the last delivery the Run's process received. */
   receivedThrough(runId: string): number;
-  /** The server welcomed the daemon: it may run another release now. */
+  /** The server welcomed the daemon: it may run another release now, and takes what agents' memories could not give it. */
   welcomed(): void;
 }
 
@@ -171,7 +176,9 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
   if (options.launch === undefined && !signalSandboxAvailable()) {
     console.info("Runs here have processes of their own but no sandbox: a Run can still signal another Run's processes (macOS only).");
   }
-  const memoryOf = agentMemories(options);
+  const signIn = memorySignIn(pierHome, `Bearer ${options.runnerToken}`);
+  await signIn.clear();
+  const memoryOf = agentMemories(options, signIn);
   /**
    * Once every Run left behind is taken over, or ended: only then does each agent's memory know every turn under
    * way, and memory calls are served. A turn that ends and is taken for one that ran alone would count what another
@@ -593,6 +600,8 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
   } finally {
     markTakenOver();
   }
+  // Only now: the turns taken over are known to each memory.
+  const leftBehind = giveLeftBehind({ pierHome, memoryOf, everyMs: options.giveMemoryEveryMs });
 
   /** What the daemon knows the server runs, for a new process to tell its session without asking first. */
   const knownServer = (): { server?: ServerRelease | null } => {
@@ -622,6 +631,13 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
   const startRun = async (spec: RunSpec): Promise<void> => {
     const { runId } = spec;
     if (spec.taskRef !== undefined) await leftovers.cleared(spec.taskRef, limits.leftoversMs);
+    if (spec.away === true) {
+      // On its own computer an agent works on with the memory that is there. Here there may be none, or an old one.
+      await memoryOf(spec.handle, spec.agentDir).takeIn().catch((error: unknown) => {
+        const why = error instanceof Error ? error.message : String(error);
+        throw new Error(`Not started here: this is not its agent's own computer, and the agent's memory could not be read from the server (${why}).`, { cause: error });
+      });
+    }
     // Recorded before any process exists, so that a crash from here on leaves a trace.
     await activeRuns.add(runId);
     await mkdir(join(pierHome, "runs", runId), { recursive: true, mode: 0o700 });
@@ -746,7 +762,10 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
 
     receivedThrough: (runId) => attached.get(runId)?.state.receivedThrough ?? 0,
 
-    welcomed: () => [...attached.values()].forEach((run) => send(run, { type: "welcomed" })),
+    welcomed: () => {
+      for (const run of attached.values()) send(run, { type: "welcomed" });
+      void leftBehind.look();
+    },
     retire: (runId) => [...attached.values()].filter((run) => run.runId === runId).forEach((run) => send(run, { type: "retire" })),
 
     async close() {
@@ -755,11 +774,13 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
       closing.abort();
       for (const runId of stopsAsked.keys()) stopOver(runId);
       for (const unwatch of loginWatches) unwatch();
+      leftBehind.close();
       // What a Run asked is done and answered before its connection goes: a background process it started is recorded
       // for the next daemon, and the Run hears of it, rather than that nobody knows whether it was started.
       await Promise.race([Promise.allSettled(serving), sleep(SERVED_WITHIN_MS, undefined, { ref: false })]);
       while (tidying.size > 0) await Promise.allSettled(tidying);
       for (const run of attached.values()) run.socket?.end();
+      await signIn.close();
     },
   };
 }

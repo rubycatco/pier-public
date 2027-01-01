@@ -242,7 +242,6 @@ export default defineConfig({
       // anything done with the sign-in cookie. A plain string here would turn changeOrigin on.
       "/api": { target: pierServer, changeOrigin: false },
       "/auth": { target: pierServer, changeOrigin: false },
-      "/p": { target: pierServer, changeOrigin: false },
       "/robots.txt": { target: pierServer, changeOrigin: false },
       "/ws/web": { target: pierServer, ws: true, changeOrigin: false },
     },

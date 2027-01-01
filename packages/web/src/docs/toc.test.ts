@@ -5,6 +5,8 @@ import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import { describe, expect, it } from "vitest";
 
+import type { DocHastNode } from "@pier/editor/passages";
+
 import {
   activeTocSlugFromTops,
   allocateUniqueSlug,
@@ -13,7 +15,6 @@ import {
   findHeadingForSectionParam,
   resolveCommentAnchor,
   slugifyHeadingBase,
-  type DocHastNode,
 } from "./toc.ts";
 
 describe("Doc outline, ToC slugs, scroll-spy, and comment anchor resolution", () => {

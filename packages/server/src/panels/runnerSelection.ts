@@ -13,13 +13,13 @@
  * assignee's (runs/accountOrder.ts, T-2322), and only then the least busy of the runners that have it. Their usage is read
  * before the review is admitted (`readForReview`), never in the transaction that admits it, which judges by it once more.
  *
- * `task review` strictly picks a runtime family heterogeneous to the Task assignee's runtime and never falls back to
- * same-family self-review or unverified non-isolated runtimes.
+ * `task review` strictly picks a runtime family heterogeneous to the one the Task was last written with, which may be chosen
+ * for the Task (tasks/taskModel.ts) and not its assignee's own, and never falls back to same-family self-review or unverified non-isolated runtimes.
  */
 
 import { basename } from "node:path";
 
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 
 import {
   ACTIVE_RUN_STATUSES,
@@ -34,6 +34,7 @@ import {
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, panelRuns, runners, runs, tasks } from "../db/schema.ts";
 import { InvalidRequestError, RunnerUnavailableError } from "../errors.ts";
+import { runtimeOfRun, turnBeganInRun } from "../runs/liveRun.ts";
 import { disabledRuntimesOf } from "../runs/runnerConfig.ts";
 import { accountInKey, catalogOf, claudeAccountsOf, defaultModelOf, hasNamedAccounts, wantedAccount, type ClaudeAccountsOfRunner } from "../runs/claudeAccounts.ts";
 import { standingsOf } from "../runs/accountOrder.ts";
@@ -50,14 +51,21 @@ export type SelectedPanelSlot =
       /** The account it runs on, and what the daemon is told of it if someone chose it. */
       readonly credentialKey: string;
       readonly account?: ClaudeAccountRef | undefined;
+      /** Its account, when what is known of that is no longer recent: it is read again while the review begins. */
+      readonly toRead?: readonly AccountToRead[];
     }
   | {
       readonly runtime: ReviewPanelRuntime;
       readonly available: false;
       readonly reason: string;
       /** Whose usage is to be read before it can be told, on which runners. */
-      readonly toRead?: readonly { readonly runnerId: string; readonly account: ClaudeAccountRef }[];
+      readonly toRead?: readonly AccountToRead[];
     };
+
+interface AccountToRead {
+  readonly runnerId: string;
+  readonly account: ClaudeAccountRef;
+}
 
 export interface RunnerEnvironment {
   readonly isRunnerOnline: (runnerId: string) => boolean;
@@ -68,21 +76,46 @@ export interface RunnerEnvironment {
   readonly accountUsage: AccountUsages;
 }
 
-/** What of a Task's assignee decides what its reviews run on. */
+/** What of a Task and its assignee decides what its reviews run on. */
 export interface ReviewAssignee {
+  /** What the Task was last written with. */
   readonly runtime: string | null;
   readonly runnerId: string | null;
   readonly claudeAccounts: readonly ClaudeAccountRef[] | null;
 }
 
-export const reviewAssigneeColumns = { runtime: actors.runtime, runnerId: actors.defaultRunnerId, claudeAccounts: actors.claudeAccounts } as const;
+const reviewAssigneeColumns = { runnerId: actors.defaultRunnerId, claudeAccounts: actors.claudeAccounts } as const;
+
+/** The runtime of the Task's latest Run in which a turn began: one that is about to start, or could not, wrote nothing. Before the first, what the Task is to be written with. */
+async function lastWrittenWith(executor: DbPool | DbTx, taskId: string): Promise<string | null> {
+  const [last] = await executor
+    .select({ runtime: runtimeOfRun })
+    .from(runs)
+    .innerJoin(actors, eq(actors.id, runs.agentId))
+    .where(and(eq(runs.taskId, taskId), turnBeganInRun))
+    .orderBy(desc(runs.startedAt))
+    .limit(1);
+  if (last !== undefined) return last.runtime;
+  const [task] = await executor
+    .select({ runtime: sql<string | null>`coalesce(${tasks.runtime}, ${actors.runtime})` })
+    .from(tasks)
+    .leftJoin(actors, eq(actors.id, tasks.assigneeId))
+    .where(eq(tasks.id, taskId));
+  return task?.runtime ?? null;
+}
+
+/** The Task's assignee as a review of it goes by; undefined while nobody has it. Nothing is held. */
+export async function reviewAssigneeOf(db: DbPool, taskId: string): Promise<ReviewAssignee | undefined> {
+  const [assignee] = await db.select(reviewAssigneeColumns).from(tasks).innerJoin(actors, eq(actors.id, tasks.assigneeId)).where(eq(tasks.id, taskId));
+  return assignee === undefined ? undefined : { ...assignee, runtime: await lastWrittenWith(db, taskId) };
+}
 
 /**
  * A Task's assignee as a review of it is admitted. What decides who pays, the assignee's own choice or else its computer's
  * default, stays as read until the transaction ends: the owner's change to it comes before the review or after it.
  * Taken after the Task and the caller's Run, in the order every change to a Task locks (actors/agentArchive.ts).
  */
-export async function holdReviewAssignee(tx: DbTx, assigneeId: string) {
+export async function holdReviewAssignee(tx: DbTx, assigneeId: string, taskId: string) {
   const [assignee] = await tx
     .select({ id: actors.id, kind: actors.kind, archivedAt: actors.archivedAt, ...reviewAssigneeColumns })
     .from(actors)
@@ -91,12 +124,12 @@ export async function holdReviewAssignee(tx: DbTx, assigneeId: string) {
   if (assignee?.claudeAccounts === null && assignee.runnerId !== null) {
     await tx.select({ id: runners.id }).from(runners).where(eq(runners.id, assignee.runnerId)).for("share");
   }
-  return assignee;
+  return assignee === undefined ? undefined : { ...assignee, runtime: await lastWrittenWith(tx, taskId) };
 }
 
-export function heterogeneousRuntimesFor(assigneeRuntime: string | null): readonly ReviewPanelRuntime[] {
-  if (assigneeRuntime === "claude") return ["codex"];
-  if (assigneeRuntime === "codex") return ["claude"];
+export function heterogeneousRuntimesFor(writtenWith: string | null): readonly ReviewPanelRuntime[] {
+  if (writtenWith === "claude") return ["codex"];
+  if (writtenWith === "codex") return ["claude"];
   return ["codex", "claude"];
 }
 
@@ -162,9 +195,9 @@ async function inspectPanelRuntimes(
 
   /** Who could run it on `account`, or on its own sign-in. `waits`: not now, but no reason to go to the next account in an order. */
   function inspect(runtime: ReviewPanelRuntime, account: ClaudeAccountRef | undefined): { readonly slot: SelectedPanelSlot; readonly waits: boolean } {
-    const candidates: { runnerId: string; runnerName: string; defaultModel: string | null; credentialKey: string; load: number }[] = [];
+    const candidates: { runnerId: string; runnerName: string; defaultModel: string | null; credentialKey: string; load: number; toRead?: readonly AccountToRead[] }[] = [];
     const reasons: string[] = [];
-    const toRead: { runnerId: string; account: ClaudeAccountRef }[] = [];
+    const toRead: AccountToRead[] = [];
     let heldBack = false;
 
     if (allRunners.length === 0) {
@@ -233,6 +266,7 @@ async function inspectPanelRuntimes(
         defaultModel: defaultModelOf(catalog),
         credentialKey,
         load: loadByRunner.get(runner.id) ?? 0,
+        ...(account !== undefined && standing?.kind === "usable" && standing.old === true ? { toRead: [{ runnerId: runner.id, account }] } : {}),
       });
     }
 
@@ -247,11 +281,11 @@ async function inspectPanelRuntimes(
 
 /**
  * Reads the usage of the accounts in the order of the Task's assignee as far as a review needs it: from the first, until one
- * has some left. Outside any transaction: a read starts Claude Code on a computer, and takes seconds. Right before the
- * review is admitted, as it does not count for long.
+ * has some left, and does not wait for one that is far from used up by an earlier reading. Outside any transaction: a read
+ * starts Claude Code on a computer, and takes seconds. Right before the review is admitted, as it does not count for long.
  */
 export async function readForReview(db: DbPool, env: RunnerEnvironment, taskId: string, now: () => Date): Promise<void> {
-  const [assignee] = await db.select(reviewAssigneeColumns).from(tasks).innerJoin(actors, eq(actors.id, tasks.assigneeId)).where(eq(tasks.id, taskId));
+  const assignee = await reviewAssigneeOf(db, taskId);
   const order = assignee?.claudeAccounts ?? [];
   const allowed = heterogeneousRuntimesFor(assignee?.runtime ?? null);
   if (!allowed.includes("claude")) return;
@@ -261,9 +295,11 @@ export async function readForReview(db: DbPool, env: RunnerEnvironment, taskId: 
     const slots = await inspectPanelRuntimes(db, env, assignee, now());
     const slot = slots.get("claude");
     // Nor is any read when another runtime can review, which is then taken.
-    if (slot === undefined || slot.available || slot.toRead === undefined || allowed.some((runtime) => slots.get(runtime)?.available === true)) return;
+    if (slot?.toRead === undefined || (allowed.find((runtime) => slots.get(runtime)?.available === true) ?? "claude") !== "claude") return;
+    const reads = Promise.all(slot.toRead.map(({ runnerId, account }) => env.accountUsage.read(runnerId, account)));
+    if (slot.available) return;
     // oxlint-disable-next-line no-await-in-loop -- as above.
-    await Promise.all(slot.toRead.map(({ runnerId, account }) => env.accountUsage.read(runnerId, account)));
+    await reads;
   }
 }
 
@@ -274,8 +310,8 @@ export async function selectHeterogeneousReviewSlot(
   now: Date,
 ): Promise<Extract<SelectedPanelSlot, { readonly available: true }>> {
   const inspected = await inspectPanelRuntimes(executor, env, assignee, now);
-  const assigneeRuntime = assignee?.runtime ?? null;
-  const allowed = heterogeneousRuntimesFor(assigneeRuntime);
+  const writtenWith = assignee?.runtime ?? null;
+  const allowed = heterogeneousRuntimesFor(writtenWith);
   const reasons: string[] = [];
   for (const runtime of allowed) {
     const slot = inspected.get(runtime)!;
@@ -283,8 +319,8 @@ export async function selectHeterogeneousReviewSlot(
     reasons.push(`${runtime}: ${slot.reason}`);
   }
   const familyNote =
-    assigneeRuntime === "claude" || assigneeRuntime === "codex"
-      ? ` (heterogeneous to ${assigneeRuntime}; Pier does not fall back to same-family self-review)`
+    writtenWith === "claude" || writtenWith === "codex"
+      ? ` (heterogeneous to ${writtenWith}; Pier does not fall back to same-family self-review)`
       : "";
   throw new RunnerUnavailableError(`No heterogeneous isolated review runtime is available${familyNote}: ${reasons.join("; ")}.`);
 }

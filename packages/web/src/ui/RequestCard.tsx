@@ -6,6 +6,7 @@ import { reportFailure } from "@pier/design/kit";
 
 import { mayDecideRequest, requestStandingText } from "../messages/ownerRequests.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
+import { optionLabel } from "../tasks/waitingOptions.ts";
 import { messageOf, useInbox, useSession } from "./session.ts";
 
 /** How each request among the conversation's messages stands as the page holds it (messages/ownerRequests.ts). */
@@ -39,7 +40,6 @@ export function RequestButtons({ messageId, request }: { readonly messageId: str
             key={option.text}
             type="button"
             data-request-option={option.decision}
-            aria-description={approves ? "Approves this request." : "Declines this request."}
             aria-busy={sending === option.text}
             className={approves ? ANSWER_BUTTON : DECLINE_BUTTON}
             disabled={fromKept || sending !== undefined || decided === messageId}
@@ -48,7 +48,7 @@ export function RequestButtons({ messageId, request }: { readonly messageId: str
               void decide(approves ? "approve" : "decline", option.text);
             }}
           >
-            {option.text}
+            {optionLabel(option)}
           </button>
         );
       })}

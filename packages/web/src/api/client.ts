@@ -21,7 +21,6 @@ import {
   type DeleteThreadResponse,
   type ConversationUsageResponse,
   type ConversationUsageSummaryResponse,
-  type RecapResponse,
   type WorkspaceUsagePeriod,
   type WorkspaceUsageResponse,
   type AgentMemoryCommitResponse,
@@ -50,10 +49,6 @@ import {
   type RunnerResumeResponse,
   type RunnersResponse,
   type SideQuestionDto,
-  type SavedIdsResponse,
-  type SavedListResponse,
-  type SavedRef,
-  type UnsaveResponse,
   type SetLaterBody,
   type LaterResponse,
   type UpdateAgentBody,
@@ -83,6 +78,7 @@ import {
   type SubmitDocBody,
   type TaskAnswerBody,
   type TaskDecisionBody,
+  type TaskModelsResponse,
   type RequestDecisionBody,
   type RequestDecisionResponse,
   type SubmitDocResponse,
@@ -171,6 +167,9 @@ export interface ActivityQuery {
   readonly limit?: number | undefined;
 }
 
+/** A Task, or whom one is to be made for. */
+export type TaskModelsOf = { readonly task: string } | { readonly assignee: string };
+
 export interface Api extends RuntimesApi {
   /** The key this page may use right now, including a renewal by the same person. */
   sessionKey(): string | undefined;
@@ -213,8 +212,6 @@ export interface Api extends RuntimesApi {
   conversationPeers(conversationId: string): Promise<ConversationPeersResponse>;
   /** Daily token consumption across the workspace by model, agent, runtime, and computer. Owners only. */
   workspaceUsage(period: WorkspaceUsagePeriod, tz: string): Promise<WorkspaceUsageResponse>;
-  /** One calendar day of the workspace in numbers. For the signed-in owner. */
-  recap(day: string, tz: string): Promise<RecapResponse>;
   /** An agent's memory: the files `main` holds. For the agent and the workspace's owner. */
   agentMemory(handle: string): Promise<AgentMemoryResponse>;
   agentMemoryFile(handle: string, rev: string, path: string): Promise<AgentMemoryFileResponse>;
@@ -310,13 +307,6 @@ export interface Api extends RuntimesApi {
   refs(ref: string, offset: number, limit: number, view?: RefsView): Promise<RefsResponse>;
   /** Messages and Docs that hold every word of `q`, the best match first or (`newest`) the newest first. Marks nothing read. */
   search(q: string, sort?: "relevance" | "newest"): Promise<SearchResponse>;
-  /** The caller's saved messages, the newest first, a page at a time (T-410). Marks nothing read. */
-  saved(before?: string): Promise<SavedListResponse>;
-  /** Every message the caller saved and can still see, with each save's id. */
-  savedIds(): Promise<SavedIdsResponse>;
-  saveMessage(messageId: string): Promise<SavedRef>;
-  /** Removes a save by its own id, even once its message is gone or out of sight. */
-  unsaveMessage(savedId: string): Promise<UnsaveResponse>;
   /** Puts off the conversation as seen. Only the page uses the approval IDs, to advance past its own choice. */
   setLater(conversationId: string, body: SetLaterBody, together?: readonly string[]): Promise<LaterResponse>;
   /** Brings what the caller put off back to "Waiting on you" now; nothing rings. */
@@ -345,6 +335,8 @@ export interface Api extends RuntimesApi {
   taskTrends(day: string, tz: string): Promise<TaskTrendsResponse>;
   createTask(body: CreateTaskBody): Promise<TaskResponse>;
   updateTask(ref: string, body: UpdateTaskBody): Promise<TaskResponse>;
+  /** What a Task, or one that is to be made for `assignee`, may be written with. It is long: ask when somebody chooses. */
+  taskModels(of: TaskModelsOf): Promise<TaskModelsResponse>;
   /** Starts a static, advisory review of a Task's code or plan by a model of another family than its assignee's. */
   reviewTask(ref: string, body: TaskReviewRequestBody): Promise<PanelResponse>;
   /** Answers what the Task asks the caller; it goes back to work. */
@@ -583,7 +575,6 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     conversationContext: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage/context`),
     conversationPeers: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage/peers`),
     workspaceUsage: (period, tz) => call("GET", `/api/usage?${new URLSearchParams({ period, tz })}`),
-    recap: (day, tz) => call("GET", `/api/recap?${new URLSearchParams({ day, tz })}`),
     agentMemory: (handle) => call("GET", agentMemoryPath(handle)),
     agentMemoryFile: (handle, rev, path) => call("GET", `${agentMemoryPath(handle)}/file?${new URLSearchParams({ rev, path }).toString()}`),
     agentMemoryLog: (handle, rev) => call("GET", `${agentMemoryPath(handle)}/log?${new URLSearchParams({ rev }).toString()}`),
@@ -690,10 +681,6 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       ),
     search: (q, sort = "relevance") =>
       call("GET", `/api/search?${new URLSearchParams({ q, ...(sort === "relevance" ? {} : { sort }) }).toString()}`),
-    saved: (before) => call("GET", before === undefined ? "/api/saved" : `/api/saved?${new URLSearchParams({ before }).toString()}`),
-    savedIds: () => call("GET", "/api/saved/ids"),
-    saveMessage: (messageId) => call("POST", "/api/saved", { message_id: messageId }),
-    unsaveMessage: (savedId) => call("DELETE", `/api/saved/${encodeURIComponent(savedId)}`),
     setLater: (conversationId, body) => call("PUT", `/api/inbox/later/${encodeURIComponent(conversationId)}`, body),
     bringBack: (conversationId) => call("DELETE", `/api/inbox/later/${encodeURIComponent(conversationId)}`),
     receipts: (target, fromSeq, toSeq) =>
@@ -724,6 +711,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     createTask: (body) => call("POST", "/api/tasks", body),
     updateTask: (ref, body) =>
       call("PATCH", `/api/tasks/${encodeURIComponent(ref)}`, body, body.status === "done" ? { serverWaitMs: PR_ANSWER_TIMEOUT_MS } : undefined),
+    taskModels: (of) => call("GET", `/api/task-models?${new URLSearchParams({ ...of }).toString()}`),
     reviewTask: (ref, body) => {
       // The server looks up a PR before asking for its diff. A plan needs neither request.
       const serverWaitMs = MATERIAL_REQUEST_TIMEOUT_MS + (body.pr === undefined ? 0 : PR_WATCH_ANSWER_TIMEOUT_MS);

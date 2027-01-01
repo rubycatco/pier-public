@@ -1,6 +1,6 @@
 /**
  * HTTP routes for identity-free Task reviews (`POST /api/tasks/:ref/review`) and panel status/long-poll reads
- * (`GET /api/panels/:id`) (T-1229). `pier discuss` (T-1397) and `pier consult` (T-1554) are retired.
+ * (`GET /api/panels/:id`) (T-1229).
  */
 
 import type { Hono } from "hono";

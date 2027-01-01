@@ -44,6 +44,8 @@ const read = (value: TaskDto, sources = seen()) => {
   return [who, text, since].filter(Boolean).join(" | ");
 };
 const said = (minutes: number, text: string) => ({ text, at: ago(minutes) });
+const codex = { runtime: "codex", name: "codex-gpt-6.3-astra-xhigh", effort: "xhigh" };
+const opus = { runtime: "claude", name: "claude-opus-5.6", effort: null };
 
 describe("a Task's line under the message it was made from", () => {
   it("has words for every state, and says since when", () => {
@@ -134,14 +136,28 @@ describe("a Task's line under the message it was made from", () => {
     expect(line.title).toContain("Nearly there.");
   });
 
+  it("keeps the model of the current Run until its replacement starts, even when the Task already names the next one", () => {
+    const current = run(1, "scout", { runtime: codex.runtime, model: codex });
+    const replacement = run(1, "scout", { id: "new", status: "starting", model: opus });
+    const changed = task(1, { model: opus });
+    const line = (...runs: RunDto[]) => shortLine(changed, seen({ runs, branched: true }));
+    expect(line(current)).toMatchObject({ mark: "working", who: "scout", model: codex });
+    expect(line({ ...current, status: "idle" }, replacement)).toMatchObject({ mark: "working", who: "scout", model: opus });
+    expect(line({ ...current, status: "idle" }).model).toBeUndefined();
+    expect(line(run(1)).model).toBeUndefined();
+    expect(line(run(1, "scout", { model: null })).model).toBeUndefined();
+  });
+
   it("tells one Run of two: the agent asked, its words and its silence, never the asker's", () => {
     const asked = task(1, asks("linus", "agent"));
-    const asker = run(1, "scout", { last_said: said(2, "Asked linus."), last_activity_at: ago(30) });
+    const asker = run(1, "scout", { model: opus, last_said: said(2, "Asked linus."), last_activity_at: ago(30) });
     expect(read(asked, seen({ runs: [asker, run(1, "linus", { last_said: said(7, "Reading it.") })] }))).toBe("linus | answering scout · 7m ago “Reading it.”");
     expect(shortLine(asked, seen({ runs: [asker, run(1, "linus")] }))).toMatchObject({ who: "linus", text: "answering scout", since: "2h", mark: "working" });
-    expect(shortLine(asked, seen({ runs: [asker, run(1, "linus", { last_activity_at: ago(4) })] }))).toMatchObject({ who: "linus", text: "no activity for 4 min" });
+    const answerer = run(1, "linus", { runtime: codex.runtime, model: codex, last_activity_at: ago(4) });
+    expect(shortLine(asked, seen({ runs: [asker, answerer] }))).toMatchObject({ who: "linus", model: codex, text: "no activity for 4 min" });
     // The asker's own Run does not stand for an answer under way.
     expect(read(asked, seen({ runs: [asker] }))).toBe("linus | to answer: Which release? | 12m");
+    expect(shortLine(asked, seen({ runs: [asker] })).model).toBeUndefined();
   });
 
   it("never says that nobody is on it while something is missing or failed to refresh", () => {
@@ -170,7 +186,10 @@ describe("a Task's line under the message it was made from", () => {
   });
 
   it("says what the Board's overview says of the same Task", () => {
-    const runs = [run(1, "scout", { last_said: said(50, "The server part is done.") }), run(2, "scout", { last_activity_at: ago(9) })];
+    const runs = [
+      run(1, "scout", { model: opus, last_said: said(50, "The server part is done.") }),
+      run(2, "scout", { runtime: codex.runtime, model: codex, last_activity_at: ago(9) }),
+    ];
     const wakes = [wake(4, 90, "Look at the numbers")];
     const background = [command(6)];
     const open = [task(1), task(2), task(3, { watched_prs: [{ pr: "example/repo#42", last_event_at: ago(8) }] }), task(4), task(5, { status: "todo" }), task(6)];
@@ -179,9 +198,11 @@ describe("a Task's line under the message it was made from", () => {
     const ball = (card: TaskCard) => { const at = runOf(card); return ballOf(card, { now, zone: "UTC", activity: at && doingNow(at, now) }); };
     const rows = boardOverview(arrangeDesk(columns, ball), columns.find(({ id }) => id === "todo")!.cards, undefined, ball, { now, zone: "UTC", runOf }).flatMap((group) => group.rows);
     expect(rows).toHaveLength(open.length);
-    for (const { card, status, who } of rows) {
+    for (const { card, status, who, model } of rows) {
       const line = shortLine(card.task, seen({ runs, wakes, background }));
       expect([line.who, line.text.toLowerCase().startsWith(status.toLowerCase())]).toEqual([who, true]);
+      expect(model).toEqual(runs.find((each) => each.conversation?.id === card.task.workroom_conversation_id)?.model);
+      expect(line.model).toEqual(model);
     }
   });
 });

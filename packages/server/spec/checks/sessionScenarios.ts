@@ -42,6 +42,8 @@ const THREE = { accounts: ["own", "team", "spare"] };
 /** Replaces a file of the agent's memory: `main` is the main file. */
 const write = (by: string, agent: string, file: string, text: string, extra: Extra = {}): Step => ({ op: "write_memory", ...who(by), agent, file, text, ...extra });
 const recall = (by: string, agent: string, file: string, extra: Extra): Step => ({ op: "read_memory", ...who(by), agent, file, ...extra });
+/** Whether the machine can reach the place where memory is stored. */
+const memoryStore = (now: "away" | "back"): Step => ({ op: "memory_store", now });
 const s = (name: string, spec: string, agents: readonly string[], steps: readonly Step[], extra: Pick<Scenario, "people" | "slots" | "accounts"> = {}): Scenario => ({
   name, spec, ...extra, agents, channels: { general: agents }, steps,
 });
@@ -152,9 +154,12 @@ export const SESSION_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = 
   s("the owner's correction does not wipe out what the agent is writing", "SESSIONS 9", ["ada"], [
     ...busy(), write("$t1", "ada", "main", "- Deploys go out on Wednesday.\n"), write("alice", "ada", "main", "- Deploys go out on Tuesday.\n"), end("$t1"),
     recall("alice", "ada", "main", { holds: ["Deploys go out on"], versions: [{ by: "alice", text: "Tuesday" }, { by: "ada", text: "Wednesday" }] })]),
-  s("of two changes made at the same time neither is lost for good", "SESSIONS 9", ["ada"], [
+  s("what could not be stored as a turn ended is stored without another turn", "SESSIONS 9", ["ada"], [
+    write("alice", "ada", "main", "- Reports are due on Monday.\n"), ...busy(), write("$t1", "ada", "main", "- Reports are due on Tuesday.\n"), memoryStore("away"), end("$t1"), memoryStore("back"),
+    recall("alice", "ada", "main", { holds: ["Tuesday"], versions: [{ by: "alice", text: "Monday" }, { by: "ada", text: "Tuesday" }] })]),
+  s("two changes made at the same time both stand", "SESSIONS 9", ["ada"], [
     write("alice", "ada", "main", "- Deploys go out on Monday.\n"), ...busy(), write("alice", "ada", "main", "- Deploys go out on Tuesday.\n"), write("$t1", "ada", "main", "- Deploys go out on Wednesday.\n"), end("$t1"),
-    recall("alice", "ada", "main", { holds: ["Deploys go out on"], versions: [{ text: "Monday" }, { by: "alice", text: "Tuesday" }, { by: "ada", text: "Wednesday" }] })]),
+    recall("alice", "ada", "main", { holds: ["Tuesday", "Wednesday"], versions: [{ text: "Monday" }, { by: "alice", text: "Tuesday" }, { by: "ada", text: "Wednesday" }] })]),
 ],
 "19-accounts": [
   s("nothing begins on an account that ran out until the limit is over, whatever turns from before say", "SESSIONS 2", ["ada", "bo"], [
@@ -169,6 +174,9 @@ export const SESSION_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = 
   s("an account that somebody else signed in to is not the one that was chosen", "SESSIONS 2", ["ada"], [
     choose("alice", "ada", "team"), ...busy("t1", "One.", "m0", { account: "team" }), end("$t1"), account("team", "another"), say("alice", D("ada"), "Two.", "m1"), wakes(),
     choose("alice", "ada", "team"), wakes(turn("ada", D("alice"), 0, "direct", ["$m1"], "t2", { account: "team", apart: ["$t1"] }))], TWO),
+  s("a turn that did not begin, as nobody could say who is signed in to its account, is tried again however often", "SESSIONS 2", ["ada", "bo"], [
+    choose("alice", "ada", "team"), say("alice", G, "@ada @bo compare notes", "m1"), wakes(turn("ada", G, 0, "mention", ["$m1"], "t0", { account: "team" }), turn("bo", G, 0, "mention", ["$m1"], "b1", { account: "own" })), end("$b1"),
+    ...[1, 2, 3, 4, 5, 6].flatMap((time) => [end(`$t${time - 1}`, false, { unconfirmed: true }), pass(5), wakes(turn("ada", G, 0, "mention", ["$m1"], `t${time}`, { account: "team" }))]), end("$t6"), wakes()], TWO),
   s("until the owner chooses, an agent uses the machine's own account, whoever is signed in to it", "SESSIONS 2", ["ada"], [
     ...busy("t1", "One.", "m0", { account: "own" }), end("$t1"), account("own", "another"), ...busy("t2", "Two.", "m1", { account: "own", apart: ["$t1"] }), end("$t2"),
     choose("alice", "ada", "own"), account("own", "another"), say("alice", D("ada"), "Three.", "m2"), wakes()], TWO),

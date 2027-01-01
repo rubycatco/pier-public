@@ -16,7 +16,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { startRunProxy, type RunProxy } from "../../packages/daemon/src/proxy/runProxy.ts";
-import { prepareRunDirectory, runEnvironment } from "../../packages/daemon/src/runs/runDirectory.ts";
+import { prepareRunDirectory, runEnvironment, writeRunAuthorization } from "../../packages/daemon/src/runs/runDirectory.ts";
+import { authorizationOf } from "../../packages/daemon/src/testing.ts";
 import type { Database } from "../../packages/server/src/db/client.ts";
 import { recordRuntimeModels } from "../../packages/server/src/admin.ts";
 import {
@@ -105,8 +106,8 @@ beforeAll(async () => {
     directory: runDirectory,
     agentDir: join(home, "agents", "builder"),
     proxyUrl: proxy.url,
-    runToken: proxy.registerRun(runId),
   });
+  await writeRunAuthorization(runDirectory, proxy.registerRun(runId));
   ownerEnv = { PATH: process.env.PATH, HOME: home, PIER_TOKEN: workspace.owner.token, PIER_URL: http.url };
 }, 60_000);
 
@@ -855,7 +856,7 @@ describe("pier, used by an agent inside a Run", () => {
     const data = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('{"ok": true}\n')]);
     await writeFile(join(home, "data.json"), data);
     const dataLink = /\[data\.json\]\(([^)]+)\)/.exec((await asOwner(["attach", channel, join(home, "data.json")])).stdout)?.[1] ?? "";
-    const fetched = await fetch(`${agentEnv.PIER_PROXY_URL}${dataLink}`, { headers: { authorization: `Bearer ${agentEnv.PIER_RUN_TOKEN}` } });
+    const fetched = await fetch(`${agentEnv.PIER_PROXY_URL}${dataLink}`, { headers: { authorization: authorizationOf(agentEnv) } });
     expect(fetched.headers.get("content-disposition")).toContain("data.json");
     expect(Buffer.from(await fetched.arrayBuffer()).equals(data)).toBe(true);
     const missing = await asAgent(["download", "00000000-0000-4000-8000-000000000000"]);

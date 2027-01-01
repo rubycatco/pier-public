@@ -4,7 +4,9 @@ import { createPortal } from "react-dom";
 import { QUIET_BUTTON } from "@pier/design/bits";
 import { reportFailure, SURFACE, toasts } from "@pier/design/kit";
 
-import { blockAt, caretAt, quoteForMessage, renderedBlock, type DocBlock, type EditPoint } from "../docs/docBlocks.ts";
+import { blockAt, caretAt, renderedBlock, type DocBlock, type EditPoint } from "@pier/editor/docBlocks";
+
+import { quoteForMessage } from "../docs/docPassage.ts";
 import { docSelectionOffer } from "../docs/docCommentPopup.ts";
 import type { DocCommentDraft } from "../docs/docCommentDrafts.ts";
 import { checkQuote } from "../docs/docPage.ts";

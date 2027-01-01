@@ -1,5 +1,5 @@
 import { createServer, type AddressInfo } from "node:net";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8,8 +8,23 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { RunnerReadyFrame, ServerFrame } from "@pier/shared/protocol";
 
-import { connectToServer, type ServerLink, type ServerLinkOptions } from "./serverLink.ts";
+import { connectToServer, leftAnswers, openOutbox, type ServerLink, type ServerLinkOptions } from "./serverLink.ts";
+import { runnerDigest } from "./runnerDigest.ts";
 import { fakeServer, type FakeServer, type FakeServerOptions } from "./testing.ts";
+
+/** The files that cannot be read, and those that cannot be moved. */
+const disk = vi.hoisted(() => ({
+  unreadable: new Set<unknown>(),
+  unmovable: new Set<unknown>(),
+  failing: (files: Set<unknown>, work: (...args: never[]) => Promise<unknown>) => async (...args: never[]) => {
+    if (files.has(args[0])) throw Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+    return work(...args);
+  },
+}));
+vi.mock("node:fs/promises", async (original) => {
+  const actual = await original<typeof import("node:fs/promises")>();
+  return { ...actual, readFile: disk.failing(disk.unreadable, actual.readFile), rename: disk.failing(disk.unmovable, actual.rename) };
+});
 
 const RUN_ID = "5e000000-0000-4000-8000-0000000000b1";
 const USAGE = { input_new: 1, cache_read: 2, cache_write: 3, output: 4 };
@@ -22,22 +37,25 @@ const ready = (activeRunIds: string[] = []): RunnerReadyFrame => ({
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
+  disk.unreadable.clear();
+  disk.unmovable.clear();
   vi.restoreAllMocks();
 });
 
 async function linked(
-  options: Partial<ServerLinkOptions> = {},
+  { outboxPath, runnerToken = "pier_rnr_the-daemons-own", ...options }: Partial<ServerLinkOptions> & { readonly outboxPath?: string } = {},
   serverOptions: FakeServerOptions = {},
 ): Promise<{ server: FakeServer; link: ServerLink; received: ServerFrame[] }> {
   const server = await fakeServer(serverOptions);
   const received: ServerFrame[] = [];
   const link = connectToServer({
     serverUrl: server.url,
-    runnerToken: "pier_rnr_the-daemons-own",
+    runnerToken,
     ready: () => ready(),
     onFrame: (frame) => received.push(frame),
     reconnectBaseMs: 20,
     reconnectMaxMs: 80,
+    ...(outboxPath === undefined ? {} : { outbox: await openOutbox(outboxPath, runnerToken) }),
     ...options,
   });
   cleanups.push(() => server.close(), () => link.close());
@@ -441,13 +459,65 @@ describe("what is kept for the next daemon (T-1138)", () => {
     expect(warned).toHaveBeenCalledWith(`${outboxPath} was kept for another runner token; it is not sent.`);
   });
 
-  it("is nothing when the file is missing or cannot be read", async () => {
+  it("is nothing when the file is missing or makes no sense", async () => {
     const directory = await home();
     await writeFile(join(directory, "broken.json"), "{ not json");
-    for (const outboxPath of [join(directory, "missing.json"), join(directory, "broken.json")]) {
+    await writeFile(join(directory, "null.json"), "null");
+    for (const outboxPath of ["missing.json", "broken.json", "null.json"].map((name) => join(directory, name))) {
       const { server } = await linked({ outboxPath });
       await server.until(() => server.frames().length === 1);
       expect(server.frames()).toEqual([ready()]);
     }
+  });
+
+  const TOKEN = "pier_rnr_the-daemons-own";
+  const OTHER_ID = "5e000000-0000-4000-8000-0000000000b2";
+  const answer = { type: "panel:answer", panel_run_id: OTHER_ID, outcome: "completed", output: "It is right.", ended_at: "2026-12-31T09:00:00.000Z" } as const;
+  const keptWith = (...frames: unknown[]) => JSON.stringify({ runner: runnerDigest(TOKEN), frames });
+
+  it("is read again while the file cannot be read", async () => {
+    const path = join(await home(), "outbox.json");
+    await writeFile(path, keptWith({ frame: turnEnd }));
+    disk.unreadable.add(path);
+    const opening = openOutbox(path, TOKEN, 50);
+    await sleep(100);
+    disk.unreadable.clear();
+    expect(await opening).toMatchObject({ left: [{ frame: turnEnd }], unread: false });
+  });
+
+  it("is put beside when it can never be read, each time under a name of its own, before anything takes its place", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const directory = await home();
+    const path = join(directory, "outbox.json");
+    const files = async () => Promise.all((await readdir(directory)).toSorted().map((name) => readFile(join(directory, name), "utf8")));
+    const left = [keptWith({ frame: turnEnd }), keptWith({ frame: stopped })];
+    for (const [index, text] of left.entries()) {
+      await writeFile(path, text);
+      disk.unreadable.add(path);
+      disk.unmovable.add(path);
+      const outbox = await openOutbox(path, TOKEN, 1);
+      disk.unreadable.clear();
+      expect(outbox).toEqual({ path, left: [], unread: true });
+      const { link } = await linked({ outbox });
+      await link.close();
+      link.send(answer, { keep: true, repeatAs: "answer" });
+      await expect(link.flushed()).rejects.toThrow("EIO");
+      expect(await readFile(path, "utf8")).toBe(text);
+
+      disk.unmovable.clear();
+      await link.flushed();
+      expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({ frames: [{ frame: answer }] });
+      expect((await files()).slice(1)).toEqual(left.slice(0, index + 1));
+    }
+  });
+
+  it("leaves out what the server would drop, whose call then does not count as answered", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const path = join(await home(), "outbox.json");
+    const bad = { ...answer, panel_run_id: RUN_ID, ended_at: "2026-12-31 09:00:00" };
+    await writeFile(path, keptWith(null, {}, { frame: bad, repeatAs: `panel_answer ${RUN_ID}` }, { frame: turnEnd }, { frame: answer, repeatAs: `panel_answer ${OTHER_ID}` }));
+    const outbox = await openOutbox(path, TOKEN);
+    expect(outbox.left.map(({ frame }) => frame)).toEqual([turnEnd, answer]);
+    expect(leftAnswers(outbox)).toEqual(new Map([[OTHER_ID, "report"]]));
   });
 });

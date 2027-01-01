@@ -18,7 +18,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, open, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -91,8 +91,13 @@ export function markdownFor(filename: string, mime: string, path: string): strin
   return `${IMAGE_TYPES.has(mime) ? "!" : ""}[${label}](${target})`;
 }
 
-/** Writes the body to a file of its own, refusing it once it is larger than an attachment may be; its SHA-256 names where it goes. */
-async function receiveBytes(incoming: string, body: ReadableStream<Uint8Array> | null): Promise<Stored & { readonly temporary: string }> {
+/** Bytes that have arrived, and where they wait until they are kept (`storeReceived`) or taken away. */
+export interface Received extends Stored {
+  readonly temporary: string;
+}
+
+/** Writes the body to a file of its own, refusing it once it is larger than `limit`; its SHA-256 names where it goes. */
+export async function receiveBytes(incoming: string, body: ReadableStream<Uint8Array> | null, limit: number = MAX_ATTACHMENT_BYTES): Promise<Received> {
   const temporary = join(incoming, randomUUID());
   await mkdir(incoming, { recursive: true });
   const hash = createHash("sha256");
@@ -100,8 +105,8 @@ async function receiveBytes(incoming: string, body: ReadableStream<Uint8Array> |
   const count = new Transform({
     transform(chunk: Buffer, _encoding, done) {
       size += chunk.length;
-      if (size > MAX_ATTACHMENT_BYTES) {
-        done(new AttachmentTooLargeError(MAX_ATTACHMENT_BYTES));
+      if (size > limit) {
+        done(new AttachmentTooLargeError(limit));
         return;
       }
       hash.update(chunk);
@@ -115,6 +120,39 @@ async function receiveBytes(incoming: string, body: ReadableStream<Uint8Array> |
     await rm(temporary, { force: true });
     throw error;
   }
+}
+
+/** The first bytes of a file, which say what kind of picture it is. */
+export async function headOf(path: string): Promise<Uint8Array> {
+  const file = await open(path, "r");
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(16), 0, 16, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await file.close();
+  }
+}
+
+/**
+ * Puts what arrived in its place and has `record` say whose it is. Putting the file in place, recording it, and taking it
+ * away again when that is refused happen for one upload of these bytes at a time: otherwise one upload's cleanup could
+ * remove the file another just recorded.
+ */
+export function storeReceived<T>(db: DbPool, { store, underLock }: AttachmentFiles, received: Received, record: (tx: DbTx) => Promise<T>): Promise<T> {
+  return underLock(received.key, async () => {
+    const created = !(await store.has(received.key));
+    if (created) await store.put(received.key, received.temporary, received.size);
+    try {
+      return await db.transaction(record);
+    } catch (error) {
+      // Refused after all, as when the Run ended meanwhile: a file this upload added, and nothing refers to, goes.
+      if (created) {
+        const [kept] = await db.select({ id: attachments.id }).from(attachments).where(eq(attachments.storageKey, received.key)).limit(1);
+        if (kept === undefined) await store.remove(received.key);
+      }
+      throw error;
+    }
+  });
 }
 
 function toDto(row: Row): AttachmentDto {
@@ -217,6 +255,9 @@ export async function findAttachment(db: DbPool, actor: Actor, id: string): Prom
 const MAX_SIZED_LINKS = 200;
 const ATTACHMENT_LINK = /\/api\/attachments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi;
 
+/** The attachments a text links to, by id, each once. */
+export const linkedAttachments = (text: string): string[] => [...new Set(Array.from(text.matchAll(ATTACHMENT_LINK), ([, id]) => (id ?? "").toLowerCase()))];
+
 /**
  * The size of each picture the texts link to that the actor may see (`attachmentVisibleTo`) and whose size was kept
  * on upload, by attachment id (T-1133): what a page needs to keep the pictures' places before they load. One query
@@ -302,7 +343,7 @@ export function attachmentFiles(db: DbPool, store: FileStore): AttachmentFiles {
  * the API's authentication.
  */
 export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { db, files }: { db: DbPool; files: AttachmentFiles }): void {
-  const { store, underLock } = files;
+  const { store } = files;
   app.post("/api/attachments", async (c) => {
     const to = c.req.query("to");
     if (to === undefined || to.trim() === "") throw new InvalidRequestError("Say which conversation the file is for with ?to=<#channel, @handle, T-42, D-12 or id>.");
@@ -316,30 +357,15 @@ export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { d
     const mime = mimeOf(c.req.header("content-type"));
     // Read from the header only, before the file goes to the store: the page keeps a picture's place by it (T-1133).
     const size = await pictureSize(received.temporary, mime);
-    // Putting the file in place, recording it, and taking it away again when that is refused happen for one
-    // upload of these bytes at a time: otherwise one upload's cleanup could remove the file another just recorded.
-    const attachment = await underLock(received.key, async () => {
-      const created = !(await store.has(received.key));
-      if (created) await store.put(received.key, received.temporary, received.size);
-      try {
-        return await db.transaction((tx) =>
-          createAttachment(tx, c.var.actor, {
-            to: to.trim(),
-            filename: cleanFilename(c.req.query("name")),
-            mime,
-            stored,
-            size,
-          }),
-        );
-      } catch (error) {
-        // Refused after all, as when the Run ended meanwhile: a file this upload added, and nothing refers to, goes.
-        if (created) {
-          const [kept] = await db.select({ id: attachments.id }).from(attachments).where(eq(attachments.storageKey, received.key)).limit(1);
-          if (kept === undefined) await store.remove(received.key);
-        }
-        throw error;
-      }
-    }).finally(() => rm(received.temporary, { force: true }));
+    const attachment = await storeReceived(db, files, received, (tx) =>
+      createAttachment(tx, c.var.actor, {
+        to: to.trim(),
+        filename: cleanFilename(c.req.query("name")),
+        mime,
+        stored,
+        size,
+      }),
+    ).finally(() => rm(received.temporary, { force: true }));
     // Made now, so that the picture shows quickly the first time someone opens the message; not waited for.
     if (wantsPreview(attachment.mime, attachment.size_bytes)) void files.ensurePreview(received.key);
     const response: AttachmentResponse = { attachment };

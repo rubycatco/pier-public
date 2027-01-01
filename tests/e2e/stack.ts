@@ -28,7 +28,7 @@ import {
 import type { OrchestratorConfig } from "../../packages/server/src/runs/orchestrator.ts";
 import type { RuntimeRelease } from "../../packages/server/src/release.ts";
 import { startServer, type PierServer } from "../../packages/server/src/server.ts";
-import { WEB_SOCKET_PATH, type WebServerFrame } from "../../packages/shared/src/protocol/index.ts";
+import { WEB_SOCKET_PATH, type RuntimeCatalogDto, type WebServerFrame } from "../../packages/shared/src/protocol/index.ts";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 export const cliEntry = join(repositoryRoot, "packages/cli/dist/pier.js");
@@ -97,7 +97,9 @@ export interface StackOptions {
     | { readonly runtime: RuntimeKind; readonly model?: string | undefined }
     | { readonly module: string; readonly env?: Readonly<Record<string, string>> };
   readonly orchestrator?: Partial<OrchestratorConfig>;
-  readonly daemon?: Partial<Pick<DaemonOptions, "runHeartbeatMs" | "killGraceMs" | "idleLimitMs" | "memoryTidyRestMs" | "memoryTidyIntervalMs" | "readPrs" | "buildSha">>;
+  readonly daemon?: Partial<Pick<DaemonOptions, "runHeartbeatMs" | "killGraceMs" | "idleLimitMs" | "memoryTidyRestMs" | "memoryTidyIntervalMs" | "readPrs" | "buildSha" | "execs">>;
+  /** What a scripted agent's runtime says it offers. Absent: it cannot say. */
+  readonly catalog?: RuntimeCatalogDto;
   /** What the server says it runs, and its changelog. Absent: none, as from a checkout. */
   readonly release?: RuntimeRelease;
   /** The built web page to serve next to the API (`packages/web/dist`). */
@@ -139,7 +141,7 @@ export async function startStack(options: StackOptions): Promise<Stack> {
   const postgres: RealPgDatabase = await createRealPgDatabase();
   const database = postgres.connect();
   const workspace = await database.db.transaction(seedWorkspace);
-  const { agent } = options;
+  const { agent, catalog } = options;
   if (typeof agent !== "function" && "runtime" in agent) await setAgentRuntime(database.db, workspace.agentId, agent.runtime, agent.model);
   const home = await mkdtemp(join(tmpdir(), "pier-stack-"));
 
@@ -169,7 +171,11 @@ export async function startStack(options: StackOptions): Promise<Stack> {
       version: "test",
       // A script gets test timings; a real runtime gets the daemon's own.
       ...(typeof agent === "function"
-        ? { loadDriver: async () => scriptedDriver((turn) => agent(agentTurn(turn))), runHeartbeatMs: 100, killGraceMs: 300 }
+        ? {
+            loadDriver: async () => ({ ...scriptedDriver((turn) => agent(agentTurn(turn))), ...(catalog === undefined ? {} : { listModels: async () => catalog }) }),
+            runHeartbeatMs: 100,
+            killGraceMs: 300,
+          }
         : {}),
       link: { reconnectBaseMs: 50, reconnectMaxMs: 200 },
       ...options.daemon,

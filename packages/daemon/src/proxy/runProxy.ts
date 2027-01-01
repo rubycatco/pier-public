@@ -74,7 +74,7 @@ export interface LocalRequest {
 export interface RunProxy {
   /** `http://127.0.0.1:<port>`: what a Run gets as `PIER_PROXY_URL`. */
   readonly url: string;
-  /** Lets the Run use the proxy and returns its token, the Run's `PIER_RUN_TOKEN`. */
+  /** Lets the Run use the proxy and returns its token, which only the Run's `authorization` file holds (runs/runDirectory.ts). */
   registerRun(runId: string): string;
   /** The server handed the Run these messages directly; they count as seen when the Run next writes. */
   recordDelivered(runId: string, delivered: readonly DeliveredMessages[]): void;

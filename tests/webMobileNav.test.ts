@@ -192,7 +192,7 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       await page.getByRole("menuitem", { name: /^Runs\b/ }).waitFor();
       expect(await page.getByRole("menuitem", { name: "Debug", exact: true }).count()).toBe(0);
       expect(await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).count()).toBe(0);
-      for (const name of ["Scheduled", "Computers", "Token usage", "Day recap", "Manage", "Settings"]) {
+      for (const name of ["Scheduled", "Computers", "Token usage", "Manage", "Settings"]) {
         await page.getByRole("menuitem", { name, exact: true }).waitFor();
       }
       await page.keyboard.press("Escape");

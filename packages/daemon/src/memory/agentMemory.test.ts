@@ -87,6 +87,33 @@ async function notedGit(): Promise<() => Promise<string[]>> {
   };
 }
 
+describe("memory taken in before a Run away from the agent's own computer", () => {
+  it("is what the server has, also when the server takes nothing from here", async () => {
+    await personWrites("MEMORY.md", "- from the server\n");
+    const hook = join(remote, "hooks", "pre-receive");
+    await mkdir(join(hook, ".."), { recursive: true });
+    await writeFile(hook, "#!/bin/sh\nexit 1\n");
+    await chmod(hook, 0o755);
+    await write("notes/here.md", "only here\n");
+
+    await memoryIn().takeIn();
+
+    expect(await read("MEMORY.md")).toBe("- from the server\n");
+    expect(await read("notes/here.md")).toBe("only here\n");
+  });
+
+  it("is nothing for an agent that has none yet, and fails when the server does not answer", async () => {
+    const memory = memoryIn();
+    await memory.takeIn();
+
+    await rename(remote, `${remote}.away`);
+    await expect(memory.takeIn()).rejects.toThrow("git fetch");
+    // Nor does one that failed keep the next from working.
+    await rename(`${remote}.away`, remote);
+    await memory.takeIn();
+  });
+});
+
 describe("an agent's memory under git", () => {
   it("records MEMORY.md, notes and skills, sends them to the server, and leaves everything else in the directory alone", async () => {
     await write("MEMORY.md", "- The owner prefers short answers.\n");
@@ -147,7 +174,7 @@ describe("an agent's memory under git", () => {
     expect(await read("skills/review/SKILL.md")).toBe("How the owner wants reviews.\n");
   });
 
-  it("keeps the server's lines where both changed the same ones; the agent's other lines stay, and its own of those are still in the history", async () => {
+  it("has the lines of both where a person and the agent changed the same ones, and each version is in the history", async () => {
     const between = Array.from({ length: 8 }, (_, index) => `- Fact ${index + 1}.\n`).join("");
     const memory = memoryIn();
     await write("MEMORY.md", `- Reviews: ask @luo.\n${between}- Deploys: any day.\n`);
@@ -157,14 +184,14 @@ describe("an agent's memory under git", () => {
     await personWrites("MEMORY.md", `- Reviews: ask @luo.\n${between}- Deploys: never on Fridays.\n`);
     await memory.bringUpToDate();
 
-    const merged = `- Reviews: ask @luo or @wei.\n${between}- Deploys: never on Fridays.\n`;
+    const merged = `- Reviews: ask @luo or @wei.\n${between}- Deploys: never on Fridays.\n- Deploys: any day but Monday.\n`;
     expect(await read("MEMORY.md")).toBe(merged);
     expect(await onServer("MEMORY.md")).toBe(merged.trimEnd());
     expect(await git(remote, "log", "--format=%s", "-S", "any day but Monday", "main")).toContain("@scout changed MEMORY.md");
-    expect(logged).toEqual([]);
+    expect(logged).toEqual([expect.stringContaining("MEMORY.md has the lines of both")]);
   });
 
-  it("keeps the server's side where one changed a file and the other removed it, and goes on exchanging afterwards", async () => {
+  it("keeps a file one changed and the other removed, and goes on exchanging afterwards", async () => {
     const memory = memoryIn();
     await write("notes/removed-there.md", "old\n");
     await write("notes/removed-here.md", "old\n");
@@ -176,11 +203,9 @@ describe("an agent's memory under git", () => {
     await personWrites("notes/removed-here.md", "the person's newer words\n");
     await memory.bringUpToDate();
 
-    expect(await readdir(join(directory, "notes"))).toEqual(["removed-here.md"]);
     expect(await read("notes/removed-here.md")).toBe("the person's newer words\n");
-    expect(await filesOnServer()).toEqual(["notes/removed-here.md"]);
-    expect(await git(remote, "log", "--format=%s", "-S", "the agent's newer words", "main")).toContain("@scout changed notes/removed-here.md and 1 more");
-    expect(logged).toEqual([]);
+    expect(await read("notes/removed-there.md")).toBe("the agent's newer words\n");
+    expect(await filesOnServer()).toEqual(["notes/removed-here.md", "notes/removed-there.md"]);
 
     await write("MEMORY.md", "written afterwards\n");
     await memory.bringUpToDate();
@@ -426,7 +451,7 @@ describe("an agent's memory when the server is not to be had", () => {
 
     expect(await read("MEMORY.md")).toBe("written while the server was away\n");
     expect((await memory.indexBlock()).text).toContain("written while the server was away");
-    expect(logged).toEqual([expect.stringMatching(/^Memory of @scout: exchanging with .*scout\.git failed \(git fetch: .*\)\. Its files are untouched; this is tried again at the next turn\.$/)]);
+    expect(logged).toEqual([expect.stringMatching(/^Memory of @scout: exchanging with .*scout\.git failed \(git fetch: .*\)\. Its files are untouched; this is tried again later\.$/)]);
 
     await rename(`${remote}.away`, remote);
     await memory.bringUpToDate();

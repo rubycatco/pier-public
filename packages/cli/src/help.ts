@@ -98,6 +98,19 @@ ${MANAGE_HELP}
                                  7d), day@00:20 (every day), mon,fri@08:30 (those days)
   wake list [target]             Wakes still to come: yours, or as a person those of every agent where you can see
   wake cancel <number>           Call one off: the agent whose wake it is, or a person
+  exec                           The full names of the models that can be called now, and on which computers; in a Run
+                                 first the names that the channel's guide gives, such as reviewer
+  exec <name>... <what to look at>
+                                 In a Run in a thread, a Task or a Doc: call up to 3 executors at once, models that look
+                                 at something there once, such as the Task's last commit. They have tools and a copy of
+                                 the code, and cannot read Pier. Their reports come back here together and wake you
+                                 (pier manual exec)
+      --with <ref...>              give them these too: messages, Tasks and Docs, such as T-9:5 D-12
+      --follow <ref>               look again after an earlier call: the message with its reports, such as T-42:21
+      --repo <name>                the repository to look at (in a Task by default its own)
+      --commit <sha>               that commit instead of the worktree's last one, or the default branch's
+      --pr <n>                     the last commit of that pull request
+      --stop <ref>                 call them off, by the line that records the call, such as T-42:17; nothing wakes you then
   debug report                   In a Run: a report of what Pier knows of you, safe to post anywhere, to hand on with
                                  pier attach when something went wrong (pier debug --help)
       --about <ref>                a Task, T-12, or a message, such as '#dev:12'

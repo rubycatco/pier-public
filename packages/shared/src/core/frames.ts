@@ -8,6 +8,7 @@ import {
   MODEL_USAGE_LIMIT,
   MACHINE_DEVICES,
   MACHINE_DISK_PATH_LIMIT,
+  MACHINE_REPOSITORIES_LIMIT,
   MAX_RUN_ACTIVITY_LENGTH,
   RUN_LOG_LIMITS,
   SIDE_QUESTION_FAILURES,
@@ -42,8 +43,10 @@ import {
   taskReviewMaterialFrameSchema,
   taskReviewMaterialRequestSchema,
 } from "./panels.ts";
+import { execCodeFrameSchema, execCodeRequestFrameSchema, execStartFrameSchema } from "./execs.ts";
 import { prFeedbackId, prFeedbackSchema } from "./prFeedback.ts";
 import { releaseWatchFrameSchema, releaseWatchRequestSchema } from "./releaseWatch.ts";
+import { repoItemsFrameSchema, repoItemsRequestSchema } from "./repoItems.ts";
 import { repoPullsFrameSchema, repoPullsRequestSchema } from "./repoPulls.ts";
 
 // --- Daemon protocol (docs/SUBSTRATE_AND_STACK.md §2.1) ---
@@ -164,6 +167,7 @@ const runtimeName = z.string().min(1).max(40);
 export const daemonFrameSchema = z.discriminatedUnion("type", [
   releaseWatchFrameSchema,
   repoPullsFrameSchema,
+  repoItemsFrameSchema,
   z.object({
     type: z.literal("runner:ready"),
     default_idle_stop_minutes: z.number().min(0).max(MAX_IDLE_STOP_MINUTES).optional(),
@@ -313,6 +317,7 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
   taskReviewMaterialFrameSchema,
   panelEventFrameSchema,
   panelAnswerFrameSchema,
+  execCodeFrameSchema,
   z.object({
     type: z.literal("run:logs"),
     request_id: z.string().min(1).max(100),
@@ -364,6 +369,7 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
       })
       .refine((disk) => disk.used + disk.free <= disk.total, "Disk used and free exceed the total.")
       .nullable(),
+    repositories: z.array(z.string().min(1).max(MAX_TASK_LABEL_VALUE_LENGTH)).max(MACHINE_REPOSITORIES_LIMIT).optional(),
   }),
   z.object({
     type: z.literal("runner:models"),
@@ -379,6 +385,7 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
 export const serverFrameSchema = z.discriminatedUnion("type", [
   releaseWatchRequestSchema,
   repoPullsRequestSchema,
+  repoItemsRequestSchema,
   z.object({ type: z.literal("run:logs_request"), request_id: z.string().min(1).max(100), run_id: runId, after: z.number().int().min(0).optional() }),
   runContextRequestSchema,
   runMcpRequestSchema,
@@ -414,6 +421,7 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
     repo: z.string().min(1).max(MAX_TASK_LABEL_VALUE_LENGTH).optional(),
     claude_account: claudeAccountRefSchema.optional(),
     resume_account: claudeAccountRefSchema.optional(),
+    away: z.literal(true).optional(),
   }),
   z.object({
     type: z.literal("run:deliver"),
@@ -475,6 +483,8 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
   taskReviewMaterialRequestSchema,
   panelStartFrameSchema,
   panelStopFrameSchema,
+  execCodeRequestFrameSchema,
+  execStartFrameSchema,
   pingSchema,
   pongSchema,
 ]);

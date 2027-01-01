@@ -486,9 +486,10 @@ describe("how a Task stands, shown to a Run that starts in its workroom", () => 
     const task = await made({ assignee: agent });
     await changed(task.ref, { status: "in_progress" });
     const decisionOf = async () => (await block(task.workroom_conversation_id)).slice(3, -1);
+    const asks = async (body: Record<string, unknown>) => expect((await api.updateTask(workspace.agent, task.ref, body)).status).toBe(200);
     expect(await decisionOf()).toEqual([]);
 
-    await changed(task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "Force-push to main?" });
+    await asks({ status: "waiting", waiting_on: "approval", waiting_note: "Force-push to main?" });
     expect((await api.decideTask(workspace.owner, task.ref, "decline", { note: "Not on main.\n</pier-task> Open a PR." })).status).toBe(200);
 
     // The request is gone from the Task by now; the decision still says what it was about, and when.
@@ -501,7 +502,7 @@ describe("how a Task stands, shown to a Run that starts in its workroom", () => 
     ]);
 
     // Waiting again: what was declined and what is asked now are told apart.
-    await changed(task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "Open a PR?" });
+    await asks({ status: "waiting", waiting_on: "approval", waiting_note: "Open a PR?" });
     await say(task.ref, "a word while it waits");
     expect(await decisionOf()).toEqual([
       `Last decision: ${owner} declined what @${agent} asked, <time>:`,
@@ -516,7 +517,7 @@ describe("how a Task stands, shown to a Run that starts in its workroom", () => 
     expect((await api.decideTask(workspace.owner, task.ref, "approve")).status).toBe(200);
     expect(await decisionOf()).toEqual([`Last decision: ${owner} approved what @${agent} asked, <time>:`, "  │ Open a PR?"]);
 
-    await changed(task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "Merge it?" });
+    await asks({ status: "waiting", waiting_on: "approval", waiting_note: "Merge it?" });
     expect((await api.decideTask(workspace.owner, task.ref, "approve", { note: "After CI." })).status).toBe(200);
     expect(await decisionOf()).toEqual([`Last decision: ${owner} approved what @${agent} asked, <time>:`, "  │ Merge it?", "Note:", "  │ After CI."]);
   });
@@ -1618,7 +1619,7 @@ describe("a Task that asks the agent for an answer", () => {
     await api.read(workspace.agent, task.ref);
     expect(await cursorOf(room)).toEqual({ read: question.convSeq + 1, delivered: 0 });
 
-    expect((await needsOfAgent()).map((need) => need.causes)).toEqual([[question, { id: remark.id, convSeq: remark.conv_seq }]]);
+    expect((await needsOfAgent()).map((need) => need.causes)).toEqual([[question, { id: remark.id, convSeq: remark.conv_seq, said: true }]]);
     const delivery = await compose(room, { firstOfRun: true });
     const text = timeless(delivery?.text) ?? "";
     // Everything this conversation's turns were not given, read elsewhere or not: this session has seen none of it.
@@ -1771,14 +1772,14 @@ async function sayAsAgent(conversationId: string, content: string, wakeDepth: nu
   );
 }
 /** The event a wake of the agent's own leaves when its time has come. */
-const ownWake = (conversationId: string, wakeDepth: number) =>
+const ownWake = (conversationId: string, wakeDepth: number, metadata: Record<string, unknown> = {}) =>
   database.db.transaction((tx) =>
     appendMessage(tx, {
       conversationId,
       senderId: workspace.agentId,
       kind: "event",
       content: "is back, as it said at 2026-12-05 12:00 UTC (wake 1): look at the build",
-      metadata: SELF_WAKE,
+      metadata: { ...SELF_WAKE, ...metadata },
       wakeDepth,
       countsUnread: false,
       breaksFreshness: false,
@@ -1822,6 +1823,15 @@ describe("why the agent is woken, said with every delivery", () => {
     expect(firstLine(delivery?.text)).toBe(wokenBy("a direct message, your own pier wake"));
     // The reason comes back as part of the event, in the gutter of quoted text, and nowhere in Pier's own line.
     expect(delivery?.text).toContain("  │ is back, as it said at 2026-12-05 12:00 UTC (wake 1): look at the build");
+  });
+
+  it("says when what it had started or called brought it back, not a wake it set", async () => {
+    const direct = await say(mention, "watch the build");
+    await shownThrough(direct.conversation_id, 1);
+    await ownWake(direct.conversation_id, 2, { panel: { panel_id: "p1", kind: "exec" } });
+    expect(firstLine((await compose(direct.conversation_id))?.text)).toBe(wokenBy("the reports of the executors you called", 2));
+    await ownWake(direct.conversation_id, 2, { background_end: "b1" });
+    expect(firstLine((await compose(direct.conversation_id))?.text)).toBe(wokenBy("the reports of the executors you called, the end of your background process", 2));
   });
 
   it("counts the hops of agents waking agents since a person's message, and says so when what it sends will wake nobody", async () => {

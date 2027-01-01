@@ -52,6 +52,7 @@ const USAGE = `Usage: pier-server <command>
                may set a wake with pier wake. Set, it is the furthest everywhere, open Tasks included.
                PIER_WAKE_MAX_PENDING (default 5): how many wakes one agent may have still to come outside open Tasks,
                and as many in each open Task's workroom.
+               PIER_TALKS_PER_AGENT (default 1): in how many conversations outside its Tasks an agent may be at work at once.
                PIER_FRESH_SESSION_AFTER_MINUTES (default 60) and PIER_FRESH_SESSION_MIN_CONTEXT_TOKENS (default 128000):
                an agent's session unused this long whose context holds at least this many tokens is not resumed,
                since its prompt cache has expired; a new session starts instead. A very large floor turns this off.
@@ -119,10 +120,12 @@ async function runServer(): Promise<void> {
   const wakeDepthLimit = positiveInteger("PIER_WAKE_DEPTH_LIMIT");
   const maxWakeDelayHours = positiveInteger("PIER_WAKE_MAX_DELAY_HOURS");
   const maxPendingWakes = positiveInteger("PIER_WAKE_MAX_PENDING");
+  const talksPerAgent = positiveInteger("PIER_TALKS_PER_AGENT");
   const freshAfterMinutes = positiveInteger("PIER_FRESH_SESSION_AFTER_MINUTES");
   const freshMinContextTokens = positiveInteger("PIER_FRESH_SESSION_MIN_CONTEXT_TOKENS");
   const orchestrator: Partial<OrchestratorConfig> = {
     ...(wakeDepthLimit === undefined ? {} : { wakeDepthLimit }),
+    ...(talksPerAgent === undefined ? {} : { talksPerAgent }),
     freshSession: {
       afterMs: (freshAfterMinutes ?? DEFAULT_FRESH_SESSION_POLICY.afterMs / 60_000) * 60_000,
       minContextTokens: freshMinContextTokens ?? DEFAULT_FRESH_SESSION_POLICY.minContextTokens,

@@ -14,7 +14,14 @@
  * the same path if it was settled meanwhile; when that cannot be, a new session starts. Claude and Codex only:
  * other runtimes, unlisted names and Tasks without the label start in the agent's directory. The first input says
  * what was done and why in a `<pier-workspace>` block.
+ *
+ * Away from the agent's own computer (`RunStartFrame.away`) its directory holds nothing but its memory. A Task new to
+ * the computer then starts in its worktree or not at all (`AwayStartError`), and so does one whose worktree cannot be
+ * made again; one that worked here before goes on as it would on the agent's own.
  */
+
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 
 import { escapePierTags } from "@pier/shared/protocol";
 
@@ -38,6 +45,11 @@ export class RunFencedError extends Error {
   override readonly name = "RunFencedError";
 }
 
+/** Away from the agent's own computer there is no worktree to start in: no session starts, and the server may choose anew. */
+export class AwayStartError extends Error {
+  override readonly name = "AwayStartError";
+}
+
 export interface StartPlace {
   /** The directory the session starts in. */
   readonly cwd: string;
@@ -58,6 +70,8 @@ export interface StartPlaceOptions {
   /** The Task's `repo` label. */
   readonly repo?: string | undefined;
   readonly resume?: string | undefined;
+  /** This is not the agent's own computer. */
+  readonly away?: boolean | undefined;
   readonly places: SessionPlaces;
   /** Makes (or finds) the Task's worktree of the repository at `path`, and has the server record it. */
   readonly make: (path: string) => Promise<MadeWorkspace>;
@@ -93,7 +107,7 @@ const placeOf = (ensured: EnsuredWorktree): SessionPlace => ({ repo_path: ensure
 
 /** Where the session starts. Throws `RunFencedError` when the server ended the Run meanwhile. */
 export async function taskStartPlace(options: StartPlaceOptions): Promise<StartPlace> {
-  const { taskRef, runtime, agentDir, repo, resume, places, make } = options;
+  const { taskRef, runtime, agentDir, repo, resume, away = false, places, make } = options;
   const own = (note: string, keepResume: boolean = true): StartPlace => ({
     cwd: agentDir,
     place: undefined,
@@ -105,6 +119,11 @@ export async function taskStartPlace(options: StartPlaceOptions): Promise<StartP
     if (result.kind === "fenced") throw new RunFencedError(`The server ended the Run while ${taskRef}'s worktree was being made.`);
     return result;
   };
+
+  const notStarted = (why: string): AwayStartError =>
+    new AwayStartError(`${taskRef} was not started here: this is not its agent's own computer, and ${why}.`);
+  /** Whether the Task has a worktree here: then the agent has worked on it here before. */
+  const workedHere = async (): Promise<boolean> => (await readdir(join(options.pierHome, "worktrees", taskRef)).catch(() => [])).length > 0;
 
   if (resume !== undefined) {
     const began = PROJECT_CWD_RUNTIMES.has(runtime) ? await places.get(resume) : undefined;
@@ -124,6 +143,7 @@ export async function taskStartPlace(options: StartPlaceOptions): Promise<StartP
     // The session cannot go on where it began: a new one starts, and is told why.
     const why =
       again.kind === "failed" ? again.reason : `the worktree of ${began.repo_path} is at ${again.ensured.workspace.path} now, not at ${began.path}`;
+    if (away && again.kind === "failed") throw notStarted(`its worktree of ${began.repo_path} could not be made again (${why})`);
     const lead = `This is a new session of ${taskRef}: the one before worked in ${began.path}, and cannot go on elsewhere (${why}).`;
     if (again.kind === "failed") {
       return own(block([lead, `This session works in your own directory. Before you change files in ${began.repo_path}, run \`pier task workspace ${began.repo_path}\`.`]), false);
@@ -135,14 +155,17 @@ export async function taskStartPlace(options: StartPlaceOptions): Promise<StartP
   if (repo === undefined) return own("");
   const label = `The Task's label repo=${repo}`;
   if (!PROJECT_CWD_RUNTIMES.has(runtime)) {
+    if (away && !(await workedHere())) throw notStarted(`${runtime} sessions do not start in a worktree`);
     return own(block([`${label} is not used for ${runtime} sessions yet: this session works in your own directory. Run \`pier task workspace <path>\` before you change a repository's files.`]));
   }
   const approved = await approvedRepo(options.pierHome, repo);
   if ("refused" in approved) {
+    if (away && !(await workedHere())) throw notStarted(approved.refused);
     return own(block([`${label} was not used, because ${approved.refused}: this session works in your own directory. Run \`pier task workspace <path>\` before you change a repository's files.`]));
   }
   const fresh = await made(approved.path);
   if (fresh.kind === "failed") {
+    if (away) throw notStarted(`no worktree could be made of ${approved.path} (${fresh.reason})`);
     return own(
       block([
         `${label} names ${approved.path}, but no worktree could be made of it (${fresh.reason}): this session works in your own directory. Run \`pier task workspace ${approved.path}\` before you change its files.`,

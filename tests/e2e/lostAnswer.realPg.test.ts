@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { startRunProxy, type RunProxy } from "../../packages/daemon/src/proxy/runProxy.ts";
+import { writeRunAuthorization } from "../../packages/daemon/src/runs/runDirectory.ts";
 
 const cliEntry = join(fileURLToPath(new URL("../..", import.meta.url)), "packages/cli/dist/pier.js");
 
@@ -74,7 +75,8 @@ beforeAll(async () => {
     onFenced: () => undefined,
   });
   home = await mkdtemp(join(tmpdir(), "pier-lost-answer-"));
-  env = { PATH: process.env.PATH, HOME: home, PIER_PROXY_URL: proxy.url, PIER_RUN_TOKEN: proxy.registerRun("run-1"), PIER_STATE_DIR: home };
+  await writeRunAuthorization(home, proxy.registerRun("run-1"));
+  env = { PATH: process.env.PATH, HOME: home, PIER_PROXY_URL: proxy.url, PIER_STATE_DIR: home };
 });
 
 afterAll(async () => {

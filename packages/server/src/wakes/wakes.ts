@@ -221,12 +221,13 @@ export interface WakeSet extends WakeChange {
 /**
  * Holds a Run that asks to be brought back to where it works, at a time or by the end of a process it starts
  * (background/backgroundWakes.ts), and the Task whose workroom that is. Refused when that Task is closed, or when
- * the return, one hop more than the Run, would reach the limit.
+ * the return, one hop more than the Run, would reach the limit. `nothingDone` opens the refusal.
  */
 export async function holdReturningRun(
   tx: DbTx,
   runId: string,
   depthLimit: number,
+  nothingDone = "No wake was set.",
 ): Promise<{ readonly run: Awaited<ReturnType<typeof holdRunLive>>; readonly task: { readonly number: number; readonly status: string } | undefined }> {
   // In a Task's workroom, whoever's Run it is, the Task's row is locked first, as every change to a Task takes it
   // (Task, Run, wake, conversation): setting a wake there and closing the Task, which calls its wakes off, happen
@@ -244,14 +245,14 @@ export async function holdReturningRun(
   if (task !== undefined && !isOpen(task.status)) {
     const ref = taskRef(task.number);
     throw new WakeRefusedError(
-      `No wake was set. ${ref} is ${task.status}, and a closed Task's wakes are called off. If there is more to do in it, reopen it: pier task reopen ${ref} "<what is asked now>".`,
+      `${nothingDone} ${ref} is ${task.status}, and a closed Task's wakes are called off. If there is more to do in it, reopen it: pier task reopen ${ref} "<what is asked now>".`,
     );
   }
 
   const taskLimit = taskWakeDepthLimit(depthLimit);
   if (run.wakeDepth + 1 >= taskLimit) {
     throw new WakeRefusedError(
-      `No wake was set. This Run is hop ${run.wakeDepth} since a person's message, and from hop ${taskLimit} on nothing agents do wakes an agent, its own wake included. ` +
+      `${nothingDone} This Run is hop ${run.wakeDepth} since a person's message, and from hop ${taskLimit} on nothing agents do wakes an agent, its own wake included. ` +
         "A person's message starts the count over: say where things stand, and wait for one.",
     );
   }

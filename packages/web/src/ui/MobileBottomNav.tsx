@@ -16,7 +16,6 @@ import {
   sidebarFooterPlaces,
   summarizeMobileChannelsTab,
 } from "../sidebar.ts";
-import { savedFooterPlace } from "../saved/saved.ts";
 import { isArchived } from "../agents/archived.ts";
 import type { Liveness } from "../sync/eventSocket.ts";
 import type { BoardLink } from "../tasks/boardNavigation.ts";
@@ -183,7 +182,7 @@ export function MobileBottomNav({
   );
 
   const footerPlaces = useMemo(
-    () => [savedFooterPlace(place), ...sidebarFooterPlaces({ place, atWorkCount: atWork.length })],
+    () => sidebarFooterPlaces({ place, atWorkCount: atWork.length }),
     [place, atWork.length],
   );
   const activeFooterPlace = activeSidebarFooterPlace(footerPlaces);

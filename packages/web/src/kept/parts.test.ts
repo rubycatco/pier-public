@@ -63,7 +63,7 @@ describe("what is kept of the page's lists", () => {
   });
 
   it("keeps nothing else", () => {
-    for (const key of [["me"], ["runs"], ["wakes", "all"], ["docs", "list"], ["inbox", "docs"], ["inbox", "thread-history"], ["saved"],
+    for (const key of [["me"], ["runs"], ["wakes", "all"], ["docs", "list"], ["inbox", "docs"], ["inbox", "thread-history"],
       ["tasks", "one", "T-1"], ["tasks", "origin", "0", "m1"], ["channels", "manage"], ["actors", "in", "#general"], ["threads", "#general"], ["mobile-preview", "@alice"]]) {
       expect(partOf(key, { any: "thing" }), key.join()).toBeUndefined();
     }

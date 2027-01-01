@@ -1,7 +1,7 @@
 import type { InboxRequest } from "@pier/shared/protocol";
-import { AskedOfYou, GROUP_LABEL, QUESTION_BOX } from "@pier/design/bits";
+import { GROUP_LABEL, QUESTION_BOX } from "@pier/design/bits";
 
-import { requestHeadline, requestValueLines } from "../messages/ownerRequests.ts";
+import { Markdown } from "../messages/Markdown.tsx";
 import { hashForTarget } from "../routes.ts";
 import { RequestButtons } from "./RequestCard.tsx";
 
@@ -10,7 +10,6 @@ export function WaitingRequest({ entry }: { readonly entry: InboxRequest }) {
   const { message, target } = entry;
   const request = message.request;
   if (request === undefined) return null;
-  const lines = requestValueLines(message);
   return (
     <section aria-label="Decisions in messages" data-waiting-requests className="min-w-0">
       <h2 className={`mb-1.5 ${GROUP_LABEL}`}>Decisions in messages</h2>
@@ -21,15 +20,8 @@ export function WaitingRequest({ entry }: { readonly entry: InboxRequest }) {
             in {target}
           </a>
         </p>
-        <div className="min-w-0">
-          <p className={`mt-2 ${QUESTION_BOX.title}`}><AskedOfYou text={requestHeadline(message)} /></p>
-          {lines.length > 0 && (
-            <ul className="mt-1 text-xs whitespace-pre-wrap text-ink-700 dark:text-ink-200">
-              {lines.map((line, index) => (
-                <li key={index}>{line}</li>
-              ))}
-            </ul>
-          )}
+        <div className="request-prose mt-2">
+          <Markdown text={message.content} asWritten requestLead youDot />
         </div>
         <div className="mt-3">
           <RequestButtons messageId={message.id} request={request} />

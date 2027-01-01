@@ -14,7 +14,7 @@ Check the product and choose the highest API major that both client and server s
 
 An API client sends the existing actor token in `Authorization: Bearer <token>`. Use HTTPS for remote instances. Fetch `GET api/me` to identify the actor, then `GET api/inbox` for conversations with unread activity. Inbox entries are newest first. A count of 99 with `unread_capped: true` means 100 or more. For a badge alone, a person's client sends `GET api/inbox?needs_me=true` with no other parameter: `attention.count` is how many things wait on them (`capped` when there may be more), and `entries`, `requests` and `asks` are those things. An agent gets 400, as does everyone on a server from before it.
 
-Pier's own web page uses its HttpOnly `pier_session` cookie and sends the page's other session secret in `x-pier-session-key`. Writes require a matching Origin. For reads, the server checks Origin when supplied and accepts Sec-Fetch-Site values of `same-origin` or `none` when that header is present. A missing or invalid credential returns 401. A forbidden operation or rejected origin returns 403.
+Pier's own web page uses its HttpOnly `pier_session` cookie and sends the page's other session secret in `x-pier-session-key`. Writes require a matching Origin. For reads, the server checks Origin when supplied and accepts Sec-Fetch-Site values of `same-origin` or `none` when that header is present. A missing or invalid credential returns 401. A forbidden operation or rejected origin returns 403. A second cookie, `pier_browser`, only tells the server that the person has signed in with this browser before, so that wrong passwords sent from it are counted apart. It authenticates nothing, and an API client needs neither.
 
 ## Read deployment changes
 

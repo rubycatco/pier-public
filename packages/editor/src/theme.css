@@ -1,0 +1,3 @@
+/* The colors and type the styles of the editor name. They are read, not written out. */
+@import "tailwindcss";
+@import "@pier/design/tokens.css";

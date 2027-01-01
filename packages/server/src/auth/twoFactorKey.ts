@@ -2,8 +2,9 @@
  * The key the authenticator secrets are encrypted with (auth/twoFactor.ts). It lives in a
  * file in the server's data directory (PIER_DATA_DIR), apart from the database, so that a
  * copy of the database alone, such as a backup, does not carry what makes the codes. The
- * file is made, readable by the server's user only, the first time someone turns two-factor
- * sign-in on: nothing to configure.
+ * file is made, readable by the server's user only, the first time it is needed, which is when
+ * a person signs in: nothing to configure. The keys for emailed links (emailLinks.ts) and for
+ * the marks of known browsers (knownBrowsers.ts) are derived from it.
  *
  * Without the file (a database restored onto a new data directory), codes from the app no
  * longer check, but two-factor sign-in stays on: recovery codes still sign in, and
@@ -23,7 +24,7 @@ const KEY_BYTES = 32;
 const IV_BYTES = 12;
 
 export interface TwoFactorKey {
-  /** The key, or undefined when there is no key file yet (or it was lost). */
+  /** The key, or undefined when there is no key file (yet, or it was lost). */
   read(): Promise<Buffer | undefined>;
   /** The key, made first when there is none. */
   readOrCreate(): Promise<Buffer>;

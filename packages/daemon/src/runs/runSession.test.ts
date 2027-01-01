@@ -328,6 +328,12 @@ function recordedMemory() {
     async turnGoesOn(sessionId) {
       calls.push(`turnGoesOn ${sessionId}`);
     },
+    async takeIn() {
+      calls.push("takeIn");
+    },
+    async giveRecorded() {
+      calls.push("giveRecorded");
+    },
     async takeMaintenance(sessionId) {
       calls.push("takeMaintenance");
       const text = state.reminder;

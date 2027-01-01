@@ -14,6 +14,9 @@
  *
  * `claude_default_account` is the Claude account of agents that have none of their own, checked when it is set against
  * those the daemon reports (claudeAccounts.ts, which keeps that report beside it).
+ *
+ * `open` lets Tasks of agents whose own computer is another start there (placement.ts, T-2503). A computer is closed until
+ * the owner opens it, and one closed again gets no such new Task: those begun there go on there.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { AT_WORK_RUN_STATUSES, DEFAULT_TASK_SLOTS, MAX_IDLE_STOP_MINUTES, type UpdateRunnerBody } from "@pier/shared/protocol";
@@ -22,6 +25,7 @@ import { InvalidRequestError, RunnerNotFoundError } from "../errors.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, runners, runs } from "../db/schema.ts";
 import { checkAccountOn } from "./claudeAccounts.ts";
+import { runtimeOfRun } from "./liveRun.ts";
 
 /** What the owner set, without what the daemon reported of its Claude accounts (claudeAccounts.ts): their lists of models are too much to read for each Run. */
 export const ownSettings = sql<Record<string, unknown>>`${runners.config} - 'claude_accounts'`;
@@ -34,7 +38,7 @@ export function disabledRuntimesOf(config: Readonly<Record<string, unknown>> | u
 
 /** Serialize changes to independent switches and preserve all other settings, including unknown ones. */
 export async function runnerSettings(tx: DbTx, runnerId: string, options: UpdateRunnerBody) {
-  const { task_slots, idle_stop_minutes, runtime_change: change, claude_default_account: account } = options;
+  const { task_slots, idle_stop_minutes, runtime_change: change, claude_default_account: account, open } = options;
   const base = idle_stop_minutes === null ? sql`${runners.config} - 'idle_stop_minutes'` : runners.config;
   let disabled: string[] | undefined;
   if (change !== undefined) {
@@ -44,7 +48,7 @@ export async function runnerSettings(tx: DbTx, runnerId: string, options: Update
     if (!change.enabled) disabled.push(change.runtime);
   }
   if (account != null) await checkAccountOn(tx, runnerId, account);
-  const patch = JSON.stringify({ task_slots, idle_stop_minutes: idle_stop_minutes ?? undefined, disabled_runtimes: disabled, claude_default_account: account });
+  const patch = JSON.stringify({ task_slots, idle_stop_minutes: idle_stop_minutes ?? undefined, disabled_runtimes: disabled, claude_default_account: account, open });
   return sql`(${base}) || ${patch}::jsonb`;
 }
 
@@ -70,6 +74,9 @@ export function idleStopOfConfig(config: Readonly<Record<string, unknown>> | und
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_IDLE_STOP_MINUTES ? value : null;
 }
 
+/** Whether the owner opened the computer to Tasks of agents whose own is another. */
+export const isOpen = (config: Readonly<Record<string, unknown>> | null | undefined): boolean => config?.open === true;
+
 /** Reads `task_slots` from `runners.config`, falling back when unset or invalid. */
 export function taskSlotsOfConfig(
   runnerConfig: Readonly<Record<string, unknown>> | null | undefined,
@@ -79,50 +86,56 @@ export function taskSlotsOfConfig(
   return typeof configured === "number" && Number.isInteger(configured) && configured >= 0 ? configured : fallback;
 }
 
-const slotKey = (runnerId: string, runtime: string): string => `${runnerId} ${runtime}`;
-
 /**
  * How many Runs may be at work at once, per runtime on a machine: they share
  * one login and its rate limits. A Run waiting between turns uses none of it.
  * What every machine has at work is read once, when first asked for; `take` keeps it current from then on.
  */
 export function slotCounter(db: DbPool, defaultTaskSlots: number) {
-  /** What is left per runtime on a machine: for any Run, and of that for Runs of Tasks. */
-  type Capacity = { any: number; forTasks: number; idleStopMinutes: number | null };
-  const left = new Map<string, Capacity>();
-  let machines: ReturnType<typeof atWorkByMachine> | undefined;
-  const freeOn = async (runnerId: string, runtime: string): Promise<Capacity> => {
-    const known = left.get(slotKey(runnerId, runtime));
+  type Counts = { all: number; forTasks: number };
+  type Machine = { taskSlots: number; idleStopMinutes: number | null; byRuntime: Map<string | null, Counts> };
+  const machines = new Map<string, Machine>();
+  let snapshot: ReturnType<typeof atWorkByMachine> | undefined;
+  const machineOf = async (runnerId: string): Promise<Machine> => {
+    const known = machines.get(runnerId);
     if (known !== undefined) return known;
 
-    machines ??= atWorkByMachine(db);
-    const onMachine = (await machines).filter((row) => row.runnerId === runnerId);
-    const config = onMachine[0]?.config;
-    const atWork = onMachine.find((row) => row.runtime === runtime);
-    const taskSlots = taskSlotsOfConfig(config, defaultTaskSlots);
-    const free = {
-      any: 1 + taskSlots - (atWork?.all ?? 0),
-      forTasks: taskSlots - (atWork?.forTasks ?? 0),
+    snapshot ??= atWorkByMachine(db);
+    const rows = (await snapshot).filter((row) => row.runnerId === runnerId);
+    const config = rows[0]?.config;
+    const machine = {
+      taskSlots: taskSlotsOfConfig(config, defaultTaskSlots),
       idleStopMinutes: idleStopOfConfig(config),
+      byRuntime: new Map(rows.map(({ runtime, all, forTasks }) => [runtime, { all, forTasks }])),
     };
-    left.set(slotKey(runnerId, runtime), free);
-    return free;
+    machines.set(runnerId, machine);
+    return machine;
   };
   return {
-    /** Which share is used up, if one is: all the machine has for the runtime, or what it has for Tasks. */
+    /** Only Runs on the requested runtime compete for its slots. */
     async full(runnerId: string, runtime: string, forTask: boolean): Promise<"no_slot" | "no_task_slot" | undefined> {
-      const free = await freeOn(runnerId, runtime);
-      if (free.any <= 0) return "no_slot";
-      if (forTask && free.forTasks <= 0) return "no_task_slot";
+      const { byRuntime, taskSlots } = await machineOf(runnerId);
+      const used = byRuntime.get(runtime);
+      if ((used?.all ?? 0) >= 1 + taskSlots) return "no_slot";
+      if (forTask && (used?.forTasks ?? 0) >= taskSlots) return "no_task_slot";
       return undefined;
+    },
+    /** All runtimes share the computer. Their combined Task count can exceed the per-runtime limit. */
+    async taskShare(runnerId: string): Promise<number> {
+      const { byRuntime, taskSlots } = await machineOf(runnerId);
+      let tasks = 0;
+      for (const used of byRuntime.values()) tasks += used.forTasks;
+      return taskSlots === 0 ? 1 : tasks / taskSlots;
     },
     /** Reserve one slot and return the idle policy read with its capacity for this pass. */
     take(runnerId: string, runtime: string, forTask: boolean): number | null {
-      const free = left.get(slotKey(runnerId, runtime));
-      if (free === undefined) return null;
-      free.any -= 1;
-      if (forTask) free.forTasks -= 1;
-      return free.idleStopMinutes;
+      const machine = machines.get(runnerId);
+      if (machine === undefined) return null;
+      const used = machine.byRuntime.get(runtime) ?? { all: 0, forTasks: 0 };
+      used.all += 1;
+      if (forTask) used.forTasks += 1;
+      machine.byRuntime.set(runtime, used);
+      return machine.idleStopMinutes;
     },
   };
 }
@@ -133,13 +146,13 @@ function atWorkByMachine(db: DbPool) {
     .select({
       runnerId: runners.id,
       config: ownSettings,
-      runtime: actors.runtime,
+      runtime: runtimeOfRun,
       all: sql<number>`count(${runs.id})::int`,
       forTasks: sql<number>`count(${runs.taskId})::int`,
     })
     .from(runners)
     .leftJoin(runs, and(eq(runs.runnerId, runners.id), inArray(runs.status, AT_WORK_RUN_STATUSES)))
     .leftJoin(actors, eq(actors.id, runs.agentId))
-    .groupBy(runners.id, actors.runtime)
+    .groupBy(runners.id, runtimeOfRun)
     .execute();
 }

@@ -2,8 +2,9 @@ import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 
 import { referenceOptions } from "./docCompletion.ts";
-import { outlineEdit } from "./docOutlineEdit.ts";
-import { docBlocks, quoteForMessage } from "./docBlocks.ts";
+import { outlineEdit } from "@pier/editor/docOutlineEdit";
+import { docBlocks } from "@pier/editor/docBlocks";
+import { quoteForMessage } from "./docPassage.ts";
 import { quotedBlock } from "./passageLink.ts";
 
 function change(text: string, marker: string, op: Parameters<typeof outlineEdit>[1]) {

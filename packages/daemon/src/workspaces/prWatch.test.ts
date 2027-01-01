@@ -183,7 +183,8 @@ function machine(options: {
     const name = args.find((arg) => arg.startsWith("name="))!.slice("name=".length);
     const owner = args.find((arg) => arg.startsWith("owner="))!.slice("owner=".length);
     if (query.includes("pullRequests(")) {
-      const all = options.changedByRepo[`${owner}/${name}`] ?? [];
+      const states = args.find((arg) => arg.startsWith("states="))?.slice("states=".length);
+      const all = (options.changedByRepo[`${owner}/${name}`] ?? []).filter((pr) => states === undefined || (pr as { state: string }).state === states);
       const size = options.pageSize ?? Number.POSITIVE_INFINITY;
       const after = args.find((arg) => arg.startsWith("after="));
       const from = after === undefined ? 0 : Number(after.slice("after=".length));
@@ -203,6 +204,13 @@ const task = (ref: string, since = "2026-12-10T00:00:00Z", repoPath = "/Users/al
   since,
   workspaces: [{ repo_path: repoPath, branch: `pier/${ref}` }],
 });
+
+/** Twelve merged pull requests of others, each changed an hour before the last, from 12:00 back to 01:00, and `own` among them by when they changed. */
+const busy = (...own: { readonly updatedAt?: unknown }[]) =>
+  [...Array.from({ length: 12 }, (_, at) => changed(300 - at, { state: "MERGED", updatedAt: `2026-12-10T${String(12 - at).padStart(2, "0")}:00:00Z` })), ...own].toSorted((a, b) =>
+    String(b.updatedAt).localeCompare(String(a.updatedAt)),
+  );
+const pages = (ran: readonly string[]) => ran.filter((line) => line.includes("pullRequests("));
 
 describe("how a Task's pull requests stand", () => {
   it("are found open, merged or closed by its branch, trailer or commit, with the checks and reviews of open ones", async () => {
@@ -318,19 +326,46 @@ describe("how a Task's pull requests stand", () => {
     expect(answer.map((each) => each.prs.map((pr) => [pr.repo, pr.number, pr.state]))).toEqual([[["rubycatco/pier", 7, "merged"]], [["alice/oar", 7, "closed"]]]);
   });
 
-  it("are said nothing of when GitHub cannot be read, or when not all that changed since the Task was made were read", async () => {
+  it("are said nothing of when GitHub cannot be read", async () => {
     const failing = machine({ changedByRepo: {}, failGh: true });
     expect(await watchPullRequests({ tasks: [task("T-209")] }, failing.exec)).toEqual([{ task_ref: "T-209", prs: [], error: "gh said: HTTP 502: Bad Gateway" }]);
+  });
 
-    // Eleven pages of one, each changed an hour before the last: ten are read, which reach back to 02:00.
-    const many = Array.from({ length: 11 }, (_, at) => changed(300 - at, { updatedAt: `2026-12-10T${String(12 - at).padStart(2, "0")}:00:00Z` }));
-    const paged = machine({ changedByRepo: { "rubycatco/pier": many }, pageSize: 1 });
-    const answer = await watchPullRequests({ tasks: [task("T-1", "2026-12-10T05:00:00Z"), task("T-2", "2026-12-10T00:00:00Z")] }, paged.exec);
-    expect(answer[0]).toEqual({ task_ref: "T-1", prs: [] });
-    expect(answer[1]?.error).toBe("more of rubycatco/pier's pull requests changed since T-2 was made than are read");
-    // Pages stop at the oldest Task's time: one changed before it is the last read.
-    const recent = machine({ changedByRepo: { "rubycatco/pier": many }, pageSize: 1 });
-    await watchPullRequests({ tasks: [task("T-1", "2026-12-10T10:30:00Z")] }, recent.exec);
-    expect(recent.ran.filter((line) => line.includes("pullRequests("))).toHaveLength(3);
+  it("are found for a Task older than all that is read of a busy repository: what just changed, and every open one (T-2590)", async () => {
+    // Pages of one: the ten read reach back to 06:00. All Tasks but T-4 were made before that.
+    const { exec, ran } = machine({
+      changedByRepo: {
+        "rubycatco/pier": busy(
+          changed(400, { headRefName: "pier/T-1", updatedAt: "2026-12-10T12:30:00Z" }),
+          changed(401, { state: "MERGED", headRefName: "pier/T-2", updatedAt: "2026-12-10T11:30:00Z", mergeCommit: { oid: OLD } }),
+          // Open and quiet since 01:30, so it is not among the last to change.
+          changed(402, { headRefName: "pier/T-3", updatedAt: "2026-12-10T01:30:00Z" }),
+          changed(403, { headRefName: "pier/T-4", updatedAt: "2026-12-10T10:30:00Z" }),
+        ),
+      },
+      details: {
+        402: { number: 402, headRefOid: HEAD, commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: rollup([run(1, "check", "SUCCESS")]) } }] } },
+      },
+      pageSize: 1,
+    });
+    const answer = await watchPullRequests({ tasks: [task("T-1"), task("T-2"), task("T-3"), task("T-4", "2026-12-10T10:00:00Z")] }, exec);
+    expect(answer.map((each) => [each.task_ref, each.error, each.prs.map((pr) => `${pr.number} ${pr.state}`)])).toEqual([
+      ["T-1", undefined, ["400 open"]],
+      ["T-2", undefined, ["401 merged"]],
+      ["T-3", undefined, ["402 open"]],
+      ["T-4", undefined, ["403 open"]],
+    ]);
+    // An open one that only the second reading found has its checks read as any other.
+    expect(answer[2]?.prs[0]?.checks).toEqual({ signature: "pass", total: 1, failed: [] });
+    // Ten pages of all, then the three open ones.
+    expect(pages(ran).map((line) => line.includes("states=OPEN"))).toEqual([...Array.from({ length: 10 }, () => false), true, true, true]);
+  });
+
+  it("are read page by page only back to when the oldest Task was made, and the open ones apart only when that is not reached", async () => {
+    const { exec, ran } = machine({ changedByRepo: { "rubycatco/pier": busy() }, pageSize: 1 });
+    await watchPullRequests({ tasks: [task("T-1", "2026-12-10T10:30:00Z")] }, exec);
+    // One changed before it is the last read.
+    expect(pages(ran)).toHaveLength(3);
+    expect(pages(ran).some((line) => line.includes("states="))).toBe(false);
   });
 });

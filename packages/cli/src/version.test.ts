@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { formatVersionReport, versionReport } from "./version.ts";
 
@@ -28,7 +28,12 @@ function answering(routes: Record<string, unknown>) {
 }
 
 const packaged = (sha: string) => ({ version: `0.1.0+${sha.slice(0, 12)}`, sha, from_checkout: false });
-const inRun = { PIER_PROXY_URL: "http://127.0.0.1:4100", PIER_RUN_TOKEN: "run-token" };
+let inRun: NodeJS.ProcessEnv;
+beforeEach(() => {
+  const directory = home();
+  writeFileSync(join(directory, "authorization"), "Authorization: Bearer run-token\n");
+  inRun = { PIER_PROXY_URL: "http://127.0.0.1:4100", PIER_STATE_DIR: directory };
+});
 
 describe("pier --version in a Run", () => {
   it("names this command, the daemon that runs the Run, and the server, through the Run's proxy", async () => {
@@ -89,6 +94,20 @@ server  v1.2.0 (aaaaaaa), built 2026-12-07T10:00:00.000Z`);
     expect(report.cli.sha).toBe(B);
     expect(report.daemon?.sha).toBe(A);
     expect(report.notes).toEqual(["This command and the daemon were built from different commits."]);
+  });
+
+  it("still names this command when the Run's key cannot be read, and signs in as nobody else", async () => {
+    rmSync(join(inRun.PIER_STATE_DIR ?? "", "authorization"));
+    const refusing: (string | undefined)[] = [];
+    const fetchFn = (async (_input: URL, init?: RequestInit) => {
+      refusing.push((init?.headers as Record<string, string> | undefined)?.authorization);
+      return new Response("{}", { status: 401 });
+    }) as typeof fetch;
+
+    const report = await versionReport({ env: { ...inRun, PIER_TOKEN: "a-person", PIER_HOME: home(runner) }, cli: packaged(A), fetch: fetchFn });
+
+    expect(formatVersionReport(report)).toBe("CLI     0.1.0+aaaaaaaaaaaa\ndaemon  unknown\nserver  unknown");
+    expect(refusing).toEqual([undefined, undefined]);
   });
 });
 

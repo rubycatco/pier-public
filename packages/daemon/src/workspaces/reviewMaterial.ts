@@ -19,7 +19,7 @@ import { execProgram, githubRepoOf, PR_READ_TIMEOUT_MS, type Exec } from "./task
 
 const COMMIT_SHA = /^[0-9a-f]{40,64}$/i;
 
-const firstLine = (text: string): string =>
+export const firstLine = (text: string): string =>
   text
     .trim()
     .split("\n")
@@ -42,7 +42,7 @@ export function repoKeyFromRemoteUrl(remoteUrl: string): string | undefined {
   return undefined;
 }
 
-async function resolveRepoKey(exec: Exec, repoPath: string): Promise<string> {
+export async function resolveRepoKey(exec: Exec, repoPath: string): Promise<string> {
   const origin = await exec("git", ["remote", "get-url", "origin"], { cwd: repoPath, timeout: PR_READ_TIMEOUT_MS });
   if (origin.code === 0) {
     const parsed = repoKeyFromRemoteUrl(origin.stdout);
@@ -52,7 +52,7 @@ async function resolveRepoKey(exec: Exec, repoPath: string): Promise<string> {
   return canonical;
 }
 
-async function revParseCommit(exec: Exec, cwd: string, spec: string): Promise<string | undefined> {
+export async function revParseCommit(exec: Exec, cwd: string, spec: string): Promise<string | undefined> {
   const done = await exec("git", ["rev-parse", "--verify", "--quiet", `${spec}^{commit}`], {
     cwd,
     timeout: PR_READ_TIMEOUT_MS,
@@ -61,7 +61,7 @@ async function revParseCommit(exec: Exec, cwd: string, spec: string): Promise<st
   return done.code === 0 && COMMIT_SHA.test(sha) ? sha : undefined;
 }
 
-async function resolveBaseTarget(
+export async function resolveBaseTarget(
   exec: Exec,
   repoPath: string,
   requestedBaseRef: string | undefined,

@@ -25,7 +25,6 @@ import {
   DOCS_HASH,
   hashForDoc,
   hashForTarget,
-  SAVED_HASH,
   SEARCH_HASH,
   streamOf,
   THREADS_HASH,
@@ -612,7 +611,6 @@ export function Sidebar({
             />
             <NavItem open={boardOpen} sigil="board" label="Board" {...boardLink} />
             <NavItem href={DOCS_HASH} open={docsOpen} sigil="docs" label="Docs" />
-            <NavItem href={SAVED_HASH} open={place?.kind === "saved"} sigil="saved" label="Saved" />
             <NavItem href={SEARCH_HASH} open={place?.kind === "search"} sigil="search" label="Search" />
           </ul>
           <SidebarWharf places={footerPlaces} />

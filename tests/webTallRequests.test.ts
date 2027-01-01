@@ -230,7 +230,9 @@ describeWeb("Requests too tall for the Task's messages on a wide screen (T-2051)
 
   it("keeps a condition written for an approval in front of its ready answers, folded or not", { timeout: 60_000 }, async ({ web }) => {
     const { api, browser, server, signIn } = web;
-    const { ref } = await waits(web, { waiting_on: "approval", waiting_note: long("May I raise the limit?"), waiting_options: RAISE });
+    // Its lines stand closer than a list's, so it is the space between them that makes it too tall.
+    const waiting_note = long("May I raise the limit?").replaceAll("\n-", "\n\n-");
+    const { ref } = await waits(web, { waiting_on: "approval", waiting_note, waiting_options: RAISE });
     const context = await browser.newContext(DESKTOP);
     try {
       const page = await context.newPage();

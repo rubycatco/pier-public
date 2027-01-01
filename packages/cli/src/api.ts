@@ -1,5 +1,7 @@
 import type { ApiErrorCode, ApiErrorResponse } from "@pier/shared/protocol";
 
+import { keyMissing, runToken } from "./runAuthorization.ts";
+
 /** The server answered with an error status. `body` is the whole response, for errors that carry more than a message. */
 export class ApiError extends Error {
   override readonly name = "ApiError";
@@ -25,6 +27,16 @@ const answersLost = new WeakSet<Error>();
 
 /** Whether `error` is a write's answer that was lost, so that the write may have been done. */
 export const answerLost = (error: unknown): boolean => error instanceof Error && answersLost.has(error);
+
+/** Sends a request that carries a key of its own (`idempotency_key`) once more when its answer was lost: done twice, it is done once. */
+export async function postAgainIfLost<T>(client: Client, path: string, body: { readonly idempotency_key?: string | undefined }): Promise<T> {
+  try {
+    return await client.post<T>(path, body);
+  } catch (error) {
+    if (!answerLost(error)) throw error;
+    return client.post<T>(path, body);
+  }
+}
 
 /** Connecting failed: nothing was sent, so nothing was done. */
 const NEVER_SENT = new Set(["ERR_INVALID_URL", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
@@ -60,11 +72,11 @@ export interface Client {
 export function connect(env: NodeJS.ProcessEnv): Client {
   const inRun = env.PIER_PROXY_URL !== undefined;
   const baseUrl = (inRun ? env.PIER_PROXY_URL : env.PIER_URL) ?? "http://127.0.0.1:3000";
-  const token = inRun ? env.PIER_RUN_TOKEN : env.PIER_TOKEN;
+  const token = inRun ? runToken(env) : env.PIER_TOKEN;
   if (token === undefined || token === "") {
     throw new UsageError(
       inRun
-        ? "PIER_RUN_TOKEN is not set. Inside a Run the daemon provides it; do not unset it."
+        ? keyMissing(env)
         : "PIER_TOKEN is not set. Export the API token that `pier-server bootstrap` printed.",
     );
   }

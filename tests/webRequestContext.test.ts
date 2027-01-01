@@ -39,15 +39,14 @@ describeWeb("Request context", () => {
       const check = async (container: typeof card) => {
         await container.getByText(cost).waitFor();
         expect(await container.locator("b").first().innerText()).toBe(headline);
-        expect(await container.getByRole("link", { name: "Review the PR" }).getAttribute("href")).toBe(pr);
+        // As it was written, the link stands where its address is, and says where it leads.
+        expect(await container.getByRole("link", { name: "example/pier#42" }).getAttribute("href")).toBe(pr);
         expect(await container.getByRole("link", { name: section }).getAttribute("href")).toBe(`#/d/${doc.ref}?section=%C2%A72`);
         expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(390);
       };
       await check(card);
-      await card.getByRole("button", { name: "Show less" }).tap();
-      expect(await card.innerText()).not.toContain(cost);
-      await card.getByRole("button", { name: "Show full request" }).tap();
-      await check(card);
+      // An approval has nothing to fold here: all of it shows wherever it can be decided (T-2710).
+      expect(await card.getByRole("button", { name: /^Show (?:less|full request)$/ }).count()).toBe(0);
       await card.getByRole("link", { name: `Open Task ${task.ref}` }).tap();
       await check(banner);
       await page.goto(`${server.url}/#/activity`);

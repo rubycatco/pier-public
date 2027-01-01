@@ -23,6 +23,8 @@ describe("the ready answers offered with a question", () => {
   it("put approving before declining, whatever order they came in, and say which each does", () => {
     const shown = offeredOptions({ waiting_on: "approval", waiting_options: merge }, { answerable: false, mayDecide: true });
     expect(shown.map(optionLabel)).toEqual(["Approve: Merge now", "Decline: Not yet"]);
+    expect(optionLabel({ text: "Not now", decision: "approved" })).toBe("Approve: Not now");
+    expect(optionLabel({ text: "Merge\u202e it", decision: "declined" })).toBe("Decline: Merge[U+202E] it");
     expect(optionLabel({ text: "A first" })).toBe("Answer: A first");
     expect(optionLabel({ text: "Deploy now", detail: "Also restarts production" })).toBe("Answer: Deploy now (Also restarts production)");
   });

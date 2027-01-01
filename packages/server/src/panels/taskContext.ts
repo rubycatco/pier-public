@@ -7,20 +7,26 @@
  * ways: a reply in a thread where the Task reports (messages/passToTask.ts), which is theirs, and a comment on its pull
  * request (tasks/prFeedback.ts), which an agent that forgot to sign may have written, so that one never narrows anything.
  * Nor does what an agent asks as it reopens a Task it has (tasks/updateTask.ts), though that is what is wanted now.
+ *
+ * What a model called with `pier exec` reported is no promise, whoever answered it, and may tell of material that not every
+ * runtime may see (execs/origins.ts): it is left out, and named in `reports`. A call of `pier exec` leaves the cards of
+ * reviews out as well.
  */
 
 import { and, asc, eq, gt, inArray, or, sql } from "drizzle-orm";
 
-import { PANEL_LIMITS, taskRef } from "@pier/shared/protocol";
+import { PANEL_LIMITS, taskRef, waitingQuestionLines } from "@pier/shared/protocol";
 
 import type { DbTx } from "../db/client.ts";
 import { actors, messages } from "../db/schema.ts";
 import { ASKS_KEY, REMINDS_KEY } from "../obligations/owedBy.ts";
 import { isPassedReply, PASSED_REPLY_KEY, wakesAssignee } from "../runs/wake.ts";
 import { PR_RESULT_KEY } from "../tasks/prWatch.ts";
-import { ANSWERS_KEY } from "../tasks/asks.ts";
-import { readEvent, stillAskedAfter, type ReadEvent } from "../tasks/taskFlow.ts";
-import { clipMaterial } from "./materials.ts";
+import { ANSWERS_KEY, askIn } from "../tasks/asks.ts";
+import { readChange, stillAskedAfter, TASK_CHANGE_KEY } from "../tasks/taskChange.ts";
+import { MAY_SAY_WHAT_IS_ASKED } from "../tasks/taskFlow.ts";
+import { waitingQuestionsOf } from "../tasks/waitingOptions.ts";
+import { clipMaterial, isExecReport } from "./materials.ts";
 
 /** The first messages of a workroom hold the brief, and often the plan. */
 const FIRST_MESSAGES = 5;
@@ -31,6 +37,10 @@ export interface TaskContext {
   readonly text: string;
   /** The workroom messages it holds whole, as references (`T-42:5`), so that they are not quoted twice. */
   readonly refs: readonly string[];
+  /** What was left out of it for being a report of models, as references. */
+  readonly reports: readonly string[];
+  /** Every message in it, whole or cut. */
+  readonly holds: readonly { readonly ref: string; readonly metadata: Readonly<Record<string, unknown>> }[];
 }
 
 const wordsOf = {
@@ -52,34 +62,41 @@ const isWorkAsked = sql<boolean>`(${messages.kind} = 'chat' AND ${wakesAssignee}
 
 const ADDS_ONLY = "only able to add to the promise";
 
-/** `answered`, `approved` or `declined`, when a workroom event is an answer or decision that put the Task back to work. */
-function settlementOf(row: { readonly kind: string; readonly content: string; readonly metadata: Record<string, unknown> }): boolean {
-  if (row.kind !== "event") return false;
-  const change = readEvent(row.content, row.metadata).changes[0];
-  return change?.kind === "answered" || change?.kind === "decided";
+/** As much of a message as says what it did or asked. */
+interface Said {
+  readonly kind: string;
+  readonly content: string;
+  readonly metadata: Record<string, unknown>;
 }
+
+/** The event is an answer to what the Task asked, or a decision on it. */
+const settles = (row: Said): boolean => row.kind === "event" && readChange(row).settled !== undefined;
 
 /** The room these texts take, each with the blank line after it. */
 const lengthOf = (texts: readonly string[]): number => texts.reduce((sum, each) => sum + each.length + 2, 0);
 
 /** A question or request for approval to someone: marked with whom it asks since T-1136, and read from its words before. */
-function isQuestion(row: { readonly kind: string; readonly content: string; readonly metadata: Record<string, unknown> }): boolean {
+function isQuestion(row: Said): boolean {
   if (row.kind !== "event" || REMINDS_KEY in row.metadata) return false;
-  return ASKS_KEY in row.metadata || readEvent(row.content, row.metadata).changes.some((change) => change.kind === "asked" && change.waiting_on !== "external");
+  return ASKS_KEY in row.metadata || readChange(row).asked?.external === false;
 }
 
 /** Whether the question asks whoever wrote the message. */
-function asksWriterOf(question: { readonly content: string; readonly metadata: Record<string, unknown> }, row: { readonly senderId: string; readonly handle: string }): boolean {
+function asksWriterOf(question: Said, row: { readonly senderId: string; readonly handle: string }): boolean {
   if (ASKS_KEY in question.metadata) return question.metadata[ASKS_KEY] === row.senderId;
-  return readEvent(question.content, question.metadata).changes.some((change) => change.kind === "asked" && change.whom === row.handle);
+  return readChange(question).asked?.whom === row.handle;
 }
 
-/** The Task stopped waiting other than by an answer or a decision: what it asked is no longer asked. */
-const stopsWaiting = (change: ReadEvent): boolean => change.effects.some((effect) => effect.kind === "status" && effect.from === "waiting");
+/** What a question asks, in its asker's words: the sentence of one from before those were kept beside it (tasks/asks.ts). */
+function askedIn(question: Said): string {
+  const ask = askIn(question.metadata);
+  return ask === undefined ? question.content : [ask.note ?? "", ...waitingQuestionLines(waitingQuestionsOf(question.metadata))].join("\n");
+}
 
 export async function loadTaskContext(
   tx: DbTx,
   task: { readonly number: number; readonly workroomId: string; readonly assigneeId: string | null; readonly createdBy: string },
+  isReport: (metadata: Readonly<Record<string, unknown>>) => boolean = isExecReport,
 ): Promise<TaskContext> {
   const inWorkroom = eq(messages.conversationId, task.workroomId);
   const read = () => tx.select({ ...wordsOf, prFeedback: isPrFeedback, workAsked: isWorkAsked }).from(messages).innerJoin(actors, eq(actors.id, messages.senderId));
@@ -105,14 +122,8 @@ export async function loadTaskContext(
           isPrFeedback,
           and(
             eq(messages.kind, "event"),
-            // What of these is a question or an answer is read below; the words here only leave out most of the rest.
-            or(
-              sql`${messages.metadata} ? ${ASKS_KEY}::text`,
-              sql`${messages.content} ~ '^(answered(: | \\[)|approved|declined)'`,
-              sql`${messages.content} ~ 'waits for (an answer from @|a person''s )'`,
-              sql`${messages.content} ~ '^waiting → '`,
-              sql`${messages.content} ~ '(^|; )no longer asks \\['`,
-            ),
+            // What of these is a question or an answer is read below.
+            or(sql`${messages.metadata} ? ${TASK_CHANGE_KEY}::text`, sql`${messages.metadata} ? ${ASKS_KEY}::text`, MAY_SAY_WHAT_IS_ASKED),
           ),
         ),
       ),
@@ -126,7 +137,7 @@ export async function loadTaskContext(
   const counts = (row: Row): boolean => row.kind !== "chat" || row.workAsked || row.senderKind === "human" || isItsCreator(row);
 
   // What each answer settles: the question it is recorded for (tasks/asks.ts), or for one from before that was recorded the
-  // one asked last before it, and the messages of this Task that either names. A Task may ask several things at once, each
+  // one it ended, asked last before it, and the messages of this Task that either names. A Task may ask several things at once, each
   // open until its own answer. Whoever is asked often just says so, in the workroom or under the Task's report: that is
   // taken for one until a real answer comes.
   const ref = taskRef(task.number);
@@ -135,8 +146,8 @@ export async function loadTaskContext(
   const agreed: Row[] = [];
   let questions: Row[] = [];
   const everAsked = new Map<unknown, Row>();
-  const settle = (answer: Row, question: Row | undefined, override: boolean): void => {
-    const named = Array.from(`${question?.content ?? ""}\n${answer.content}`.matchAll(ownMessage), (match) => Number(match[1]));
+  const settle = (answer: Row, words: string, question: Row | undefined, override: boolean): void => {
+    const named = Array.from(`${question === undefined ? "" : askedIn(question)}\n${words}`.matchAll(ownMessage), (match) => Number(match[1]));
     for (const seq of [...(question === undefined ? [] : [question.seq]), ...named]) {
       if (seq < answer.seq && (override || !agreedWith.has(seq))) agreedWith.set(seq, answer.seq);
     }
@@ -146,31 +157,37 @@ export async function loadTaskContext(
       if (row.seq === brief || !counts(row)) continue;
       agreed.push(row);
       const question = row.prFeedback ? undefined : questions.findLast((each) => asksWriterOf(each, row));
-      if (question !== undefined) settle(row, question, false);
-    } else if (settlementOf(row)) {
+      if (question !== undefined) settle(row, row.content, question, false);
+      continue;
+    }
+    if (row.kind !== "event") continue;
+    const change = readChange(row);
+    if (change.settled !== undefined) {
+      const still = stillAskedAfter(questions, change);
       agreed.push(row);
-      settle(row, ANSWERS_KEY in row.metadata ? everAsked.get(row.metadata[ANSWERS_KEY]) : questions.at(-1), true);
-      questions = stillAskedAfter(questions, readEvent(row.content, row.metadata));
+      settle(row, change.settled.words ?? "", ANSWERS_KEY in row.metadata ? everAsked.get(row.metadata[ANSWERS_KEY]) : questions.findLast((each) => !still.includes(each)), true);
+      questions = still;
     } else if (isQuestion(row)) {
       everAsked.set(row.id, row);
-      questions = [...stillAskedAfter(questions, readEvent(row.content, row.metadata)), row];
-    } else if (row.kind === "event") {
-      const change = readEvent(row.content, row.metadata);
-      if (stopsWaiting(change) || change.effects.some((effect) => effect.kind === "asks_ended")) questions = stillAskedAfter(questions, change);
+      questions = [...stillAskedAfter(questions, change), row];
+    } else if (change.status?.from === "waiting" || change.asks_ended !== undefined || change.still_asks !== undefined) {
+      questions = stillAskedAfter(questions, change);
     }
   }
   const have = new Set(agreed.map((row) => row.seq));
   const missing = [...agreedWith.keys()].filter((seq) => seq !== brief && !have.has(seq));
-  if (missing.length > 0) agreed.push(...(await read().where(and(inWorkroom, inArray(messages.convSeq, missing)))));
+  const named = missing.length === 0 ? [] : await read().where(and(inWorkroom, inArray(messages.convSeq, missing)));
+  agreed.push(...named.filter((row) => !isReport(row.metadata)));
   // The brief, and what no one has taken up yet.
   const isAgreed = new Set(agreed.map((row) => row.seq));
-  const rest = first.filter((row) => !isAgreed.has(row.seq));
+  const rest = first.filter((row) => !isAgreed.has(row.seq) && !isReport(row.metadata));
+  const reports = new Set([...first, ...named].filter((row) => isReport(row.metadata)).map((row) => row.seq));
 
   const whose = (row: Row): string => {
     if (row.seq === brief) return "brief";
     if (PASSED_REPLY_KEY in row.metadata) return "a person";
     if (row.prFeedback) return `on the pull request, from an account agents share: ${ADDS_ONLY}`;
-    if (row.kind === "event") return settlementOf(row) ? "answer" : isQuestion(row) ? "question" : "event";
+    if (row.kind === "event") return settles(row) ? "answer" : isQuestion(row) ? "question" : "event";
     if (row.senderKind === "human") return "a person";
     if (isItsCreator(row)) return "the Task's creator";
     if (row.workAsked) return `what an agent asked as it reopened the Task: ${ADDS_ONLY}`;
@@ -181,13 +198,13 @@ export async function loadTaskContext(
   const said = (row: Row): string => `[${row.seq}] @${row.handle} (${whose(row)}): ${row.content}`;
 
   /** The rows that fit, in the order given, the last one cut short when it has to be. */
-  const fit = (rows: readonly Row[], room: number): { readonly seq: number; readonly text: string; readonly whole: boolean }[] => {
+  const fit = (rows: readonly Row[], room: number): { readonly seq: number; readonly metadata: Row["metadata"]; readonly text: string; readonly whole: boolean }[] => {
     const kept: ReturnType<typeof fit> = [];
     let left = room;
     for (const row of rows) {
       const clipped = clipMaterial(said(row), left - 2);
       if (clipped.truncated && left < LEAST_USEFUL_CHARS) break;
-      kept.push({ seq: row.seq, text: clipped.text, whole: !clipped.truncated });
+      kept.push({ seq: row.seq, metadata: row.metadata, text: clipped.text, whole: !clipped.truncated });
       left -= clipped.text.length + 2;
       if (clipped.truncated) break;
     }
@@ -207,5 +224,7 @@ export async function loadTaskContext(
   return {
     text: kept.map((each) => each.text).join("\n\n"),
     refs: kept.filter((each) => each.whole).map((each) => `${ref}:${each.seq}`),
+    reports: [...reports].map((seq) => `${ref}:${seq}`),
+    holds: kept.map(({ seq, metadata }) => ({ ref: `${ref}:${seq}`, metadata })),
   };
 }

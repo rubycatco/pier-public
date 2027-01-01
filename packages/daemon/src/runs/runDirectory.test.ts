@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { prepareRunDirectory, runEnvironment } from "./runDirectory.ts";
+import { prepareRunDirectory, runEnvironment, writeRunAuthorization } from "./runDirectory.ts";
 
 const run = promisify(execFile);
 const RUN_ID = "5e000000-0000-4000-8000-000000000001";
@@ -24,7 +24,7 @@ afterAll(async () => {
 });
 
 const environmentFor = (directory: string, base: NodeJS.ProcessEnv = { PATH: process.env.PATH }) =>
-  runEnvironment(base, { runId: RUN_ID, directory, agentDir: "/home/me/.pier/agents/scout", proxyUrl: "http://127.0.0.1:4100", runToken: "pier_run_abc" });
+  runEnvironment(base, { runId: RUN_ID, directory, agentDir: "/home/me/.pier/agents/scout", proxyUrl: "http://127.0.0.1:4100" });
 
 describe("a Run's pier command", () => {
   it("is the first pier on the Run's PATH and passes its arguments through untouched", async () => {
@@ -57,6 +57,18 @@ describe("a Run's pier command", () => {
   });
 });
 
+describe("a Run's key", () => {
+  it("is this user's alone, whatever was in its place, and is the line that curl sends", async () => {
+    const directory = await prepareRunDirectory({ pierHome: home, runId: RUN_ID, cliEntry });
+    const path = join(directory, "authorization");
+    await writeFile(path, "left by something else\n", { mode: 0o644 });
+    await writeRunAuthorization(directory, "made-up-for-this-test");
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+    expect((await stat(directory)).mode & 0o777).toBe(0o700);
+    expect(await readFile(path, "utf8")).toBe("Authorization: Bearer made-up-for-this-test\n");
+  });
+});
+
 describe("a Run's environment", () => {
   const base = {
     PATH: "/usr/bin:/bin",
@@ -79,7 +91,6 @@ describe("a Run's environment", () => {
       "PIER_AGENT_DIR",
       "PIER_PROXY_URL",
       "PIER_RUN_ID",
-      "PIER_RUN_TOKEN",
       "PIER_STATE_DIR",
     ]);
     expect(Object.values(env).join("\n")).not.toMatch(/the-owners|the-daemons|pier\.example|an-enclosing-run/);

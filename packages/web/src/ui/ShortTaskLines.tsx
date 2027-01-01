@@ -5,6 +5,7 @@ import { ALERT_TEXT, CHIP, CHIP_BUTTON, Icon, MESSAGE_ROW, STATUS_ROW, TONE } fr
 
 import { isClosed } from "../tasks/board.ts";
 import { MAX_SHORT_LINES, shortLine, shortLines, type LiveSources, type ShortLine } from "../tasks/shortLine.ts";
+import { MODEL_IN_LINE, ModelName } from "./ModelName.tsx";
 import { TaskMark } from "./RefStub.tsx";
 import { useDisplayTimeZone, useNow, useSession } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
@@ -31,14 +32,25 @@ function TaskStub({ line }: { readonly line: ShortLine }) {
   );
 }
 
+/** Whose move it is, and what the Run at work was started with. */
+function LineWho({ who, model }: Pick<ShortLine, "who" | "model">) {
+  if (who === null) return null;
+  return (
+    <>
+      <Who handle={who} className="max-w-20 shrink-0 truncate font-semibold" />
+      {model && <>{" "}<ModelName model={model} words={MODEL_IN_LINE} className="font-normal text-ink-500 dark:text-ink-400" /></>}
+    </>
+  );
+}
+
 /** How a Task stands, as the cells of a `STATUS_ROW` or a branch under a message. */
 export function ShortLineCells({ line }: { readonly line: ShortLine }) {
-  const { who, text, since, tone } = line;
+  const { who, model, text, since, tone } = line;
   // The spaces between the cells are for copying and for a name read out as one sentence; a grid draws none.
   return (
     <>
       <TaskStub line={line} />{" "}
-      <span className="min-w-0 max-w-20 truncate">{who !== null && <Who handle={who} className="font-semibold" />}</span>{who !== null && " "}
+      <span data-line-who className="flex min-w-0 items-center gap-1.5"><LineWho who={who} model={model} /></span>{who !== null && " "}
       <span data-task-status className={`min-w-0 truncate ${LINE_TONE[tone]}`}><TaskStatusText text={text} /></span>{since !== "" && " "}
       <span className={`whitespace-nowrap text-[11px] tabular-nums ${LINE_TONE[tone] || "text-ink-600 dark:text-ink-300"}`}>{since}</span>
     </>
@@ -50,7 +62,10 @@ export function SharedProgress({ task, brief }: { readonly task: TaskDto; readon
   const { live } = useLiveSources();
   const { effective: zone } = useDisplayTimeZone();
   const line = shortLine(task, { ...live, now: useNow(true), zone, tasksFresh: true, branched: true });
-  const { who, ref, tone, text, since } = line;
+  const { who, model, ref, tone, text, since } = line;
+  const own = who === task.assignee;
+  // A reply that names its author leaves the name out here, and a brief one has the model beside the name.
+  const beside = own && brief ? undefined : model;
   const age = since && <span data-update-age className="font-mono text-[11px] whitespace-nowrap text-ink-500 dark:text-ink-400">{since}</span>;
   return (
     <TaskLink taskRef={ref} data-origin-task={ref}
@@ -58,13 +73,19 @@ export function SharedProgress({ task, brief }: { readonly task: TaskDto; readon
       {brief ? (
         <span data-task-heading>
           <TaskStub line={line} />{" "}
-          {task.assignee && <span className="min-w-0 truncate font-semibold"><Who handle={task.assignee} size="icon" /></span>}{" "}
+          {task.assignee && (
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="min-w-0 truncate font-semibold"><Who handle={task.assignee} size="icon" /></span>
+              {own && model && <>{" "}<ModelName model={model} words={MODEL_IN_LINE} className="font-normal text-ink-500 dark:text-ink-400" /></>}
+            </span>
+          )}{" "}
           {age}
         </span>
       ) : <TaskStub line={line} />}{" "}
-      <span data-update className="min-w-0 truncate">
-        {who && who !== task.assignee && <><Who handle={who} className="font-semibold" />{" "}</>}
-        <TaskStatusText text={text} />
+      <span data-update className={`min-w-0 ${beside ? "flex items-center gap-1.5" : "truncate"}`}>
+        {who && !own && <><Who handle={who} className="font-semibold" />{" "}</>}
+        {beside && <><ModelName model={beside} words={MODEL_IN_LINE} className="font-normal text-ink-500 dark:text-ink-400" />{" "}</>}
+        {beside ? <span className="min-w-0 truncate"><TaskStatusText text={text} /></span> : <TaskStatusText text={text} />}
       </span>
       {!brief && age && <>{" "}{age}</>}
     </TaskLink>

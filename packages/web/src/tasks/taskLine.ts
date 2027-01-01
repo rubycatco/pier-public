@@ -3,7 +3,7 @@
  * overview and the lines under the messages Tasks came from both read this, so that a Task is told the same in both.
  */
 
-import { SOMEDAY, summarizeThreadTopic, type TaskDto, type WakeDto, type WakeWaitReason } from "@pier/shared/protocol";
+import { SOMEDAY, summarizeThreadTopic, type TaskDto, type TaskModelDto, type WakeDto, type WakeWaitReason } from "@pier/shared/protocol";
 
 import { doingBriefly, doingNow, awaitsUsageCheck, type ShownTaskActivity, type WaitsFor } from "../runs/activity.ts";
 import { asksOf } from "./asks.ts";
@@ -32,6 +32,8 @@ export interface TaskLine {
   readonly group: LineGroup;
   /** Whose move it is, as one handle; null when nobody has it. */
   readonly who: string | null;
+  /** What the Run on this line started with. The Task may already name its successor. */
+  readonly model?: TaskModelDto | undefined;
   /** What it is doing or waits on, in a few words. Every line has one. */
   readonly status: string;
   /** The same for a line with room for a few words only (T-1774); empty when they would only repeat that it is at work. */
@@ -68,6 +70,7 @@ const QUEUE_TONE: Partial<Record<WakeWaitReason, LineTone>> = {
   backoff: "failed",
   no_runner: "failed",
   account_unavailable: "failed",
+  computer_unfit: "failed",
   runner_offline: "quiet",
   runner_paused: "quiet",
   runtime_disabled: "quiet",
@@ -196,7 +199,7 @@ export function taskLine(card: TaskCard, ball: Ball, options: TaskLineOptions): 
     const since = elapsed(task.quiet_since, now) ?? "";
     return { group: "nobody", who: ball.who, status: ball.next, tone: "plain", since, sinceTitle: since && `Its agent stopped ${since} ago` };
   }
-  if (ball.state === "working") return { group: "running", ...working(card, ball, runOf?.(card), now) };
+  if (ball.state === "working") return { group: "running", model: card.activeRun?.model ?? undefined, ...working(card, ball, runOf?.(card), now) };
   if (ball.kind === "outside" || ball.kind === "pr" || ball.kind === "command" || ball.kind === "time" || ball.kind === "check_in") return { group: "upcoming", ...upcoming(card, ball, options) };
   if (task.status === "todo" && (ball.kind === "start" || ball.kind === "owner")) {
     const since = elapsed(task.created_at, now) ?? "";

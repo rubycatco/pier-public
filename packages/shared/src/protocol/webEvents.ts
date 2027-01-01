@@ -163,6 +163,14 @@ export interface TraceRecordedEvent {
   readonly type: "trace:new";
 }
 
+/**
+ * GitHub rang since the page read how pull requests and issues stand: `GET /api/github/items` may answer otherwise now
+ * for those on screen. Sent to the owner only, whom alone that answers, at most twice a minute; it says nothing of what.
+ */
+export interface GithubUpdatedEvent {
+  readonly type: "github:updated";
+}
+
 export type WebServerFrame =
   | WebReadyFrame
   | ConversationUpdatedEvent
@@ -176,6 +184,7 @@ export type WebServerFrame =
   | ChannelsUpdatedEvent
   | InboxUpdatedEvent
   | TraceRecordedEvent
+  | GithubUpdatedEvent
   | PingFrame
   | PongFrame;
 
@@ -184,7 +193,7 @@ export type WebServerFrame =
 /** What starts a read on its own (T-1351): see `FETCH_CAUSES`. */
 const FIRST_CAUSES = [
   // A server event: `task:updated`, `conv:updated`, `conv:receipts`, `channel:renamed`, `run:status`, `doc:updated`,
-  // `actors:updated`, `channels:updated`, `inbox:updated`, `trace:new`.
+  // `actors:updated`, `channels:updated`, `inbox:updated`, `trace:new`, `github:updated`.
   "task",
   "conv",
   "receipts",
@@ -195,6 +204,7 @@ const FIRST_CAUSES = [
   "channels",
   "inbox",
   "trace",
+  "github",
   // Everything again: the socket said `ready`; the page came back and the socket answered; who is signed in was
   // confirmed after an outage.
   "ready",

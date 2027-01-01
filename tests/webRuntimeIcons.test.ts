@@ -478,8 +478,8 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
         await assertCodexThemeVariant(createRuntimeTrigger, scheme, `Create-agent trigger Codex (${scheme})`);
         expect((await createRuntimeTrigger.textContent()) ?? "").toBe("Codex");
 
-        // 2. Workspace Token Usage (#/manage/usage?by=runtime): breakdown rows, legend, active filter chip
-        await page.goto(`${server.url}/#/manage/usage?by=runtime`, { waitUntil: "networkidle" });
+        // 2. Workspace Token Usage (#/usage?by=runtime): breakdown rows, legend, active filter chip
+        await page.goto(`${server.url}/#/usage?by=runtime`, { waitUntil: "networkidle" });
         const runtimesSection = page.locator('section[aria-label="Runtimes breakdown"]');
         await runtimesSection.waitFor();
         await assertCodexThemeVariant(page.locator('button[data-usage-series="runtime:codex"]'), scheme, `Usage row Codex (${scheme})`);
@@ -624,7 +624,7 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
       await assertPhoneFit("Phone Manage runtime filter applied");
 
       // Workspace Token Usage on phone
-      await page.goto(`${server.url}/#/manage/usage?by=runtime`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/#/usage?by=runtime`, { waitUntil: "networkidle" });
       await assertCodexThemeVariant(page.locator('button[data-usage-series="runtime:codex"]'), "dark", "Phone Usage Codex");
       await assertPhoneFit("Phone Token usage by runtime");
     } finally {

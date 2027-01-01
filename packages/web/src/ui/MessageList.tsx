@@ -59,7 +59,7 @@ import {
   type ScrollAnchorSnapshot,
 } from "../messages/listEnd.ts";
 import { messageText } from "../messages/docReview.ts";
-import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
+import { type MarkdownMentionOptions } from "../messages/Markdown.tsx";
 import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
 import { PaintGroupsContext } from "../messages/paintGroups.ts";
 import { calendarDayKey, formatFullDateTime, formatTime } from "../time.ts";
@@ -98,7 +98,6 @@ import { DiscussionDocLink } from "./DiscussionDocLink.tsx";
 import { Who, WhoText } from "./Who.tsx";
 import { MemberFingerPopover } from "./MemberFingerCard.tsx";
 import { MessageRefsProvider, useReferenceActions } from "./References.tsx";
-import { SavedIdsContext, useSavedIds, useSaveActions } from "./savedActions.ts";
 import {
   messageOf,
   useCoarsePointer,
@@ -130,6 +129,7 @@ import { ShortTaskLines } from "./ShortTaskLines.tsx";
 import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
 import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
+import { RequestText } from "./RequestText.tsx";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { AllContextButton } from "./decisionContextOpen.tsx";
 import { DocChangeLines } from "./DocChangeLines.tsx";
@@ -188,7 +188,7 @@ export function MessageMoreMenu({
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const referenceActions = useReferenceActions(message, refTarget, triggerRef, copyMessageClipboard);
-  const actions: MenuAction[] = [...useSaveActions(message)];
+  const actions: MenuAction[] = [];
   if (copyText !== undefined) {
     actions.push({
       label: "Copy text",
@@ -478,7 +478,7 @@ function ProjectionRow({
   const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize, { initiallyExpanded: activeWaiting });
 
   const activeNote = activeWaiting && liveTask !== undefined ? (liveTask.waiting_note ?? parsed.detail) : undefined;
-  const wholeNote = liveTask?.waiting_action != null || (liveTask?.waiting_options?.length ?? 0) > 0;
+  const wholeNote = liveTask?.waiting_on === "approval" || (liveTask?.waiting_options?.length ?? 0) > 0;
   const activePrompt = useMemo(
     () => (activeNote === undefined ? { headline: null, full: null, hasMore: false } : splitWaitingPrompt(activeNote, { whole: wholeNote })),
     [activeNote, wholeNote],
@@ -544,7 +544,7 @@ function ProjectionRow({
           {question && <p className={`${QUESTION_BOX.title} mt-2`}>{waitsNow ? <AskedOfYou text={question} /> : question}</p>}
           {shownPrompt !== null && (
             <div className="request-prose mt-1.5">
-              <Markdown chat text={shownPrompt} tldr={!actionable} requestLead={actionable && asked !== 1} youDot={waitsNow && asked !== 1} deferBlocks />
+              <RequestText task={liveTask} chat text={shownPrompt} tldr={!actionable} requestLead={actionable && asked !== 1} youDot={waitsNow && asked !== 1} deferBlocks />
             </div>
           )}
           {(answerable || mayDecide || activePrompt.hasMore || shownPrompt !== null) && (
@@ -1063,8 +1063,9 @@ const ChatRow = memo(function ChatRow({
           {channel && continued && receipts && <span className="float-right ml-2 max-w-[60%]">{receipts}</span>}
           <CollapsibleMessageBody
             text={text}
+            asWritten={message.request !== undefined}
             mentions={markdownMentions}
-            collapsible={thread !== undefined}
+            collapsible={thread !== undefined && message.request === undefined}
             located={located}
             rowRef={rowRef}
             onUserResize={onUserBodyResize}
@@ -1278,7 +1279,6 @@ export function MessageList({
   top,
 }: MessageListProps) {
   const { me, fromKept = false } = useSession();
-  const savedIds = useSavedIds();
   // A row's own jump to another message (a Task's ask to how it ended) that may sit folded in a group of updates: it
   // counts until the conversation asks to locate something else. Its nonces are negative, apart from the caller's.
   const [ownLocate, setOwnLocate] = useState<{ readonly request: LocateMessageRequest; readonly over: LocateMessageRequest | undefined }>();
@@ -1746,7 +1746,6 @@ export function MessageList({
   return (
     <MessageRefsProvider target={timeline.conversation?.target} taskHome={taskHome}>
     <RevealSeqContext.Provider value={revealSeq}>
-    <SavedIdsContext value={savedIds}>
     <div className={`flex flex-1 flex-col overflow-hidden ${keepsRoom ? "min-h-[calc(var(--app-height,100dvh)*0.2-4rem)]" : "min-h-0"}`}>
       {earlierUnread && (
         <div
@@ -1935,7 +1934,6 @@ export function MessageList({
         onClose={closeReceiptsDialog}
       />
     </div>
-    </SavedIdsContext>
     </RevealSeqContext.Provider>
     </MessageRefsProvider>
   );

@@ -14,7 +14,6 @@ import type { LinkPrDto, MessageDto, TaskDto } from "@pier/shared/protocol";
 import { GROUP_LABEL, Icon, ICON_BUTTON, OUTLINE_BUTTON, QUESTION_BOX } from "@pier/design/bits";
 import { BACKDROP, DIALOG_TITLE, SURFACE } from "@pier/design/kit";
 
-import { Markdown } from "../messages/Markdown.tsx";
 import { previewedMessage } from "../messages/refPreview.ts";
 import { askInPlaceOf, asksOf } from "../tasks/asks.ts";
 import { statusLabel } from "../tasks/board.ts";
@@ -24,6 +23,7 @@ import { waitingHeading } from "../tasks/waitingPrompt.ts";
 import { mayReply } from "./askActions.ts";
 import { CitedMessageCard, CitedOtherCard, ExcerptCards, messageQuery, MUTED } from "./DecisionContextCards.tsx";
 import { MessageTime } from "./MessageBody.tsx";
+import { RequestText } from "./RequestText.tsx";
 import { useSession, useTask } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
 import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
@@ -46,6 +46,8 @@ function Section({ title, count, children }: { readonly title: string; readonly 
 
 /** Who asks, since when, and the request text. The excerpts follow as individual cards. */
 function RequestCard({ task, note }: { readonly task: TaskDto; readonly note: string }) {
+  // An approval made only of a quote is still shown whole: `note` is what is left once the quotes are cards.
+  const has = task.waiting_on === "approval" ? Boolean(task.waiting_note) : Boolean(note);
   return (
     <div
       data-decision-request={task.ref}
@@ -55,9 +57,9 @@ function RequestCard({ task, note }: { readonly task: TaskDto; readonly note: st
         <WhoText text={waitingHeading(task)} className="font-semibold text-ink-800 dark:text-ink-100" />
         {task.waiting_since !== null && <MessageTime at={task.waiting_since} />}
       </p>
-      {note && (
+      {has && (
         <div className="request-prose mt-2 text-[15px]">
-          <Markdown chat text={note} tldr />
+          <RequestText task={task} chat text={note} tldr />
         </div>
       )}
     </div>

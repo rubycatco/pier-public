@@ -1,10 +1,11 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { approvedRepo, TASK_REPOS_FILE } from "./taskRepos.ts";
+import { approvedRepo, TASK_REPOS_FILE, usableRepos } from "./taskRepos.ts";
+import { git, makeRepository } from "./testing.ts";
 
 let home: string;
 beforeEach(async () => {
@@ -36,5 +37,30 @@ describe("the repositories a Task's session may start in", () => {
 
     await writeFile(join(home, TASK_REPOS_FILE), JSON.stringify(["/Users/me/space/webapp"]));
     expect(await approvedRepo(home, "0")).toHaveProperty("refused");
+  });
+
+  it("are named to the server while a worktree can be made of them, and no longer than that", async () => {
+    const list = (repos: object): Promise<void> => writeFile(join(home, TASK_REPOS_FILE), JSON.stringify(repos));
+    expect(await usableRepos(home)).toEqual([]);
+
+    const webapp = await makeRepository(join(home, "space", "webapp"));
+    const pier = await makeRepository(join(home, "space", "pier"));
+    const plain = join(home, "space", "plain");
+    await mkdir(plain);
+    const empty = join(home, "space", "empty");
+    await mkdir(empty);
+    await git(empty, "init", "--quiet");
+    await list({ webapp, pier, plain, empty, gone: join(home, "space", "gone"), relative: "space/webapp", number: 1, ["n".repeat(101)]: webapp });
+    expect(await usableRepos(home)).toEqual(["webapp", "pier"]);
+
+    // Moved away, then taken off the list, then a list nobody can read.
+    await rename(pier, `${pier}-old`);
+    expect(await usableRepos(home)).toEqual(["webapp"]);
+    await list({});
+    expect(await usableRepos(home)).toEqual([]);
+    await list({ webapp });
+    expect(await usableRepos(home)).toEqual(["webapp"]);
+    await writeFile(join(home, TASK_REPOS_FILE), "{ not json");
+    expect(await usableRepos(home)).toEqual([]);
   });
 });

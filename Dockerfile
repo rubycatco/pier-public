@@ -17,10 +17,12 @@ FROM base AS web
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/
 COPY packages/design/package.json packages/design/
+COPY packages/editor/package.json packages/editor/
 COPY packages/web/package.json packages/web/
 RUN --mount=type=cache,target=/root/.cache pnpm install --frozen-lockfile --filter @pier/web...
 COPY packages/shared packages/shared
 COPY packages/design packages/design
+COPY packages/editor packages/editor
 COPY packages/web packages/web
 # The release manifest, when the deploy wrote one, gives the page the commit it was built from, so a page
 # the service worker serves from its cache can tell it is older than the server (T-579).

@@ -70,6 +70,7 @@ const CAUSE_OF_EVENT: Record<ChangeEvent["type"], FetchCause> = {
   "channels:updated": "channels",
   "inbox:updated": "inbox",
   "trace:new": "trace",
+  "github:updated": "github",
 };
 
 /** Why everything is asked for again: the socket said `ready`, the page came back, or who is signed in was confirmed. */

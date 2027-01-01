@@ -1,0 +1,86 @@
+/* Markdown as the page draws it: messages, requests and Docs. */
+/* Separate table headers and alternate rows with a quiet fill. */
+.markdown :is(th, td) {
+  @apply border-0 px-2 py-1.5 text-left text-[13px] leading-5 max-sm:px-1.5 max-sm:py-1 max-sm:text-xs;
+}
+.markdown th {
+  @apply bg-ink-100/60 font-semibold text-ink-600 dark:bg-ink-800 dark:text-ink-300;
+}
+.markdown tbody tr:nth-child(even) td {
+  @apply bg-ink-50 dark:bg-ink-800/70;
+}
+.markdown tr > :first-child { @apply rounded-l-lg; }
+.markdown tr > :last-child { @apply rounded-r-lg; }
+/* Message text: Markdown rendered without a typography plugin. */
+.markdown {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.markdown > * + * {
+  margin-top: 0.5rem;
+}
+.markdown a:not([data-pier-ref]) {
+  @apply font-medium text-ink-900 underline decoration-signal-400 underline-offset-[3px] hover:decoration-2 dark:text-ink-50 dark:decoration-signal-500;
+}
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  @apply font-semibold;
+}
+.markdown h1 {
+  @apply text-xl;
+}
+.markdown h2 {
+  @apply text-lg;
+}
+.markdown ul {
+  @apply list-disc pl-6;
+}
+.markdown ol {
+  @apply list-decimal pl-6;
+}
+.markdown li > ul,
+.markdown li > ol {
+  margin-top: 0.125rem;
+}
+.markdown blockquote {
+  @apply border-l-2 border-ink-300 pl-3 text-ink-600 dark:border-ink-600 dark:text-ink-400;
+}
+.markdown code {
+  @apply rounded bg-ink-100 px-1 py-0.5 text-ink-800 ring-1 ring-hairline ring-inset dark:text-ink-100 font-mono text-[0.875em] dark:bg-ink-800;
+}
+.markdown pre {
+  @apply max-w-full rounded-sm bg-ink-50 px-3 py-2.5 text-sm leading-normal text-ink-900 ring-1 ring-inset ring-hairline dark:bg-ink-950 dark:text-ink-100;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+.markdown pre code {
+  @apply block rounded-none bg-transparent p-0 text-inherit ring-0;
+  font-size: inherit;
+  min-height: 1lh;
+  text-indent: 2ch hanging each-line;
+}
+.markdown table {
+  @apply block max-w-full overflow-x-auto border-separate border-spacing-0 text-sm;
+  overflow-wrap: normal;
+}
+.markdown img {
+  max-width: 100%;
+  height: auto;
+}
+.markdown hr {
+  @apply border-ink-300 dark:border-ink-600;
+}
+.markdown input[type="checkbox"] {
+  /* It cannot be used itself, and would keep a press from the page, which ticks it in a Doc (docPresses.ts). */
+  @apply pointer-events-none mr-1.5 align-middle;
+}
+.markdown .task-list-item {
+  list-style: none;
+}
+/* Not those under another item, which stand as deep in it as plain ones do. */
+.markdown .contains-task-list:not(li > *, :has(> :not(.task-list-item))) {
+  @apply pl-1;
+}
+/* Markdown makes one list of plain items and to-dos below them, even across an empty line: the boxes stand where the bullets do. */
+.markdown .contains-task-list:has(> :not(.task-list-item)) > .task-list-item {
+  margin-left: -1.25rem;
+}

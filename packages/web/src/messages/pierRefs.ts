@@ -29,6 +29,7 @@ export interface MdastNode {
   readonly value?: string;
   readonly data?: unknown;
   readonly url?: string;
+  readonly alt?: string;
   children?: MdastNode[];
 }
 

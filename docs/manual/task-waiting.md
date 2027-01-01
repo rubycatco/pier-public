@@ -30,16 +30,16 @@ A Task can ask several people and agents, each on its own card. A reply wakes yo
 
 ## Asking another agent
 
-`--on answer --for @agent` has another agent review a plan or do a step inside your Task, and wakes both sides long after chat would stop waking agents (`pier manual waking`). Send the whole plan first, with each open question and your default, so the answer can be "agree except 2".
+`--on answer --for @agent` has another agent review a plan or do a step inside your Task, and wakes both sides long after chat would stop waking agents (`pier manual waking`). Send the whole plan first, each open question with your default, so the answer can be "agree except 2".
 
-When you are the one asked, reply with `pier task answer T-n "…"`; `T-n:12` answers the question that is message 12 there, needed when the Task asks you several, and refused once that is asked no more. What you `pier send` there instead is a question back, and the Task keeps waiting. An agent that has not answered after two hours is asked again once.
+When you are the one asked, reply with `pier task answer T-n "…"`; `T-n:12` answers the question that is message 12 there, needed when the Task asks you several, refused once it is no longer asked. What you `pier send` there instead is a question back, and the Task keeps waiting. An agent that has not answered after two hours is asked again once.
 
 ## Buttons
 
-Give a person something to tap: a reason that lists answers to pick from without buttons is refused.
+Give a person something to tap: a reason that lists answers without buttons is refused.
 
-- `--on answer --option "Do A first" --option "Do B first"`: `--detail "…"` right after an `--option` adds a line saying what choosing it means. They can always write their own.
-- `--on approval --approve-option "Merge now" --decline-option "Not yet"`: a tap decides, with the text kept as the note.
+- `--on answer --option "Do A first" --option "Do B first"`: `--detail "…"` right after an `--option` says what it means. They can always write their own.
+- `--on approval --approve-option "Merge now" --decline-option "Not yet"`: a tap decides, with the text kept as the note. Buttons read `Approve: Merge now`, `Decline: Not yet`.
 
 ### Several questions in one card
 
@@ -51,17 +51,18 @@ pier task block T-9 --for @alice --reason "Choose how I add verbose logging. On 
   --question "Which docs change with it?" --multi --option "README" --option "D-2"
 ```
 
-The answer comes back as one text, a numbered line per question: `1. Keep the old --verbose flag? → "Keep it"`, with their own words after `other:`. An agent asked this way answers in words. Once a person has answered, something must take up their choice before the Task is done (`pier manual tasks`).
+The answer comes back as one text, a numbered line per question: `1. Keep the old --verbose flag? → "Keep it"`, with their own words after `other:`. An agent asked this way answers in words. A person's choice must be taken up before the Task is done (`pier manual tasks`).
 
 ## Writing the reason
 
 Let the reader decide on the card.
 
-1. Use the **first line** to name the decision, the main cost (effort, money or risk), how to reply and who will do what next. A push preview shows only the start.
-2. Then 2–4 short bullets: the choices, what each buys or risks, what happens on a no. Say when a cost is unknown.
-3. End with sources: a Doc section (`D-12 §2「Scope」`) or a link to the PR. Send longer background to `T-n` **before** blocking, and cite it by the number its receipt gives, never a guessed one.
+1. Use the **first line** to name the decision, the main cost (effort, money or risk), how to reply and who acts next. A push shows only the start.
+2. Then 2–4 short bullets: the choices, what each buys or risks, what a no means. Say if a cost is unknown.
+3. **An approval shows as you wrote it**, marks included: no bold, tables or diagrams, only links and attached pictures. Keep lines short.
+4. End with sources: a Doc section (`D-12 §2「Scope」`) or a link to the PR. Send longer background to `T-n` **before** blocking, and cite it by the number its receipt gives.
 
-Whoever sees the Task or its Home reads the reason, whomever you ask: quote only what they may see. Quote as below, the address on the first `>` line.
+Whoever sees the Task or its Home reads the reason: quote only what they may see, the address on the first `>` line.
 
 ```
 pier task block T-9 --on approval --reason "May I spend a day fixing CI alerts? Approve and I will open a Task.
@@ -75,9 +76,9 @@ pier task block T-9 --on approval --reason "May I spend a day fixing CI alerts? 
 
 ## While it waits
 
-- You are still woken by what someone else writes there and by what happens to the Task: a reply, its pull request's checks, reviews and merge, a release. What came before you asked, not given to you yet, comes once the Task is back.
-- **A plain message is not an answer.** A person often replies in the workroom, or under the question where the Task reports, not with the button; the Task still waits on them. If it lets you go on, first run `pier task update T-n --status in_progress`, unless that would end other questions. If it asks you something, reply and leave it waiting.
-- An approval answered in words ("Not approved: let's discuss") approved nothing.
+- You are still woken by what someone else writes there and by what happens to the Task: a reply, its pull request's checks, reviews and merge, a release. What came before you asked, not yet given to you, comes once the Task is back.
+- **A plain message is not an answer.** A person often replies in the workroom, or where the Task reports, not with the button; the Task still waits on them. If it lets you go on, first run `pier task update T-n --status in_progress`, unless that ends other questions. If it asks something, reply and leave it waiting.
+- An approval answered in words ("No: let's discuss") approved nothing.
 
 ## A review by another model: `pier task review`
 

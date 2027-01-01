@@ -55,7 +55,7 @@ import { actors, runners, runs, sideQuestions } from "../db/schema.ts";
 import { ForbiddenError, InvalidRequestError, RunNotFoundError, RunnerUnavailableError, SideQuestionNotFoundError, SideQuestionUnavailableError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { disabledRuntimesOf, ownSettings } from "./runnerConfig.ts";
-import { isLive } from "./liveRun.ts";
+import { isLive, modelOfRun, runtimeOfRun } from "./liveRun.ts";
 
 /** How long past the machine's own time limit a question may stay pending before the server gives up on it. */
 export const SIDE_QUESTION_GRACE_MS = 30_000;
@@ -65,7 +65,7 @@ export interface SideQuestionRun {
   readonly runnerOnline: boolean;
   /** Its machine takes no work now (paused, shutting down, not yet ready): it is asked nothing. */
   readonly runnerHeld?: boolean | undefined;
-  /** The agent's runtime, as the Run was started with. */
+  /** The runtime the Run was started with (`runtimeOfRun`). */
   readonly runtime: string | null;
   readonly config?: Readonly<Record<string, unknown>>;
   /** Whether that runtime on the Run's machine answers side questions, as its daemon last said (`answersSideQuestionsSql`). */
@@ -76,7 +76,7 @@ export interface SideQuestionRun {
 const ANSWERS = { status: "ok", side_question: true } as const satisfies Partial<RuntimeCatalogDto>;
 
 /**
- * Whether the catalogue of the agent's runtime says it answers side questions, with `runs`, `runners` and `actors` in
+ * Whether the catalogue of the Run's runtime says it answers side questions, with `runs`, `runners` and `actors` in
  * scope: for a Run on one of the machine's other Claude accounts, that account's, whatever the machine's own sign-in is.
  * Worked out in the database: a machine's catalogues hold every model of every runtime, and reading them once for each
  * live Run was over half of all the server read from its database (T-1721).
@@ -84,7 +84,7 @@ const ANSWERS = { status: "ok", side_question: true } as const satisfies Partial
 const runsAccount = sql`split_part(${runs.credentialKey}, '/', 3)`;
 export const answersSideQuestionsSql = sql<boolean>`coalesce((CASE WHEN ${runsAccount} <> ''
   THEN ${runners.config} -> 'claude_accounts' -> 'accounts' -> ${runsAccount} -> 'catalog'
-  ELSE ${runners.runtimeModels} -> ${actors.runtime} END) @> ${JSON.stringify(ANSWERS)}::jsonb, false)`;
+  ELSE ${runners.runtimeModels} -> ${runtimeOfRun} END) @> ${JSON.stringify(ANSWERS)}::jsonb, false)`;
 
 /**
  * Whether `actor` can ask the Run's agent a side question now. Only the person Pier serves, as for its transcript:
@@ -364,8 +364,8 @@ export function createSideQuestions({
           runnerId: runs.runnerId,
           config: ownSettings,
           answers: answersSideQuestionsSql,
-          runtime: actors.runtime,
-          model: actors.model,
+          runtime: runtimeOfRun,
+          model: modelOfRun,
         })
         .from(runs)
         .innerJoin(runners, eq(runners.id, runs.runnerId))

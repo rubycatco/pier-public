@@ -168,7 +168,7 @@ export async function createManualReviewInTx(
       throw new TaskConflictError(`${ref} already has a review panel running.`);
     }
 
-    const assignee = task.assigneeId === null ? undefined : await holdReviewAssignee(tx, task.assigneeId);
+    const assignee = task.assigneeId === null ? undefined : await holdReviewAssignee(tx, task.assigneeId, task.id);
     const slot = await selectHeterogeneousReviewSlot(tx, runnerEnv, assignee, currentNow);
     const guide = await loadChannelGuideForPanel(tx, input.actor.id, task.workroomId);
     const { text: briefText, refs: quoted } = await loadTaskContext(tx, task);
@@ -454,7 +454,7 @@ export async function createAutoPrReviewInTx(
       return undefined;
     }
 
-    const assignee = await holdReviewAssignee(tx, task.assigneeId);
+    const assignee = await holdReviewAssignee(tx, task.assigneeId, task.id);
     if (assignee?.kind !== "agent" || assignee.archivedAt !== null) return undefined;
 
     const [lastRun] = await tx

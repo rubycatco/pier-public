@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCAL_BACKGROUND_PATHS } from "@pier/shared/protocol";
 
 import { heldTurns, scriptedDriver } from "../../runtime/testing.ts";
+import { authorizationOf } from "../../testing.ts";
 import { HOST_PROTOCOLS, line, readMessages, type FromProcess, type ProcessCall, type RunProcessRecord } from "./hostProtocol.ts";
 import { processRecordPath, startRunProcess, type RunProcess } from "./runProcess.ts";
 
@@ -199,7 +200,7 @@ async function atWork() {
   const start = async (name: string): Promise<{ status: number; error: { code: string; message: string } }> => {
     const response = await fetch(`${env?.PIER_PROXY_URL}${LOCAL_BACKGROUND_PATHS.start}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${env?.PIER_RUN_TOKEN}`, "content-type": "application/json" },
+      headers: { authorization: authorizationOf(env), "content-type": "application/json" },
       body: JSON.stringify({ name, command: ["true"], cwd: home }),
     });
     return { status: response.status, ...((await response.json()) as { error: { code: string; message: string } }) };

@@ -4,7 +4,7 @@
  * and transcript log authorization for headless panels (T-1229).
  */
 
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import {
@@ -35,6 +35,7 @@ import {
   InvalidRequestError,
   RunNotFoundError,
 } from "../errors.ts";
+import { calledIn } from "../execs/settleExec.ts";
 import { isUuid } from "../ids.ts";
 import { panelConclusionOf } from "./materials.ts";
 
@@ -123,10 +124,9 @@ export async function loadPanelDto(
       id: panelRuns.id,
       runtime: panelRuns.runtime,
       model: panelRuns.model,
+      name: panelRuns.name,
       runnerName: runners.name,
       status: panelRuns.status,
-      position: panelRuns.position,
-      flipCondition: panelRuns.flipCondition,
       body: panelRuns.body,
       failureReason: panelRuns.failureReason,
       startedAt: panelRuns.startedAt,
@@ -144,14 +144,16 @@ export async function loadPanelDto(
     id: r.id,
     runtime: r.runtime,
     model: r.model,
+    ...(r.name === null ? {} : { name: r.name }),
+    ...(row.subject.kind === "exec" ? calledIn(row.subject.named, r.name) : {}),
     runner_name: r.runnerName ?? null,
     status: r.status,
+    // What one of `pier exec` wrote counts however it ended.
+    ...(row.kind === "exec" && r.body !== null ? { body: r.body } : {}),
     ...(r.status === "completed"
-      ? {
-          ...(r.position === null ? {} : { position: r.position }),
-          ...(r.flipCondition === null ? {} : { flip_condition: r.flipCondition }),
-          ...(r.body === null ? {} : { body: r.body }),
-        }
+      ? r.body === null
+        ? {}
+        : { body: r.body }
       : r.failureReason === null
         ? {}
         : { reason: r.failureReason }),
@@ -206,6 +208,8 @@ export async function listLivePanelRuns(
       trigger: panels.trigger,
       runtime: panelRuns.runtime,
       model: panelRuns.model,
+      name: panelRuns.name,
+      subject: panels.subject,
       runnerId: runners.id,
       runnerName: runners.name,
       startedAt: panelRuns.startedAt,
@@ -223,7 +227,8 @@ export async function listLivePanelRuns(
     .innerJoin(runners, eq(runners.id, panelRuns.runnerId))
     .innerJoin(conversations, eq(conversations.id, panels.conversationId))
     .innerJoin(root, isRootOfConversation)
-    .leftJoin(tasks, eq(tasks.id, panels.taskId))
+    // A call of `pier exec` names no Task on its row: its Task is the one whose workroom it was made from.
+    .leftJoin(tasks, or(eq(tasks.id, panels.taskId), and(eq(panels.kind, "exec"), eq(tasks.workroomConversationId, panels.conversationId))))
     .where(
       and(
         eq(panelRuns.status, "running"),
@@ -240,6 +245,9 @@ export async function listLivePanelRuns(
     trigger: row.trigger,
     runtime: row.runtime,
     model: row.model,
+    ...(row.name === null ? {} : { name: row.name }),
+    // By a name that only those who see the channel's guide know.
+    ...(row.conversationVisible && row.subject.kind === "exec" ? calledIn(row.subject.named, row.name) : {}),
     runner_id: row.runnerId,
     runner_name: row.runnerName,
     conversation: row.conversationVisible
@@ -285,6 +293,8 @@ export async function lookupPanelRunForLogs(
   return { runnerId: found.runnerId, runnerName: found.runnerName };
 }
 
+const STOPPED_BY_OWNER = "Stopped by the workspace owner.";
+
 /** Owner-only stop of an in-flight `panel_run` via `POST /api/runs/:id/stop`, respecting `tasks -> panels` lock order. */
 export async function stopPanelRunAsked(
   db: DbPool,
@@ -298,6 +308,8 @@ export async function stopPanelRunAsked(
       readonly runnerId: string | null;
       readonly canceledPanelConversationId: string | null;
       readonly settleRemaining: boolean;
+      /** One of `pier exec`: it goes on until its daemon has handed over what it wrote (execs/service.ts `stopOne`). */
+      readonly handsOver?: true;
     }
   | undefined
 > {
@@ -305,7 +317,7 @@ export async function stopPanelRunAsked(
   if (!isUuid(panelRunId)) return undefined;
   const id = panelRunId.toLowerCase();
   const [lookup] = await db
-    .select({ panelId: panelRuns.panelId, taskId: panels.taskId })
+    .select({ panelId: panelRuns.panelId, taskId: panels.taskId, kind: panels.kind })
     .from(panelRuns)
     .innerJoin(panels, eq(panels.id, panelRuns.panelId))
     .where(eq(panelRuns.id, id));
@@ -329,12 +341,17 @@ export async function stopPanelRunAsked(
       .for("update");
     if (run === undefined) return undefined;
 
+    if (lookup.kind === "exec" && run.status === "running" && panel.status === "running") {
+      await tx.update(panelRuns).set({ failureReason: STOPPED_BY_OWNER }).where(eq(panelRuns.id, run.id));
+      return { id: run.id, panelId: panel.id, runnerId: run.runnerId, canceledPanelConversationId: null, settleRemaining: false, handsOver: true };
+    }
+
     if (run.status === "running") {
       await tx
         .update(panelRuns)
         .set({
           status: "aborted",
-          failureReason: "Stopped by the workspace owner.",
+          failureReason: STOPPED_BY_OWNER,
           endedAt: now,
           activitySummary: null,
         })

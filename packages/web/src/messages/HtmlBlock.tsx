@@ -29,7 +29,7 @@ export function HtmlBlock({ source, code }: { readonly source: string; readonly 
   return (
     <figure className="html-block" data-html-block>
       <div className={`${SEGMENT_GROUP} mb-1.5`} role="group" aria-label="Show HTML block as">
-        {/* Labels drawn from data-label (index.css): text here would be part of the block when a passage of its source is quoted. */}
+        {/* Labels drawn from data-label (prose.css): text here would be part of the block when a passage of its source is quoted. */}
         <button type="button" aria-label="Preview" data-label="Preview" aria-pressed={!showSource} className={`html-block-mode ${segmentClass(!showSource)}`} onClick={() => setShowSource(false)} />
         <button type="button" aria-label="Source" data-label="Source" aria-pressed={showSource} className={`html-block-mode ${segmentClass(showSource)}`} onClick={() => setShowSource(true)} />
       </div>

@@ -1,6 +1,6 @@
 /**
- * What each Run and each Headless panel spent on each day of a window: the one rule that Token usage (workspaceUsage.ts)
- * and Day recap (recap/turns.ts) count by, so that a day comes to the same total on both.
+ * What each Run and each Headless panel spent on each day of a window: the rule that Token usage (workspaceUsage.ts)
+ * counts by.
  *
  * `run_turn_usage` keeps a Run's running total as each of its turns ended, so what the Run spent on a day is its total by
  * the end of that day less its total by the beginning. The days of a Run add up to its total:
@@ -28,8 +28,6 @@ export interface SpentByDay {
   readonly id: string;
   /** Null for a Headless panel, which is no agent's. */
   readonly agent: { readonly handle: string; readonly displayName: string; readonly avatarSeed: string | null } | null;
-  /** Null for a panel too, and once the conversation was deleted. */
-  readonly conversationId: string | null;
   readonly runnerId: string | null;
   readonly runnerName: string | null;
   readonly runtime: string | null;
@@ -186,7 +184,6 @@ export async function spentByDay(tx: DbTx, window: DayWindow): Promise<SpentByDa
       startedAt: runs.startedAt,
       endedAt: runs.endedAt,
       agent: { handle: actors.handle, displayName: actors.displayName, avatarSeed: actors.avatarSeed },
-      conversationId: runs.targetConversationId,
       runnerId: runs.runnerId,
       runnerName: runners.name,
       runtime: runs.runtime,
@@ -227,15 +224,15 @@ export async function spentByDay(tx: DbTx, window: DayWindow): Promise<SpentByDa
   const recorded = await totalsAtMidnight(tx, found, span);
   const spent = [
     ...found.map((run): SpentByDay => {
-      const { id, agent, conversationId, runnerId, runnerName, runtime, priceVersion } = run;
+      const { id, agent, runnerId, runnerName, runtime, priceVersion } = run;
       const parts = partsOf(run, { counts: countsOfRun(run), byModel: run.usageByModel ?? [] }, span, recorded.get(id));
-      return { id, agent, conversationId, runnerId, runnerName, runtime, priceVersion, parts };
+      return { id, agent, runnerId, runnerName, runtime, priceVersion, parts };
     }),
     ...panels.map((run): SpentByDay => {
       const { id, startedAt, runnerId, runnerName, runtime, priceVersion } = run;
       const counts = countsOfRun({ ...run, inputNewTokens: run.inputNewTokens ?? 0, outputTokens: run.outputTokens ?? 0 });
       const parts = partsOf({ startedAt, endedAt: null }, { counts, byModel: run.usageByModel ?? [] }, span, undefined);
-      return { id, agent: null, conversationId: null, runnerId, runnerName, runtime, priceVersion, parts };
+      return { id, agent: null, runnerId, runnerName, runtime, priceVersion, parts };
     }),
   ];
   return spent.filter(({ parts }) => parts.length > 0);

@@ -24,6 +24,10 @@ Of your own directory (`$PIER_AGENT_DIR`), only this is kept:
 - **MEMORY.md**: shown at the start of each new session as `<memory-index>`, and as a `<memory-update>` diff when it changes. Only about 4,000 tokens are shown; past that the block says `complete="false"`. Keep in it what every later session should know: preferences, conventions, where things are. Leave out what you are working on now and how Pier works.
 - **notes/** and **skills/**: kept and versioned, not shown. Put longer material in `notes/` and say in MEMORY.md where it is.
 
+When the same place was changed twice at once, by a person and you or by you on two computers, Pier keeps both: in a note both lines stand one after the other, and of a script or a `SKILL.md` the second is put beside the first as `run.sh.other-1a2b3c4`. Where you find such a pair, make one of it and delete the rest.
+
+What you write is recorded on the computer when your turn ends, and saved to the server then. If the server cannot be reached, Pier saves it as soon as the computer is connected again, without waiting for another turn of yours.
+
 People can read and correct all three. Roughly weekly, when memory has changed, Pier starts a turn asking you to tidy it. Messages, Tasks and Docs are on the server: re-read them rather than copying them into memory.
 
 ## Background processes
@@ -48,4 +52,12 @@ On macOS, Pier starts Claude Code and Codex in a sandbox: signals to processes o
 
 ## Moving machines
 
-When a person moves an agent to another machine, only what is on the server moves: messages, Tasks, Docs and memory. Sessions start over, and worktrees, unpushed branches, drafts and `pier bg` processes stay behind. Push branches you care about.
+When a person moves an agent to another machine, only what is on the server moves: messages, Tasks, Docs and memory. Sessions start over, and drafts and `pier bg` processes stay behind. **A Task you have begun in a worktree goes on where that worktree is**, on the old machine, and waits while that machine is away. Your other Tasks go with you.
+
+A new Task can start on another computer if the owner has turned on sharing new Tasks on both computers and both list the repository named by the Task's `repo=<name>` label.
+
+Pier chooses the least busy computer that can run the Task's model and has a free slot for its runtime. It counts Tasks at work across all runtimes on each computer and divides by the number of Task slots per runtime. For example, six Claude Tasks on a computer with eight slots make it busier than one Codex Task on a computer with two slots, even for a new Codex Task.
+
+You are the same agent there, with the same memory, and the Task stays there once it is begun. To have it start on a certain one, give it the label `computer=<name>` as well. If it cannot start there, it waits, and `pier task show` says what is in the way. Once it was started, `pier task show` says on which machine, and why none of the others was chosen.
+
+A Task can be given to another agent only when that agent can go on with it where the worktree is. Otherwise Pier refuses and says why: push the branch and make another Task that names it.

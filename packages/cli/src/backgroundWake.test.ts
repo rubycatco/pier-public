@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -15,7 +18,10 @@ describe("pier bg --wake", () => {
   let asked: Record<string, unknown>[];
   let knows: boolean;
 
+  let directory: string;
   beforeEach(async () => {
+    directory = mkdtempSync(join(tmpdir(), "pier-bg-"));
+    writeFileSync(join(directory, "authorization"), "Authorization: Bearer a-run-token-for-tests\n");
     asked = [];
     knows = true;
     const server = createServer((request, response) => {
@@ -31,14 +37,17 @@ describe("pier bg --wake", () => {
       });
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    env = { PATH: process.env.PATH, PIER_PROXY_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, PIER_RUN_TOKEN: "a-run-token-for-tests", PIER_RUN_ID: "5e000000-0000-4000-8000-00000000000a" };
+    env = { PATH: process.env.PATH, PIER_PROXY_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, PIER_STATE_DIR: directory, PIER_RUN_ID: "5e000000-0000-4000-8000-00000000000a" };
     close = () =>
       new Promise((resolve) => {
         server.closeAllConnections();
         server.close(() => resolve());
       });
   });
-  afterEach(() => close());
+  afterEach(async () => {
+    await close();
+    rmSync(directory, { recursive: true, force: true });
+  });
 
   const pier = (...args: string[]) =>
     new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {

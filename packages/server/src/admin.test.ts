@@ -12,6 +12,7 @@ import {
   type ManagedAgentsResponse,
   type PairingClaimResponse,
   type PairingStartResponse,
+  type RunnerMachineFrame,
   type RunnerResponse,
   type RunnersResponse,
 } from "@pier/shared/protocol";
@@ -21,7 +22,7 @@ import { authenticateRunner, issueActorToken } from "./auth/tokens.ts";
 import { bootstrapWorkspace, type BootstrapResult } from "./bootstrap.ts";
 import type { Database, DbTx } from "./db/client.ts";
 import { actors, conversations, runners, runs } from "./db/schema.ts";
-import { createPgliteDatabase } from "./db/testing.ts";
+import { createActor, createPgliteDatabase } from "./db/testing.ts";
 import { InvalidRequestError } from "./errors.ts";
 import { createApp } from "./http/app.ts";
 import { apiClient } from "./http/testing.ts";
@@ -52,6 +53,10 @@ const agentRow = async (handle: string) => {
     .where(eq(actors.handle, handle));
   return row;
 };
+
+/** The repositories listed on the computer `local`. */
+const repositories = async () =>
+  (await api.call<RunnersResponse>(owner(), "GET", "/api/runners")).body.runners.find((r) => r.name === "local")?.repositories;
 
 // One database: the tests run in order and build on each other.
 describe("adding agents and channels after bootstrap", () => {
@@ -263,6 +268,37 @@ describe("managing computers, agents and channels from the web page", () => {
     await recordRunnerMachine(database.db, local!.id, { type: "runner:machine", device: null, memory: null, disk: null });
     expect(await machineOf("local")).toMatchObject({ device: null, memory, disk: { used: 201e9 } });
     expect(await machineOf("studio")).toEqual({ memory: null, disk: null });
+  });
+
+  it("lists the repositories a Task can start in on each computer as its daemon last said, and none when it no longer says", async () => {
+    const [local] = await database.db.select({ id: runners.id }).from(runners).where(eq(runners.name, "local"));
+    const says = (named: Partial<RunnerMachineFrame>) => recordRunnerMachine(database.db, local!.id, { type: "runner:machine", memory: null, disk: null, ...named });
+    expect(await repositories()).toBeNull();
+    await says({ repositories: ["pier", "webapp"] });
+    expect(await repositories()).toEqual(["pier", "webapp"]);
+    // Taken off the list.
+    await says({ repositories: [] });
+    expect(await repositories()).toEqual([]);
+    // A daemon from before there was such a list was installed again.
+    await says({});
+    expect(await repositories()).toBeNull();
+  });
+
+  it("opens a computer to other computers' agents for the owner alone, and changes nothing else with it", async () => {
+    const [local] = await database.db.select({ id: runners.id }).from(runners).where(eq(runners.name, "local"));
+    const patch = (token: string, body: Record<string, unknown>) => api.call<RunnerResponse>(token, "PATCH", `/api/runners/${local!.id}`, { body });
+    const now = async () => (await api.call<RunnersResponse>(owner(), "GET", "/api/runners")).body.runners.map(({ name, open }) => [name, open]);
+    expect((await now()).filter(([, open]) => open !== false)).toEqual([]);
+
+    const { status, body } = await patch(owner(), { open: true });
+    expect([status, body.runner.open]).toEqual([200, true]);
+    expect((await now()).filter(([, open]) => open === true)).toEqual([["local", true]]);
+    expect((await patch(owner(), { task_slots: 3 })).body.runner).toMatchObject({ open: true, task_slots: 3 });
+    expect((await patch(owner(), { open: false })).body.runner).toMatchObject({ open: false, task_slots: 3 });
+
+    const admin = await database.db.transaction((tx) => createActor(tx, "agent", { role: "admin", defaultRunnerId: local!.id }));
+    expect((await patch(admin.token, { open: true })).status).toBe(403);
+    expect((await patch(owner(), { open: "yes" })).status).toBe(400);
   });
 
   it("adds an agent, changes its model, and moves it to another computer", async () => {

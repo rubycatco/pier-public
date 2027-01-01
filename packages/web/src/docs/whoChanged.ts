@@ -2,7 +2,7 @@
 
 import { matchTexts, type DocBlockDto } from "@pier/shared/protocol";
 
-import type { DocBlock } from "./docBlocks.ts";
+import type { DocBlock } from "@pier/editor/docBlocks";
 
 interface Published {
   readonly content: string;

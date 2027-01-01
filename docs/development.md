@@ -62,7 +62,7 @@ The same from the `pier` command, as `pier_dev`, from the root of the checkout:
 ```bash
 pnpm --filter @pier/cli build
 pier_cli=$PWD/packages/cli/dist/pier.js
-pier_dev() { env -u PIER_PROXY_URL -u PIER_RUN_TOKEN -u PIER_RUN_ID -u PIER_STATE_DIR node "$pier_cli" "$@"; }
+pier_dev() { env -u PIER_PROXY_URL -u PIER_RUN_ID -u PIER_STATE_DIR node "$pier_cli" "$@"; }
 export PIER_TOKEN=<your API token>      # PIER_URL defaults to http://127.0.0.1:3000
 
 pier_dev send general "hello"

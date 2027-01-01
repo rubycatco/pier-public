@@ -35,6 +35,7 @@ import {
   panelRuns,
   panels,
   readStates,
+  runners,
   runs,
   taskDecisions,
   taskDependencies,
@@ -45,10 +46,12 @@ import { TaskNotFoundError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { annotateMergedPrs, mergedPrsOf, type LiveReleases } from "../release.ts";
 import type { RunActivityReader } from "../runs/runActivity.ts";
+import { computerDto, openTaskPlace } from "../runs/taskComputer.ts";
 import { causeShown, type WaitingWakesReader } from "../runs/waitingWakes.ts";
 import { openAsksSql, type OpenAsk } from "./asks.ts";
 import { isWatched, watchedPrsByRoom } from "./prWatch.ts";
 import { quietSinceOf } from "./quietSince.ts";
+import { choiceIn, fullNamesOf, isChosen, shownStart, startedWithColumns, taskModelColumns } from "./taskModel.ts";
 import { waitingActionDto } from "./waitingAction.ts";
 import { waitingOptionsOf, waitingQuestionsOf } from "./waitingOptions.ts";
 
@@ -150,12 +153,14 @@ export async function findTasks(
       // A Task may be seen by some who cannot see the message it came from (a Home everyone sees, made from a
       // direct conversation): to them it came from nowhere.
       originMessageId: sql<string | null>`CASE WHEN ${messageVisibleTo(actorId, tasks.originMessageId)} THEN ${tasks.originMessageId} END`,
+      model: taskModelColumns,
       labels: tasks.labels,
       result: tasks.result,
       mergedPrs: tasks.mergedPrs,
       createdAt: tasks.createdAt,
       updatedAt: tasks.updatedAt,
       quietSince,
+      place: openTaskPlace,
       activePanelId: activePanel.id,
       activePanelTrigger: activePanel.trigger,
       activePanelRuntime: activePanel.runtime,
@@ -191,7 +196,14 @@ export async function findTasks(
       : [],
   )));
   const decisions = await decisionsOf(db, ids);
-  const activeRuns = await activeRunsOf(db, rows, live.runActivity);
+  const working = await workingRunsOf(db, rows);
+  const names = await fullNamesOf(db, rows.map((row) => row.model));
+  const activeRuns = new Map(rows.flatMap((row) => {
+    const run = working.get(row.id);
+    if (run === undefined) return [];
+    const ending = run.taskId === row.id && !isChosen(run.startedWith, choiceIn(row.model), run.own);
+    return [[row.id, activeRunDto(run, ending, live.runActivity)] as const];
+  }));
   const queuedWakes = await queuedWakesOf(db, rows, live.waitingWakes);
 
   return rows.map((row) => {
@@ -215,6 +227,7 @@ export async function findTasks(
       asks: (row.asks ?? []).map(askDto),
       decisions: decisions.get(row.id) ?? [],
       assignee: row.assignee,
+      model: names.shown(row.model, row.place?.runner_id),
       created_by: row.createdBy,
       home: row.homeId === null ? null : (homes.get(row.homeId) ?? null),
       workroom_conversation_id: row.workroomConversationId,
@@ -224,6 +237,7 @@ export async function findTasks(
       depends_on: dependsOn,
       blocked: heldUpBy({ status: row.status, depends_on: dependsOn }).length > 0,
       workspaces: workspaces.get(row.id) ?? [],
+      ...(row.place === null ? {} : { computer: computerDto(row.place) }),
       merged_prs: mergedPrsOf(row.mergedPrs, watched.get(row.workroomConversationId)?.merged, live.releases),
       watched_prs: Array.from(watched.get(row.workroomConversationId)?.open ?? [], ([pr, last_event_at]) => ({ pr, last_event_at })),
       active_run: activeRuns.get(row.id) ?? null,
@@ -338,8 +352,9 @@ async function workspacesOf(
   taskIds: readonly string[],
 ): Promise<{ readonly workspaces: Map<string, TaskWorkspaceDto[]>; readonly withOneNotKept: Set<string> }> {
   const rows = await db
-    .select({ taskId: taskWorkspaces.taskId, repo_path: taskWorkspaces.repoPath, path: taskWorkspaces.path, branch: taskWorkspaces.branch, keptAt: taskWorkspaces.keptAt })
+    .select({ taskId: taskWorkspaces.taskId, repo_path: taskWorkspaces.repoPath, path: taskWorkspaces.path, branch: taskWorkspaces.branch, computer: runners.name, keptAt: taskWorkspaces.keptAt })
     .from(taskWorkspaces)
+    .innerJoin(runners, eq(runners.id, taskWorkspaces.runnerId))
     .where(inArray(taskWorkspaces.taskId, [...taskIds]))
     .orderBy(asc(taskWorkspaces.repoPath));
   const workspaces = new Map<string, TaskWorkspaceDto[]>();
@@ -383,45 +398,43 @@ async function decisionsOf(db: DbPool, taskIds: readonly string[]): Promise<Map<
 }
 
 /** The Run at work in each Task's workroom right now (`starting` or `running`), preferring the Task's own Run. */
-async function activeRunsOf(
-  db: DbPool,
-  taskRows: readonly { readonly id: string; readonly workroomConversationId: string }[],
-  runActivity: RunActivityReader | undefined,
-): Promise<Map<string, TaskActiveRunDto>> {
-  const workroomIds = taskRows.map((row) => row.workroomConversationId);
-  if (workroomIds.length === 0) return new Map();
+async function workingRunsOf(db: DbPool, taskRows: readonly { readonly id: string; readonly workroomConversationId: string }[]) {
   const working = await db
     .select({
       id: runs.id,
       taskId: runs.taskId,
       workroomConversationId: runs.targetConversationId,
+      runnerId: runs.runnerId,
       agentHandle: runAgent.handle,
       status: runs.status,
       startedAt: runs.startedAt,
+      startedWith: startedWithColumns,
+      own: { runtime: runAgent.runtime, model: runAgent.model, effort: runAgent.effort },
     })
     .from(runs)
     .innerJoin(runAgent, eq(runAgent.id, runs.agentId))
-    .where(and(inArray(runs.targetConversationId, workroomIds), inArray(runs.status, ["starting", "running"])))
+    .where(and(inArray(runs.targetConversationId, taskRows.map((row) => row.workroomConversationId)), inArray(runs.status, ["starting", "running"])))
     .orderBy(asc(runs.startedAt));
-  if (working.length === 0) return new Map();
+  return new Map(taskRows.flatMap((task) => {
+    const match = working.find((run) => run.taskId === task.id) ?? working.find((run) => run.workroomConversationId === task.workroomConversationId);
+    return match === undefined ? [] : [[task.id, match] as const];
+  }));
+}
 
-  const byTask = new Map<string, TaskActiveRunDto>();
-  for (const task of taskRows) {
-    const match =
-      working.find((run) => run.taskId === task.id) ??
-      working.find((run) => run.workroomConversationId === task.workroomConversationId);
-    if (match === undefined || (match.status !== "starting" && match.status !== "running")) continue;
-    const current = runActivity?.get(match.id);
-    byTask.set(task.id, {
-      id: match.id,
-      agent_handle: match.agentHandle,
-      status: match.status,
-      activity: current?.summary ?? null,
-      last_activity_at: current?.lastActivityAt ?? null,
-      started_at: match.startedAt.toISOString(),
-    });
-  }
-  return byTask;
+type WorkingRun = Awaited<ReturnType<typeof workingRunsOf>> extends Map<string, infer Run> ? Run : never;
+
+function activeRunDto(run: WorkingRun, ending: boolean, runActivity: RunActivityReader | undefined): TaskActiveRunDto {
+  const current = runActivity?.get(run.id);
+  return {
+    id: run.id,
+    agent_handle: run.agentHandle,
+    status: run.status === "starting" ? "starting" : "running",
+    activity: current?.summary ?? null,
+    last_activity_at: current?.lastActivityAt ?? null,
+    started_at: run.startedAt.toISOString(),
+    model: shownStart(run.startedWith),
+    ending,
+  };
 }
 
 /** The panel the list's row found running on its Task (`activePanel`). */

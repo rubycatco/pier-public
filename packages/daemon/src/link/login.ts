@@ -72,7 +72,7 @@ export async function login(options: LoginOptions): Promise<SavedRunner> {
     const claimed = await post<PairingClaimResponse>("/pair/claim", { pairing_id: pairing.pairing_id, secret: pairing.secret });
     if (claimed.status === "waiting") continue;
     const saved: SavedRunner = { server_url: serverUrl, runner_name: claimed.runner_name, runner_token: claimed.runner_token };
-    await mkdir(pierHome, { recursive: true });
+    await mkdir(pierHome, { recursive: true, mode: 0o700 });
     // Written whole, and readable by this user alone: it is what the daemon signs in with.
     const temporary = `${savedRunnerPath(pierHome)}.${process.pid}`;
     await writeFile(temporary, `${JSON.stringify(saved, null, 2)}\n`, { mode: 0o600 });

@@ -26,8 +26,12 @@ export interface Scenario {
   readonly channels: Readonly<Record<string, readonly string[]>>;
   /** How many turns of agents in their own Tasks the machine runs at once. As many as there are when left out. */
   readonly slots?: number;
+  /** How many seats an agent has for everything but its own Tasks. One when left out. */
+  readonly talks?: number;
   /** The accounts the machine has for the agent program, its own first. One, of which nothing is said, when left out. */
   readonly accounts?: readonly string[];
+  /** The models that agents can call on the machine. None when left out. */
+  readonly models?: readonly string[];
   readonly steps: readonly Step[];
 }
 
@@ -59,6 +63,13 @@ const given = (agent: string, message: string, times: number): Step => ({ given:
 const s = (name: string, spec: string, agents: readonly string[], steps: readonly Step[], channels: Scenario["channels"] = { general: agents }): Scenario => ({
   name, spec, agents, channels, steps,
 });
+/** With two seats for everything but the agent's own Tasks. */
+const twoSeats = (name: string, agents: readonly string[], steps: readonly Step[]): Scenario => ({ ...s(name, "WAKING 7", agents, steps), talks: 2 });
+/** ada is at work in her direct conversation with alice. */
+const busy: readonly Step[] = [say("alice", D("ada"), "Something long.", "m0"), wakes(turn("ada", D("alice"), 0, "direct", ["$m0"], "t0"))];
+/** bo is at work for alice, and what bo says next calls on ada one hop on. */
+const boAtWork: readonly Step[] = [say("alice", D("bo"), "Ask ada.", "b0"), wakes(turn("bo", D("alice"), 0, "direct", ["$b0"], "tb"))];
+const read = (t: string, where: Place): Step => ({ op: "read", turn: t, in: where });
 
 const WAKING_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = {
   "1-conversations": [
@@ -988,7 +999,7 @@ const WAKING_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = {
       [give("alice", "Fix the importer", "ada", "k1"), finish("alice", "$k1", "No longer needed."), wakes()],
     ),
     s(
-      "what the assignee says in its Task from a turn elsewhere wakes nobody",
+      "what the assignee says in its Task from a turn elsewhere wakes it there",
       "WAKING 6.2",
       ["ada"],
       [
@@ -997,7 +1008,26 @@ const WAKING_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = {
         end("$t1"),
         say("alice", D("ada"), "The importer: also check dates.", "m1"),
         wakes(turn("ada", D("alice"), 0, "direct", ["$m1"], "t2")),
-        say("$t2", K("$k1"), "Also check dates."),
+        say("$t2", K("$k1"), "Also check dates.", "m2"),
+        end("$t2"),
+        wakes(turn("ada", K("$k1"), 1, "task", ["$m2"], "t3")),
+        say("$t3", K("$k1"), "Dates are checked too."),
+        end("$t3"),
+        wakes(),
+      ],
+    ),
+    s(
+      "what the assignee says from elsewhere in a Task that has ended wakes nobody",
+      "WAKING 6.2",
+      ["ada"],
+      [
+        give("alice", "Fix the importer", "ada", "k1"),
+        wakes(turn("ada", K("$k1"), 0, "task", [], "t1")),
+        finish("$t1", "$k1"),
+        end("$t1"),
+        say("alice", D("ada"), "Thank you!", "m1"),
+        wakes(turn("ada", D("alice"), 0, "direct", ["$m1"], "t2")),
+        say("$t2", K("$k1"), "Alice is content."),
         end("$t2"),
         wakes(),
       ],
@@ -1517,9 +1547,9 @@ const WAKING_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = {
         wakes(turn("ada", D("alice"), 0, "direct", ["$m1"], "t2")),
         say("alice", K("$k1"), "Use the staging data.", "m2"),
         { op: "read", turn: "$t2", in: K("$k1") },
-        say("$t2", K("$k1"), "Will do."),
+        say("$t2", K("$k1"), "Will do.", "m3"),
         end("$t2"),
-        wakes(turn("ada", K("$k1"), 0, "workroom", ["$m2"])),
+        wakes(turn("ada", K("$k1"), 0, ["task", "workroom"], ["$m2", "$m3"])),
       ],
     ),
     s(
@@ -1588,6 +1618,83 @@ const WAKING_SCENARIOS: Readonly<Record<string, readonly Scenario[]>> = {
         wakes(),
       ],
     ),
+    twoSeats("with two seats for talk, an agent is at work in two conversations, and in a third once one is free", ["ada"], [
+      say("alice", G, "Topic", "m1"),
+      ...busy,
+      say("alice", G, "@ada and this", "m2"),
+      wakes(turn("ada", G, 0, "mention", ["$m2"], "t1")),
+      say("alice", T("$m1"), "@ada and that", "m3"),
+      wakes(),
+      crash,
+      wakes(),
+      end("$t0"),
+      wakes(turn("ada", T("$m1"), 0, "mention", ["$m3"], "t2")),
+      end("$t1"),
+      end("$t2"),
+      wakes(),
+    ]),
+    twoSeats("with two seats for talk, a person's call goes before an agent's that has waited longer", ["ada", "bo"], [
+      say("alice", G, "One topic", "m1"),
+      say("alice", G, "Another topic", "m2"),
+      ...boAtWork,
+      ...busy,
+      say("alice", G, "@ada something else", "m3"),
+      wakes(turn("ada", G, 0, "mention", ["$m3"], "t1")),
+      say("$tb", T("$m1"), "@ada from bo", "m4"),
+      say("alice", T("$m2"), "@ada from alice", "m5"),
+      wakes(),
+      end("$t0"),
+      wakes(turn("ada", T("$m2"), 0, "mention", ["$m5"])),
+      end("$t1"),
+      wakes(turn("ada", T("$m1"), 1, "mention", ["$m4"])),
+    ]),
+    twoSeats("a call in a thread waits for the turn that was given the message it hangs from, though a seat is free", ["ada"], [
+      say("alice", G, "@ada look at the build", "m1"),
+      wakes(turn("ada", G, 0, "mention", ["$m1"], "t1")),
+      say("alice", T("$m1"), "@ada the nightly one", "m2"),
+      wakes(),
+      end("$t1"),
+      wakes(turn("ada", T("$m1"), 0, "mention", ["$m2"], "t2")),
+      end("$t2"),
+      wakes(),
+    ]),
+    twoSeats("with two seats for talk, a reply from either deals with a call that waits for one", ["ada"], [
+      say("alice", G, "Topic", "m1"),
+      ...busy,
+      say("alice", G, "@ada something else", "m2"),
+      wakes(turn("ada", G, 0, "mention", ["$m2"], "t1")),
+      say("alice", T("$m1"), "@ada is the build green?", "m3"),
+      wakes(),
+      read("$t0", T("$m1")),
+      say("$t0", T("$m1"), "It is."),
+      end("$t0"),
+      end("$t1"),
+      wakes(),
+    ]),
+    twoSeats("a reply in a thread leaves the call to the turn at work on the message it hangs from", ["ada", "bo"], [
+      ...boAtWork,
+      ...busy,
+      say("alice", G, "@ada look at the build", "m1"),
+      wakes(turn("ada", G, 0, "mention", ["$m1"], "t1")),
+      say("$tb", T("$m1"), "@ada it is the nightly one", "m2"),
+      read("$t0", T("$m1")),
+      say("$t0", T("$m1"), "I looked in."),
+      wakes(),
+      end("$t1"),
+      wakes(turn("ada", T("$m1"), 1, "mention", ["$m2"])),
+    ]),
+    twoSeats("a reply in its thread leaves a call to the turn at work where it was made", ["ada", "bo"], [
+      ...boAtWork,
+      ...busy,
+      say("alice", G, "@ada look at the build", "m1"),
+      wakes(turn("ada", G, 0, "mention", ["$m1"], "t1")),
+      say("$tb", G, "@ada and at the nightly one", "m2"),
+      read("$t0", G),
+      say("$t0", T("$m2"), "I looked in."),
+      wakes(),
+      end("$t1"),
+      wakes(turn("ada", G, 1, "mention", ["$m2"])),
+    ]),
   ],
 };
 

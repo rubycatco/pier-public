@@ -10,6 +10,8 @@ describe("where to look when a command's answer was lost", () => {
   it("names the list or the thing that shows whether it was done", () => {
     expect(whereToLook("wake", ["--in", "10m", "look at the build"])).toBe("pier wake list");
     expect(whereToLook("wake", ["cancel", "640"])).toBe("pier wake list");
+    expect(whereToLook("exec", ["grok-4.7", "Is the reconnect right?"])).toBe("pier runs");
+    expect(whereToLook("exec", [])).toBeUndefined();
     expect(whereToLook("doc", ["create", "A review", "--home", "#dev"])).toBe("pier doc list");
     expect(whereToLook("doc", ["edit", "D-71", "--old", "a", "--new", "b"])).toBe("pier doc show D-71");
     expect(whereToLook("doc", ["comment", "D-71", "looks right"])).toBe("pier doc comments D-71");

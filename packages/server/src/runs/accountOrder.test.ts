@@ -53,13 +53,56 @@ describe("what a reading says of an account", () => {
     ["and not after", read(says(WEEK), 5), OPUS, { kind: "to_read" }],
     ["counts for one minute past 80%", read(says(window("five_hour", 0.81, 60)), 0.9), OPUS, { kind: "usable" }],
     ["and not after either", read(says(window("five_hour", 0.81, 60)), 1), OPUS, { kind: "to_read" }],
-    ["says nothing of a window that has reset since", read(says(window("five_hour", 0.1, -1), WEEK), 2), OPUS, { kind: "to_read" }],
     ["still counts, however old, until a full window resets", read(says(window("five_hour", 1, 1)), 300), OPUS, { kind: "used_up", until: at(1) }],
-    ["is read again once that has reset", read(says(window("five_hour", 1, -1), window("seven_day", 1, 900)), 300), OPUS, { kind: "to_read" }],
+    ["still counts for the other full window once one has reset", read(says(window("five_hour", 1, -1), window("seven_day", 0.96, 900)), 300), OPUS, { kind: "used_up", until: at(900) }],
     ["is used up for now when it does not say until when", read(says(window("five_hour", 1))), OPUS, { kind: "used_up" }],
   ];
   it.each(cases)("%s", (_what, reading, model, standing) => {
     expect(standingBy(reading, model, NOW)).toEqual(standing);
+  });
+});
+
+describe("a reading that is not recent", () => {
+  const OLD: AccountStanding = { kind: "usable", old: true };
+  const TO_READ: AccountStanding = { kind: "to_read" };
+  const five = (ratio: number, resetsIn = 200) => window("five_hour", ratio, resetsIn);
+  const week = (ratio: number, resetsIn = 3_000) => window("seven_day", ratio, resetsIn);
+  const cases: readonly (readonly [string, Parameters<typeof standingBy>[0], AccountStanding])[] = [
+    // A point and a half of the five hours a minute, and a tenth of one of the week.
+    ["begins a turn while five hours may still be under 80%", read(says(five(0.18), week(0.36)), 41), OLD],
+    ["and no longer than that", read(says(five(0.18), week(0.36)), 42), TO_READ],
+    ["does for less long the more was used", read(says(five(0.7), week(0.1)), 6.6), OLD],
+    ["and no longer than that either", read(says(five(0.7), week(0.1)), 6.7), TO_READ],
+    ["and not at all close to 80%", read(says(five(0.76), week(0.1)), 5), TO_READ],
+    ["does by the week too", read(says(five(0), week(0.75)), 49), OLD],
+    ["and only for as long as that may be under 80%", read(says(five(0), week(0.75)), 50.1), TO_READ],
+    ["never does past 80% of either", read(says(five(0), week(0.81)), 1), TO_READ],
+    ["does without a word of when the windows reset, for no longer than 53 minutes", read(says(window("five_hour", 0), window("seven_day", 0)), 53), OLD],
+    ["and not after", read(says(window("five_hour", 0), window("seven_day", 0)), 54), TO_READ],
+    ["does not with only one of the account's own windows", read(says(week(0)), 6), TO_READ],
+    ["nor with only the other", read(says(five(0)), 6), TO_READ],
+
+    ["counts a window from zero at its reset, however full it was", read(says(five(1, -20), week(0.3)), 300), OLD],
+    ["and from then on as any", read(says(five(1, -80), week(0.3)), 300), TO_READ],
+    ["does so at once, though it was read just before", read(says(five(0.9, -1), week(0.3)), 2), OLD],
+    ["does so for that window alone: the week is still used up", read(says(five(1, -1), week(0.96)), 300), { kind: "used_up", until: at(3_000) }],
+    ["or nearly", read(says(five(1, -1), week(0.9)), 300), TO_READ],
+    ["or used up until nobody knows when", read(says(five(1, -1), window("seven_day", 0.96)), 300), TO_READ],
+    ["does not count a reset from before it was read", read(says(five(0.9, -10), week(0.3)), 6), TO_READ],
+    ["goes by the week of the model too", read(says(five(0), week(0.1), window("seven_day_opus", 0.85, 3_000)), 6), TO_READ],
+    ["but not by another model's", read(says(five(0), week(0.1), window("seven_day_sonnet", 0.85, 3_000)), 6), OLD],
+  ];
+  it.each(cases)("%s", (_what, reading, standing) => {
+    expect(standingBy(reading, "claude-opus-5-6", NOW)).toEqual(standing);
+  });
+
+  it("would have been let go on in time at the fastest rise seen", () => {
+    // Points of the five hours in so many minutes, on the evening of 2026-12-31 (T-2589).
+    const seen = [[10, 21], [20, 33], [30, 51], [40, 64], [50, 70]] as const;
+    for (const [minutes, points] of seen) {
+      const highest = Array.from({ length: 95 }, (_, percent) => percent).filter((percent) => standingBy(read(says(five(percent / 100), week(0)), minutes), null, NOW).kind === "usable").at(-1)!;
+      expect(highest + points).toBeLessThan(95);
+    }
   });
 });
 
@@ -91,8 +134,18 @@ describe("the account a turn begins on", () => {
     expect(next({ two: LEFT })).toEqual(["one", "to_read", undefined]);
   });
 
-  it("is passed over once it could not be read: what was read before does not stand in for that", () => {
+  it("is passed over once it could not be read, and what was read before no longer tells", () => {
     expect(next({ one: FAILED, two: LEFT })).toEqual(["two", "usable", undefined]);
+    // That it may be asked again says nothing of what it has used.
+    expect(next({ one: { ...FAILED, failedUntil: NOW }, two: LEFT })).toEqual(["one", "to_read", undefined]);
+  });
+
+  it("is gone on with though it could not be read, while an earlier reading tells that it is far from used up", () => {
+    const far = read(says(window("five_hour", 0.18, 60), WEEK), 30);
+    expect(next({ one: { last: far, failedUntil: NOW + MINUTE }, two: LEFT })).toEqual(["one", "usable", undefined]);
+    expect(next({ one: { last: undefined, failedUntil: NOW + MINUTE }, two: LEFT })).toEqual(["two", "usable", undefined]);
+    // Nor is a limit that Claude Code reported undone by it.
+    expect(next({ one: { last: far }, two: LEFT }, { one: { failure: "quota", until: at(30) } })).toEqual(["two", "usable", undefined]);
   });
 
   it("is waited for while it is held back for a moment", () => {

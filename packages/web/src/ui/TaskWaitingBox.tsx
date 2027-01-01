@@ -12,7 +12,6 @@ import {
 } from "@pier/design/bits";
 
 import { enterKeyAction } from "../keyboard.ts";
-import { Markdown } from "../messages/Markdown.tsx";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { waitsOnMeNow } from "../tasks/board.ts";
 import { answerButtonLabel } from "../tasks/questionCard.ts";
@@ -29,6 +28,7 @@ import { crowdsMessages, keepReply, PINNED_HEADING, usePinnedRequest } from "./r
 import { AllContextButton } from "./decisionContextOpen.tsx";
 import { DecisionDiscuss, useDiscussElsewhere } from "./DiscussRequest.tsx";
 import { useCoarsePointer, useCompactViewport, useSession } from "./session.ts";
+import { RequestText } from "./RequestText.tsx";
 import { SetPinnedRequest } from "./TaskUpdates.tsx";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { WhoText } from "./Who.tsx";
@@ -158,7 +158,7 @@ export function FoldedRequest({ task }: { readonly task: TaskDto }) {
   if (!only && text === "") return null;
   return (
     <div className="request-prose mt-1 line-clamp-2">
-      {only ? <QuestionTitle question={only} yours={yours} /> : <Markdown text={text} requestLead youDot={yours} />}
+      {only ? <QuestionTitle question={only} yours={yours} /> : <RequestText task={task} text={text} requestLead youDot={yours} />}
     </div>
   );
 }
@@ -195,6 +195,7 @@ export function TaskWaitingBox({
   // Beside the Board or a channel and on the Task's page: as it opened, however the window changes under the reader.
   const [wide] = useState(!compact && (variant === "banner" || variant === "card"));
   const hasDecisionControls = mayDecide || answerable;
+  const approval = task.waiting_on === "approval";
   const options = offeredOptions(task, { answerable, mayDecide });
   // Several questions asked at once (T-473): the one asked answers them on the card; anyone else may look at them.
   const questions = task.waiting_on === "answer" ? (task.waiting_questions ?? []) : [];
@@ -225,18 +226,19 @@ export function TaskWaitingBox({
   const immediate = mayDecide && approvesImmediately(task, note);
   const asksQuestions = questions.length > 0;
   const question = questions.length === 1 ? questions[0] : undefined;
-  const whole = task.waiting_action != null || options.length > 0;
+  const whole = approval || options.length > 0;
   const prompt = useMemo(() => splitWaitingPrompt(task.waiting_note, { whole }), [task.waiting_note, whole]);
   // Choosing a reply opens a folded card; "Show less" folds it again, the reply kept, until it is opened again. On a phone,
-  // beside others, it folds the card instead: how the request begins stays in sight above the reply and the keyboard.
+  // beside others, it folds the card instead: how the request begins stays in sight above the reply and the keyboard. An
+  // approval stays open: nothing sends a decision from a card that shows only part of what it decides.
   if (deciding !== seenDeciding) {
     setSeenDeciding(deciding);
     setBegunBeside(deciding !== undefined && stacked !== undefined);
-    if (folds && deciding !== undefined) setToggledFor(phone && stacked ? null : request);
+    if (folds && deciding !== undefined) setToggledFor(phone && stacked && !approval ? null : request);
   }
   const expanded = folds ? toggled : hasDecisionControls ? !toggled : toggled;
   const folded = folds && !expanded;
-  const writingFolded = phone && folded && deciding !== undefined && (stacked !== undefined || begunBeside);
+  const writingFolded = phone && folded && !approval && deciding !== undefined && (stacked !== undefined || begunBeside);
   const guard = useRequestGuard(JSON.stringify([task.ref, request, folded, deciding]), request);
   const cardRef = useRef<HTMLDivElement>(null);
   const settled = useRef(false);
@@ -406,7 +408,7 @@ export function TaskWaitingBox({
       {!board && question && <QuestionTitle question={question} yours={waitsNow} />}
       {shownText !== null && !controlsOnly && (
         <div className="request-prose mt-1">
-          <Markdown chat text={shownText} requestLead={!asksQuestions && hasDecisionControls} youDot={!asksQuestions && waitsNow} tldr={!hasDecisionControls} />
+          <RequestText task={task} chat text={shownText} requestLead={!asksQuestions && hasDecisionControls} youDot={!asksQuestions && waitsNow} tldr={!hasDecisionControls} />
         </div>
       )}
       {board && mayDecide && deciding === undefined && note === "" && options.length > 0 && (

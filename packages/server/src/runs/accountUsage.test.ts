@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ACCOUNT_NOT_SAID, USAGE_LATE, type ClaudeAccountRef, type RuntimeUsageDto } from "@pier/shared/protocol";
 
-import { standingBy, type AccountReading } from "./accountOrder.ts";
+import type { AccountReading } from "./accountOrder.ts";
 import { createAccountUsages } from "./accountUsage.ts";
 import type { ClaudeAccountsOfRunner } from "./claudeAccounts.ts";
 
@@ -120,19 +120,19 @@ describe("reading an account", () => {
 });
 
 describe("an account that cannot be read", () => {
-  it("is passed over for two minutes after two reads, whatever was read before, then asked once each time and for longer", async () => {
+  it("is not asked for two minutes after two reads, then once each time, and never for longer", async () => {
     const known = usages();
     kept = reading(0.1);
     now += 6 * MINUTE;
     await known.read("mini", TEAM);
     expect(passedOver(known)).toBe(2);
-    // And the old reading does not count as usage left meanwhile.
-    expect(standingBy(kept, null, now)).toEqual({ kind: "to_read" });
+    // What was read before is still there, for accountOrder.ts to say how long it tells anything.
+    expect(known.of("mini", TEAM, ON).last).toEqual(kept);
 
-    for (const minutes of [4, 8, 15, 15]) {
+    for (let time = 0; time < 5; time += 1) {
       // oxlint-disable-next-line no-await-in-loop -- one after the other.
       expect(await nextRead(known)).toEqual(["mini team"]);
-      expect(passedOver(known)).toBe(minutes);
+      expect(passedOver(known)).toBe(2);
     }
     answers = [async () => left(0.4)];
     await nextRead(known);
@@ -142,11 +142,23 @@ describe("an account that cannot be read", () => {
     expect(passedOver(known)).toBe(2);
   });
 
+  it("is not, whoever asks for it meanwhile", async () => {
+    const known = usages();
+    await known.read("mini", TEAM);
+    asked = [];
+    now += 2 * MINUTE - 1;
+    await known.read("mini", TEAM);
+    expect(asked).toEqual([]);
+    now += 1;
+    await known.read("mini", TEAM);
+    expect(asked).toEqual(["mini team"]);
+  });
+
   it("is so no more once it was read for the Computers page, and its next failure is the first again", async () => {
     const known = usages();
     await known.read("mini", TEAM);
     await nextRead(known);
-    expect(passedOver(known)).toBe(4);
+    expect(passedOver(known)).toBe(2);
     now += MINUTE;
     kept = reading(0.2);
     expect(known.of("mini", TEAM, ON)).toEqual({ last: kept });
@@ -179,6 +191,32 @@ describe("an account that cannot be read", () => {
     // Until it is read again.
     kept = reading(0.3);
     expect(known.of("mini", TEAM, ON)).toEqual({ last: kept });
+  });
+
+  it("has that answer held against it until it is read again, however often reads say nothing meanwhile", async () => {
+    const known = usages();
+    kept = reading(0.1);
+    now += 6 * MINUTE;
+    answers = [async () => SIGNED_OUT];
+    await known.read("mini", TEAM);
+    for (let time = 0; time < 3; time += 1) {
+      expect(known.of("mini", TEAM, ON).last).toBeUndefined();
+      // oxlint-disable-next-line no-await-in-loop -- one after the other.
+      expect(await nextRead(known)).toEqual(["mini team"]);
+    }
+    expect(known.of("mini", TEAM, ON).last).toBeUndefined();
+    expect(passedOver(known)).toBe(2);
+    // One for the Computers page tells again, also when it came in while such a read was under way.
+    answers = [
+      async () => {
+        kept = reading(0.2);
+        now += 1_000;
+        return LATE;
+      },
+    ];
+    await nextRead(known);
+    expect(known.of("mini", TEAM, ON).last).toEqual(kept);
+    expect(passedOver(known)).toBe(2);
   });
 
   it("is read again when a read failed in Pier, its database's too", async () => {
@@ -257,7 +295,7 @@ describe("an account that cannot be read", () => {
     await known.read("mini", TEAM);
     expect(logged).toEqual([
       "The usage of the Claude account team on runner mini was not read: Claude Code did not answer in time. It is read again in 15 seconds.",
-      "The usage of the Claude account team on runner mini was not read: Claude Code did not answer in time. It is passed over for 2 minutes.",
+      "The usage of the Claude account team on runner mini was not read: Claude Code did not answer in time. It is not asked again for 2 minutes.",
     ]);
     logged = [];
     for (const [answer] of reasons) {
@@ -265,6 +303,6 @@ describe("an account that cannot be read", () => {
       // oxlint-disable-next-line no-await-in-loop -- one after the other.
       await nextRead(known);
     }
-    expect(logged).toEqual(reasons.map(([, why], index) => `The usage of the Claude account team on runner mini was not read: ${why}. It is passed over for ${[4, 8][index] ?? 15} minutes.`));
+    expect(logged).toEqual(reasons.map(([, why]) => `The usage of the Claude account team on runner mini was not read: ${why}. It is not asked again for 2 minutes.`));
   });
 });

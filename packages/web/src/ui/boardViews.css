@@ -47,6 +47,24 @@
  * move it is, its status and how long it has been so. How they lie follows, by the width of the desk.
  */
 .board-process, .overview-line { --board-who: 6.5rem; --board-status: 13rem; --board-since: 4.5rem; }
+/*
+ * A model where the desk is narrow: `opus` tells it from `fable`, which has the same icon, and the version and the effort
+ * give way first. The views by work have no room beside the name for more than the icon where they are in columns.
+ */
+@container desk (width < 60rem) {
+  .overview-model [data-model-words] > span { font-size: 0; vertical-align: top; }
+  /* A name that does not fit whole, with the start of what follows it, wraps out of sight: the icon is left. */
+  .overview-model {
+    flex-wrap: wrap;
+    height: 1.25rem;
+    max-width: calc(100% - 1.25rem);
+    overflow: hidden;
+    /* As high as the line, so that the icon keeps its place when it is alone. */
+    &::before { content: ""; height: 1.25rem; margin-right: -.25rem; }
+  }
+}
+@container desk (width < 30rem) { .desk-model [data-model-words] > span { font-size: 0; vertical-align: top; } }
+@container desk (width >= 48rem) { .desk-model [data-model-words] { font-size: 0; } }
 .board-process {
   display: grid;
   grid-template-columns: fit-content(48%) minmax(0,1fr);
@@ -111,7 +129,7 @@
   .overview-who { grid-area: who; column-gap: .25rem; }
   .overview-status { grid-area: status; color: light-dark(var(--color-ink-600), var(--color-ink-300)); }
   /* Above the title's stretched link, so their own full text shows on hover; a click on them opens the line. */
-  .overview-note, .overview-who, .overview-status, .overview-since { position: relative; z-index: 1; cursor: pointer; }
+  .overview-note, .overview-who, .overview-status, .overview-home, .overview-since { position: relative; z-index: 1; cursor: pointer; }
   /* A long status, such as a weekday return rule, wraps rather than losing its end. */
   .overview-status {
     display: -webkit-box;
@@ -332,6 +350,12 @@
     .overview-badge { grid-area: badge; }
     .overview-ref { align-self: baseline; }
     .overview-since { min-width: 3ch; }
+    /* The channel stands above the group: what is said here is the computer, when it is not the agent's own (T-2512). */
+    &:has(.overview-home) {
+      grid-template-columns: auto minmax(4.5rem,1fr) fit-content(5.5rem) auto auto auto;
+      grid-template-areas: "subject subject subject subject subject subject" "who status home badge id since";
+    }
+    .overview-home { grid-area: home; }
   }
   /* Under what is asked, the Task's title gives way to its Home and unread count: the last line has no room for them. */
   [data-board-overview] [data-desk-section="requests"] .overview-line {

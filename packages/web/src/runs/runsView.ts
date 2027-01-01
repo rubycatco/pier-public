@@ -22,7 +22,7 @@ import {
 
 import { lasted, limitNote, runtimeName } from "../agents/agentDetails.ts";
 import { accountName } from "../agents/claudeAccounts.ts";
-import { livePanelHeading } from "../panels/livePanels.ts";
+import { livePanelCount } from "../panels/livePanels.ts";
 import { busyTargetForWake, describeRunActivity, awaitsUsageCheck, QUIET_MINUTES, STALE_MINUTES, WAKE_WAIT_LABEL, wakeWaitLabel } from "./activity.ts";
 
 export type BackgroundProcessItem = BackgroundProcessesResponse["processes"][number];
@@ -465,7 +465,7 @@ export function buildRunsPageModel({
 
   return {
     // Count models separately from agents.
-    headerAtWorkLabel: `${atWork.length} at work${panelRuns.length > 0 ? ` · ${panelRuns.length} in ${livePanelHeading(panelRuns).toLowerCase()}` : ""}`,
+    headerAtWorkLabel: `${atWork.length} at work${panelRuns.length > 0 ? ` · ${livePanelCount(panelRuns)}` : ""}`,
     limits,
     blockedWakes,
     offlineMachines: groupOfflineWakes(offlineWakes),

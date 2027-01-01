@@ -68,6 +68,13 @@ export function grokEnv(pierHome: string, daemon: NodeJS.ProcessEnv = process.en
   };
 }
 
+/**
+ * Has a process of Grok's take a sign-in for ended while it still has `leftMs`: Grok then renews it as it starts. Of itself it
+ * does so from 5 minutes before the end, and one that cannot renew it is signed out from then on; with 0 it goes on to the end.
+ * Grok's own setting ("Automatic Credential Refresh" in its README; checked with 1.0.116, T-2587).
+ */
+export const grokSignInEndsEarly = (leftMs: number): Readonly<Record<string, string>> => ({ GROK_AUTH_EARLY_INVALIDATION_SECS: String(Math.ceil(leftMs / 1_000)) });
+
 const OWN_CONFIG = `# Written by Pier, for the Grok Build sessions of its agents.
 # It keeps what the owner of this computer set up for Claude Code, plugins included, out of them.
 [claude_compat]
@@ -115,7 +122,11 @@ export function inPiersGrokHome(runtime: Runtime, pierHome: string): Runtime {
       : {
           // Grok lists its models signed in or not, and a computer that lists some is given work (T-1454).
           listModels: async (found, options = {}) => {
-            const status = await authStatus?.(found, { env, timeoutMs: AUTH_STATUS_TIMEOUT_MS });
+            // The first of the two to start Grok, so the one that renews a sign-in.
+            const ask = async () => authStatus?.(found, { env: within(options).env, timeoutMs: AUTH_STATUS_TIMEOUT_MS });
+            let status = await ask();
+            // The run of Grok that renews it says "not authenticated" too: it looks first. Else it would count as signed out until the next listing.
+            if (status?.kind === "logged_out") status = await ask();
             return status?.kind === "logged_out" ? { kind: "unauthenticated", detail: "grok models: not authenticated" } : listModels(found, within(options));
           },
         }),

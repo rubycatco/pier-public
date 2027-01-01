@@ -1,4 +1,7 @@
-/** Migration 0067 (T-1511) drops the tables of shared storage only while they are empty, also when a write is under way. */
+/**
+ * Migration 0067 (T-1511) drops the tables of shared storage only while they are empty, also when a write is under way: who
+ * upgrades a server that still keeps memory there loses none. What refuses the start before it is in sharedStorage.realPg.test.ts.
+ */
 
 import { randomUUID } from "node:crypto";
 
@@ -6,7 +9,6 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { Database } from "./client.ts";
-import { refuseSharedStorage } from "./sharedStorage.ts";
 import { applyMigration, createRealPgDatabase, seedWorkspace, type RealPgDatabase } from "./testing.ts";
 
 let server: RealPgDatabase;
@@ -21,7 +23,6 @@ afterAll(async () => {
   await server.drop();
 });
 
-const drop = () => database.db.transaction((tx) => applyMigration(tx, "0067_drop_shared_storage"));
 const tables = async (): Promise<unknown> =>
   ((await database.db.execute(sql`SELECT "tablename" FROM "pg_tables" WHERE "tablename" IN ('memory_bundles', 'server_leader', 'shared_storage') ORDER BY 1`)) as {
     rows: { tablename: string }[];
@@ -45,21 +46,6 @@ beforeEach(async () => {
 });
 
 describe("migration 0067, shared storage dropped", () => {
-  it("drops the three tables of an instance that never used them, which then starts as before", async () => {
-    await drop();
-    expect(await tables()).toEqual([]);
-    await refuseSharedStorage(database.db);
-  });
-
-  it.each([
-    ["the marker alone", sql`INSERT INTO "shared_storage" ("key_digest") VALUES ('digest')`],
-    ["memory alone", undefined],
-  ])("refuses, and keeps everything, with %s", async (_what, insert) => {
-    await database.db.execute(insert ?? sql`INSERT INTO "memory_bundles" VALUES (${agentId}, '\\x00')`);
-    expect(await refusal(drop())).toMatch(/keeps the agents' memory in shared storage.*Nothing was changed/);
-    expect(await tables()).toEqual(ALL);
-  });
-
   it("waits for a push under way, and then refuses", async () => {
     const lock = randomUUID();
     let dropping: Promise<string> | undefined;

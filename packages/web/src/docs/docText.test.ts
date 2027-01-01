@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { MAX_DOC_COMMENT_LENGTH } from "@pier/shared/protocol";
 
 import { checkQuote } from "./docPage.ts";
-import { extractDocOutline, parseDoc } from "./toc.ts";
+import { parseDoc } from "@pier/editor/passages";
+import { extractDocOutline } from "./toc.ts";
 
 describe("Doc selections in Markdown source coordinates", () => {
   it("keeps partial words inside formatted runs, skipping destinations even when their text matches a later word", () => {

@@ -217,6 +217,19 @@ function machines(refuse?: ApiError) {
   return { sent, shown, context: { client, show } };
 }
 
+describe("listing the machines", () => {
+  it("says which share new Tasks with others, and the repositories a Task can start in", async () => {
+    const { shown, context } = machines();
+    const listed = [{ ...machine("id-mini", "studio-mini"), open: true, repositories: ["app", "site"] }, { ...machine("id-local", "local"), open: false, repositories: [] }, machine("id-old", "old")];
+    await runnersCommand({ ...context, client: { ...context.client, get: <T>() => Promise.resolve({ runners: listed } as T) } }, []);
+    expect(shown[0]?.split("\n")).toEqual([
+      "studio-mini  online, shares new Tasks; @scout; repositories app, site",
+      "local  online; @scout",
+      "old  online; @scout",
+    ]);
+  });
+});
+
 describe("renaming a machine (T-162)", () => {
   it("finds the machine by its name and renames it by id, as the Manage page does", async () => {
     const { sent, shown, context } = machines();

@@ -80,6 +80,13 @@ export function askedLines(ref: string, seqs: readonly number[], first: number |
   return `${askedLine(`${ref}:${first}`)}\nIt asks you ${seqs.length} things: name each one you answer (${seqs.map((seq) => `${ref}:${seq}`).join(", ")}).`;
 }
 
+/**
+ * To an agent that writes a Task on another runtime than its own (D-385 §4). A person who let it do one thing, as its MEMORY.md
+ * has it, had the model in mind they knew it on: what is written in the Task is for whichever model writes it.
+ */
+const OTHER_VENDOR =
+  "Permissions: that is another runtime than your own. A permission for one thing that a person gave you, as recorded in your MEMORY.md, does not count here: only one written in this Task does. If you need it, ask for it here.";
+
 export interface TaskBlock {
   readonly text: string;
   /** The message the Task came from, when the block shows it: one message seen in its conversation. */
@@ -99,8 +106,15 @@ export async function composeTaskBlock(
   if (task.depends_on.length > 0) {
     lines.push(`Needs first: ${task.depends_on.map((other) => `${other.ref} (${other.status})`).join(", ")}`);
   }
+  if (task.model != null) {
+    const me = await agentById(db, agent.id);
+    if (me?.handle === task.assignee) {
+      lines.push(`Written by: ${task.model.name}, chosen for this Task`);
+      if (me.runtime !== task.model.runtime) lines.push(OTHER_VENDOR);
+    }
+  }
   for (const workspace of task.workspaces) {
-    lines.push(`Workspace: ${escapePierTags(`${workspace.path} (branch ${workspace.branch} of ${workspace.repo_path})`)}`);
+    lines.push(`Workspace: ${escapePierTags(`${workspace.path}${workspace.computer === undefined ? "" : ` on ${workspace.computer}`} (branch ${workspace.branch} of ${workspace.repo_path})`)}`);
   }
   // Only the last one: the rest are in `pier task show`.
   const lastDecision = task.decisions.at(-1);
@@ -125,8 +139,8 @@ export async function composeTaskBlock(
     // The agent asked is here to answer, not to take the Task over.
     const toAgents = asks.filter((asked) => asked.waiting_on === "answer" && asked.waiting_for_kind === "agent" && asked.waiting_for !== null && asked.waiting_for !== task.assignee);
     if (toAgents.length > 0) {
-      const me = await handleOfAgent(db, agent.id);
-      const mine = toAgents.filter((asked) => asked.waiting_for === me);
+      const me = await agentById(db, agent.id);
+      const mine = toAgents.filter((asked) => asked.waiting_for === me?.handle);
       if (mine.length > 0) lines.push(askedLines(task.ref, mine.flatMap((asked) => asked.waiting_seq ?? [])));
     }
   }
@@ -194,9 +208,9 @@ export async function answeredInPassing(
   );
 }
 
-async function handleOfAgent(db: DbPool, agentId: string): Promise<string | undefined> {
-  const [actor] = await db.select({ handle: actors.handle }).from(actors).where(eq(actors.id, agentId));
-  return actor?.handle;
+async function agentById(db: DbPool, agentId: string): Promise<{ readonly handle: string; readonly runtime: string | null } | undefined> {
+  const [actor] = await db.select({ handle: actors.handle, runtime: actors.runtime }).from(actors).where(eq(actors.id, agentId));
+  return actor;
 }
 
 function originOf(db: DbPool, agentId: string, messageId: string) {

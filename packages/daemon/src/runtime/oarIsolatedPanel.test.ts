@@ -165,11 +165,11 @@ describe("isolated panel version and readback verification", () => {
     expect(
       extractStructuredPanelOutput(
         "claude",
-        { outcome: "completed", structuredOutput: { position: "Hold", flip_condition: "Proof", body: "Analysis." } },
+        { outcome: "completed", structuredOutput: { summary: "Hold", body: "Analysis." } },
         new Map(),
         "",
       ),
-    ).toBe('{"position":"Hold","flip_condition":"Proof","body":"Analysis."}');
+    ).toBe('{"summary":"Hold","body":"Analysis."}');
 
     // Claude without structuredOutput fails closed rather than parsing free-form text.
     expect(
@@ -258,7 +258,7 @@ describe("isolated panel version and readback verification", () => {
                       agentPath: [],
                       outcome: {
                         outcome: "completed",
-                        structuredOutput: { position: "Ship", flip_condition: "Regression", body: "Looks solid." },
+                        structuredOutput: { summary: "Ship", body: "Looks solid." },
                       },
                       receivedAt: "2026-12-19T06:00:02.000Z",
                     });
@@ -281,8 +281,7 @@ describe("isolated panel version and readback verification", () => {
       expect(okResult.ok).toBe(true);
       if (okResult.ok) {
         expect(JSON.parse(okResult.output)).toEqual({
-          position: "Ship",
-          flip_condition: "Regression",
+          summary: "Ship",
           body: "Looks solid.",
         });
         expect(okResult.model).toBe("claude-opus-5-5");

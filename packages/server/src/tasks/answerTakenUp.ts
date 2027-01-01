@@ -6,11 +6,10 @@
  *
  * `updateTask` asks this when an agent makes a Task done, after the pull request check, unless that change recorded a
  * merged pull request. It looks at the Task's workroom as it is, newest event first, through what the server wrote
- * there: the round since the Task was last reopened, the person's last answer in it (`answered:`; an agent's answer
+ * there (taskChange.ts): the round since the Task was last reopened, the person's last answer in it (an agent's answer
  * to another agent, an approval or a decline is not one), and the question that answer answered: the event it names
- * (`answers`, asks.ts), or for one written before that was recorded the asking event just before it (`asks`, or
- * `readEvent`). Only a question card
- * (`waiting_questions`) counts: answers to options only, to an approval or in words are left as they are.
+ * (`answers`, asks.ts), or for an answer written before that was recorded the asking event just before it. Only a question
+ * card (`waiting_questions`) counts: answers to options only, to an approval or in words are left as they are.
  *
  * Taken up by the result: a line first that says nothing follows (`No follow-up: <why>`), which the person reads
  * first under their message, or another Task named in it that was made since the answer, that someone has and that
@@ -22,7 +21,7 @@
 
 import { and, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 
-import { refsInText, STILL_WAITING, taskRef } from "@pier/shared/protocol";
+import { refsInText, taskRef } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
 import type { DbTx } from "../db/client.ts";
@@ -32,7 +31,7 @@ import { appendMessage, type Message } from "../messages/appendMessage.ts";
 import { ASKS_KEY } from "../obligations/owedBy.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { ANSWERS_KEY } from "./asks.ts";
-import { readEvent } from "./taskFlow.ts";
+import { readChange } from "./taskChange.ts";
 import { visibleTaskIds } from "./taskView.ts";
 import { WAITING_ACTION_KEY } from "./waitingAction.ts";
 import { WAITING_OPTIONS_KEY, WAITING_QUESTIONS_KEY } from "./waitingOptions.ts";
@@ -45,9 +44,6 @@ export const DONE_REFUSED_KEY = "done_refused";
  */
 export const DONE_REFUSED_RESULT_KEY = "done_refused_result";
 
-/** How `answerTask` begins its record, naming the question when the Task asked several, and how it ends it. */
-const ANSWERED = /^answered(?: \[\d+\])?: /;
-const ENDINGS = ["; waiting → in progress", `; ${STILL_WAITING}`];
 /** The first line of a result that says nothing follows the answer, with why on the same line. */
 const NOTHING_FOLLOWS = /^No follow-up\s*[:：][ \t]*\S/i;
 
@@ -71,21 +67,22 @@ export interface CardAnswer {
 }
 
 /** The words of a person's answer, from its record; undefined for any other event. */
-export function answerIn(event: WorkroomEvent): string | undefined {
-  const lead = event.senderKind === "human" ? ANSWERED.exec(event.content)?.[0] : undefined;
-  const ending = ENDINGS.find((each) => event.content.endsWith(each));
-  return lead === undefined || ending === undefined ? undefined : event.content.slice(lead.length, -ending.length);
+function answerIn(event: WorkroomEvent): string | undefined {
+  const settled = event.senderKind === "human" ? readChange(event).settled : undefined;
+  return settled?.as === "answered" ? settled.words : undefined;
 }
 
 /** The event moved the Task out of done or canceled: what came before it belongs to an earlier round. */
-const reopens = (event: WorkroomEvent): boolean =>
-  readEvent(event.content, event.metadata).effects.some((effect) => effect.kind === "status" && (effect.from === "done" || effect.from === "canceled"));
+function reopens(event: WorkroomEvent): boolean {
+  const from = readChange(event).status?.from;
+  return from === "done" || from === "canceled";
+}
 
 /** The event asked someone something: every one written since T-1136 says whom (`asks`); earlier ones are read. */
 function asks(event: WorkroomEvent): boolean {
   const { metadata } = event;
   if (ASKS_KEY in metadata || WAITING_QUESTIONS_KEY in metadata || WAITING_OPTIONS_KEY in metadata || WAITING_ACTION_KEY in metadata) return true;
-  return readEvent(event.content, metadata).changes.some((change) => change.kind === "asked");
+  return readChange(event).asked !== undefined;
 }
 
 /**
@@ -100,6 +97,8 @@ export function cardAnswerIn(newestFirst: readonly WorkroomEvent[]): CardAnswer 
     if (answer === undefined) {
       const text = answerIn(event);
       if (text !== undefined) {
+        // It answered a question that has no event to name (taskChange.ts), and so no card, whatever is asked beside it.
+        if (readChange(event).still_asks !== undefined) return undefined;
         answer = { eventId: event.id, seq: event.seq, by: event.senderHandle, text };
         answers = event.metadata[ANSWERS_KEY];
       } else if (reopens(event)) return undefined;

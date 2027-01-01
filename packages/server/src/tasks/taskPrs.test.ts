@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 
 import { daemonFrameSchema, parseWith, serverFrameSchema } from "@pier/shared/core";
 import type { PrNotMergedResponse, ServerFrame, TaskDto, TaskMergedPrDto, TaskPrsFrame, TaskPullRequestDto } from "@pier/shared/protocol";
 
 import type { Database, DbTx } from "../db/client.ts";
-import { conversations, runners, tasks, taskWorkspaces } from "../db/schema.ts";
+import { conversations, messages, runners, tasks, taskWorkspaces } from "../db/schema.ts";
 import {
   createActor,
   createConversation,
@@ -20,6 +20,7 @@ import {
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import type { RuntimeRelease } from "../release.ts";
+import { readChange } from "./taskChange.ts";
 import { createTaskPrs, type TaskPrs } from "./taskPrs.ts";
 import { workspacesToSettle } from "./workspaces.ts";
 
@@ -125,7 +126,7 @@ describe("a Task whose pull request is open", () => {
     const now = (await api.task(workspace.owner, task.ref)).body.task;
     expect(now.status).toBe("in_progress");
     expect(now.result).toBeNull();
-    expect(now.workspaces).toEqual([worktree]);
+    expect(now.workspaces).toEqual([{ ...worktree, computer: `laptop-${workspace.owner.handle}` }]);
     expect((await events(task)).some((content) => content.includes("→ done"))).toBe(false);
     await setRunStatus(database.db, run.id, "stopped");
     expect(await workspacesToSettle(database.db, [workspace.runnerId])).toEqual([]);
@@ -303,9 +304,16 @@ describe("a Task whose pull requests are merged", () => {
     const done = await api.updateTask(run.asRun, task.ref, { status: "done" });
     expect(done.status, JSON.stringify(done.body)).toBe(200);
     expect(done.body.task.merged_prs).toEqual([merged(117)]);
-    const record = (await events(task)).at(-1)!;
-    expect(record).toContain("its pull requests were not checked: the daemon on desktop");
-    expect(record).toContain("merged: rubycatco/pier#117 (0000117)");
+    const [record] = await database.db
+      .select({ content: messages.content, metadata: messages.metadata })
+      .from(messages)
+      .where(eq(messages.conversationId, task.workroom_conversation_id))
+      .orderBy(desc(messages.convSeq))
+      .limit(1);
+    expect(record!.content).toContain("its pull requests were not checked: the daemon on desktop");
+    expect(record!.content).toContain("merged: rubycatco/pier#117 (0000117)");
+    // What the Board's trends count, whatever else the sentence says before it.
+    expect(readChange(record!).merged).toEqual(["rubycatco/pier#117"]);
   });
 
   it("come in a frame that a daemon from before them still sends", () => {

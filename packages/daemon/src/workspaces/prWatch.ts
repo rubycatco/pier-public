@@ -3,8 +3,10 @@
  * `gh` when the server asks (`task:pr_watch_request`). A pull request is a Task's by the rules `taskPrs.ts` finds
  * them by before a Task is done: its head branch, a `Pier-Task: T-n` trailer, or its head being the Task's branch's
  * commit. Each is found among the repository's pull requests changed since the Task was made, open or not, so
- * one closed without being merged is found too. Only pull requests from the repository's own branches count: a
- * fork's commit can name any Task.
+ * one closed without being merged is found too. Where more have changed than are read, as for a Task open for weeks
+ * in a busy repository, the open ones are read as well, however long ago they changed; one that ended is then found
+ * while it is among the last to change, which it is for days after it ended (T-2590). Only pull requests from the
+ * repository's own branches count: a fork's commit can name any Task.
  *
  * The answer says, for each, whether it is open, merged or closed. For an open one it carries the result of the
  * checks on its head once every check has finished, each check counted by its latest run (a check is a name from
@@ -32,12 +34,13 @@ const MAX_PAGES = 10;
 const DETAILS_PER_QUERY = 10;
 
 /**
- * A repository's pull requests in any state, most recently changed first, with what tells whose they are. A
- * Task's own were made after it, so they have changed since: those are among the pages read until one is older.
+ * A repository's pull requests, in any state unless `states` says which, most recently changed first, with what tells
+ * whose they are. A Task's own were made after it, so they have changed since: those are among the pages read until
+ * one is older.
  */
-const CHANGED_PRS_QUERY = `query($owner: String!, $name: String!, $after: String) {
+const CHANGED_PRS_QUERY = `query($owner: String!, $name: String!, $after: String, $states: [PullRequestState!]) {
   repository(owner: $owner, name: $name) {
-    pullRequests(first: ${PER_PAGE}, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    pullRequests(states: $states, first: ${PER_PAGE}, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes { number url state updatedAt headRefName headRefOid baseRefName isCrossRepository mergeCommit { oid } commits(last: 100) { nodes { commit { message } } } }
     }
@@ -83,32 +86,43 @@ const asGh = (node: ChangedNode): GhPullRequest => ({
 });
 
 /**
- * The repository's pull requests changed since `since`, newest change first. `complete` is false when there were
- * more than are read: then those changed only before `reachedBack` were not looked at.
+ * The repository's pull requests changed since `since`, or only the open ones of them, newest change first. `complete`
+ * is false when there were more than are read: then those that changed longest ago are missing.
  */
-async function changedSince(exec: Exec, cwd: string, repo: string, since: number): Promise<{ nodes: ChangedNode[]; complete: boolean; reachedBack: number }> {
+async function changedSince(exec: Exec, cwd: string, repo: string, since: number, only?: "OPEN"): Promise<{ nodes: ChangedNode[]; complete: boolean }> {
   const [owner, name] = repo.split("/") as [string, string];
   const nodes: ChangedNode[] = [];
   let after: string | undefined;
-  let reachedBack = Number.POSITIVE_INFINITY;
   for (let page = 0; page < MAX_PAGES; page++) {
     const args = ["api", "graphql", "-f", `query=${CHANGED_PRS_QUERY}`, "-F", `owner=${owner}`, "-F", `name=${name}`];
     if (after !== undefined) args.push("-f", `after=${after}`);
+    if (only !== undefined) args.push("-f", `states=${only}`);
     const answer = (await gh(exec, cwd, args)) as ChangedAnswer;
     const prs = answer.data?.repository?.pullRequests;
     if (prs?.nodes === undefined) throw new ReadError(`GitHub did not answer for ${repo}'s pull requests`);
     for (const node of prs.nodes) {
       const changed = typeof node.updatedAt === "string" ? Date.parse(node.updatedAt) : Number.NaN;
       // Changed before the oldest Task asked about was made: so was every one after it.
-      if (changed < since) return { nodes, complete: true, reachedBack: since };
-      if (!Number.isNaN(changed)) reachedBack = Math.min(reachedBack, changed);
+      if (changed < since) return { nodes, complete: true };
       nodes.push(node);
     }
-    if (prs.pageInfo?.hasNextPage !== true) return { nodes, complete: true, reachedBack: since };
+    if (prs.pageInfo?.hasNextPage !== true) return { nodes, complete: true };
     if (typeof prs.pageInfo.endCursor !== "string") throw new ReadError(`GitHub did not say where ${repo}'s next page of pull requests starts`);
     after = prs.pageInfo.endCursor;
   }
-  return { nodes, complete: false, reachedBack };
+  return { nodes, complete: false };
+}
+
+/**
+ * The pull requests to look for the Tasks' own among, the oldest Task made at `since`: all changed since then, or, when
+ * those are more than are read, the last to change and the open ones. One in both is taken as it was read first.
+ */
+async function candidatesSince(exec: Exec, cwd: string, repo: string, since: number): Promise<ChangedNode[]> {
+  const { nodes, complete } = await changedSince(exec, cwd, repo, since);
+  if (complete) return nodes;
+  const read = new Set(nodes.map((node) => node.number));
+  const open = await changedSince(exec, cwd, repo, since, "OPEN");
+  return [...nodes, ...open.nodes.filter((node) => !read.has(node.number))];
 }
 
 // --- Checks and reviews of an open one ---
@@ -407,17 +421,12 @@ export async function watchPullRequests(request: Pick<TaskPrWatchRequestFrame, "
   const prsOf = new Map<string, PrStatusDto[]>(request.tasks.map((task) => [task.task_ref, []]));
   for (const { repo, cwd, since, refs } of repos.values()) {
     try {
-      const changed = await changedSince(exec, cwd, repo, since);
+      const candidates = await candidatesSince(exec, cwd, repo, since);
       const mine = new Map<string, ChangedNode[]>();
       for (const ref of refs) {
-        const task = request.tasks.find((each) => each.task_ref === ref)!;
-        if (!changed.complete && Date.parse(task.since) < changed.reachedBack) {
-          failed(ref, new ReadError(`more of ${repo}'s pull requests changed since ${ref} was made than are read`));
-          continue;
-        }
         mine.set(
           ref,
-          changed.nodes.filter(
+          candidates.filter(
             (node) =>
               // From a fork, anyone can name a Task in a commit and choose what its checks are called: only the
               // repository's own branches are watched, whose authors can push to it.
@@ -456,7 +465,7 @@ export async function watchPullRequests(request: Pick<TaskPrWatchRequestFrame, "
 
   const answers = request.tasks.map((task) => {
     const error = errors.get(task.task_ref);
-    // A Task whose pull requests were read only in part is said nothing of: a missing one is not a closed one.
+    // A Task one of whose repositories could not be read is said nothing of this time: the next reading has it all.
     if (error !== undefined) return { task_ref: task.task_ref, prs: [], error };
     return { task_ref: task.task_ref, prs: (prsOf.get(task.task_ref) ?? []).toSorted((a, b) => a.repo.localeCompare(b.repo) || a.number - b.number).slice(0, 100) };
   });

@@ -18,6 +18,8 @@ import { createDaemonHub, type GiveUpWait } from "./daemon/daemonHub.ts";
 import type { DbPool } from "./db/client.ts";
 import type { FileStore } from "./attachments/store.ts";
 import { recordRunnerMachine, recordRuntimeModels } from "./admin.ts";
+import { daemonItems } from "./github/daemonItems.ts";
+import { createBell, createItemReader } from "./github/itemReader.ts";
 import { databaseWebhookSecretStore, githubWebhookKeys } from "./github/webhookKeys.ts";
 import { createBackgroundRegistry } from "./background/backgroundRegistry.ts";
 import { createLiveReleases, hasTrackedRelease, loadRelease, type RuntimeRelease } from "./release.ts";
@@ -32,6 +34,7 @@ import { createRunActivityRegistry } from "./runs/runActivity.ts";
 import { createWaitingWakesRegistry } from "./runs/waitingWakes.ts";
 import { createRunLogs } from "./runs/runLogs.ts";
 import { createSideQuestions } from "./runs/sideQuestions.ts";
+import { createExecs } from "./execs/service.ts";
 import { createPanels } from "./panels/service.ts";
 import { createEarlierSwitches } from "./runs/earlierSwitches.ts";
 import { createRuntimeLogins, type RuntimeLogins } from "./runs/runtimeLogins.ts";
@@ -127,8 +130,9 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
       if (frame.type === "bg:wake_request") return void background.wakeRequested(runnerId, frame);
       if (frame.type === "bg:wakes") return void background.endedToWake(runnerId, frame.wakes);
       if (frame.type === "run:logs" || frame.type === "run:context" || frame.type === "run:mcp") return runLogs.answered(runnerId, frame);
-      if (frame.type === "task:prs" || frame.type === "task:pr_watch" || frame.type === "release:watch" || frame.type === "repo:pulls") return taskPrs.answered(runnerId, frame);
+      if (frame.type === "task:prs" || frame.type === "task:pr_watch" || frame.type === "release:watch" || frame.type === "repo:pulls" || frame.type === "repo:items") return taskPrs.answered(runnerId, frame);
       if (frame.type === "task:review_material") return panels.materialAnswered(runnerId, frame);
+      if (frame.type === "exec:code") return execs.codeAnswered(runnerId, frame);
       if (frame.type === "panel:event") {
         panels.eventReported(runnerId, frame).catch((error: unknown) => {
           console.error(`Recording panel event ${frame.panel_run_id} from runner ${runnerId} failed:`, error);
@@ -152,6 +156,7 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
       if (frame.type === "runtime:account_result") return earlierSwitch(runnerId, frame);
       if (frame.type === "runtime:login") return runtimeLogins.reported(runnerId, frame);
       if (frame.type === "runner:models") {
+        execs.offered(runnerId, frame);
         recordRuntimeModels(options.db, runnerId, frame.runtimes).catch((error: unknown) => {
           console.error(`Recording the models of runner ${runnerId} failed:`, error);
         });
@@ -178,6 +183,9 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
         panels.ready(runnerId, frame.features, frame.active_panel_run_ids).catch((error: unknown) => {
           console.error(`Reconciling panels of runner ${runnerId} failed:`, error);
         });
+        execs.ready(runnerId, frame.features).catch((error: unknown) => {
+          console.error(`Stopping executors on runner ${runnerId} again failed:`, error);
+        });
       }
       orchestrator.handleFrame(runnerId, frame, connection).catch((error: unknown) => {
         console.error(`Handling ${frame.type} from runner ${runnerId} failed:`, error);
@@ -188,6 +196,7 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
       runLogs.disconnected(runnerId);
       taskPrs.disconnected(runnerId);
       panels.disconnected(runnerId);
+      execs.disconnected(runnerId);
       runtimeUsage.disconnected(runnerId);
       accountUsage.disconnected(runnerId);
       runtimeLogins.disconnected(runnerId);
@@ -213,6 +222,12 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
   });
   const runLogs = createRunLogs({ db: options.db, send: (runnerId, frame) => daemons.send(runnerId, frame) });
   const taskPrs = createTaskPrs({ send: (runnerId, frame) => daemons.send(runnerId, frame), isRunnerOnline: (runnerId) => daemons.isConnected(runnerId) });
+  // How the pull requests and issues on the owner's page stand (T-2720). When GitHub rings, what was read is outdated,
+  // and the page is told if it asked for any since it last was.
+  const items = createItemReader({ source: daemonItems(taskPrs) });
+  const itemsBell = createBell(() => {
+    if (items.outdate()) browsers.githubChanged();
+  });
   // Neither a side question nor a limit reset goes to a runner that takes no work, such as one paused for an upgrade.
   const isRunnerHeld = (runnerId: string): boolean => !orchestrator.acceptsWork(runnerId);
   const runtimeEnabled = (runnerId: string, runtime: string) => orchestrator.runtimeEnabled(runnerId, runtime);
@@ -315,6 +330,19 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     onTaskWake: () => orchestrator.taskChanged(),
     onTraced: tracesChanged,
   });
+  const execs = createExecs({
+    db: options.db,
+    send: (runnerId, frame) => daemons.send(runnerId, frame),
+    isRunnerOnline: (runnerId) => daemons.isConnected(runnerId),
+    acceptsWork: (runnerId) => orchestrator.acceptsWork(runnerId),
+    runtimeEnabled,
+    accountOn: (runnerId, agent) => orchestrator.accountOn(runnerId, agent),
+    answered: (runnerId, frame) => panels.answered(runnerId, frame),
+    wakeDepthLimit: options.orchestrator?.wakeDepthLimit ?? DEFAULT_ORCHESTRATOR_CONFIG.wakeDepthLimit,
+    now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
+    onRunsChanged: () => browsers.runsChanged(),
+    onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId, WAKES_UNCHANGED),
+  });
   const wakeDepthLimit = options.orchestrator?.wakeDepthLimit ?? DEFAULT_ORCHESTRATOR_CONFIG.wakeDepthLimit;
   const saidOfPrs = (conversationId: string, wakes: boolean): void => {
     browsers.conversationUpdated(conversationId, WAKES_UNCHANGED);
@@ -407,6 +435,7 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     taskPrs,
     sideQuestions,
     panels,
+    execs,
     runtimeUsage,
     runtimeLogins,
     runActivity,
@@ -426,7 +455,8 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     attachmentStore: options.attachmentStore,
     runnerPackage: options.runnerPackage,
     emailSender: options.emailSender,
-    githubWebhook: { keys: githubWebhookKeys({ envSecret: options.githubWebhookSecret, store: databaseWebhookSecretStore(options.db) }), ring: () => prWatch.soon() },
+    githubWebhook: { keys: githubWebhookKeys({ envSecret: options.githubWebhookSecret, store: databaseWebhookSecretStore(options.db) }), ring: () => { prWatch.soon(); itemsBell.ring(); } },
+    githubItems: { reader: items, readers: () => taskPrs.repoItemsReaders?.().length ?? 0 },
   });
 
   const listener = getRequestListener(app.fetch, { hostname: options.hostname });
@@ -464,9 +494,11 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     async stopWork() {
       draining = true;
       await announcement?.stop();
+      itemsBell.stop();
       await prWatch.stop();
       await stopPush?.();
       sideQuestions.close();
+      execs.close();
       panels.close();
       runtimeLogins.close();
       await Promise.all([daemons.close(), browsers.close()]);

@@ -27,6 +27,7 @@ import { hashForTarget } from "../routeHash.ts";
 import { LIVE_QUERY_STALE_TIME } from "../sync/queryRefresh.ts";
 import { AttachButton } from "./Attachments.tsx";
 import { formatTime } from "../time.ts";
+import { keepCursorLineInSight } from "./cursorLine.ts";
 import { DraftFiles } from "./DraftFiles.tsx";
 import { useMentions } from "./Mentions.tsx";
 import { messageOf, useActors, useActorsIn, useChannels, useCoarsePointer, useKeyboardViewport, useSession } from "./session.ts";
@@ -139,6 +140,10 @@ export function Composer({
     area.style.height = "auto";
     area.style.height = `${Math.min(area.scrollHeight, maxHeightPx)}px`;
   }, [text, maxHeightPx]);
+  // The keyboard coming up lowers the limit.
+  useLayoutEffect(() => {
+    if (box.current !== null) keepCursorLineInSight(box.current);
+  }, [maxHeightPx]);
 
   const mentions = useMentions(target, box, text, (written) => drafts.write(key, written, draftLabel), sending);
 

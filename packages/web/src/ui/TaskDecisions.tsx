@@ -9,7 +9,6 @@ import { ALERT_TEXT, Icon } from "@pier/design/bits";
 
 import { Markdown } from "../messages/Markdown.tsx";
 import { decisionHeadline, earlierDecisions } from "../tasks/decisions.ts";
-import { linkNamedPullRequests } from "../tasks/waitingPrompt.ts";
 import { formatFullDateTime, messageTimeParts } from "../time.ts";
 import { FoldToggle } from "./FoldToggle.tsx";
 import { InsetRow, InsetRowResizeContext } from "./InsetRow.tsx";
@@ -69,11 +68,11 @@ function Decision({ decision: { decision, request, decided_by: by, decided_at: a
     <InsetRow face={face}>
       {() => (
         <div data-decision-details className="grid min-w-0 gap-2 border border-t-0 border-hairline bg-paper px-3 py-2">
-          {request !== null && <div className="request-prose"><Markdown chat text={linkNamedPullRequests(request)} /></div>}
+          {request !== null && <div className="request-prose"><Markdown chat asWritten text={request} /></div>}
           {note !== null && (
             <div className={request === null ? "" : "border-t border-hairline pt-2"}>
               <p className="text-xs text-ink-500 dark:text-ink-400"><Who handle={by} /> added</p>
-              <div className="request-prose"><Markdown chat text={note} /></div>
+              <div className="request-prose"><Markdown chat asWritten text={note} /></div>
             </div>
           )}
         </div>

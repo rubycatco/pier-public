@@ -41,6 +41,12 @@ it("accepts device categories and keeps other readings from a newer daemon", () 
   expect(daemonFrameSchema.parse({ ...frame, device: "future", extra: "ignored" })).toEqual(frame);
 });
 
+it("takes the names of a computer's repositories, of a bounded number and length", () => {
+  const frame = { type: "runner:machine", memory: null, disk: null };
+  for (const repositories of [[], ["webapp", "pier"]]) expect(daemonFrameSchema.parse({ ...frame, repositories })).toEqual({ ...frame, repositories });
+  for (const repositories of [[""], ["n".repeat(101)], Array.from({ length: 101 }, (_, n) => `r${n}`)]) expect(machineFrameOk({ memory: null, disk: null, repositories })).toBe(false);
+});
+
 it("takes a sign-in's report with a link and a code of a bounded length, and how it ended without them (T-2265)", () => {
   const frame = { type: "runtime:login", login_id: "L1", runtime: "codex" };
   const waiting = { ...frame, status: "waiting", verification_url: "https://auth.openai.com/codex/device", user_code: "WXYZ-12345", expires_in_ms: 900_000 };

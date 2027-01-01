@@ -4,7 +4,8 @@ import type { DocContentResponse } from "@pier/shared/protocol";
 
 import type { Api } from "../api/client.ts";
 import { hashForDoc } from "../routeHash.ts";
-import { quoteForMessage, type DocBlock } from "./docBlocks.ts";
+import type { DocBlock } from "@pier/editor/docBlocks";
+import { quoteForMessage } from "./docPassage.ts";
 import type { DocOutline } from "./toc.ts";
 import { diffVersions, versionBlocks, type VersionDiff } from "./versionDiff.ts";
 

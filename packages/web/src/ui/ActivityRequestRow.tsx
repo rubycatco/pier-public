@@ -1,7 +1,6 @@
 import { ChannelIcon, Icon, OUTLINE_BUTTON, UnreadBadge, Working } from "@pier/design/bits";
 
 import type { ActivityRowView } from "../activityFeed.ts";
-import { Markdown } from "../messages/Markdown.tsx";
 import { hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
 import { formatTime } from "../time.ts";
 import { AllContextButton } from "./decisionContextOpen.tsx";
@@ -10,6 +9,7 @@ import { widePaneLayout } from "./PaneContext.ts";
 import { useSession } from "./session.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { RefStub } from "./RefStub.tsx";
+import { RequestText } from "./RequestText.tsx";
 
 interface RequestRowProps {
   readonly row: ActivityRowView;
@@ -125,7 +125,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
       </div>
       {note && (
         <div className={`request-prose mt-1.5 max-w-3xl px-2.5 @[34rem]:px-4 [&_:is(a,button,pre,table)]:relative ${quick || row.kind === "task" ? "" : "pb-3"}`}>
-          <Markdown text={note} tldr requestLead={Boolean(quick)} deferMedia deferBlocks />
+          <RequestText task={request!.task} text={note} tldr requestLead={Boolean(quick)} deferMedia deferBlocks />
         </div>
       )}
       {note && !quick && row.kind === "task" && request && (

@@ -5,7 +5,7 @@
  * direct conversations gives no right to delete in them.
  *
  * What goes, in one transaction: the thread and every message in it, with what refers to them (receipts, obligations,
- * pushes, wake records, follows and read cursors, wakes set there, retired consults held there with their answers); the text
+ * pushes, wake records, follows and read cursors, wakes set there, models called there with their reports); the text
  * of the message it was under, whose number and time an event of the owner's takes, `deleted a thread`, marked
  * `thread_deleted` and without the text, so that read cursors, paging and daemons never meet a gap and nothing is said
  * under it again (`ensureThreadForMessage`); and the attachments those messages alone link to, their rows now and

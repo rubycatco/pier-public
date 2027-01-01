@@ -66,9 +66,8 @@ export async function seedInboxWorld(db: DbPool, seed: number): Promise<readonly
     const days = where.kind === "task" || chance(0.4) ? 25 : 6;
     for (let seq = 1; seq <= count; seq++) {
       const kind = chance(where.kind === "thread" ? 0.4 : 0.03) ? "projection" : chance(0.35) ? "event" : "chat";
-      const content = where.kind === "doc" && kind === "event" && chance(0.3) ? oneOf(["Settled D-1 at version 2", "D-1 is working again"]) : `${kind} ${seq} here`;
       const message = {
-        id: uuid(), conversationId: where.id, convSeq: seq, senderId: oneOf(ids), kind, content, createdAt: moment(days),
+        id: uuid(), conversationId: where.id, convSeq: seq, senderId: oneOf(ids), kind, content: `${kind} ${seq} here`, createdAt: moment(days),
         countsUnread: chance(kind === "chat" ? 0.95 : 0.6),
         mentions: chance(0.12) ? [oneOf(ids)] : [],
         metadata: { ...(chance(0.08) ? { by_server: true } : {}), ...metadata(seq, kind) },
@@ -107,7 +106,7 @@ export async function seedInboxWorld(db: DbPool, seed: number): Promise<readonly
   for (let number = 1; number <= 60; number++) {
     const room = conversation({ kind: "doc", parentConversationId: home() });
     say(room, 1 + upTo(20), (_, kind) =>
-      kind === "event" ? (chance(0.2) ? { doc_status: "settled" } : {}) : chance(0.4) ? { doc_review: `D-${number}`, direct_for: chance(0.5) ? [oneOf(ids)] : [] } : {});
+      kind === "event" ? (chance(0.4) ? { doc_status: "settled" } : {}) : chance(0.4) ? { doc_review: `D-${number}`, direct_for: chance(0.5) ? [oneOf(ids)] : [] } : {});
     const id = uuid();
     const events = said.filter((message) => message.conversationId === room.id && message.kind === "event" && chance(0.6));
     docRows.push({ id, docNumber: number, conversationId: room.id, title: `Doc ${number}`, createdBy: ids[0]!, status: oneOf(["working", "settled", "archived"]), currentVersion: Math.max(1, events.length) });

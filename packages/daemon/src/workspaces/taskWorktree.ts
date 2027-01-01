@@ -17,9 +17,10 @@
  * hot directory such as a main checkout for serial use, are not supported.
  *
  * A new worktree has only what git tracks (no `node_modules`, no `.env`). An executable `.pier/worktree-setup` runs
- * once inside it, but only when the file at the branch's starting point is byte-for-byte the one in the main
- * checkout's HEAD; otherwise it is not run, and `setup_skipped` gives the reason and asks the agent to read the
- * script and run it itself. Without such a file, the answer says it is a fresh checkout (packages/cli/src/format.ts).
+ * once inside it, but only when it is byte-for-byte the one in the main checkout's HEAD: in both commits the one plain
+ * file of exactly that name, reached through no link, and on the disk the same bytes at that very path. Otherwise it is
+ * not run, and `setup_skipped` gives the reason and asks the agent to read the script and run it itself. Without such
+ * a file, the answer says it is a fresh checkout (packages/cli/src/format.ts).
  *
  * When the Task closes, a clean worktree is removed with `git worktree remove` and its branch kept; one with
  * uncommitted changes is kept. One on no branch goes only when a remote-tracking branch here has its commit, no git
@@ -30,7 +31,7 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, constants, mkdir, readdir, realpath, rmdir, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rmdir, stat } from "node:fs/promises";
 import { basename, join, sep } from "node:path";
 
 import { taskBranch, type TaskWorkspaceDto, type TaskWorkspaceResponse, type WorktreeStartDto } from "@pier/shared/protocol";
@@ -50,6 +51,8 @@ const MAX_SETUP_OUTPUT_LENGTH = 4_000;
  * they stay under what `pier` waits; a remote that takes longer is treated like one that cannot be reached.
  */
 export const REMOTE_TIMEOUT_MS = 20_000;
+/** How long looking at a repository on this computer may take, as on a disk that does not answer. */
+const LOOK_TIMEOUT_MS = 5_000;
 /** What git keeps in a git directory while it works there, or holds while it changes something: with any, git is busy. */
 export const BUSY = ["index.lock", "HEAD.lock", "packed-refs.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"];
 
@@ -107,6 +110,10 @@ async function worktreesOf(directory: string): Promise<{ path: string }[] | unde
       return path === undefined ? [] : [{ path }];
     });
 }
+
+/** Whether a worktree could be made of the directory: it is in a repository that has a commit. A git that does not answer says no. */
+export const hasCommit = async (directory: string): Promise<boolean> =>
+  (await run("git", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { cwd: directory, timeout: LOOK_TIMEOUT_MS, env: { ...process.env, LC_ALL: "C" } })).code === 0;
 
 export interface TaskWorktreeOptions {
   /** The daemon's state directory, normally `~/.pier`. */
@@ -235,36 +242,82 @@ export async function ensureTaskWorktree({ pierHome, taskRef, path, setupEnv, re
     fresh?.start ?? (continued === undefined ? null : { from: "branch", name: branch, ...continued, remote_skipped: null, local_ahead: 0 });
   // What runs on its own is the setup script the owner has in the main checkout. One that differs, whether it came
   // with the remote's branch or with the Task's own branch, is someone else's code until a person or the agent has read it.
-  const untrusted = await setupDiffers(main.path, fresh?.at ?? continued?.commit ?? "HEAD");
+  const { runs, refused } = await judgeSetup(main.path, target);
   return {
     workspace: described(target),
     created: true,
-    setup: untrusted ? null : await runSetup(target, setupEnv),
+    setup: runs ? await runSetup(target, setupEnv) : null,
     started_from: startedFrom,
-    setup_skipped: untrusted
-      ? `its ${WORKTREE_SETUP_FILE} is not the one in the main checkout. Read it, then run it yourself if it is safe`
-      : null,
+    setup_skipped: refused === null ? null : `its ${WORKTREE_SETUP_FILE} ${refused}. Read it, then run it yourself if it is safe`,
   };
 }
 
-/** True when the setup script at `commit` is there and is not the one at the main checkout's HEAD. */
-async function setupDiffers(repository: string, commit: string): Promise<boolean> {
-  const blob = async (at: string): Promise<string | undefined> => {
-    const found = await git(repository, "rev-parse", "--verify", "--quiet", `${at}:${WORKTREE_SETUP_FILE.split(sep).join("/")}`);
-    return found.code === 0 ? found.stdout.trim() : undefined;
+/** What a commit has where a checkout of it would show the setup script. */
+export interface SetupIn {
+  /** All of it, as git lists it with modes: links, and names that some disks take for the same one, too. Empty when there is none. */
+  readonly entries: string;
+  /** Its mode and blob when that is one plain file of exactly that name, in a directory of exactly that name. */
+  readonly plain: { readonly mode: string; readonly blob: string } | undefined;
+}
+
+/** A name as a disk may compare it: macOS takes `.Pier` for `.pier`, and the long s, U+017F, for `s`. */
+const folded = (name: string): string => name.normalize("NFKC").toLowerCase();
+
+/** The setup script in `commit`, read with `ask`, which runs git in the repository; undefined when git could not read it. */
+export async function setupIn(ask: (...args: string[]) => Promise<Pick<Finished, "code" | "stdout">>, commit: string): Promise<SetupIn | undefined> {
+  const [directory, script] = WORKTREE_SETUP_FILE.split(sep) as [string, string];
+  const listed = async (tree: string, wanted: string) => {
+    const said = await ask("ls-tree", "-z", "--full-tree", tree);
+    if (said.code !== 0) return undefined;
+    return said.stdout.split("\0").flatMap((line) => {
+      const [, mode, type, object, name] = /^(\d+) (\w+) ([0-9a-f]+)\t(.*)$/s.exec(line) ?? [];
+      return mode === undefined || type === undefined || object === undefined || name === undefined || folded(name) !== wanted ? [] : [{ mode, type, object, name }];
+    });
   };
-  const there = await blob(commit);
-  return there !== undefined && there !== (await blob("HEAD"));
+  const directories = await listed(commit, directory);
+  if (directories === undefined) return undefined;
+  const found: { readonly mode: string; readonly object: string; readonly path: string }[] = [];
+  for (const { mode, type, object, name } of directories) {
+    // A link, or anything else that is no directory: what it leads to is not looked for.
+    if (type !== "tree") {
+      found.push({ mode, object, path: name });
+      continue;
+    }
+    // oxlint-disable-next-line no-await-in-loop -- There is one, but for a commit made to confuse a disk.
+    const scripts = await listed(object, script);
+    if (scripts === undefined) return undefined;
+    found.push(...scripts.map((each) => ({ mode: each.mode, object: each.object, path: `${name}/${each.name}` })));
+  }
+  const only = found.length === 1 ? found[0] : undefined;
+  const plain = only !== undefined && only.path === `${directory}/${script}` && /^100(?:644|755)$/.test(only.mode) ? { mode: only.mode, blob: only.object } : undefined;
+  return { entries: found.map(({ mode, object, path }) => `${mode} ${object} ${path}`).join("\n"), plain };
+}
+
+const refusedAs = (why: string) => ({ runs: false, refused: why });
+
+/**
+ * Whether the setup script in the new worktree runs on its own, and if one is there that may not, why, to follow its
+ * name. What git lists is not all: what a disk shows at that path can be another file, so the file itself is looked at
+ * too, and as it is (`--no-filters`), since the commit can say how git converts it.
+ */
+async function judgeSetup(repository: string, worktree: string): Promise<{ readonly runs: boolean; readonly refused: string | null }> {
+  const asking = (directory: string) => (...args: string[]) => git(directory, ...args);
+  const [owners, its] = await Promise.all([setupIn(asking(repository), "HEAD"), setupIn(asking(worktree), "HEAD")]);
+  const script = join(worktree, WORKTREE_SETUP_FILE);
+  const onDisk = await lstat(script).catch(() => undefined);
+  if (onDisk === undefined && (its === undefined || its.entries === "")) return { runs: false, refused: null };
+  if (its === undefined || owners === undefined) return refusedAs("could not be compared with the one in the main checkout");
+  if (its.plain === undefined) return refusedAs("is not one plain file of exactly that name, reached through no link");
+  if (its.entries !== owners.entries) return refusedAs("is not the one in the main checkout");
+  // The owner keeps one that is not executable: there is nothing to run.
+  if (its.plain.mode !== "100755") return { runs: false, refused: null };
+  const hashed = await git(worktree, "hash-object", "--no-filters", "--", script);
+  const same = onDisk?.isFile() === true && (await realpath(script).catch(() => undefined)) === script && hashed.code === 0 && hashed.stdout.trim() === its.plain.blob;
+  return same ? { runs: true, refused: null } : refusedAs("is not on this disk as it is in the main checkout's commit");
 }
 
 async function runSetup(worktree: string, env: NodeJS.ProcessEnv): Promise<EnsuredWorktree["setup"]> {
-  const script = join(worktree, WORKTREE_SETUP_FILE);
-  const executable = await access(script, constants.X_OK).then(
-    () => true,
-    () => false,
-  );
-  if (!executable) return null;
-  const finished = await run(script, [], { cwd: worktree, env, timeout: SETUP_TIMEOUT_MS });
+  const finished = await run(join(worktree, WORKTREE_SETUP_FILE), [], { cwd: worktree, env, timeout: SETUP_TIMEOUT_MS });
   return { exit_code: finished.code, output: `${finished.stdout}${finished.stderr}`.trim().slice(-MAX_SETUP_OUTPUT_LENGTH) };
 }
 

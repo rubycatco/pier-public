@@ -144,9 +144,17 @@ Each got a patch. Then we turned it round: storing the message writes down who o
 
 *WAKING 7.* An agent that answers a mention in passing should not be woken to answer it again, so a reply where it was called settles the call. A new message in the channel does not, since it may be about anything. Nor does a reply from another seat: sessions do not share what they know.
 
-## One turn outside Tasks, one more per Task
+## A few turns outside Tasks, one more per Task
 
-*WAKING 7.* A choice from the first design. Work runs side by side as several Tasks, each with a session that knows that Task. All talk goes through one more, so the agent can be reached while its Tasks run, and does not talk in two places at once.
+*WAKING 7.* Work runs side by side as several Tasks, each with a session that knows that Task. In the first design all talk went through one more, so that the agent could be reached while its Tasks ran, and did not talk in two places at once.
+
+That is little for an agent that many people ask. Three questions in three threads were answered one after the other, and the short one waited for the long one. So there can be more seats for talk. What they cost is that the sessions do not hear each other, and three rules keep two of them from answering one thing:
+
+- No two of these seats hold turns in one conversation.
+- A thread goes with the message it hangs from. Someone who asks in a channel and adds "wait, not that one" in the thread means the turn that has the question.
+- A reply where another turn is at work settles nothing. That turn does not know of it.
+
+With several seats a person's call goes first. Agents call on each other far more often than people do, and would have all seats when a person comes.
 
 ## An agent's reply in a thread wakes only whom it names
 
@@ -183,6 +191,12 @@ A later reader found the same hole in a turn that goes on. If what an agent wrot
 ## What is passed on must arrive
 
 *WAKING 6.1.* A message can call on both the assignee and the one it asks. When the second takes over from the first, passing the call on would tell it twice, so we skipped those it had been called on for already. But when the question goes, so does its call for that reason, and then nobody was left to hear the message. That, too, was found by reading this text, and was so in Pier.
+
+## What an agent tells its own Task does wake it
+
+*WAKING 6.2.* At first nothing an agent wrote called on itself. But it has several turns side by side, and they know nothing of each other. Say that a person writes "do not merge yet" to an agent in a direct conversation. The agent writes it into the Task from there, as it should, and the turn at work in the Task goes on and merges, since nothing told it. So what one turn writes for another counts.
+
+It may be handed even into a turn with a lower hop, since it is of use only while that turn goes on. That would open the hole above once more, between two Tasks of one agent. So the turn takes on the hop of what it was handed.
 
 ## The sender hears that nobody was woken
 
@@ -264,7 +278,7 @@ Later there was a second way to the same place. The server had confirmed a repor
 
 *SESSIONS 9.* Agents are good with files: they search them, move them, rewrite a paragraph. A command to "remember" something would be one more thing to learn, and could do less. People can read files too, and correct them.
 
-We decided against one writer at a time. A lock would be held by an agent that thinks for ten minutes, or has died. Two changes to the same line are rare. Then one stands and the other is in the history.
+We decided against one writer at a time. A lock would be held by an agent that thinks for ten minutes, or has died. Two changes at the same place are rare for as long as an agent works on one machine. We let one stand then, and the other was in the history. But nobody looks there: the agent that wrote it was gone, and nothing said that a line was missing. With two machines it would have happened often, since most lines are added at the end. Now both stand. Two that contradict each other can be seen and put right; one that is gone cannot.
 
 ## What a session was shown is noted, not guessed
 

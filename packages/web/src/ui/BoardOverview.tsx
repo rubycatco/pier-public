@@ -4,6 +4,7 @@ import { DOC_REF_PATTERN, SOMEDAY } from "@pier/shared/protocol";
 import { ActionBadge, GROUP_HEADING, GROUP_LABEL, GROUP_ROWS, Icon, UnreadBadge } from "@pier/design/bits";
 
 import { hashForTarget } from "../routeHash.ts";
+import { awayOn } from "../tasks/board.ts";
 import { decisionBadge } from "../tasks/boardNavigation.ts";
 import { LIVE_STATE } from "../tasks/ball.ts";
 import { hashForDoc, isPlainLeftClick } from "../routes.ts";
@@ -12,6 +13,7 @@ import { waitText, type WaitingFigure } from "../tasks/boardMetrics.ts";
 import { BackgroundFold, ProcessHint } from "./BoardBackground.tsx";
 import type { DeskProps } from "./BoardDesk.tsx";
 import { KeptPart } from "./KeptPart.tsx";
+import { ModelName } from "./ModelName.tsx";
 import { LaterBackSlot } from "./LazyLater.tsx";
 import { PlaceLink } from "./TaskLink.tsx";
 import { Who } from "./Who.tsx";
@@ -25,17 +27,17 @@ type Settings = Pick<DeskProps, "background" | "phone" | "now" | "inboxFromKept"
 };
 
 /**
- * The title's link covers the whole line, so a click anywhere opens it. The note, owner, status and age sit above it to
+ * The title's link covers the whole line, so a click anywhere opens it. The note, owner, status, place and age sit above it to
  * show their own full text on hover: a plain click on them opens the line as the link would.
  */
 function openFromCell(event: MouseEvent<HTMLDivElement>) {
   if (!isPlainLeftClick(event) || !(event.target instanceof Element)) return;
-  if (event.target.closest("a, button") || !event.target.closest(".overview-note, .overview-who, .overview-status, .overview-since")) return;
+  if (event.target.closest("a, button") || !event.target.closest(".overview-note, .overview-who, .overview-status, .overview-home, .overview-since")) return;
   event.currentTarget.querySelector<HTMLAnchorElement>(".overview-subject a")?.click();
 }
 
 function TaskLine({ row, section, settings }: { readonly row: OverviewRow; readonly section: OverviewSection["id"]; readonly settings: Settings }) {
-  const { card, ball, who, brief, tone, statusTitle, note, since, home } = row;
+  const { card, ball, who, model, brief, tone, statusTitle, note, since, home } = row;
   const { fromKept = false } = useSession();
   // As in `WorkLine` (`BoardDesk.tsx`): not known before the server has answered, so not said.
   const status = fromKept && ball.kind === "unseen" ? "" : row.status;
@@ -59,9 +61,11 @@ function TaskLine({ row, section, settings }: { readonly row: OverviewRow; reado
   const words = each && ball.kind !== "you" ? <span className="overview-asks">{each}</span> : settings.phone && brief !== undefined ? brief || <span className="sr-only">{status}</span> : status;
   const answer = ball.kind === "you" && later === undefined;
   const busy = ball.kind === "queue" && card.queued?.reason === "busy" ? card.queued.busyTarget : undefined;
+  // The computer goes first: where the room is short the end is cut, and the Home is on the Task's page too.
+  const place = [awayOn(task), home].filter(Boolean).join(" · ");
   const homeAndBadge = (
     <>
-      {home && <span className="overview-home" title={home}>{home}</span>}
+      {place && <span className="overview-home" title={place}>{place}</span>}
       {inbox && <span className="overview-badge"><UnreadBadge unread={{ count: inbox.unread, capped: inbox.unread_capped, mentioned: inbox.mentioned }} unit="new" /></span>}
     </>
   );
@@ -72,7 +76,7 @@ function TaskLine({ row, section, settings }: { readonly row: OverviewRow; reado
       ) : busy ? (
         <>busy in <PlaceLink className="relative underline" href={DOC_REF_PATTERN.test(busy) ? hashForDoc(busy) : hashForTarget(busy)}>{busy}</PlaceLink>, then here</>
       ) : (
-        <>{(ball.kind === "pr" || tone === "failed") && <Icon name={tone === "failed" ? "close" : "pr"} className="mr-1 inline size-[13px]" />}{words}</>
+        <>{(ball.kind === "pr" || tone === "failed") && <Icon name={tone === "failed" ? "close" : "pr"} className="mr-1 inline size-[13px]" />}{model && <><ModelName model={model} className="overview-model mr-1 align-bottom" />{" "}</>}{words}</>
       )}
     </span>
   );

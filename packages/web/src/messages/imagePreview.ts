@@ -184,6 +184,8 @@ export function galleryFor(
 
 /** Per-`<Markdown>` scope that connects a rehype pass to the rendered attachment components. */
 export interface MarkdownAttachmentScope {
+  /** A file's card shows all of its name: in an approval, every word is seen. */
+  readonly wholeNames: boolean;
   readonly plugin: () => (tree: HastNode) => void;
   resolveGallery(
     node: object | undefined,
@@ -193,12 +195,13 @@ export interface MarkdownAttachmentScope {
 }
 
 /** Creates an attachment gallery scope for a single `<Markdown>` block. */
-export function createAttachmentScope(): MarkdownAttachmentScope {
+export function createAttachmentScope(wholeNames = false): MarkdownAttachmentScope {
   let latest: { entries: readonly AttachmentEntry[]; byNode: WeakMap<object, number> } = {
     entries: [],
     byNode: new WeakMap(),
   };
   return {
+    wholeNames,
     plugin: () => (tree: HastNode) => {
       latest = collectAttachmentsFromTree(tree);
     },

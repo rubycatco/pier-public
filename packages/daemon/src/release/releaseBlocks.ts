@@ -12,7 +12,7 @@
  * changes left out are counted, and a command that reads them all through the Run's proxy is given.
  */
 
-import { escapePierTags, estimateTokens, type ChangelogResponse } from "@pier/shared/protocol";
+import { escapePierTags, estimateTokens, RUN_AUTHORIZATION_FILE, type ChangelogResponse } from "@pier/shared/protocol";
 
 import type { DaemonRelease, ServerRelease } from "./pierVersions.ts";
 
@@ -43,9 +43,9 @@ function daemonPart(daemon: DaemonRelease): string {
 
 const line = ({ server, daemon }: Versions): string => escapePierTags(`Pier ${serverPart(server)} · ${daemonPart(daemon)}`);
 
-/** Reads the changelog through the Run's proxy, as the Run; the environment's names, never their values. */
+/** Reads the changelog through the Run's proxy, as the Run: curl reads the key from its file, so that no argument holds it. */
 const changelogCommand = (since: string): string =>
-  `curl -s -H "Authorization: Bearer $PIER_RUN_TOKEN" "$PIER_PROXY_URL/api/changelog?since=${since}&audience=agent"`;
+  `curl -s -H "@$PIER_STATE_DIR/${RUN_AUTHORIZATION_FILE}" "$PIER_PROXY_URL/api/changelog?since=${since}&audience=agent"`;
 
 /**
  * `behind`: this daemon was built from one of the server's earlier deployments, and the server has changes for

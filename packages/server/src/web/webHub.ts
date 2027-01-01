@@ -79,6 +79,8 @@ export interface WebHub {
   inboxChanged(actorId: string): void;
   /** Something new was recorded of what messages led to: owners are told, who alone may read it. */
   tracesChanged(): void;
+  /** How pull requests and issues stand on GitHub may have changed: the owner is told, who alone may read it here. */
+  githubChanged(): void;
   /** Closes every connection. */
   close(): Promise<void>;
 }
@@ -335,6 +337,10 @@ export function createWebHub(options: WebHubOptions): WebHub {
 
     tracesChanged() {
       for (const connection of signedIn()) if (connection.owner === true) transmit(connection.socket, { type: "trace:new" });
+    },
+
+    githubChanged() {
+      for (const connection of signedIn()) if (connection.owner === true) transmit(connection.socket, { type: "github:updated" });
     },
 
     async close() {

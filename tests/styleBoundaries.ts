@@ -15,6 +15,8 @@ export interface Finding {
   readonly rule: "scale" | "control" | "kit";
   readonly line: number;
   readonly key: string;
+  /** In a stylesheet, the selectors and the conditions around it, which the key of a Tailwind class does not have. */
+  readonly where?: string;
 }
 
 /**
@@ -435,8 +437,23 @@ function atRule(node: Declaration) {
   return "";
 }
 
+/** Where in a stylesheet a declaration or `@apply` stands: the conditions around it, from the outside in, and its selectors. */
+function whereOf(node: Declaration | AtRule): string {
+  const conditions: string[] = [];
+  for (let parent: Node_ | undefined = node.parent; parent; parent = parent.parent) {
+    if (parent.type === "atrule") conditions.unshift(`@${(parent as AtRule).name} ${(parent as AtRule).params}`.replace(/\s+/g, " ").trim());
+  }
+  return [...conditions, selectors(node).join(", ")].join(" ");
+}
+
 export function stylesheet(path: string, source: string, context: Context): Finding[] {
-  const findings: Finding[] = [];
+  const all: Finding[] = [];
+  let findings: Finding[] = [];
+  /** Keeps what was found at a node, with where that is. */
+  const keep = (node: Declaration | AtRule) => {
+    if (findings.length > 0) all.push(...findings.map((each) => ({ ...each, where: whereOf(node) })));
+    findings = [];
+  };
   const css = parse(source, { from: path });
   const checkControls = !THEME_FILES.has(path);
   function report(node: Declaration | AtRule, written: string) {
@@ -463,13 +480,15 @@ export function stylesheet(path: string, source: string, context: Context): Find
     const written = `${prop}: ${value}${decl.important ? " !important" : ""}`;
     if (outsideScale(prop, value)) findings.push({ rule: "scale", line, key: `${selectors(decl).join(", ") || atRule(decl)} { ${written} }` });
     if (checkControls && paints(prop)) report(decl, written);
+    keep(decl);
   });
   css.walkAtRules("apply", (rule) => {
     const line = rule.source!.start!.line;
     scaleAndVariants(rule.params, line, findings);
     if (checkControls) for (const word of words(rule.params)) if (utility(word).paints) report(rule, `@apply ${word}`);
+    keep(rule);
   });
-  return findings;
+  return all;
 }
 
 /** The shared controls of the checkout `repo`. A tree from before or after a shared file was there has no such file. */

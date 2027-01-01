@@ -19,6 +19,7 @@ import { accountRows, type AccountRow } from "../manage/computerAccounts.ts";
 import { computerDevice } from "../manage/computerDevice.ts";
 import { describeComputerMachine, type ComputerMachineView } from "../manage/computerMachine.ts";
 import { comparisonRows, computerAttention, type AccountReading, type ComputerAttention } from "../manage/computerSummary.ts";
+import { sharesTasks } from "../manage/taskSharing.ts";
 import { describeComputerStatus, drainWaitingFor, summarizeComputerSlotGroups } from "../manage/manageView.ts";
 import { managePaneHash } from "../paneRoute.ts";
 import { buildComputerRuntimeSlots } from "../runs/slots.ts";
@@ -178,6 +179,7 @@ function ComputerCard({
                 <span>{runs === undefined ? status.label : "Idle"}</span>
               )}
               {slots.queuedCount > 0 && <span className="waiting-count">{slots.queuedCount} waiting</span>}
+              {sharesTasks(runner) && <span>Shares new Tasks</span>}
             </div>
           </div>
           {runner.runtimes !== null && (

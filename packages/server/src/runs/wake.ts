@@ -50,6 +50,38 @@ export const PASSED_TO_TASK_KEY = "passed_to_task";
 /** On the event in a Task's workroom that carries such a reply: the reply's id. */
 export const PASSED_REPLY_KEY = "passed_reply";
 
+/**
+ * Metadata of what the assignee of a Task says in its workroom from another session than the Task's (messages/sendMessage.ts):
+ * something a person told that other session, say. It wakes the Task's session, as a change to the Task by whoever has it
+ * does, and goes into a turn that is under way there. It stays the agent's own word: nobody's approval, one hop further.
+ */
+export const PASSED_ON = { ...WAKES_ASSIGNEE, passed_on: true } as const;
+/** True for such a message in scope as `messages`, for the agent that said it and still has the Task. */
+export const isPassedOn = (agentId: string | AnyPgColumn): SQL<boolean> =>
+  sql<boolean>`(${messages.kind} = 'chat' AND ${messages.senderId} = ${agentId} AND ${messages.metadata} ? 'passed_on')`;
+
+/** On the event that a Task is written with another model from now on (tasks/updateTask.ts). */
+export const MODEL_CHANGED = { model_changed: true } as const;
+/** True for such an event in scope as `messages`. */
+export const isModelChange: SQL<boolean> = sql<boolean>`(${messages.metadata} ? 'model_changed')`;
+/**
+ * True for what the agent said in the conversation, in scope as `messages`, since the first such event after `after`: to whoever
+ * goes on, before its session ended. The first, as the model may be changed again before that. `after`: what is given already.
+ */
+export const saidHandingOver = (agentId: string, after: number): SQL<boolean> => sql<boolean>`(${messages.kind} = 'chat' AND ${messages.senderId} = ${agentId} AND ${messages.convSeq} > (
+  SELECT min("change"."conv_seq") FROM "messages" "change" WHERE "change"."conversation_id" = ${messages.conversationId} AND "change"."conv_seq" > ${after}::integer AND "change"."metadata" ? 'model_changed'))`;
+
+/**
+ * True for a `projection` the agent sent itself: what a Task reported where it came from, when the agent closed
+ * the Task or began to wait for a person. A Task has a session of its own, so the session that is spoken to
+ * here does not know of it (docs/SESSION_MEMORY_CACHE.md, constraint 3). It is shown with what wakes the agent
+ * and wakes nobody itself. Undefined in the workroom of a Task the agent has: its own words there are given to that
+ * Task's Run only when they were said or done for whoever has the Task.
+ */
+export function ownTaskReport(agentId: string, conversation: { readonly ownTask: boolean }): SQL | undefined {
+  return conversation.ownTask ? undefined : and(eq(messages.kind, "projection"), eq(messages.senderId, agentId));
+}
+
 /** True for a reply in scope as `messages` that was passed to a Task: its Task hears it, and no follower of the thread. */
 export const isPassedToTask: SQL<boolean> = sql<boolean>`(${messages.metadata} ? ${sql.raw(`'${PASSED_TO_TASK_KEY}'`)})`;
 /** True for the event in scope as `messages` that carries into a Task's workroom a reply passed to it. */
@@ -135,8 +167,8 @@ export interface Need {
    * of it is new to the turn in flight (orchestrator.ts).
    */
   readonly causes: readonly NeedCause[];
-  /** The `conv_seq` of the last of `causes` that a person sent, when one did. */
-  readonly lastFromPerson?: number;
+  /** The `conv_seq` of the last of `causes` that goes into a turn under way there, when one does: a person sent it, or the agent itself passed it on (`isPassedOn`). */
+  readonly lastIntoTurn?: number;
 }
 
 export interface NeedCause {
@@ -144,6 +176,8 @@ export interface NeedCause {
   readonly convSeq: number;
   /** For an event that carries a person's reply into a Task's workroom: the reply's id, so that its record says what waits. */
   readonly carries?: string;
+  /** Said there by a person, or passed on by the agent itself: goes even into the last turn of a Run that makes way (makeWay.ts). */
+  readonly said?: true;
 }
 
 /**

@@ -162,6 +162,17 @@ describe.each(["byHand", "byPr"] as const)("a review %s", (path) => {
     expect([begunOn(), reads]).toEqual([[], []]);
   });
 
+  it("begins at once on one far from used up by an old reading, which is read meanwhile", async () => {
+    const { usage } = reading(0.2);
+    if (usage.status !== "available") throw new Error("It says what was used.");
+    known.set("busy one", { readAt: NOW.getTime() - 20 * 60_000, usage: { ...usage, windows: [...usage.windows, { id: "seven_day", label: "Week", used_ratio: 0.3 }] } });
+    // Nor does it matter that this read fails.
+    has = new Map([["busy two", 0.2]]);
+    await (await reviewed())[path]();
+    expect([begunOn(), reads[0]]).toEqual([["one"], "busy one"]);
+    expect(reads).not.toContain("busy two");
+  });
+
   it("goes to the next when the first is held back and known to be used up", async () => {
     known.set("busy one", reading(0.96));
     has = new Map([["busy two", 0.2]]);

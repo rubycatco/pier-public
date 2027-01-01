@@ -439,6 +439,7 @@ export function buildManagedAgentViews({
         wake.reason === "runtime_disabled" ||
         wake.reason === "backoff" ||
         wake.reason === "usage_limit" ||
+        wake.reason === "computer_unfit" ||
         (wake.reason === "account_unavailable" && !awaitsUsageCheck(wake)),
     );
     const needsAttention = configIssue !== null || usageLimit !== null || accountsHeld !== null || hasHardWakeBlock;

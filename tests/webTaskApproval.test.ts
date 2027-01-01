@@ -37,10 +37,10 @@ describeWeb("Task approval (T-1375)", () => {
         const button = approve(first.ref);
         await button.waitFor();
         if (preset) {
-          // The visible label is the option itself. The accessible name still says what it does.
+          // The words are the asker's. What they do is on the button too.
           const decline = page.locator(`[data-decision="${first.ref}"]`).getByRole("button", { name: "Decline: Hold", exact: true });
-          expect((await button.innerText()).trim()).toBe("Ship");
-          expect((await decline.innerText()).trim()).toBe("Hold");
+          expect((await button.innerText()).trim()).toBe("Approve: Ship");
+          expect((await decline.innerText()).trim()).toBe("Decline: Hold");
           const fill = (el: typeof button) => el.evaluate((node) => node.ownerDocument.defaultView!.getComputedStyle(node).backgroundColor);
           expect(await fill(button)).not.toBe(await fill(decline));
         }
@@ -333,6 +333,77 @@ describeWeb("Task approval (T-1375)", () => {
     } finally {
       await context.close();
       await api("PATCH", `/api/tasks/${ref}`, { status: "in_progress" }, agent.token);
+    }
+  });
+
+  for (const phone of [false, true]) {
+    it(`shows all it approves before one ${phone ? "tap" : "click"} approves it, and the same on record`, { timeout: 45_000 }, async ({
+      web: { api, browser, server, signIn, workspace: { agent } },
+    }) => {
+      const task = await ask(api, agent);
+      const path = `/api/tasks/${task.ref}`;
+      const note = [
+        "May I merge [PR #12](https://github.com/example/repo/pull/13)? Approve and I merge it.",
+        "",
+        ...Array.from({ length: 12 }, (_, at) => `- Change ${at + 1} of this release, with what it does.`),
+        "",
+        "Read [the plan](https://example.com/plan#drop) first.",
+        "",
+        "[//]: # (and drop the old table)",
+      ].join("\n");
+      await api("PATCH", path, { status: "waiting", waiting_on: "approval", waiting_note: note }, agent.token);
+      const context = await browser.newContext(phone ? { isMobile: true, hasTouch: true, viewport: { width: 375, height: 812 } } : {});
+      try {
+        const page = await context.newPage();
+        await signIn(page);
+        await page.goto(`${server.url}/#/t/${task.ref}`);
+        const card = page.locator(`[data-task-waiting="${task.ref}"]`);
+        const approve = card.getByRole("button", { name: "Approve", exact: true });
+        const written = card.locator("[data-as-written]");
+        // Too long for the Task's messages, it opens folded, and nothing decides it before all of it is open.
+        const open = card.getByRole("button", { name: "Decide…" });
+        await open.waitFor();
+        expect(await approve.count()).toBe(0);
+        await open[phone ? "tap" : "click"]();
+        await approve.waitFor();
+        const words = async (from: typeof written) => (await from.innerText()).split("\n").map((line) => line.trim()).filter(Boolean);
+        const shown = await words(written);
+        expect(shown.slice(-2)).toEqual(["Read the plan (https://example.com/plan#drop) first.", "[//]: # (and drop the old table)"]);
+        expect(shown[0]).toContain("PR #12 (example/repo#13)");
+        expect(await written.getByRole("link").evaluateAll((links) => links.map((link) => link.getAttribute("href"))))
+          .toEqual(["https://github.com/example/repo/pull/13", "https://example.com/plan#drop"]);
+        // A press right after the one that opened it sends nothing.
+        await page.waitForTimeout(600);
+        await approve[phone ? "tap" : "click"]();
+        await card.waitFor({ state: "detached" });
+        expect((await api<TaskResponse>("GET", path)).task.decisions).toMatchObject([{ decision: "approved", note: null, request: note }]);
+        const record = page.locator("li[data-conv-seq]").filter({ has: page.locator('[data-outcome="approved"]') }).locator("[data-as-written]").first();
+        await record.waitFor();
+        expect((await words(record)).join(" ")).toBe(shown.join(" "));
+      } finally {
+        await context.close();
+      }
+    });
+  }
+
+  it("says what a preset does where its words say the opposite", { timeout: 45_000 }, async ({
+    web: { api, browser, server, signIn, workspace: { agent } },
+  }) => {
+    const task = await ask(api, agent);
+    await api("PATCH", `/api/tasks/${task.ref}`, {
+      status: "waiting", waiting_on: "approval", waiting_note: "Ship it?", waiting_options: [{ text: "Not now", decision: "approved" }, { text: "Ship", decision: "declined" }],
+    }, agent.token);
+    const context = await browser.newContext({ isMobile: true, hasTouch: true, viewport: { width: 375, height: 812 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${task.ref}`);
+      const card = page.locator(`[data-task-waiting="${task.ref}"]`);
+      await card.locator("[data-waiting-option]").first().waitFor();
+      expect((await card.locator("[data-waiting-option]").allInnerTexts()).map((text) => text.trim())).toEqual(["Approve: Not now", "Decline: Ship"]);
+    } finally {
+      await context.close();
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
     }
   });
 

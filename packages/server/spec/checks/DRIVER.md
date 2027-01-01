@@ -28,13 +28,13 @@ Whoever acts is given as `"by": "<handle of a person>"` or `"turn": "<id of a tu
 
 ## Requests
 
-`by` or `turn` says who acts. Where the table shows one of them, the other may stand instead, except for `ask`, `request` and `come_back`, which are always a turn's, and `new` and `waiting_for`, which are always a person's. `end`, `lose` and `forget` are what happens on the machine, and nobody's act. What stands in brackets may be left out; everything else is always there.
+`by` or `turn` says who acts. Where the table shows one of them, the other may stand instead, except for `ask`, `request`, `come_back` and `call_models`, which are always a turn's, and `new` and `waiting_for`, which are always a person's. `end`, `lose`, `forget` and `report` are what happens on the machine, and nobody's act. What stands in brackets may be left out; everything else is always there.
 
 **Setting up**
 
 | Request | Answer, besides `ok` |
 |---|---|
-| `{"op":"setup","people":["alice"],"agents":["ada","bo"],"channels":{"general":["ada","bo"]},["slots":1],["accounts":["own","team"]]}` Always first, once. The first of the people is the owner. People are members of every channel, agents of those that list them. All agents are on one machine. `slots`: how many turns in Tasks it runs at once (SESSIONS 4); without it, as many as there are. `accounts`: see below; without it there is one, which all agents use. | |
+| `{"op":"setup","people":["alice"],"agents":["ada","bo"],"channels":{"general":["ada","bo"]},["slots":1],["talks":2],["accounts":["own","team"]],["models":["north","south"]]}` Always first, once. The first of the people is the owner. People are members of every channel, agents of those that list them. All agents are on one machine. `slots`: how many turns in Tasks it runs at once (SESSIONS 4); without it, as many as there are. `talks`: how many seats an agent has for everything but its own Tasks (WAKING 7); without it, one. `accounts`: see below; without it there is one, which all agents use. `models`: see below; without it none can be called. | |
 | `{"op":"watch","agent":"ada","channel":"general","on":true}` `false` stops it. | |
 | `{"op":"follow","agent":"ada","thread":"<root id>","on":false}` `true` starts again. | |
 
@@ -99,12 +99,22 @@ A **thing** is `{"task": "<id>"}`, `{"doc": "<id>"}`, `{"doc": "<id>", "section"
 
 So your implementation needs a clock that the driver can move. It stays moved when the process is killed. Everything else that depends on time, such as how long a turn may be silent, has to leave a turn under way alone: its machine has been heard of all the while.
 
+**Calling models** (WAKING 5.4)
+
+| Request | Answer, besides `ok` |
+|---|---|
+| `{"op":"call_models","turn":"<id>","models":["north","south"],"text":"…"}` The turn asks these models together to look at something. `text` is what they are asked. | `id` of the call |
+| `{"op":"report","call":"<id>","model":"north",["text":"…"]}` The model has ended, and `text` is its report. Without it, the model failed. | |
+| `{"op":"call_off","turn":"<id>","return":"<id of the call>"}` | |
+
+These come only when `setup` had `models`: the names of those that can be called. The checks call them from the workroom of a Task or from a thread. The time that is set for them has to be longer than five minutes and shorter than a day. The `input` of the turn that gets the return has to hold the text of each report and the name of each model that did not report. `report` can come for a call that is over. Then nothing changes, and you may answer that it is refused. If agents cannot call models in yours, answer such a `setup` with `"ok": true` and `"unsupported": true`: that scenario is left out.
+
 **Turns**
 
 | Request | Answer, besides `ok` |
 |---|---|
 | `{"op":"wakes"}` | `turns` |
-| `{"op":"end","turn":"<id>","ok":true,["limit":60],["untaken":["<message id>"]]}` The machine says that the turn ended well; `false`: that it failed, or, with `limit`, that it ran out: the agent program says that the limit is over in so many minutes (SESSIONS 2). `untaken`: messages the turn was handed after it had begun, and never took (SESSIONS 3). It has done nothing between being handed them and this. Those you hold for the next turn anyway need nothing. | |
+| `{"op":"end","turn":"<id>","ok":true,["limit":60],["unconfirmed":true],["untaken":["<message id>"]]}` The machine says that the turn ended well; `false`: that it failed, or, with `limit`, that it ran out: the agent program says that the limit is over in so many minutes (SESSIONS 2). With `unconfirmed` it did not even begin: when its session was to be opened, nobody could say who is signed in to its account. That comes only when `setup` had `accounts`. `untaken`: messages the turn was handed after it had begun, and never took (SESSIONS 3). It has done nothing between being handed them and this. Those you hold for the next turn anyway need nothing. | |
 | `{"op":"lose","which":"<turn id>"}` The machine came back without that turn (SESSIONS 3). The others go on. | |
 | `{"op":"stop","by":"alice","which":"<turn id>",["untaken":["<message id>"]]}` Stops the turn (SESSIONS 5). `untaken`: as with `end`; the machine had not said yet that they were taken. | |
 | `{"op":"forget","agent":"ada"}` The agent program has none of the agent's sessions any more. Comes only between its turns. Its memory is untouched. | |
@@ -126,6 +136,7 @@ These come only when `setup` had `accounts`: the names of the accounts that the 
 |---|---|
 | `{"op":"write_memory","by":"alice","agent":"ada","file":"main","text":"…"}` Replaces the whole file. `main` is the main file, whatever you call it; notes are given as `notes/<name>.md`. A turn of `ada` writes as its agent program would, straight into the agent's directory. | |
 | `{"op":"read_memory","by":"alice","agent":"ada","file":"main"}` | `text`: the whole file. To a person also `versions`: `[{"by":"ada","text":"…"}, …]`, every version of that file, in any order |
+| `{"op":"memory_store","now":"away"}` The machine cannot reach the place where memory is stored: a turn may end meanwhile, and no one reads or corrects memory. `back`: it can again, and has done what it does when it is connected again. If the agents' files are that place themselves, there is nothing to do for either. | |
 
 `not_woken` lists the handles of the agents the hop limit kept from being woken by this request. An empty list may be left out.
 

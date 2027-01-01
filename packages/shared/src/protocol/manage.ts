@@ -120,6 +120,16 @@ export interface RunnerDto {
    */
   readonly drain?: { readonly busy: readonly { readonly run_id: string; readonly why: DrainBusyKind }[]; readonly quiet: boolean; readonly reported_at: string } | undefined;
   /**
+   * Its owner opened it to Tasks of agents whose own computer is another: a new Task may start here, and the computer reads
+   * and saves the memory of the agent working on it. False unless opened. Absent from older servers.
+   */
+  readonly open?: boolean | undefined;
+  /**
+   * The repositories a Task can start in here (label `repo`), as its daemon last said, by name; kept while it is offline.
+   * Null from a daemon too old to say, which takes no Task of another computer's agent. Absent from older servers.
+   */
+  readonly repositories?: readonly string[] | null | undefined;
+  /**
    * How many Task Runs may be at work at once per runtime on this computer; one more slot per runtime
    * is kept for Runs outside Tasks (`1 + task_slots` total per runtime).
    */
@@ -179,6 +189,8 @@ export interface UpdateRunnerBody {
    * `who`. Null for the computer's own sign-in, as before there were accounts.
    */
   readonly claude_default_account?: ClaudeAccountRef | null | undefined;
+  /** Whether Tasks of agents whose own computer is another may start on it (`RunnerDto.open`). */
+  readonly open?: boolean | undefined;
 }
 
 /** `PATCH /api/runners/:id`. */

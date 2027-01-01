@@ -5,11 +5,11 @@
  *
  * The agent reads and writes plain files. Before each turn the daemon, not the
  * Run, commits what changed, fetches what a person or another machine pushed,
- * merges (where git cannot decide, the server's side wins), and pushes. After
- * it, the daemon commits and pushes what the turn changed; what others pushed
- * meanwhile waits for the next turn, unless it is in the way of that push. A
- * session that goes on is shown what changed in MEMORY.md since it last saw
- * it, as a diff; a new session is shown the file. The maintenance notes (a
+ * merges (where git cannot decide, what both sides wrote is kept: `keepBoth.ts`),
+ * and pushes. After it, the daemon commits and pushes what the turn changed;
+ * what others pushed meanwhile waits for the next turn, unless it is in the way
+ * of that push. A session that goes on is shown what changed in MEMORY.md since
+ * it last saw it, as a diff; a new session is shown the file. The maintenance notes (a
  * tidy at most once a week when memory changed, and a reminder to shorten a
  * MEMORY.md that has outgrown the index) are given only to non-Task sessions,
  * in a turn of their own while the session rests (`runs/runSupervisor.ts`).
@@ -21,12 +21,14 @@
  * files are still there and the agent still works.
  */
 
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { mergeKeepingBoth } from "./keepBoth.ts";
 import { memoryIndexBlock, memoryTidyBlock, memoryUpdateBlock } from "./memoryBlocks.ts";
+import { firstLine, gitIn, must, type Finished } from "./memoryGit.ts";
+import type { MemorySignIn } from "./memorySignIn.ts";
 import { createPeriodicTidy, MEMORY_TIDY_INTERVAL_MS } from "./periodicTidy.ts";
 import { createSizeReminder } from "./sizeReminder.ts";
 
@@ -89,6 +91,16 @@ export interface AgentMemory {
    * runtime plainly refused is due again before its time.
    */
   takeMaintenance(sessionId: string): Promise<MaintenanceNote | undefined>;
+  /**
+   * Takes in what the remote has, and throws when that cannot be done: for a Run away from the agent's own computer,
+   * which starts with the agent's memory or not at all. What is here and cannot be given does not count as that.
+   */
+  takeIn(): Promise<void>;
+  /**
+   * Gives the remote what was recorded here and is not known to be there, with no turn to wait for: the agent's last
+   * one here may have ended while the remote did not answer. Files changed since they were recorded are left for a turn.
+   */
+  giveRecorded(): Promise<void>;
 }
 
 const MEMORY_FILE = "MEMORY.md";
@@ -110,6 +122,8 @@ export function fileMemory(directory: string): AgentMemory {
     afterTurn: () => Promise.resolve(),
     turnGoesOn: () => Promise.resolve(),
     takeMaintenance: () => Promise.resolve(undefined),
+    takeIn: () => Promise.resolve(),
+    giveRecorded: () => Promise.resolve(),
   };
 }
 
@@ -122,8 +136,8 @@ export interface GitMemoryOptions {
   readonly handle: string;
   /** The agent's repository on the server, or any other git remote. */
   readonly remoteUrl: string;
-  /** Value of the `Authorization` header for the remote. Never written to disk. */
-  readonly authorization?: string;
+  /** How git signs in to the remote; without it, it does not. */
+  readonly signIn?: Pick<MemorySignIn, "path" | "ready">;
   /** Told when exchanging with the remote starts to fail and when it works again. Default: `console.warn`. */
   readonly log?: (message: string) => void;
   /** How often the agent is asked to tidy its memory, when it has changed. 0: never. Default one week. */
@@ -149,38 +163,24 @@ const HAS_MORE = /^!\t[^\t]*\t\[rejected\]/m;
 /** A remote that does not answer must not hold up a turn for long. */
 const NETWORK_TIMEOUT_MS = 20_000;
 
-interface Finished {
-  /** Null when the process was killed or could not be started. */
-  readonly code: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
 const exists = (path: string): Promise<boolean> =>
   stat(path).then(
     () => true,
     () => false,
   );
 
-const firstLine = (finished: Finished): string =>
-  finished.stderr
-    .split("\n")
-    .find((line) => line.trim() !== "" && !line.startsWith("hint:"))
-    ?.replace(/^(fatal|error): /, "")
-    .slice(0, 300) ?? "git gave no reason";
-
 /** Where what a session has seen is recorded: a ref, so that the commit it names is never collected. */
 const seenRef = (sessionId: string): string => `refs/pier/seen/${createHash("sha256").update(sessionId).digest("hex").slice(0, 40)}`;
 
 /** The agent's memory under git, exchanged with `remoteUrl`. */
 export function gitMemory(options: GitMemoryOptions): AgentMemory {
-  const { directory, gitDirectory, handle, remoteUrl } = options;
+  const { directory, gitDirectory, handle, remoteUrl, signIn } = options;
   const log = options.log ?? ((message: string) => console.warn(message));
 
   // The daemon's own environment, with git told where things are and kept from its owner's
   // configuration: no signing, no hooks from templates, no credential helper that asks.
+  // Nothing secret: every process of this user can read it.
   const settings = [
-    ...(options.authorization === undefined ? [] : [["http.extraHeader", `Authorization: ${options.authorization}`]]),
     // The remote is the Pier server, reached directly.
     ["http.proxy", ""],
     ["commit.gpgSign", "false"],
@@ -200,21 +200,15 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
     GIT_CONFIG_COUNT: String(settings.length),
     ...Object.fromEntries(settings.flatMap(([key, value], index) => [[`GIT_CONFIG_KEY_${index}`, key], [`GIT_CONFIG_VALUE_${index}`, value]])),
   };
-  const git = (args: readonly string[], timeout?: number, input = ""): Promise<Finished> =>
-    new Promise((resolve) => {
-      const child = execFile("git", [...args], { cwd: directory, env, timeout, maxBuffer: 16 * 1024 * 1024, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
-        const code = error === null ? 0 : typeof error.code === "number" ? error.code : null;
-        resolve({ code, stdout, stderr: error !== null && code === null && stderr === "" ? error.message : stderr });
-      });
-      // A git that ended without reading it is told by its exit code.
-      child.stdin?.on("error", () => undefined).end(input);
-    });
-  /** Runs git and fails with what it said when it did not succeed. */
-  const mustGit = async (args: readonly string[], timeout?: number): Promise<string> => {
-    const finished = await git(args, timeout);
-    if (finished.code !== 0) throw new Error(`git ${args[0]}: ${firstLine(finished)}`);
-    return finished.stdout.trim();
+  const git = gitIn(directory, env);
+  const mustGit = must(git);
+  const signedInGit = signIn === undefined ? git : gitIn(directory, { ...env, GIT_CONFIG_GLOBAL: signIn.path });
+  /** A git that talks to the remote, signed in. It is not run when what it signs in with could not be written. */
+  const remoteGit = async (args: readonly string[]): Promise<Finished> => {
+    await signIn?.ready();
+    return signedInGit(args, NETWORK_TIMEOUT_MS);
   };
+  const mustRemoteGit = must(remoteGit);
   const resolved = async (revision: string, kind: "commit" | "tree" = "commit"): Promise<string | undefined> => {
     const found = await git(["rev-parse", "--verify", "--quiet", `${revision}^{${kind}}`]);
     return found.code === 0 ? found.stdout.trim() : undefined;
@@ -273,55 +267,47 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
   };
 
   /**
-   * Ends a merge git could not decide by itself, taking for each undecided file what `theirs` has
-   * of it: its content there, or its absence. Fails with `reason` when no file is undecided.
+   * Takes in what the remote has; says whether there is something here that it has not. What is there and not here was
+   * put there by a person, or by this agent on another machine after it last looked here: where both changed the same
+   * place, both are kept.
    */
-  const settleAs = async (theirs: string, reason: string): Promise<void> => {
-    const undecided = (await mustGit(["diff", "--name-only", "--diff-filter=U", "-z"])).split("\0").filter((path) => path !== "");
-    if (undecided.length === 0) throw new Error(reason);
-    for (const path of undecided) {
-      const there = (await git(["cat-file", "-e", `${theirs}:${path}`])).code === 0;
-      await mustGit(there ? ["checkout", "--theirs", "--", path] : ["rm", "--quiet", "--", path]);
-    }
-    await mustGit(["add", "--all"]);
-    await mustGit(["commit", "--quiet", "--no-edit"]);
-  };
-
-  /**
-   * Takes in what the remote has and gives it what is here. Where both changed the same lines,
-   * or one changed a file the other removed, the remote's side is kept: what is there and not
-   * here was put there by a person, or by this agent on another machine after it last looked here.
-   */
-  const exchange = async (): Promise<void> => {
-    await mustGit(["fetch", "--quiet", "origin"], NETWORK_TIMEOUT_MS);
+  const takeIn = async (): Promise<boolean> => {
+    await mustRemoteGit(["fetch", "--quiet", "origin"]);
     const [theirs, mine] = await resolveAll(REMOTE_BRANCH, "HEAD");
-    if (theirs === mine) return;
-    if (theirs !== undefined) {
-      const merged = await git(["merge", "--quiet", "--no-edit", "--allow-unrelated-histories", "--strategy-option=theirs", REMOTE_BRANCH]);
-      if (merged.code !== 0) {
-        try {
-          await settleAs(REMOTE_BRANCH, `git merge: ${firstLine(merged)}`);
-        } catch (error) {
-          // Back to what was here before, so that the next turn records the agent's files and nothing half merged.
-          await git(["merge", "--abort"]);
-          throw error;
-        }
-      }
+    if (theirs === mine) return false;
+    if (theirs !== undefined && (await git(["merge", "--quiet", "--ff-only", REMOTE_BRANCH])).code !== 0) {
+      const { commit: both, became } = await mergeKeepingBoth({
+        git,
+        gitAt: (checkout) => gitIn(checkout, { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined }),
+        gitDirectory,
+        theirs,
+      });
+      // Refused while the agent has changed one of the files since they were recorded: then the next turn begins with recording that.
+      await mustGit(["merge", "--quiet", "--ff-only", both]);
+      if (became.length > 0) log(`Memory of @${handle}: joined what changed at once here (${mine}) and on the server (${theirs}): ${became.join("; ")}.`);
     }
     const head = await resolved("HEAD");
-    if (head !== undefined && head !== theirs) {
-      await mustGit(["push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`], NETWORK_TIMEOUT_MS);
-    }
+    return head !== undefined && head !== theirs;
+  };
+
+  /** Takes in what the remote has and gives it what is here. */
+  const exchange = async (): Promise<void> => {
+    if (await takeIn()) await mustRemoteGit(["push", "--quiet", "origin", `HEAD:refs/heads/${BRANCH}`]);
+  };
+
+  /** Whether there is a commit here that the remote is not known to have. */
+  const holdsUngiven = async (): Promise<boolean> => {
+    const [theirs, mine] = await resolveAll(REMOTE_BRANCH, "HEAD");
+    return mine !== undefined && mine !== theirs;
   };
 
   /**
    * Gives the remote what is here and not known to be there, an earlier push that failed included. What the remote
-   * has beyond that is taken in only when it is in the way. A remote that does not answer is left for the next turn.
+   * has beyond that is taken in only when it is in the way. A remote that does not answer is left for the next time.
    */
   const give = async (): Promise<void> => {
-    const [theirs, mine] = await resolveAll(REMOTE_BRANCH, "HEAD");
-    if (mine === undefined || mine === theirs) return;
-    const pushed = await git(["push", "--quiet", "--porcelain", "origin", `HEAD:refs/heads/${BRANCH}`], NETWORK_TIMEOUT_MS);
+    if (!(await holdsUngiven())) return;
+    const pushed = await remoteGit(["push", "--quiet", "--porcelain", "origin", `HEAD:refs/heads/${BRANCH}`]);
     if (pushed.code === 0) return;
     if (!HAS_MORE.test(pushed.stdout)) throw new Error(`git push: ${firstLine(pushed)}`);
     await exchange();
@@ -344,7 +330,7 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
       if (problems.delete(what)) log(`Memory of @${handle}: ${what} works again.`);
     } catch (error) {
       const now = `${what} failed (${error instanceof Error ? error.message : String(error)})`;
-      if (now !== problems.get(what)) log(`Memory of @${handle}: ${now}. Its files are untouched; this is tried again at the next turn.`);
+      if (now !== problems.get(what)) log(`Memory of @${handle}: ${now}. Its files are untouched; this is tried again later.`);
       problems.set(what, now);
     }
   };
@@ -540,6 +526,23 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
         });
         // Given when asked: a runtime that will not take it is not asked again until the file has doubled.
         return text === "" ? undefined : { text, settle: () => Promise.resolve() };
+      }),
+
+    takeIn: () =>
+      inOrder(async () => {
+        await record();
+        await takeIn();
+      }),
+
+    giveRecorded: () =>
+      inOrder(async () => {
+        let ungiven = false;
+        await attempt("looking for what the server has not", async () => {
+          await prepare();
+          ungiven = await holdsUngiven();
+        });
+        // Nothing to give says nothing of whether the server answers: what failed before is not said to work again.
+        if (ungiven) await attempt(EXCHANGING, give);
       }),
   };
 }

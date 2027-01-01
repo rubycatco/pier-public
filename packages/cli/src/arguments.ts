@@ -56,6 +56,13 @@ export function conversationTarget(text: string): string {
   return explicit ? text : `#${text}`;
 }
 
+/** The number in `--pr 81` or `--pr '#81'`. */
+export function pullRequestNumber(given: string): number {
+  const digits = given.replace(/^#/, "");
+  if (!/^[1-9]\d{0,8}$/.test(digits)) throw new UsageError(`--pr takes a pull request number, not "${given}".`);
+  return Number(digits);
+}
+
 /** Refuses any argument to a command that takes none: done without it, the command would not be what was asked. */
 export function noArguments(command: string, args: readonly string[]): void {
   if (args.length > 0) throw new UsageError(`${command} takes no arguments, not "${args.join(" ")}".`);

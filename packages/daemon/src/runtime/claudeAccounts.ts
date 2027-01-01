@@ -13,9 +13,11 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import {
+  ACCOUNT_NOT_SAID,
   CLAUDE_ACCOUNT_CHANGED,
   CLAUDE_ACCOUNT_LIMITS,
   CLAUDE_ACCOUNT_NAME,
+  CLAUDE_ACCOUNT_UNCONFIRMED,
   OWN_CLAUDE_ACCOUNT,
   SESSION_NOT_CARRIED,
   type ClaudeAccountRef,
@@ -68,6 +70,9 @@ interface Obstacle {
   readonly known: boolean;
 }
 
+/** The code of what was not begun for it: only what is known of an account is held against it. */
+const codeOf = ({ known }: Obstacle): string => (known ? CLAUDE_ACCOUNT_CHANGED : CLAUDE_ACCOUNT_UNCONFIRMED);
+
 /** That an account is not signed in as chosen is no failure that may pass: the server does not ask again for it. */
 const unread = ({ why, known }: Obstacle) => ({ status: known ? "reauth_required" : "unavailable", reason: why }) as const;
 
@@ -89,7 +94,6 @@ export function onClaudeAccount(driver: RuntimeDriver, pierHome: string, account
     if (!found.ok) return { why: `Pier could not confirm ${named}: ${found.reason}`, known: found.problem !== "unknown" };
     return found.who === who ? undefined : { why: `Another account is signed in to ${named} now.`, known: true };
   };
-  const whyNot = async (...asked: Parameters<typeof obstacle>): Promise<string | undefined> => (await obstacle(...asked))?.why;
 
   /**
    * Goes on here with a session of the account `source`: copied over, and forked. That neither account is somebody else's by
@@ -99,11 +103,15 @@ export function onClaudeAccount(driver: RuntimeDriver, pierHome: string, account
   const handOver = async (source: ClaudeAccountRef, { resume, ...options }: OpenSessionOptions, onEvent: Parameters<RuntimeDriver["open"]>[1]) => {
     if (resume === undefined || source.name === account.name) throw notCarried("the server named no session of another account");
     const there = { ...options.env, ...accountEnv(pierHome, source.name) };
-    const why =
-      (await whyNot(options.cwd, there, source)) ??
-      (await copyClaudeSession(resume, claudeFolder(there), claudeFolder(placed(options).env)).catch((error: unknown) => {
-        throw notCarried(error instanceof Error ? error.message : String(error), error);
-      }));
+    const blocked = await obstacle(options.cwd, there, source);
+    if (blocked !== undefined) {
+      if (blocked.known) throw notCarried(blocked.why);
+      // No answer about the source leaves the session worth retrying and says nothing about the destination.
+      throw new RuntimeRefusedError(codeOf(blocked), blocked.why);
+    }
+    const why = await copyClaudeSession(resume, claudeFolder(there), claudeFolder(placed(options).env)).catch((error: unknown) => {
+      throw notCarried(error instanceof Error ? error.message : String(error), error);
+    });
     if (why !== undefined) throw notCarried(why);
     try {
       return await driver.open({ ...placed(options), resume, fork: true }, onEvent);
@@ -116,8 +124,8 @@ export function onClaudeAccount(driver: RuntimeDriver, pierHome: string, account
   return {
     async open(options, onEvent) {
       const on = placed(options);
-      const why = await whyNot(on.cwd, on.env);
-      if (why !== undefined) throw new RuntimeRefusedError(CLAUDE_ACCOUNT_CHANGED, why);
+      const blocked = await obstacle(on.cwd, on.env);
+      if (blocked !== undefined) throw new RuntimeRefusedError(codeOf(blocked), blocked.why);
       const { resumeAccount, ...here } = options;
       return resumeAccount === undefined ? driver.open(on, onEvent) : handOver(resumeAccount, here, onEvent);
     },
@@ -126,8 +134,8 @@ export function onClaudeAccount(driver: RuntimeDriver, pierHome: string, account
       : {
           sideQuestion: async (options) => {
             const on = placed(options);
-            const why = await whyNot(on.cwd, on.env);
-            return why === undefined ? sideQuestion(on) : { ok: false, failure: "failed", reason: why, usage: null };
+            const blocked = await obstacle(on.cwd, on.env);
+            return blocked === undefined ? sideQuestion(on) : { ok: false, failure: "failed", reason: blocked.why, usage: null };
           },
         }),
     ...(runIsolatedPanel === undefined
@@ -135,15 +143,15 @@ export function onClaudeAccount(driver: RuntimeDriver, pierHome: string, account
       : {
           runIsolatedPanel: async (options) => {
             const on = placed(options);
-            let why: string | undefined;
+            let blocked: Obstacle | undefined;
             // Asked only as its session is about to open: somebody else may have signed in while it was being prepared.
             const openInLogin: NonNullable<typeof options.openInLogin> = async (open) => {
-              why = await whyNot(on.directory, on.env);
-              if (why !== undefined) throw new RuntimeRefusedError(CLAUDE_ACCOUNT_CHANGED, why);
+              blocked = await obstacle(on.directory, on.env);
+              if (blocked !== undefined) throw new RuntimeRefusedError(codeOf(blocked), blocked.why);
               return open();
             };
             const answer = await runIsolatedPanel({ ...on, openInLogin });
-            return why === undefined ? answer : { ok: false, outcome: "failed", failure: CLAUDE_ACCOUNT_CHANGED, reason: why, usage: null, usageByModel: [] };
+            return blocked === undefined ? answer : { ok: false, outcome: "failed", failure: codeOf(blocked), reason: blocked.why, usage: null, usageByModel: [] };
           },
         }),
     ...(accountUsage === undefined
@@ -165,18 +173,30 @@ export function onClaudeAccount(driver: RuntimeDriver, pierHome: string, account
 export const CLAUDE_ACCOUNTS_LOOK_MS = 60_000;
 /** After how long a usable account is asked about again: another person may have signed in to its folder. */
 const RECHECK_MS = 5 * 60_000;
+/**
+ * For how long the last answer stands while Claude Code gives none (T-2713). It is six minutes old when the account's turn to
+ * be asked about comes, and one a minute is asked for from then on. It lets nothing run: each session is confirmed as it opens.
+ */
+const LAST_ANSWER_STANDS_MS = 15 * 60_000;
+
+/** What was found of an account, and by which question: they are numbered in the order they were asked. */
+interface Answer {
+  readonly found: SignedIn;
+  readonly question: number;
+}
 
 const same = (a: SignedIn, b: SignedIn): boolean => (a.ok ? b.ok && a.who === b.who : !b.ok && a.problem === b.problem);
 
 export interface ClaudeAccounts {
-  /** Every account with what it offers, each asked now. */
-  report(): Promise<ClaudeAccountsReport>;
+  /** Every account with what it offers, each asked now. `ownList`: the models of the computer's own, which are being listed. */
+  report(ownList?: Promise<RuntimeCatalogDto>): Promise<ClaudeAccountsReport>;
   close(): void;
 }
 
 /**
  * Lists the accounts, and calls `changed` when one came, went or is somebody else's than it was last said to be. A list
- * of models that could not be read in time is the last one of the same account; who is signed in is never taken from before.
+ * of models that could not be read in time is the last one of the same account, and an account Claude Code says nothing of
+ * for a while is still the one it last named: a busy computer is no reason to hold up all that use it.
  */
 export function followClaudeAccounts(options: {
   readonly pierHome: string;
@@ -187,8 +207,12 @@ export function followClaudeAccounts(options: {
   readonly lookMs?: number | undefined;
 }): ClaudeAccounts {
   const { pierHome, loadDriver, fitted, listTimeoutMs } = options;
-  const known = new Map<string, { readonly found: SignedIn; readonly at: number }>();
+  /** What Claude Code last answered of each, and when; or that it gave no answer for too long. */
+  const known = new Map<string, Answer & { readonly at: number }>();
+  let questions = 0;
   const lists = new Map<string, { readonly who: string; readonly catalog: RuntimeCatalogDto }>();
+  /** Those reported without a list, as nobody said whose they were just then: listed as soon as somebody does. */
+  const unlisted = new Set<string>();
 
   const names = async (): Promise<string[]> => {
     const folders = await accountFolders(pierHome);
@@ -198,42 +222,82 @@ export function followClaudeAccounts(options: {
     const asked = async () => (await loadDriver("claude")).signedIn?.({ cwd: pierHome, env: accountEnv(pierHome, name) });
     return (await asked().catch(() => undefined)) ?? CANNOT_SAY;
   };
-  const ask = (name: string): Promise<SignedIn> => askedAgain(() => askOnce(name));
+  const ask = async (name: string, again = true): Promise<Answer> => {
+    let question = 0;
+    const once = (): Promise<SignedIn> => {
+      question = questions += 1;
+      return askOnce(name);
+    };
+    const found = await (again ? askedAgain(once) : once());
+    return { found, question };
+  };
+  /**
+   * What an account counts as now that this was found. The last answer standing in for none is not made any newer by it.
+   * A look and the list may ask at the same time: what was asked first and is answered last is out of date, and changes nothing.
+   */
+  const learned = (name: string, { found, question }: Answer): SignedIn => {
+    const last = known.get(name);
+    const silent = !found.ok && found.problem === "unknown";
+    const stands = silent && last?.found.ok === true && Date.now() - last.at < LAST_ANSWER_STANDS_MS;
+    if (last !== undefined && (stands || question < last.question)) return last.found;
+    known.set(name, { found, question, at: Date.now() });
+    return found;
+  };
 
+  const lastListed = (name: string, who: string, otherwise: string): RuntimeCatalogDto => {
+    const last = lists.get(name);
+    return last?.who === who ? last.catalog : fitted({ status: "unavailable", reason: otherwise });
+  };
   const listed = async (name: string, who: string): Promise<RuntimeCatalogDto> => {
     const asked = async () => (await loadDriver("claude")).listModels?.(pierHome, accountEnv(pierHome, name)) ?? "It cannot list its models.";
     const listing = asked().catch((error: unknown) => (error instanceof Error ? error.message : String(error)));
     const catalog = await Promise.race([listing, sleep(listTimeoutMs, "It took too long to list its models.", { ref: false })]);
-    if (typeof catalog === "string") {
-      const last = lists.get(name);
-      return last?.who === who ? last.catalog : fitted({ status: "unavailable", reason: catalog });
-    }
+    if (typeof catalog === "string") return lastListed(name, who, catalog);
     const fits = fitted(catalog);
     if (fits.status === "ok") lists.set(name, { who, catalog: fits });
     else lists.delete(name);
     return fits;
   };
 
-  const reportOne = async (name: string): Promise<ClaudeAccountReport> => {
-    const found = await ask(name);
-    known.set(name, { found, at: Date.now() });
-    if (!found.ok) return { name, problem: found.problem };
-    const said = (["email", "organization", "plan"] as const).flatMap((key) => (found[key] === undefined ? [] : [[key, found[key].slice(0, CLAUDE_ACCOUNT_LIMITS.text)]]));
-    return { name, who: found.who, ...(Object.fromEntries(said) as Pick<ClaudeAccountReport, "email" | "organization" | "plan">), ...(name === OWN_CLAUDE_ACCOUNT ? {} : { catalog: await listed(name, found.who) }) };
+  const reportOne = async (name: string, ownList: Promise<RuntimeCatalogDto> | undefined): Promise<ClaudeAccountReport> => {
+    // The computer's own is being listed with the other runtimes, since before it is asked whose it is.
+    const whenListed = (questions += 1);
+    const answer = await ask(name);
+    const found = learned(name, answer);
+    const own = name === OWN_CLAUDE_ACCOUNT;
+    const question = own ? whenListed : (questions += 1);
+    // Until an account is said to be theirs still, a list made now may be somebody else's.
+    const catalog = own ? await ownList : found.ok && same(found, answer.found) ? await listed(name, found.who) : undefined;
+    // Asked for the list, Claude Code may say that nobody is signed in any more: an answer like any other.
+    const signedOut = catalog?.status === "unavailable" && catalog.signed_out === true;
+    if (signedOut) learned(name, { found: { ok: false, problem: "signed_out", reason: catalog.reason }, question });
+    // A listing takes up to a minute: what a look found meanwhile counts.
+    const now = known.get(name)?.found ?? found;
+    unlisted.delete(name);
+    if (!now.ok) return { name, problem: now.problem };
+    const said = (["email", "organization", "plan"] as const).flatMap((key) => (now[key] === undefined ? [] : [[key, now[key].slice(0, CLAUDE_ACCOUNT_LIMITS.text)]]));
+    const account = { name, who: now.who, ...(Object.fromEntries(said) as Pick<ClaudeAccountReport, "email" | "organization" | "plan">) };
+    if (own) return account;
+    if (catalog !== undefined && !signedOut && same(now, found)) return { ...account, catalog };
+    if (lists.get(name)?.who !== now.who) unlisted.add(name);
+    return { ...account, catalog: lastListed(name, now.who, ACCOUNT_NOT_SAID) };
   };
 
-  /** Whether an account is not what it was last said to be. */
+  /** Whether an account is not what it was last said to be, or can be listed at last. */
   const look = async (): Promise<boolean> => {
     const now = await names();
     if (now.length !== known.size || now.some((name) => !known.has(name))) return true;
     for (const name of now) {
       const last = known.get(name);
-      if (last === undefined || (last.found.ok && Date.now() - last.at < RECHECK_MS)) continue;
+      if (last === undefined || (last.found.ok && !unlisted.has(name) && Date.now() - last.at < RECHECK_MS)) continue;
       // One that was no good last time is asked once: its turn comes again in a minute.
       // oxlint-disable-next-line no-await-in-loop -- One process of Claude Code's at a time.
-      const found = await (last.found.ok ? ask(name) : askOnce(name));
-      if (!same(found, last.found)) return true;
-      known.set(name, { found, at: Date.now() });
+      const answer = await ask(name, last.found.ok);
+      // What the list has said of it meanwhile counts, also that its folder is gone.
+      const before = known.get(name);
+      if (before === undefined) return true;
+      const found = learned(name, answer);
+      if (!same(found, before.found) || (unlisted.has(name) && same(found, answer.found))) return true;
     }
     return false;
   };
@@ -252,10 +316,10 @@ export function followClaudeAccounts(options: {
   timer.unref();
 
   return {
-    async report() {
+    async report(ownList) {
       const now = await names();
       for (const name of known.keys()) if (!now.includes(name)) known.delete(name);
-      return { directory: claudeAccountsDirectory(pierHome), accounts: await Promise.all(now.map(reportOne)) };
+      return { directory: claudeAccountsDirectory(pierHome), accounts: await Promise.all(now.map((name) => reportOne(name, ownList))) };
     },
     close: () => clearInterval(timer),
   };

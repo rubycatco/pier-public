@@ -63,12 +63,13 @@ One line, before the messages:
 | Reason in the spec | Words |
 |---|---|
 | `task`, `workroom` | your Task |
+| `task`, for what the agent itself wrote there in a turn elsewhere | what another session of yours said in your Task |
 | `question`, `asked` | a Task that waits for your answer |
 | `direct` | a direct message |
 | `mention` | a mention |
 | `watched` | a person's new message in `<channel>`, which you watch |
 | `followed` | a reply in a thread you take part in |
-| `return` | your own pier wake, or the end of your background process |
+| `return` | your own pier wake, the end of your background process, or the reports of the executors you called |
 
 When what the turn says would already reach the limit (its hop is 3 or more), the full stop gives way to:
 
@@ -139,6 +140,10 @@ When something elsewhere calls on it, a notice goes into the turn, without the m
 
 ", mentioning you" is there only when the message does, and the part in brackets only for a person's message. The notice changes nothing in what the agent is owed. A turn in another seat gets it too, but what it replies there does not deal with the call (WAKING 7).
 
+Where an agent has more than one seat for talk, a call goes only to the turn at work there, or on the message its thread hangs from. Of one that is to begin a turn of its own, the others are not told: two would answer. Instead, each turn is told at its start where the others are:
+
+> Your other sessions are at work now in `<conversations>`, and answer there. Before you make a Task or answer about the same thing, look there with pier read.
+
 ## 6. In the answer to what it sent
 
 When the hop limit kept agents from being woken:
@@ -190,6 +195,18 @@ From message [12] in #general by @alice:
 ```
 
 While it waits, a line says for what and for whom. Once it has ended, one gives the result. "Needs first" names only what the agent can see (TASKS 6). What people wrote is set off, so that it cannot pass for the system's own words.
+
+When a model was chosen for the Task (SESSIONS 6), the assignee's turn is told which, after the title:
+
+> Written by: `<model>`, chosen for this Task
+
+And when that is of another agent program than the assignee's own:
+
+> Permissions: that is another runtime than your own. A permission for one thing that a person gave you, as recorded in your MEMORY.md, does not count here: only one written in this Task does. If you need it, ask for it here.
+
+To a turn at work that is the last one before another model goes on, with what a person or the agent itself (WAKING 6.2) writes in the workroom meanwhile:
+
+> Said in `<Task>` while you finish this turn, the last of this session there: after it `<Task>` goes on with another model, which is given this too.
 
 ## 9. When a change to a Task is refused
 

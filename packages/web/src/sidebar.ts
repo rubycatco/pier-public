@@ -29,7 +29,6 @@ import { hasUnreadThreads } from "./messages/inboxSummary.ts";
 import {
   CHANNELS_HASH,
   COMPUTERS_HASH,
-  RECAP_HASH,
   USAGE_HASH,
   SCHEDULED_HASH,
   dmParentOfThread,
@@ -560,12 +559,12 @@ export function channelBareName(
 
 // --- Workspace destinations: the desktop row above the account and the phone's More menu ---
 
-export type SidebarFooterPlaceKind = "saved" | "runs" | "scheduled" | "computers" | "usage" | "recap" | "manage" | "settings";
+export type SidebarFooterPlaceKind = "runs" | "scheduled" | "computers" | "usage" | "manage" | "settings";
 
 export interface SidebarFooterPlaceItem {
   readonly kind: SidebarFooterPlaceKind;
   readonly href: string;
-  readonly label: "Saved" | "Runs" | "Scheduled" | "Computers" | "Token usage" | "Day recap" | "Manage" | "Settings";
+  readonly label: "Runs" | "Scheduled" | "Computers" | "Token usage" | "Manage" | "Settings";
   readonly open: boolean;
   readonly working?: string | undefined;
   readonly workingCount?: number | undefined;
@@ -590,7 +589,6 @@ export function sidebarFooterPlaces(options: {
     { kind: "scheduled", href: SCHEDULED_HASH, label: "Scheduled", open: place?.kind === "scheduled" },
     { kind: "computers", href: COMPUTERS_HASH, label: "Computers", open: place?.kind === "computers" },
     { kind: "usage", href: USAGE_HASH, label: "Token usage", open: place?.kind === "usage" },
-    { kind: "recap", href: RECAP_HASH, label: "Day recap", open: place?.kind === "recap" },
     { kind: "manage", href: MANAGE_HASH, label: "Manage", open: place?.kind === "manage" },
     { kind: "settings", href: SETTINGS_HASH, label: "Settings", open: place?.kind === "settings" },
   ];
@@ -682,13 +680,11 @@ export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId | u
     case "doc":
     case "new-doc":
       return "docs";
-    case "saved":
     case "runs":
     case "settings":
     case "manage":
     case "computers":
     case "usage":
-    case "recap":
     case "scheduled":
       return "more";
     case "conversation":

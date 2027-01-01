@@ -23,7 +23,7 @@ import { unified } from "unified";
  * Chinese and full-width separators that end a bare address; letters such as `々` and `〇` are not among them.
  * All are single UTF-16 units, so replacing one with a space keeps every offset.
  */
-const SEPARATOR = /[\u3000、。〈〉《》「」『』【】〔〕〖〗〘〙〚〛〝〞〟！＂＇（），．：；＜＞？［］｛｝｟｠｡｢｣､“”‘’…—﹐﹑﹒﹔﹕﹖﹗]/g;
+export const SEPARATOR = /[\u3000、。〈〉《》「」『』【】〔〕〖〗〘〙〚〛〝〞〟！＂＇（），．：；＜＞？［］｛｝｟｠｡｢｣､“”‘’…—﹐﹑﹒﹔﹕﹖﹗]/g;
 
 interface Point {
   readonly line: number;

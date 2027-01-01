@@ -1,22 +1,23 @@
 /**
  * Task review (`pier task review`, `review=pr`): isolated runtime runs without Pier chat membership, host MCP, or
- * external writes, settled once into a single `by_server` event card (T-1229). `discuss` and `consult` stay kinds only so
- * the cards of the retired `pier discuss` (T-1397) and `pier consult` (T-1554, consult.ts) still read.
+ * external writes, settled once into a single `by_server` event card (T-1229). `exec` is a call of `pier exec` (execs.ts),
+ * recorded and settled the same way.
  */
 
 import type { ClaudeAccountRef } from "./claudeAccounts.ts";
-import type { ConsultSessionDto, ConsultSubjectDto } from "./consult.ts";
 import type { ConversationDto } from "./conversations.ts";
 import type { ModelUsageDto, TokenUsage } from "./daemonFrames.ts";
+import type { ExecSubjectDto } from "./execs.ts";
+import type { UsageCost } from "./usage.ts";
 import type { NotWoken } from "./wakes.ts";
 
-export const PANEL_KINDS = ["discuss", "review", "consult"] as const;
+export const PANEL_KINDS = ["review", "exec"] as const;
 export type PanelKind = (typeof PANEL_KINDS)[number];
 
 export const PANEL_STATUSES = ["running", "completed", "failed", "canceled"] as const;
 export type PanelStatus = (typeof PANEL_STATUSES)[number];
 
-export const PANEL_SUBJECT_KINDS = ["message", "plan_message", "plan_doc", "code", "question"] as const;
+export const PANEL_SUBJECT_KINDS = ["plan_message", "plan_doc", "code", "exec"] as const;
 
 export const PANEL_TRIGGERS = ["manual", "pr"] as const;
 export type PanelTrigger = (typeof PANEL_TRIGGERS)[number];
@@ -105,15 +106,6 @@ export interface PanelGuideRefDto {
 /** Exact pinned material a panel ran against, with explicit disclosures for unfetched URLs, truncation, and unexecuted tests. */
 export type PanelSubjectDto =
   | {
-      readonly kind: "message";
-      /** `#general:12`. */
-      readonly source_target: string;
-      readonly source_seq: number;
-      readonly guide?: PanelGuideRefDto | null | undefined;
-      readonly fetched_urls?: readonly string[] | undefined;
-      readonly unfetched_urls?: readonly string[] | undefined;
-    }
-  | {
       readonly kind: "plan_message";
       /** `T-42:5`. */
       readonly source_ref: string;
@@ -146,7 +138,7 @@ export type PanelSubjectDto =
       readonly guide?: PanelGuideRefDto | null | undefined;
       readonly unfetched_urls?: readonly string[] | undefined;
     }
-  | ConsultSubjectDto;
+  | ExecSubjectDto;
 
 /** One review finding tracked across rounds on the same Task scope (`plan` or `(code, repo)`). */
 export interface PanelFindingDto {
@@ -179,28 +171,18 @@ export interface PanelModelRunDto {
   readonly model: string | null;
   readonly runner_name: string | null;
   readonly status: PanelRunStatus;
-  /** For `discuss` when `completed`: one-line position. */
-  readonly position?: string | null | undefined;
-  /** For `discuss` when `completed`: concrete evidence or condition that would flip that position. */
-  readonly flip_condition?: string | null | undefined;
-  /** Markdown analysis body when `completed`. */
+  /** The full name of the model, of an executor (`pier exec`). */
+  readonly name?: string | undefined;
+  /** The name that the channel's guide gave it, such as `reviewer`, when it was called by that. */
+  readonly called_as?: string | undefined;
+  /** Markdown analysis body when `completed`; of an `exec`, also what one wrote before it was stopped or after it was waited for. */
   readonly body?: string | null | undefined;
   /** Why the runtime did not produce a valid structured answer (`unavailable`, `failed`, `timed_out`, `aborted`). */
   readonly reason?: string | null | undefined;
   readonly started_at: string;
   readonly ended_at: string | null;
-  /** On a retired `consult`'s card only: the advisor's name and effort as asked, its session, and what this answer spent. */
-  readonly advisor?: string | undefined;
-  readonly effort?: string | null | undefined;
-  readonly session?: ConsultSessionDto | null | undefined;
-  readonly tokens?: PanelRunTokensDto | null | undefined;
-}
-
-/** What one panel run spent: all input (cache reads included), the part read from cache, and output; null when unsaid. */
-export interface PanelRunTokensDto {
-  readonly input: number | null;
-  readonly cache_read: number | null;
-  readonly output: number | null;
+  /** On an `exec`'s card: what it spent, at list prices. Absent when its computer had not said by then. */
+  readonly cost?: UsageCost | undefined;
 }
 
 /**
@@ -265,6 +247,10 @@ export interface LivePanelRunDto {
   readonly trigger: PanelTrigger;
   readonly runtime: string;
   readonly model: string | null;
+  /** The full name of the model, of an executor (`pier exec`). */
+  readonly name?: string | undefined;
+  /** The name that the channel's guide gave it, such as `reviewer`, when it was called by that. */
+  readonly called_as?: string | undefined;
   readonly runner_id: string;
   readonly runner_name: string;
   readonly conversation: ConversationDto | null;
@@ -356,7 +342,7 @@ export interface PanelAnswerFrame {
   readonly type: "panel:answer";
   readonly panel_run_id: string;
   readonly outcome: PanelAnswerOutcome;
-  /** Raw JSON string matching `output_schema` when `outcome === "completed"`. */
+  /** Raw JSON string matching `output_schema` when `outcome === "completed"`; of an `exec`, its report, also a part of it otherwise. */
   readonly output?: string | undefined;
   readonly model?: string | undefined;
   readonly error_class?: string | undefined;
@@ -368,4 +354,14 @@ export interface PanelAnswerFrame {
   readonly usage?: TokenUsage | undefined;
   readonly by_model?: readonly ModelUsageDto[] | undefined;
   readonly ended_at?: string | undefined;
+  /** Of an `exec`: what it left in `pictures/` that its computer did not hand over, or does not know to have arrived. */
+  readonly missing_pictures?: readonly MissingPictureDto[] | undefined;
+}
+
+export interface MissingPictureDto {
+  /** Absent: of all that is there, or may be. */
+  readonly name?: string | undefined;
+  readonly why: string;
+  /** The place it was sent to, when no answer came: then it may have arrived. */
+  readonly place?: number | undefined;
 }

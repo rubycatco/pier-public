@@ -37,6 +37,7 @@ import {
   type Confirmation, type EmailContext,
 } from "./email.ts";
 import { MAX_EMAIL_LINK_TOKEN_LENGTH } from "./emailLinks.ts";
+import type { KnownBrowsers } from "./knownBrowsers.ts";
 import { loginThrottle, type LoginThrottle } from "./loginThrottle.ts";
 import { verifyPassword } from "./passwords.ts";
 import { hashToken, type Actor } from "./tokens.ts";
@@ -87,9 +88,9 @@ function requirePageSignIn(c: Context<{ Variables: { actor: Actor } }>): void {
 
 export function serveEmail(
   app: Hono<{ Variables: { actor: Actor } }>,
-  deps: { db: DbPool; sender: EmailSender | undefined; key: TwoFactorKey | undefined; throttle: LoginThrottle; limits?: EmailLimits | undefined },
+  deps: { db: DbPool; sender: EmailSender | undefined; key: TwoFactorKey | undefined; throttle: LoginThrottle; browsers: KnownBrowsers; limits?: EmailLimits | undefined },
 ): void {
-  const { db, sender, key, throttle, limits = EMAIL_LIMITS } = deps;
+  const { db, sender, key, throttle, browsers, limits = EMAIL_LIMITS } = deps;
   const on = sender !== undefined && key !== undefined;
   app.get("/auth/options", (c) => c.json<AuthOptionsResponse>({ email: on }));
   if (!on) return;
@@ -128,7 +129,7 @@ export function serveEmail(
       }
       result = { token: given.token };
       return undefined;
-    });
+    }, await browsers.idOf(c, actor.handle));
     if (retryAfterSeconds !== undefined) return tooManyAttempts(c, retryAfterSeconds, false);
     if (typeof result === "string" || result === undefined) throw new InvalidRequestError(result ?? "Confirm with your password.");
     return result;

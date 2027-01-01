@@ -313,22 +313,24 @@ describe("a turn that reaches a limit of its account's (T-25)", () => {
     expect(await events()).toHaveLength(1);
   });
 
-  it.each([["default"], [null]])(
-    "finds the account of a Run made before accounts were told apart (credential_key %s) by its machine and runtime",
-    async (stored) => {
+  it.each([["default", "claude"], [null, "claude"], [null, "codex"]])(
+    "finds the account of a Run made before accounts were told apart (credential_key %s) by its machine and runtime, with its agent on %s now",
+    async (stored, runtimeNow) => {
       const neighbour = await anotherAgent();
       const elsewhere = await agentOnAnotherMachine();
       await say(channel, `${mention} first`);
       const old = await runIdOf(workspace.agentId);
       expect((await runOf(workspace.agentId))?.credentialKey).toBe(`${workspace.runnerId}/claude`);
       await database.db.update(runs).set({ credentialKey: stored }).where(eq(runs.id, old));
+      await setAgentRuntime(database.db, workspace.agentId, runtimeNow);
 
       await limitReached(old);
       forgetSent();
       await say(channel, `@${neighbour.handle} @${elsewhere.agent.handle} hello`);
 
       expect(await limits()).toMatchObject([{ credentialKey: `${workspace.runnerId}/claude` }]);
-      expect(startedFor()).toEqual([elsewhere.agent.handle]);
+      // On another runtime by now, its agent does the turn again there, where no limit was reached.
+      expect(startedFor()).toEqual([...(runtimeNow === "claude" ? [] : [workspace.agent.handle]), elsewhere.agent.handle]);
     },
   );
 

@@ -8,12 +8,13 @@
  * writer saves and chooses.
  */
 
-import type { ChangeSet, Text } from "@codemirror/state";
+import type { Text } from "@codemirror/state";
 
 import { cutBlocks, matchTexts, mergeDocs, textStart, type CutBlock, type CutDoc } from "@pier/shared/protocol";
 
-import type { Span } from "./docBlocks.ts";
-import { parseDoc } from "./toc.ts";
+import type { Span } from "@pier/editor/docBlocks";
+import { parseDoc } from "@pier/editor/passages";
+import type { UndoStep, UndoSteps } from "@pier/editor/undoSteps";
 
 export interface TextChange extends Span {
   readonly insert: string;
@@ -104,18 +105,6 @@ export function applyChanges(text: string, changes: readonly TextChange[]): stri
     at = change.to;
   }
   return next + text.slice(at);
-}
-
-/** What undo and redo would each do from here, one step after another, with the text each step leaves. */
-export interface UndoSteps {
-  readonly undo: readonly UndoStep[];
-  readonly redo: readonly UndoStep[];
-}
-
-export interface UndoStep {
-  readonly changes: ChangeSet;
-  readonly before: Text;
-  readonly text: Text;
 }
 
 /** Where the writer is. `from` and `to` are in the text without the empty line they made, the rest in the text as it is. */

@@ -15,6 +15,7 @@
  * report facts about files, such as `bytes` in `<memory-index>`.
  */
 
+import { computerObstacle } from "./awayRuns.ts";
 import { claudeAccountCalled, claudeAccountUnavailable } from "./claudeAccounts.ts";
 import type { CredentialLimitDto, MessageDto, QueuedWakeDto } from "./index.ts";
 
@@ -182,7 +183,7 @@ const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text
  * `heldBy` are the Runs of `held_by` that the caller was shown; times as `at` writes them.
  */
 export function formatWakeWait(
-  wake: Pick<QueuedWakeDto, "reason" | "until" | "runner_name" | "paused_by" | "account" | "account_obstacle">,
+  wake: Pick<QueuedWakeDto, "reason" | "until" | "runner_name" | "paused_by" | "account" | "account_obstacle" | "computer" | "computer_obstacle">,
   heldBy: readonly HeldBy[],
   at: (iso: string) => string,
 ): string {
@@ -206,9 +207,14 @@ export function formatWakeWait(
     case "account_unavailable":
       // Without a time it is still to be read, or being read now: which of the two is not told.
       if (wake.account !== undefined && wake.account_obstacle === "usage_unread" && wake.until === null) return `Pier needs to check how much usage ${lowerFirst(claudeAccountCalled(wake.account))} has left`;
+      if (wake.account === undefined && wake.account_obstacle === "unknown") return `its Claude account could not be confirmed${wake.until === null ? "" : `, and it is tried again at ${at(wake.until)}`}`;
       return wake.account === undefined || wake.account_obstacle === undefined
         ? "the account chosen for it cannot be used on its machine"
         : `${claudeAccountUnavailable(wake.account, wake.account_obstacle)}${wake.until === null ? "" : `, and is asked again at ${at(wake.until)}`}; only accounts chosen for the agent are used`;
+    case "computer_unfit":
+      return wake.computer === undefined || wake.computer_obstacle === undefined
+        ? "it cannot start on the computer it has to start on"
+        : computerObstacle(wake.computer, wake.computer_obstacle);
     case "no_slot":
       return `no slot is free on ${wake.runner_name ?? "its computer"}${holding}`;
     case "no_task_slot":

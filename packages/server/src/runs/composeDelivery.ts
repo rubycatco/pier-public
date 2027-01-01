@@ -7,7 +7,7 @@
  * with a gutter and cannot close the block it sits in.
  */
 
-import { and, asc, desc, eq, gt, gte, inArray, lt, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, lt, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 
 import {
   describeStoredEvery,
@@ -29,13 +29,15 @@ import { isRootOfConversation, root, targetFor, visibleTo } from "../conversatio
 import { guideGivenFor } from "../conversations/guides.ts";
 import { standingBy } from "../conversations/attention.ts";
 import type { DbPool } from "../db/client.ts";
-import { actors, conversationMembers, conversations, messages, readStates, tasks, type PendingDelivery, type SessionStart } from "../db/schema.ts";
-import { getInbox } from "../inbox/getInbox.ts";
+import { actors, conversationMembers, conversations, messages, readStates, type PendingDelivery, type SessionStart } from "../db/schema.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
-import { callsOn, firstOwedIn, hopFor, isNoSpentRecall, isOwedTo, owesInSql, questionsOwedIn, taskWorkable } from "../obligations/owed.ts";
+import { callsOn, firstOwedIn, hopFor, isNoSpentRecall, isOwedTo, questionsOwedIn, taskWorkable } from "../obligations/owed.ts";
+import { execReportInSql } from "../panels/materials.ts";
 import { isPrResultEvent } from "../tasks/prWatch.ts";
 import { ownWakesStillToCome } from "../wakes/wakes.ts";
+import { deliveryHop } from "./deliveryHop.ts";
 import { composeDocBlock } from "./docBlock.ts";
+import { atWorkElsewhere, counted, unreadElsewhere } from "./elsewhere.ts";
 import { onFailedTurns, type TurnGivenUpOn } from "./failures.ts";
 import { namedElsewhere } from "./namedElsewhere.ts";
 import { answeredInPassing, askedLines, composeTaskBlock } from "./taskBlock.ts";
@@ -43,11 +45,15 @@ import {
   BACKGROUND_END_KEY,
   isOwnEveryWake,
   isOwnWake,
+  isModelChange,
+  isPassedOn,
   isWorkroomOfTaskAsking,
   isWorkroomOfTaskOf,
   isWatchedTopic,
+  ownTaskReport,
   PASSED_REPLY_KEY,
   readStateOf,
+  saidHandingOver,
   taskWakeDepthLimit,
   wakesAssignee,
   type Retry,
@@ -64,7 +70,6 @@ export const MAX_INLINE_DELIVERY_TOKENS = 8_000;
 export const THREAD_JOIN_REPLIES = 6;
 
 const MAX_MESSAGES_SCANNED = 200;
-const MAX_UNREAD_ELSEWHERE_LISTED = 10;
 
 export interface DeliveryOptions {
   readonly wakeDepthLimit: number;
@@ -89,6 +94,8 @@ export interface DeliveryOptions {
   readonly givenUp?: TurnGivenUpOn | undefined; // The turn here Pier gave up on: a new session is told of it.
   /** In the workroom of a Task the agent has: the messages elsewhere naming it that the turn in flight was listed already. */
   readonly namedPending?: readonly string[] | undefined;
+  /** For a delivery that begins a turn outside its Tasks: where else the agent is at work, or about to be. Undefined where one Run serves it all. */
+  readonly beside?: readonly string[] | undefined;
 }
 
 export interface Delivery {
@@ -97,10 +104,12 @@ export interface Delivery {
   readonly text: string;
   readonly seen: DeliveredMessages[];
   readonly pending: PendingDelivery;
-  /** The lowest `wake_depth` among the messages that caused this delivery and, when a turn is done again, the hop it failed at. */
+  /** See deliveryHop.ts. */
   readonly wakeDepth: number;
   /** A person wrote at least one of the messages that caused this delivery. */
   readonly fromHuman: boolean;
+  /** One of them goes into a turn under way there: a person's, or one the agent passed on to its own Task from another session (`isPassedOn`). */
+  readonly goesIntoTurn: boolean;
   /** The messages that caused this delivery, oldest first: shown in it or not. For the record (wakeTraces.ts). */
   readonly causes: readonly string[];
   /** Of `causes`, the messages of this conversation: not the replies elsewhere that its events carried into a workroom. */
@@ -138,30 +147,22 @@ interface Row {
   readonly pullRequest: boolean;
   /** The event of a wake the agent set for itself. */
   readonly ownWake: boolean;
-  /** Of those, the end of a process it started with `pier bg --wake`, and the return of one with a rule (`--every`). */
-  readonly backgroundEnd: boolean;
+  /** What brought it back, when that is no `pier wake`; and whether it is the return of one with a rule (`--every`). */
+  readonly cameBackFor: string | null;
   readonly everyWake: boolean;
   /** A person's new message in a channel the agent watches. */
   readonly watchedTopic: boolean;
   /** For the event that carries a person's reply in a thread into the workroom of the Task reporting there: the reply. */
   readonly passedReply: string | null;
+  readonly passedOn: boolean;
+  /** The event of its Task going over to another model. */
+  readonly modelChanged: boolean;
 }
-
-const counted = (count: number, noun: string): string => `${count} ${count === 1 ? noun : `${noun}s`}`;
 
 /** A message as the agent is shown it: a thread's replies numbered by `thread` (text.ts), or with `label` in place of its number. */
 const shown = (row: Row, thread: ThreadOf, label?: string): string => {
-  const text = formatMessage(
-    {
-    conv_seq: row.convSeq,
-    sender_handle: row.senderHandle,
-    ...(row.byServer ? { by_server: true as const } : {}),
-    kind: row.kind,
-    content: row.content,
-      created_at: row.createdAt.toISOString(),
-    },
-    thread,
-  );
+  const { convSeq: conv_seq, senderHandle: sender_handle, kind, content, createdAt } = row;
+  const text = formatMessage({ conv_seq, sender_handle, ...(row.byServer ? { by_server: true as const } : {}), kind, content, created_at: createdAt.toISOString() }, thread);
   return escapePierTags(label === undefined ? text : text.replace(`[${messageLabel(row.convSeq, thread)}]`, label));
 };
 
@@ -198,8 +199,10 @@ function selectRowsFor(db: DbPool, agentId: string, needs: SQL) {
       mentioned: sql<boolean>`${agentId} = ANY(${messages.mentions})`,
       ownWake: sql<boolean>`${isOwnWake(agentId)}`,
       pullRequest: sql<boolean>`${isPrResultEvent}`,
-      backgroundEnd: sql<boolean>`${messages.metadata} ? ${sql.raw(`'${BACKGROUND_END_KEY}'`)}`,
+      cameBackFor: sql<string | null>`CASE WHEN ${messages.metadata} ? ${sql.raw(`'${BACKGROUND_END_KEY}'`)} THEN 'the end of your background process' WHEN ${execReportInSql} THEN 'the reports of the executors you called' END`,
       everyWake: sql<boolean>`${isOwnEveryWake(agentId)}`,
+      passedOn: isPassedOn(agentId),
+      modelChanged: isModelChange,
       watchedTopic: sql<boolean>`${isWatchedTopic(agentId)}`,
       passedReply: sql<string | null>`CASE WHEN ${messages.kind} = 'event' THEN ${messages.metadata} ->> ${PASSED_REPLY_KEY} END`,
     })
@@ -208,10 +211,6 @@ function selectRowsFor(db: DbPool, agentId: string, needs: SQL) {
     .innerJoin(conversations, eq(conversations.id, messages.conversationId));
 }
 
-/**
- * The delivery for what needs the agent in the conversation, or undefined when
- * nothing does. Reads only: the caller records `pending` on the Run.
- */
 /**
  * Every message whose words `delivery` carries, or that caused it, by id: shown here or elsewhere (a thread's first
  * message, a Task's origin), pointed to, or named elsewhere. Each must still be there when it is handed over
@@ -231,6 +230,10 @@ export function carriedBy(delivery: Delivery): string[] {
   ];
 }
 
+/**
+ * The delivery for what needs the agent in the conversation, or undefined when
+ * nothing does. Reads only: the caller records `pending` on the Run.
+ */
 export async function composeDelivery(
   db: DbPool,
   agent: { readonly id: string; readonly handle: string },
@@ -300,9 +303,11 @@ export async function composeDelivery(
   // What was said or done for whoever has the Task before it was the agent's to work on called on someone else, or on
   // nobody: the brief it wrote for another agent that handed the Task to it, say, which this session has not seen.
   const forWhoeverHasTheTask = conversation.ownTask ? and(wakesAssignee, taskWorkable(agent.id, conversations.id)) : undefined;
-  // Its own words it knows, except what another session of its said or did here: to a Task from elsewhere, of which that Task's
-  // session has to hear, and what a Task of its reported where it came from. No reminder or notice of a question that has ended.
-  const inConversation = and(eq(messages.conversationId, conversation.id), isNoSpentRecall(), or(ne(messages.senderId, agent.id), called, forWhoeverHasTheTask, ownReport));
+  const newSession = options.sessionStart === "fresh" || options.sessionStart === "fresh_cold";
+  const handedOver = conversation.ownTask && newSession ? saidHandingOver(agent.id, after) : undefined;
+  // Its own words it knows, except what another session of its said or did here: to a Task from elsewhere or before it went over to
+  // another model, and what a Task of its reported where it came from. No reminder or notice of a question that has ended.
+  const inConversation = and(eq(messages.conversationId, conversation.id), isNoSpentRecall(), or(ne(messages.senderId, agent.id), called, forWhoeverHasTheTask, handedOver, ownReport));
   // What a delivery carries of the conversation: all of that, or only what calls on the agent and what its Tasks reported.
   const carried = everything ? inConversation : and(inConversation, or(called, ownReport));
 
@@ -342,8 +347,9 @@ export async function composeDelivery(
 
   const guide = await guideGivenFor(db, agent.id, conversation.id);
   const result = {
-    wakeDepth: Math.min(...causes.map((row) => row.wakeDepth), ...(retry === undefined ? [] : [retry.wakeDepth])),
+    wakeDepth: deliveryHop(causes, retry),
     fromHuman: causes.some((row) => row.senderKind === "human"),
+    goesIntoTurn: causes.some((row) => row.senderKind === "human" || row.passedOn),
     // A reply carried into the workroom is answered too, so that what became of it can be looked up from it (passToTask.ts).
     causes: causes.flatMap((row) => (row.passedReply === null ? [row.id] : [row.id, row.passedReply])),
     causesHere: causes.map((row) => row.id),
@@ -351,7 +357,6 @@ export async function composeDelivery(
     guideThrough: guide?.eventSeq ?? null,
     onlyEveryWakes: retry === undefined && causes.length > 0 && causes.every((row) => row.everyWake),
   };
-  const newSession = options.sessionStart === "fresh" || options.sessionStart === "fresh_cold";
   const retried = onFailedTurns({ target: conversation.target, thread: threadOf(conversation), newSession }, { retry, givenUp: options.givenUp });
   const seenHere = (shownRows: readonly Row[]): DeliveredMessages => ({
     conversation_id: conversation.id,
@@ -369,7 +374,12 @@ export async function composeDelivery(
     conversation.watches && (options.firstOfRun || causes.some((row) => row.watchedTopic)) ? await watchNote(db, conversation) : "";
   // A Run for a Task has that Task to attend to: what is unread elsewhere wakes the agent's other Run when it needs it.
   const elsewhere =
-    options.firstOfRun && !conversation.ownTask ? await unreadElsewhere(db, agent, conversation, everything, options.wakeDepthLimit) : "";
+    conversation.ownTask
+      ? ""
+      : [
+          options.firstOfRun ? await unreadElsewhere(db, agent, conversation, everything, options.wakeDepthLimit, options.beside === undefined) : "",
+          await atWorkElsewhere(db, agent.id, options.beside),
+        ].filter((line) => line !== "").join("\n");
   const task = options.firstOfRun && conversation.kind === "task" ? await composeTaskBlock(db, agent, conversation.id) : undefined;
   const doc = options.firstOfRun && conversation.kind === "doc" ? await composeDocBlock(db, agent, conversation.id) : undefined;
   // How to answer the question a Task asks the agent: the Task's block says it on a Run's first delivery, and this
@@ -507,10 +517,11 @@ function wokenBy(
   const rule = (row: Row): string =>
     row.pullRequest && conversation.ownTask
       ? "your Task's pull request"
-      : row.ownWake
-        ? row.backgroundEnd ? "the end of your background process" : "your own pier wake"
+      : row.ownWake ? (row.cameBackFor ?? "your own pier wake")
       : row.passedReply !== null
         ? "a person's reply where your Task reports"
+        : row.passedOn && conversation.ownTask
+          ? "what another session of yours said in your Task"
         : conversation.ownTask
           ? "your Task"
           : conversation.asked
@@ -570,17 +581,6 @@ async function watchNote(db: DbPool, channel: { readonly id: string; readonly ta
       ? "No other agent is on standby here."
       : `On standby here: ${waiting.map((handle) => `@${handle}`).join(", ")}; they wake here only for a mention, a Task, or a person's reply in a thread they follow.`;
   return `You watch ${channel.target}: a person's new message here wakes you, whoever it names. ${others}`;
-}
-
-/**
- * True for a `projection` the agent sent itself: what a Task reported where it came from, when the agent closed
- * the Task or began to wait for a person. A Task has a session of its own, so the session that is spoken to
- * here does not know of it (docs/SESSION_MEMORY_CACHE.md, constraint 3). It is shown with what wakes the agent
- * and wakes nobody itself. Undefined in the workroom of a Task the agent has: its own words there are given to that
- * Task's Run only when they were said or done for whoever has the Task.
- */
-function ownTaskReport(agentId: string, conversation: { readonly ownTask: boolean }): SQL | undefined {
-  return conversation.ownTask ? undefined : and(eq(messages.kind, "projection"), eq(messages.senderId, agentId));
 }
 
 interface Thread {
@@ -750,51 +750,4 @@ async function parentOf(
     .leftJoin(readStates, readStateOf(agentId))
     .where(eq(conversations.id, conversation.parentConversationId));
   return parent;
-}
-
-/**
- * One line of fact about what else is unread where the agent owes a response, as its `pier inbox` lists it (T-1262): a
- * count per conversation, and nothing about what to do with it. Here, all that is unread.
- */
-async function unreadElsewhere(
-  db: DbPool,
-  agent: { readonly id: string; readonly handle: string },
-  conversation: { readonly id: string; readonly target: string },
-  everythingShown: boolean,
-  wakeDepthLimit: number,
-): Promise<string> {
-  const only = or(owesInSql(agent.id, wakeDepthLimit), eq(conversations.id, conversation.id));
-  const { entries } = await getInbox(db, { id: agent.id, kind: "agent", handle: agent.handle, role: "member" }, { only });
-  const count = (entry: (typeof entries)[number]): string => `${entry.unread}${entry.unread_capped ? "+" : ""}`;
-  const unreadMessages = (entry: (typeof entries)[number]): string =>
-    entry.unread_capped ? `${count(entry)} unread messages` : counted(entry.unread, "unread message");
-
-  // The workroom of a Task the agent has is that Task's Run's to attend to, and wakes it without being read here.
-  const workrooms = entries.filter((entry) => entry.conversation.kind === "task").map((entry) => entry.conversation.id);
-  const ownWorkrooms = new Set(
-    workrooms.length === 0
-      ? []
-      : (
-          await db
-            .select({ id: tasks.workroomConversationId })
-            .from(tasks)
-            .where(and(inArray(tasks.workroomConversationId, workrooms), eq(tasks.assigneeId, agent.id)))
-        ).map((task) => task.id),
-  );
-  const here = entries.find((entry) => entry.conversation.id === conversation.id);
-  const others = entries.filter((entry) => entry.conversation.id !== conversation.id && !ownWorkrooms.has(entry.conversation.id));
-  const lines: string[] = [];
-  // Where everything was shown, the count would only repeat what is above.
-  if (here !== undefined && !everythingShown) {
-    lines.push(`${conversation.target} has ${unreadMessages(here)}, the above included.`);
-  }
-  if (others.length > 0) {
-    const listed = others
-      .slice(0, MAX_UNREAD_ELSEWHERE_LISTED)
-      .map((entry) => `${entry.conversation.kind === "thread" ? "thread " : ""}${entry.conversation.target} ${count(entry)}`);
-    const unlisted = others.length - listed.length;
-    const more = unlisted > 0 ? `, and ${counted(unlisted, "more conversation")}` : "";
-    lines.push(`Waiting on you elsewhere (unread counts): ${listed.join(", ")}${more}.`);
-  }
-  return lines.join("\n");
 }

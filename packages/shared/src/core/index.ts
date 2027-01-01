@@ -15,6 +15,8 @@ export * from "./sidebar.ts";
 export * from "./api.ts";
 export * from "./manage.ts";
 export * from "./panels.ts";
+export { execRequestBodySchema, execStartFrameSchema, execStopBodySchema } from "./execs.ts";
+export { runtimeExecSchema } from "./execSources.ts";
 export * from "./tasks.ts";
 export * from "./parse.ts";
 export * from "./frames.ts";

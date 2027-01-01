@@ -1,11 +1,14 @@
 /**
  * Single-settlement state machine, unified lock ordering (`tasks` -> `panels` -> `conversations`), hop-limit
- * gating, archive checks, and late token accounting for `review` panels (T-1229).
+ * gating, archive checks, and late token accounting for `review` panels (T-1229). The answers of `pier exec` are recorded
+ * here too, and settled in execs/settleExec.ts.
  */
 
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 
 import {
+  EXEC_LIMITS,
+  formatDuration,
   taskRef,
   type ModelUsageDto,
   type NotWoken,
@@ -29,6 +32,8 @@ import {
   tasks,
   type ModelTokens,
 } from "../db/schema.ts";
+import { madePictures, missingPictures } from "../execs/madePictures.ts";
+import { trySettleExec } from "../execs/settleExec.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { accountsOn, isPresentSignIn, withoutAccountDetails } from "../runs/claudeAccounts.ts";
@@ -43,7 +48,7 @@ import {
 import { sayWhoWasNotWoken } from "../runs/notWoken.ts";
 import { taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
 import { evaluateReviewRound, loadCarriedFindings } from "./findings.ts";
-import { PANEL_CONCLUSION_KEY, renderPanelCardMarkdown } from "./materials.ts";
+import { clipMaterial, PANEL_CONCLUSION_KEY, renderPanelCardMarkdown } from "./materials.ts";
 
 export interface StoppedPanelRun {
   readonly runnerId: string;
@@ -112,7 +117,7 @@ function storedUsageOf(
 }
 
 /**
- * Cancels any running review panels of a Task in the same transaction that closes the Task (`done` / `canceled`).
+ * Cancels any running review panels of a Task, and calls of `pier exec` from its workroom, in the same transaction that closes the Task (`done` / `canceled`).
  * Caller holds `tasks FOR NO KEY UPDATE` and has not yet locked conversations, preserving `tasks -> panels -> conversations`.
  */
 export async function cancelRunningPanelsOfClosedTask(
@@ -123,7 +128,16 @@ export async function cancelRunningPanelsOfClosedTask(
   const runningPanels = await tx
     .select({ id: panels.id })
     .from(panels)
-    .where(and(eq(panels.taskId, taskId), eq(panels.status, "running")))
+    .where(
+      and(
+        eq(panels.status, "running"),
+        or(
+          eq(panels.taskId, taskId),
+          and(eq(panels.kind, "exec"), inArray(panels.conversationId, tx.select({ id: tasks.workroomConversationId }).from(tasks).where(eq(tasks.id, taskId)))),
+        ),
+      ),
+    )
+    .orderBy(asc(panels.id))
     .for("update");
   if (runningPanels.length === 0) return [];
 
@@ -176,8 +190,30 @@ async function whoSetsTheScope(tx: DbTx, task: { readonly createdBy: string; rea
 }
 
 /**
+ * What a model called with `pier exec` wrote, as it is kept, and then the pictures it handed over; null when that is nothing.
+ * Which pictures are missing is said in it, and is none by itself (`missing`). Of one that was not done and wrote nothing,
+ * the pictures alone are kept: it may still hand in what it wrote.
+ */
+async function reportOf(tx: DbTx, frame: PanelAnswerFrame): Promise<{ readonly report: string | null; readonly missing: string }> {
+  const written = clipMaterial(frame.output?.trim() ?? "", EXEC_LIMITS.reportLength).text;
+  const pictures = await madePictures(tx, frame.panel_run_id);
+  const missing = await missingPictures(tx, frame.panel_run_id, frame.missing_pictures);
+  if (written === "" && (pictures === "" || frame.outcome !== "completed")) return { report: pictures || null, missing };
+  return { report: [written, missing, pictures].filter((part) => part !== "").join("\n\n"), missing };
+}
+
+/** Why a model called with `pier exec` was not done, when its daemon gives no reason. */
+const EXEC_REASONS: Readonly<Record<Exclude<PanelAnswerFrame["outcome"], "completed">, string>> = {
+  timed_out: `It was not done after ${formatDuration(EXEC_LIMITS.runMs / 1_000)}.`,
+  aborted: "It was stopped.",
+  failed: "It failed without saying why.",
+  unsupported: "Its computer could not run it.",
+};
+
+/**
  * Records a daemon's `panel:answer` on its `panel_runs` row. Late answers arriving after timeout or cancellation
- * record token usage once (`input_new_tokens IS NULL`) without reopening or re-settling the panel.
+ * record token usage once (`input_new_tokens IS NULL`) without reopening or re-settling the panel. Of `pier exec` they
+ * also keep the report, and one that did not end by itself keeps what it had written.
  */
 export async function recordPanelRunAnswer(
   db: DbPool,
@@ -191,9 +227,12 @@ export async function recordPanelRunAnswer(
       .select({
         id: panelRuns.id,
         panelId: panelRuns.panelId,
+        isExec: sql<boolean>`EXISTS (SELECT 1 FROM ${panels} WHERE ${panels.id} = ${panelRuns.panelId} AND ${panels.kind} = 'exec')`,
         runtime: panelRuns.runtime,
         model: panelRuns.model,
         status: panelRuns.status,
+        body: panelRuns.body,
+        failureReason: panelRuns.failureReason,
         inputNewTokens: panelRuns.inputNewTokens,
         credentialKey: panelRuns.credentialKey,
         startedAt: panelRuns.startedAt,
@@ -212,11 +251,15 @@ export async function recordPanelRunAnswer(
     const tokens = recordTokens ? storedUsageOf(frame.usage!, frame.by_model, nextModel) : undefined;
 
     if (row.status !== "running") {
-      if (tokens !== undefined) {
+      // Nor is a report there when only its pictures came before the wait for it ended.
+      const unreported = row.isExec && (row.body === null || row.body === (await madePictures(tx, row.id)));
+      const late = unreported ? (await reportOf(tx, frame)).report : null;
+      if (tokens !== undefined || late !== null) {
         await tx
           .update(panelRuns)
           .set({
             ...tokens,
+            ...(late === null ? {} : { body: late }),
             model: nextModel,
           })
           .where(eq(panelRuns.id, row.id));
@@ -254,7 +297,15 @@ export async function recordPanelRunAnswer(
     let body: string | null = null;
     let failureReason: string | null = null;
 
-    if (frame.outcome === "completed") {
+    if (row.isExec) {
+      const { report, missing } = await reportOf(tx, frame);
+      body = report;
+      // One the owner stopped may be done before it hears of it: then its report is whole.
+      nextStatus = frame.outcome === "completed" ? (body === null ? "failed" : "completed") : frame.outcome === "unsupported" ? "unavailable" : frame.outcome;
+      if (nextStatus !== "completed") {
+        failureReason = row.failureReason ?? (frame.outcome === "completed" ? ["It ended without writing a report.", missing].join(" ").trim() : (said ?? EXEC_REASONS[frame.outcome]));
+      }
+    } else if (frame.outcome === "completed") {
       // `review` output is validated and reconciled against carried-forward findings under the unified panel lock.
       nextStatus = "completed";
       body = frame.output ?? "";
@@ -300,10 +351,11 @@ export async function trySettlePanel(
   },
 ): Promise<SettledPanelOutcome | undefined> {
   const [meta] = await db
-    .select({ taskId: panels.taskId, status: panels.status })
+    .select({ kind: panels.kind, taskId: panels.taskId, status: panels.status })
     .from(panels)
     .where(eq(panels.id, panelId));
   if (meta === undefined || meta.status !== "running") return undefined;
+  if (meta.kind === "exec") return trySettleExec(db, panelId, options);
 
   return db.transaction(async (tx) => {
     // 1. Lock `tasks` FIRST when this panel belongs to a Task, matching `updateTask` / `prWatch` lock order.
@@ -389,10 +441,9 @@ export async function trySettlePanel(
       );
     }
 
-    // If the Task closed while the review was in flight, cancel without posting a card. So too a panel of `pier discuss`
-    // (T-1397) or `pier consult` (T-1554) started before that command was retired: nothing writes its card any more.
+    // If the Task closed while the review was in flight, cancel without posting a card.
     const taskClosed = task !== undefined && (task.status === "done" || task.status === "canceled");
-    if (panel.kind !== "review" || task === undefined || taskClosed) {
+    if (task === undefined || taskClosed) {
       await tx
         .update(panels)
         .set({ status: "canceled", settledAt: options.now })

@@ -89,8 +89,8 @@ export function sessionReleases(directory: string, versions: PierVersions, token
     const path = join(directory, fileName(sessionId));
     writes = writes
       .then(async () => {
-        await mkdir(directory, { recursive: true });
-        await writeFile(path, JSON.stringify(told));
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        await writeFile(path, JSON.stringify(told), { mode: 0o600 });
       })
       .catch((error: unknown) => {
         // Not kept on disk, the next Run that continues the session is told the versions again: no harm done.

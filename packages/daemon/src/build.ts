@@ -56,12 +56,15 @@ export function currentBuild(): Build {
 
 /** The commit the checkout this source runs from is at; undefined when it is not a git checkout or git is missing. */
 function checkoutCommit(): string | undefined {
+  // Asked before anything reads the runner's token, which no process the daemon starts is given (command.ts).
+  const { PIER_RUNNER_TOKEN: _, ...env } = process.env;
   try {
     const sha = execFileSync("git", ["rev-parse", "HEAD"], {
       cwd: fileURLToPath(new URL(".", import.meta.url)),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 5_000,
+      env,
     }).trim();
     return /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
   } catch {

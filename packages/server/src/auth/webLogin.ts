@@ -14,12 +14,13 @@ import { SESSION_COOKIE, SESSION_KEY_HEADER, type ApiErrorResponse, type LoginBo
 import type { DbPool } from "../db/client.ts";
 import { actors } from "../db/schema.ts";
 import { ForbiddenError, InvalidRequestError } from "../errors.ts";
+import type { KnownBrowsers } from "./knownBrowsers.ts";
 import { loginThrottle, type LoginThrottle } from "./loginThrottle.ts";
 import { hashPassword, verifyPassword } from "./passwords.ts";
 import { authenticate, hashToken, type Actor } from "./tokens.ts";
 import { hasTwoFactor, startCheckedSession, type CheckedSignIn } from "./twoFactor.ts";
 import { noTwoFactorKey, type TwoFactorKey } from "./twoFactorKey.ts";
-import { endWebSession, isOwnOrigin, SESSION_DAYS, type RenewedSignIn, type StartedWebSession } from "./webSessions.ts";
+import { cookieAttributes, endWebSession, isOwnOrigin, SESSION_DAYS, type RenewedSignIn, type StartedWebSession } from "./webSessions.ts";
 import { actorNamed } from "../actors/handles.ts";
 
 /** A sign-in is a handle and a password, or a token, and maybe a code: far less than this. Anyone may send one, so it is read no further. */
@@ -78,8 +79,11 @@ const throttled = (retryAfterSeconds: number, tokenHelps: boolean): SignInOutcom
 /**
  * Signs the person in whom the body names, by password or token, and by a code when they have two-factor
  * sign-in. Codes are counted against the person's handle whichever way in, so a token is no way around them.
+ * `browserOf` says which browser this is, when the person with that handle has signed in with it before.
  */
-async function signIn(db: DbPool, throttle: LoginThrottle, key: TwoFactorKey, login: LoginBody, renewed: RenewedSignIn | undefined): Promise<SignInOutcome> {
+async function signIn(
+  db: DbPool, throttle: LoginThrottle, key: TwoFactorKey, login: LoginBody, renewed: RenewedSignIn | undefined, browserOf: (handle: string) => Promise<string | undefined>,
+): Promise<SignInOutcome> {
   if ("token" in login) {
     const actor = await authenticate(db, `Bearer ${login.token}`, undefined);
     if (actor?.kind !== "human") return { kind: "refused" };
@@ -91,7 +95,7 @@ async function signIn(db: DbPool, throttle: LoginThrottle, key: TwoFactorKey, lo
       const checked = await finish();
       outcome = outcomeOf(checked, actor);
       return counted(checked);
-    });
+    }, await browserOf(actor.handle));
     return retryAfterSeconds === undefined ? outcome : throttled(retryAfterSeconds, false);
   }
   const handle = login.handle.replace(/^@/, "").toLowerCase();
@@ -114,7 +118,7 @@ async function signIn(db: DbPool, throttle: LoginThrottle, key: TwoFactorKey, lo
     const checked = await startCheckedSession(db, { actorId: found.id, firstFactor: { passwordHash }, code: login.code, key, renewed });
     outcome = outcomeOf(checked, actor);
     return counted(checked);
-  });
+  }, await browserOf(handle));
   if (retryAfterSeconds === undefined) return outcome;
   // A token gets past the password's limit, not past a code's.
   const [person] = await db.select({ id: actors.id }).from(actors).where(actorNamed(handle));
@@ -135,7 +139,7 @@ export function tooManyAttempts(c: Context, retryAfterSeconds: number, tokenHelp
 /** Serves signing in and out; returns the sign-in limits, which changing two-factor sign-in shares (twoFactorRoutes.ts). */
 export function serveWebLogin(
   app: Hono<{ Variables: { actor: Actor } }>,
-  { db, twoFactorKey = noTwoFactorKey }: { db: DbPool; twoFactorKey?: TwoFactorKey | undefined },
+  { db, browsers, twoFactorKey = noTwoFactorKey }: { db: DbPool; browsers: KnownBrowsers; twoFactorKey?: TwoFactorKey | undefined },
 ): LoginThrottle {
   const throttle = loginThrottle();
   const small = bodyLimit({
@@ -152,7 +156,7 @@ export function serveWebLogin(
     // Signing in again on this device, before its sign-in ends, keeps this installation's notifications on.
     const [previousCookie, previousKey, installation] = [getCookie(c, SESSION_COOKIE), c.req.header(SESSION_KEY_HEADER), parsed.value.push_installation];
     const renewed = previousCookie && previousKey && installation ? { previous: { cookie: previousCookie, key: previousKey }, installation } : undefined;
-    const outcome = await signIn(db, throttle, twoFactorKey, parsed.value, renewed);
+    const outcome = await signIn(db, throttle, twoFactorKey, parsed.value, renewed, (handle) => browsers.idOf(c, handle));
     switch (outcome.kind) {
       case "throttled":
         return tooManyAttempts(c, outcome.retryAfterSeconds, outcome.tokenHelps);
@@ -167,13 +171,8 @@ export function serveWebLogin(
         return c.json(refused("That code is not right. Type the code your authenticator app shows now, or one of your recovery codes."), 401);
     }
     const { actor, session } = outcome;
-    setCookie(c, SESSION_COOKIE, session.cookie, {
-      httpOnly: true,
-      sameSite: "Strict",
-      path: "/",
-      maxAge: SESSION_DAYS * 24 * 60 * 60,
-      secure: new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https",
-    });
+    setCookie(c, SESSION_COOKIE, session.cookie, { ...cookieAttributes(c), maxAge: SESSION_DAYS * 24 * 60 * 60 });
+    await browsers.remember(c, session);
     const response: LoginResponse = {
       actor: { id: actor.id, handle: actor.handle, kind: actor.kind, role: actor.role, avatar_seed: actor.avatarSeed ?? null },
       session_key: session.key,

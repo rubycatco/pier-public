@@ -48,6 +48,7 @@ export interface ShortLine {
   readonly mark: ShortLineMark;
   /** Whose move it is, said first; null when nobody's, or when the words name them. */
   readonly who: string | null;
+  readonly model?: TaskLine["model"];
   readonly text: string;
   /** How long it has been like this (`12m`); empty when not known, or when the words tell a time of their own. */
   readonly since: string;
@@ -141,7 +142,7 @@ export function shortLine(task: TaskDto, sources: ShortLineOptions): ShortLine {
   // Keep qualifications such as “Answering …” when the status says more than the update.
   const separate = update && text === `${update.age} ${update.quote}`;
   return {
-    ref, tone, mark, who,
+    ref, tone, mark, who, model: line.model,
     // After a name the words go on in the same sentence: `scout back 15:25`, but `scout PR #42`.
     text: separate ? update.quote : who === null ? text : lower(text),
     since: separate ? update.age : timed ? "" : line.since,

@@ -427,6 +427,36 @@ process.exit(1);
     expect(others).toEqual(Object.fromEntries(RUNTIME_KINDS.filter((id) => id !== "antigravity").map((id) => [id, { env: OPTIONS.env }])));
   });
 
+  it("gives Claude Code 45 s for each answer while a session opens, and `agy` 60 s for each page of its sessions, and no other runtime either (T-2162)", async () => {
+    const scripted = scriptedRuntime({ turn: () => {} });
+    const given: Record<string, { readonly opened: unknown; readonly resumed: unknown }> = {};
+    for (const id of RUNTIME_KINDS) {
+      const limits: unknown[] = [];
+      const runtime: Runtime = {
+        ...scripted,
+        id,
+        session: (installation, { openReadbackTimeoutMs, resumeCwdPageTimeoutMs, cwd }) => {
+          limits.push({ openReadbackTimeoutMs, resumeCwdPageTimeoutMs });
+          return scripted.session(installation, { cwd });
+        },
+      };
+      await open(runtime);
+      await open(runtime, { ...OPTIONS, resume: "its-own" });
+      given[id] = { opened: limits[0], resumed: limits[1] };
+    }
+
+    const { claude, antigravity, ...others } = given;
+    expect(claude).toEqual({ opened: { openReadbackTimeoutMs: 45_000 }, resumed: { openReadbackTimeoutMs: 45_000 } });
+    expect(antigravity).toEqual({ opened: {}, resumed: { resumeCwdPageTimeoutMs: 60_000 } });
+    expect(others).toEqual(Object.fromEntries(Object.keys(others).map((id) => [id, { opened: {}, resumed: {} }])));
+
+    // A runtime refuses to open with an option it does not take.
+    const { claudeRuntime } = await import("@botiverse/oar/runtimes/claude");
+    const { antigravityRuntime } = await import("@botiverse/oar/runtimes/antigravity");
+    expect(claudeRuntime.refusedSessionOptions).not.toHaveProperty("openReadbackTimeoutMs");
+    expect(antigravityRuntime.refusedSessionOptions).not.toHaveProperty("resumeCwdPageTimeoutMs");
+  });
+
   it("reports a conversation the runtime no longer has as a missing resume target", async () => {
     class SessionNotFoundError extends Error {
       override readonly name = "SessionNotFoundError";

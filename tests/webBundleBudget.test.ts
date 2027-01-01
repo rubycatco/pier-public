@@ -63,7 +63,6 @@ const FORBIDDEN_INITIAL_CHUNK_PREFIXES = [
   "/assets/Settings-",
   "/assets/Manage-",
   "/assets/ManageUsage-",
-  "/assets/Recap-",
   "/assets/Board-",
   "/assets/pageSky-",
   "/assets/Runs-",

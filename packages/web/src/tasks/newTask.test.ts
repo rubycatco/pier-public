@@ -46,6 +46,15 @@ describe("New Task defaults", () => {
     });
   });
 
+  it("sends the model that was chosen for whoever gets the Task, and none without an assignee", () => {
+    const model = { name: "codex-gpt-6-sol-high", runtime: "codex", effort: "high" };
+    const start: TaskStart = { kind: "global", home };
+    const chosen = { ...newDraft(start, "attempt"), title: "Check it", model };
+    expect(creationBody(start, { ...chosen, assignee: "keel" }, creationContext(start, chosen))).toMatchObject({ assignee: "keel", model: model.name });
+    expect(creationBody(start, chosen, creationContext(start, chosen))).not.toHaveProperty("model");
+    expect(creationBody(start, { ...chosen, assignee: "keel", model: null }, creationContext(start, chosen))).not.toHaveProperty("model");
+  });
+
   it("pins a private Doc when restored and refuses to couple it to a different channel", () => {
     const switched = { ...draft, home };
     expect(creationBody(board, switched, creationContext(board, switched, restricted))).toMatchObject({ home: "private" });

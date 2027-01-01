@@ -19,6 +19,7 @@ const pr = (number: number, headRefName: string, commits: { messageHeadline: str
   mergeable: "MERGEABLE",
   headRefName,
   headRefOid: `oid${number}`,
+  isCrossRepository: false,
   commits,
   ...extra,
 });
@@ -119,6 +120,28 @@ describe("a Task's open pull requests", () => {
     expect((await openPullRequests(request(), exec)).open_prs).toEqual([]);
   });
 
+  it("are not claimed by a commit naming the Task when someone else opened them from a fork, and are when the owner did", async () => {
+    const naming = [commit("Pier-Task: T-12")];
+    const { exec, ran } = machine({
+      open: [
+        pr(63, "fix/theirs", naming, { isCrossRepository: true, viewerDidAuthor: false }),
+        pr(64, "fix/ours", naming, { isCrossRepository: true, viewerDidAuthor: true }),
+        // In the repository itself only those who can push to it have a branch, whoever they are.
+        pr(65, "fix/colleague", naming, { viewerDidAuthor: false }),
+        // Not said is not the owner's; and one at the very commit of the Task's branch is the Task's all the same.
+        pr(66, "fix/unsaid", naming, { isCrossRepository: true }),
+        pr(67, "fix/same-commit", naming, { isCrossRepository: true, viewerDidAuthor: false, headRefOid: "abc123" }),
+      ],
+    });
+    const found = await openPullRequests(request(), exec);
+    expect(found.open_prs.map((each) => [each.number, each.matched_by])).toEqual([
+      [64, "trailer"],
+      [65, "trailer"],
+      [67, "commit"],
+    ]);
+    expect(ran.find((line) => line.startsWith("gh api"))).toContain(" viewerDidAuthor ");
+  });
+
   it("include a pull request linked from another repository only when it is the Task's, and only while it is open", async () => {
     const theirs = "https://github.com/botiverse/oar/pull/7";
     const mine = "https://github.com/botiverse/oar/pull/8";
@@ -126,7 +149,8 @@ describe("a Task's open pull requests", () => {
     const { exec, ran } = machine({
       viewed: {
         [theirs]: pr(7, "fix/other", [commit("Fix.")]),
-        [mine]: { ...pr(8, "fix/mine", [commit("Fix.\n\nPier-Task: T-12")]), url: mine },
+        // From a fork, as pull requests to others' repositories are.
+        [mine]: { ...pr(8, "fix/mine", [commit("Fix.\n\nPier-Task: T-12")], { isCrossRepository: true }), url: mine },
         [merged]: { ...pr(9, "fix/old", [commit("Pier-Task: T-12")]), state: "MERGED" },
       },
     });
@@ -209,6 +233,28 @@ function mergedMachine({
 }
 
 describe("a Task's merged pull requests", () => {
+  it("are not one someone else opened from a fork, also when the conclusion links to it; one linked in another repository is", async () => {
+    const naming = "Pier-Task: T-12";
+    const theirs = "https://github.com/rubycatco/pier/pull/50";
+    const upstream = "https://github.com/botiverse/oar/pull/8";
+    const { exec, ran } = mergedMachine({
+      changed: [
+        merged(50, "fix/theirs", 59, [naming], { isCrossRepository: true, viewerDidAuthor: false }),
+        merged(51, "fix/ours", 58, [naming], { isCrossRepository: true, viewerDidAuthor: true }),
+      ],
+      // `gh pr view` does not say whose it is.
+      viewed: {
+        [theirs]: { ...view(50, theirs, "MERGED", naming), isCrossRepository: true },
+        [upstream]: { ...view(8, upstream, "MERGED", naming), isCrossRepository: true },
+      },
+    });
+    const found = await mergedPullRequests(requestSince([`Merged ${theirs} and ${upstream}.`]), exec);
+    expect(found.merged_error).toBeUndefined();
+    expect(found.merged_prs.map((each) => `${each.repo}#${each.number}`)).toEqual(["botiverse/oar#8", "rubycatco/pier#51"]);
+    expect(ran.filter((line) => line.startsWith("gh pr view"))).toHaveLength(2);
+    expect(ran.find((line) => line.startsWith("gh api") && line.includes("states: MERGED"))).toContain(" viewerDidAuthor ");
+  });
+
   it("are those merged since it was made whose head is its branch or commit, or whose own commits name it", async () => {
     const { exec, ran } = mergedMachine({
       changed: [

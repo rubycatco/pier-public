@@ -19,6 +19,7 @@ import { PlaceLink } from "../ui/TaskLink.tsx";
 import { Avatar } from "../ui/Avatar.tsx";
 import { CodeBlock, CodeFoldContext, type CodeFold } from "./CodeBlock.tsx";
 import { Diagram } from "./Diagram.tsx";
+import { writtenText } from "./asWritten.ts";
 import { autolinkEnd } from "./autolinkEnd.ts";
 import { codeBlockInfo } from "./codeBlock.ts";
 import type { MarkdownNode } from "./diagram.ts";
@@ -323,6 +324,7 @@ export const Markdown = memo(function Markdown({
   deferMedia = false,
   deferBlocks = false,
   chat = false,
+  asWritten = false,
   knownChannels,
   myHandle,
   mentions,
@@ -340,6 +342,11 @@ export const Markdown = memo(function Markdown({
   readonly youDot?: boolean;
   /** Message-like text (a message, a request): whole lines of attached pictures show as a row of thumbnails. */
   readonly chat?: boolean;
+  /**
+   * Every word of the text as it was written, with its marks and the addresses of its links: for what the reader
+   * approves (`RequestText`), where nothing may be left out (messages/asWritten.ts).
+   */
+  readonly asWritten?: boolean;
   /**
    * Attachment images as click-to-preview links, so a list of many requests does not fetch every picture at once.
    * Wherever a reader decides on a request they show; `tests/markdownRichBlocks.test.ts` names the lists that pass this.
@@ -384,9 +391,10 @@ export const Markdown = memo(function Markdown({
       activeChannels === undefined && activeMyHandle === undefined && mentionedHandles === undefined
         ? pierRefs
         : ([pierRefs, { knownChannels: activeChannels, myHandle: activeMyHandle, mentionedHandles }] as const);
-    return [remarkGfm, autolinkEnd, refsPlugin, ...(breaks ? [remarkBreaks] : []), ...(requestLead ? [highlightRequest] : tldr ? [highlightTldr] : [])];
-  }, [breaks, tldr, requestLead, activeChannels, activeMyHandle, mentionedHandles]);
-  const scope = useMemo(() => createAttachmentScope(), [text, breaks]);
+    const syntax = asWritten ? [[writtenText, { text, media: !deferMedia }] as const] : [remarkGfm, autolinkEnd];
+    return [...syntax, refsPlugin, ...(breaks && !asWritten ? [remarkBreaks] : []), ...(requestLead ? [highlightRequest] : tldr ? [highlightTldr] : [])];
+  }, [asWritten && text, asWritten, deferMedia, breaks, tldr, requestLead, activeChannels, activeMyHandle, mentionedHandles]);
+  const scope = useMemo(() => createAttachmentScope(asWritten), [text, breaks, asWritten]);
   const docPlugin = docReading?.scope.plugin;
   const grouped = useContext(PaintGroupsContext) && chat;
   const rehypePlugins = useMemo(
@@ -427,13 +435,13 @@ export const Markdown = memo(function Markdown({
           <DocReadingContext value={docReading}>
             <RichBlocksContext value={blocks}>
             <CodeFoldContext value={codeFold}>
-            <div className={requestLead ? "markdown ask-note" : "markdown"}>
+            <div data-as-written={asWritten || undefined} className={requestLead ? "markdown ask-note" : "markdown"}>
               <ReactMarkdown
                 remarkPlugins={remarkPlugins as Parameters<typeof ReactMarkdown>[0]["remarkPlugins"]}
                 rehypePlugins={rehypePlugins}
                 components={components}
               >
-                {text}
+                {asWritten ? "" : text}
               </ReactMarkdown>
             </div>
             </CodeFoldContext>

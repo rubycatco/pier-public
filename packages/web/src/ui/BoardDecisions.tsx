@@ -3,7 +3,6 @@ import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type 
 import type { TaskDto } from "@pier/shared/protocol";
 import { Icon, ICON_BUTTON_SM, LIST_CHOICE, OUTLINE_BUTTON, QUESTION_BOX, YouDot } from "@pier/design/bits";
 
-import { Markdown } from "../messages/Markdown.tsx";
 import { hashForTarget, withMessage } from "../routeHash.ts";
 import { besideCursor, requestSources, type Decision, type DecisionCursor } from "../tasks/boardDecisions.ts";
 import {
@@ -23,6 +22,7 @@ import { useRequestGuard } from "./requestGuard.ts";
 import { WaitingRequest } from "./WaitingRequests.tsx";
 import { Who } from "./Who.tsx";
 import { RefStub } from "./RefStub.tsx";
+import { RequestText } from "./RequestText.tsx";
 
 export interface QueueProps {
   readonly items: readonly Decision[];
@@ -58,7 +58,7 @@ function TaskDecision({ task, sources, queue, queueFirst, saved }: {
 }) {
   const request = (
     <div className="request-prose decision-note">
-      <Markdown chat text={linkNamedPullRequests(sources.note)} requestLead={!task.waiting_questions?.length} youDot={!task.waiting_questions?.length} />
+      <RequestText task={task} chat text={linkNamedPullRequests(sources.note)} requestLead={!task.waiting_questions?.length} youDot={!task.waiting_questions?.length} />
     </div>
   );
   const material = (

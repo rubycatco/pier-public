@@ -46,6 +46,7 @@ A machine MAY have several accounts for the same agent program. Then the owner, 
 - Each turn begins on the first account in the order that can be used and has something left. That is looked for from the first again each time, and only when a turn begins.
 - The limit of one account holds up the agents that have no other, and nobody else.
 - A turn with no account that can be used waits, and people can see for what (4). It MUST NOT use any other account of the machine: someone else may be paying for it. The owner chooses an account together with whoever is signed in to it. When that is somebody else later, it is another account, whatever it is called, and cannot be used until the owner chooses it.
+- Who is signed in to the account that was chosen is looked at once more right before a session is opened on it, to begin it or to go on with it. (A program that still runs from the turn before has its session open, and need not be looked at again.) When nobody can say just then, as on a machine that is too busy to answer, the session MUST NOT be opened. The turn is tried again after a short wait, in the session it was to go on with if that can still be gone on with (6), and holds no place meanwhile (4). That is no failure, however often it happens.
 
 ## 3. When something goes away
 
@@ -92,12 +93,25 @@ A person has to be able to stop an agent at work, without looking for a process 
 
 **A session is a cache.** It saves the agent from reading everything again, no more. Everything here MUST work when every turn begins a new one. That is slower and costs more, so a turn SHOULD go on with the last session of its kind when there is one.
 
-- Each Task that an agent is the assignee of has sessions of its own, used for nothing else. (An agent that is asked in someone else's Task is there in its other seat, WAKING 7, not with the assignee's session.)
+- Each Task that an agent is the assignee of has sessions of its own, used for nothing else. (An agent that is asked in someone else's Task is there in a seat for everything else, WAKING 7, not with the assignee's session.)
 - Two conversations MAY share a session only if the same people and agents can see both. So each **direct conversation** has sessions of its own, and so has a workroom that not everybody sees, also when the agent is only asked there. The system MUST NOT carry what was said in private to where others are. (What the agent writes into its memory is another matter, 9.)
 - How the rest is divided is yours to decide. In Pier every conversation has its own.
 - No session ever has two turns at once.
 - A session belongs to the account it was begun on. When the agent uses another one now, or somebody else has signed in there, its next turn begins a new session, also when the agent is back on an account it had before: the old session has not seen what happened since. Between two accounts of the agent's order the new session MAY begin with a copy of all that was said in the last one, and is then given what a session that goes on is given (7). It MUST have an id of its own, and the old id MUST NOT be used to go on on the other account. What was said may still name it. Without a copy it is a new session like any other. That none could be made is no failure.
+- A session belongs to its agent program, too. An agent that uses another one now begins a new session. With another model of the same program it MAY go on with the one it has.
 - **When the session is gone**, and that is certain before the agent program has taken the input, the runner begins a new one in the same turn, with all that a new session is given (7). This is no failure. When it is not certain, the program may have begun to work, and the turn has failed.
+
+**Another model for one Task.** A Task MAY be written with another model than its assignee uses elsewhere: chosen by whoever makes it, and later changed by the assignee or the owner, and nobody else. Only the model changes. The assignee, what the Task asks, what was decided and its working copy stay as they are. (The checks do not try this.)
+
+- A model that the machine the Task is worked on does not have is refused when it is chosen, and so is going back to the assignee's own where that one does not have it. A turn that is about to start on a machine counts as work there, since it leaves its work there. Otherwise the Task waits for good, and nobody knows why.
+- When it is changed while a turn is under way there, that turn goes on to its end, and the next one begins with the other model only then. Two never work on one Task at once (WAKING 7).
+- **The change calls on the assignee** with `task`, also when its own turn there made it. Otherwise a turn that hands the work over ends, and nobody goes on.
+- From the change on, the turn that is still under way **deals with nothing** in the workroom, whatever it reads, replies or ends with. All that calls on the assignee there is given to the next one, which has seen none of it.
+- Nothing more is handed into it, but for what a person writes in the workroom and what the assignee passes on from elsewhere (WAKING 6.2): "do not publish yet" is of no use to the next turn alone. That one is given it as well.
+- A next turn in a new session SHOULD also be given what the assignee itself wrote in the workroom since the change: whoever hands over writes there what the next one has to know. When the model is changed again before that, it is what was written since the first of those changes.
+- What can be chosen and where the next turn begins MUST go by the same rule, for the assignee's own model too. Of several machines the Task may begin on, only those that have the model count. Else a choice is taken on the strength of one machine, and the turn begins on another.
+- When the assignee has several accounts (2), only those that have the model count for the Task. If none of these can be used now, the Task waits for one, though another account has something left.
+- An agent MAY have written down in its memory that a person let it do some one thing. That person had the model in mind they knew it with. With another agent program, such a note SHOULD NOT count, and the turn is told so (PROMPTS 8): only what is written in the Task does.
 
 ## 7. What a turn is given
 
@@ -173,20 +187,23 @@ All sessions of an agent share these files, also those at work side by side. So 
 
 **Who can see it.** The agent and the owner, and nobody else. The owner can read and correct every file of it, and may find something there from a conversation between the agent and somebody else.
 
-**What it was before.** At the end of every turn, and with every correction by the owner, what has changed is kept as a version: who changed it, when, and what the files were. Older versions can be read. When the owner and an agent, or two machines, change the same place at the same time, one of them stands, and the other's text MUST still be found among the versions. So a correction does not go over a file whose latest text has not been kept yet. (Two sessions side by side write into the same files. What one of them overwrites there before a turn has ended, the system never sees.)
+**What it was before.** At the end of every turn, and with every correction by the owner, what has changed is kept as a version: who changed it, when, and what the files were. Older versions can be read. When the owner and an agent, or two machines, change the same place at the same time, what each of them wrote MUST still be there: in a note both, one after the other, without what either took away. A file one changed and the other removed stays. Where lines of two sides cannot stand together, as in a program, one keeps the name and the other is kept beside it. So a correction does not go over a file whose latest text has not been kept yet. (Two sessions side by side write into the same files. What one of them overwrites there before a turn has ended, the system never sees.)
 
-Nothing about memory makes a turn fail. When it cannot be stored just now, what was to be kept stays on the machine, the agent works on, and it is tried again with the next turn.
+**When it cannot be stored just now**, no turn fails for it where the agent has its files. What was to be kept stays on the machine, and the agent works on. It MUST be tried again without a turn to wait for: the agent may have no other on that machine for a long time, or never. (Pier: when the machine is connected again, every ten minutes, and with each turn.)
+
+**On another machine than its own**, if you let an agent have turns there, its files are not there, or are old. Such a turn MUST NOT begin before the memory has been read from where it is stored. When that cannot be done, the turn has failed to start, and the reason is said. Such a machine SHOULD reach the memory no longer than it needs to. (Pier: from when the agent is sent there until seven days after the last time it had a turn there and was done, as something may still be waiting to be stored.) (The checks have one machine, and do not try this.)
 
 ## 10. Yours to decide
 
 - How long without a sign of life is too long. (Pier: thirty minutes.)
+- For how long an account still counts as what it last was while nobody can say who is signed in to it. (Pier: fifteen minutes. It is looked at all the same before a session is opened, 2.)
 - Whether a command that a turn left running may still say something after the turn ended well.
 - Whether a turn that runs too long is ended, and whether a session goes on after a turn that failed, was lost or was stopped. (Pier: it goes on after one failure. After the second in a row there, and after giving up, the next turn begins a new one, since what fails may be the session: a provider that refuses something in it refuses every turn.)
 - Whether a new session is begun although there is one to go on with. Pier does so when it is both large and old, 128,000 tokens and an hour: going on would cost more than reading up.
 - Whether a whole machine can be paused, so that nothing begins there until someone lifts it.
 - What a new session is shown of the conversation before its calls.
-- Which of two changes to the same place in memory stands. (Pier: the one that reached the server first.)
+- In which order two notes stand that were written at the same place in memory at the same time. (Pier: the one that reached the server first comes first.)
 - Whether an agent is asked to tidy its memory when nobody waits for it. Pier does so once a week, when something has changed, and when the main file has outgrown what is shown.
-- Which model an agent uses, and with which settings.
+- Which model an agent uses, and with which settings, and whether one can be chosen for a single Task (6).
 
 Not here: keeping servers and long commands running after a turn, how the working copies of a repository (8) are made and cleared away, how an account is signed in to, moving an agent to another machine.

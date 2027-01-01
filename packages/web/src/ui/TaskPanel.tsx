@@ -32,7 +32,7 @@ import { queryPrefix } from "../sync/queryRefresh.ts";
 import { describeTaskActivity, queuedWakeForTask, type ShownTaskQueuedWake, wakeWaitLabel } from "../runs/activity.ts";
 import { askEntry, liveRunForTask } from "../runs/sideQuestion.ts";
 import { asksOf } from "../tasks/asks.ts";
-import { asksAnAgent, statusLabel } from "../tasks/board.ts";
+import { asksAnAgent, awayOn, statusLabel } from "../tasks/board.ts";
 import { movesFrom, type TaskMove } from "../tasks/taskMoves.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { mayReply } from "./askActions.ts";
@@ -47,6 +47,7 @@ import { AskButton, AskPanel } from "./SideQuestion.tsx";
 import { TaskDecisions } from "./TaskDecisions.tsx";
 import { TaskRequests } from "./TaskWaitingBox.tsx";
 import { TaskLabels } from "./TaskLabels.tsx";
+import { TaskModel } from "./TaskModel.tsx";
 import { TaskReview } from "./TaskReview.tsx";
 import { TaskStageLine, useTaskStage } from "./TaskStage.tsx";
 import { isArchived } from "../agents/archived.ts";
@@ -315,6 +316,7 @@ export function TaskOverview({
     </span>
   );
 
+  const away = awayOn(task);
   const Wrapper = inSidebar ? "div" : "section";
   // A request is shown whole while the messages keep their share of the window (`keepsRoom`). It scrolls only past that.
   const panelHeight = answering ? "min-h-0" : "max-h-[calc(var(--app-height,100dvh)*0.55)]";
@@ -373,22 +375,27 @@ export function TaskOverview({
             className="-my-1 px-1.5 py-0.5 text-xs"
           />
         )}
-        <span className="flex max-w-full min-w-0 items-center gap-1">
-          For
-          <Select
-            label="Who has the Task"
-            value={task.assignee}
-            disabled={busy}
-            options={[
-              { value: null, label: "nobody" },
-              // An archived agent can be given no Task; one that had this Task still shows as having it.
-              ...actors
-                .filter((actor) => !isArchived(actor) || actor.handle === task.assignee)
-                .map((actor) => ({ value: actor.handle, label: actor.handle, icon: <WhoFace handle={actor.handle} /> })),
-            ]}
-            onChange={(assignee) => void change({ assignee })}
-            className="max-w-full border-transparent px-1.5 py-0.5 text-xs font-medium text-ink-700 hover:border-ink-200 dark:text-ink-200 dark:hover:border-ink-700"
-          />
+        {/* A long name of a computer goes below who has the Task, and is read whole there. */}
+        <span className="flex max-w-full min-w-0 flex-wrap items-center gap-x-1">
+          <span className="flex max-w-full min-w-0 items-center gap-1">
+            For
+            <Select
+              label="Who has the Task"
+              value={task.assignee}
+              disabled={busy}
+              options={[
+                { value: null, label: "nobody" },
+                // An archived agent can be given no Task; one that had this Task still shows as having it.
+                ...actors
+                  .filter((actor) => !isArchived(actor) || actor.handle === task.assignee)
+                  .map((actor) => ({ value: actor.handle, label: actor.handle, icon: <WhoFace handle={actor.handle} /> })),
+              ]}
+              onChange={(assignee) => void change({ assignee })}
+              className="max-w-full border-transparent px-1.5 py-0.5 text-xs font-medium text-ink-700 hover:border-ink-200 dark:text-ink-200 dark:hover:border-ink-700"
+            />
+          </span>
+          <TaskModel task={task} busy={busy} atWork={task.active_run?.ending === true || (liveActivity !== null && !liveActivity.byOtherAgent)} change={change} />
+          {away !== undefined && <span className="min-w-0 wrap-anywhere">{away}</span>}
         </span>
         {task.home !== null && (
           <span className="min-w-0 break-words">

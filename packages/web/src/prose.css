@@ -1,0 +1,338 @@
+/* What Pier says in messages and requests, and what it draws in any text. Before the styles of a Doc, which win over it. */
+/* The composer and Doc comments share the same completion list. Keep the warning on outsiders even when selected. */
+[data-completion-kind] > [role="option"] {
+  &[data-mention-outside] {
+    @apply mt-0.5 ring-1 ring-inset;
+    &[aria-selected="true"] {
+      @apply bg-amber-100/85 ring-amber-500/35 dark:bg-amber-900/45 dark:ring-amber-400/35;
+    }
+    &[aria-selected="false"] {
+      @apply bg-amber-50/55 ring-amber-500/15 hover:bg-amber-100/50 dark:bg-amber-950/25 dark:ring-amber-400/15 dark:hover:bg-amber-950/40;
+    }
+  }
+  &[data-mention-all]:not(:first-child) {
+    @apply mt-1 border-t border-hairline pt-2;
+  }
+}
+
+/* A message is one size in channels, Tasks and threads, at every width (T-1729). */
+.message-prose {
+  font-family: var(--font-reading);
+  font-size: .875rem;
+}
+/* What someone says to a channel is the darkest text there. */
+[data-in-channel] .message-prose {
+  line-height: 1.5;
+  color: light-dark(var(--color-ink-950), var(--color-ink-50));
+}
+/* The summary stands out by its weight alone. Markdown's own bold text uses strong. */
+.message-prose .markdown b {
+  @apply font-semibold text-ink-950 dark:text-ink-50;
+}
+.message-prose .markdown blockquote {
+  @apply w-fit max-w-full py-0.5 text-sm dark:text-ink-300;
+}
+.message-prose .markdown blockquote > * + * {
+  margin-top: 0.375rem;
+}
+
+
+/* Keep same-sender follow-ups closer to their source than the start of a paragraph. */
+.message-list > [data-chat-row]:has(+ [data-chat-row="first"]) { padding-bottom: 6px; }
+
+/* Keep the request in one Markdown tree so links can use definitions anywhere in the note. */
+.request-prose {
+  @apply min-w-0 font-reading text-sm text-ink-700 dark:text-ink-200;
+}
+.request-prose .markdown b {
+  @apply text-[15px] font-semibold text-ink-950 dark:text-ink-50;
+}
+.request-prose .ask-note > p:first-child > b:first-child {
+  @apply title-type block mb-2 text-2xl leading-tight text-pretty text-ink-950 dark:text-ink-50;
+}
+.request-prose .ask-note > p:first-child > b:first-child + br { display: none; }
+.request-prose .markdown > * + * {
+  margin-top: 0.375rem;
+}
+.request-prose .markdown :is(ul, ol) {
+  padding-left: 1.25rem;
+}
+.request-prose .markdown li + li {
+  margin-top: 0.125rem;
+}
+.request-prose .markdown a:not([data-pier-ref]) {
+  @apply font-semibold text-signal-900 dark:text-signal-200;
+}
+
+/* Only the drawing or table scrolls. The corner with Copy stays outside it. */
+@media screen {
+  /* The vertical strokes of Ioskeley Mono span 1.25em. Let them meet on adjacent rows. */
+  .markdown pre[data-columns="drawing"] {
+    @apply leading-tight;
+  }
+  .markdown pre[data-columns] code {
+    @apply overflow-x-auto whitespace-pre;
+    text-indent: 0;
+  }
+}
+
+/* Print always takes the light syntax colours. */
+.code-block {
+  --code-keyword: oklch(50% 0.17 34);
+  --code-string: oklch(50% 0.13 150);
+  --code-number: oklch(50% 0.14 265);
+  --code-title: oklch(48% 0.16 300);
+  --code-type: oklch(50% 0.1 205);
+  --code-attr: oklch(50% 0.12 250);
+  --code-comment: var(--color-ink-500);
+  --code-meta: oklch(52% 0.11 75);
+  --code-variable: oklch(50% 0.13 15);
+  --code-addition: oklch(48% 0.13 150);
+  --code-deletion: oklch(50% 0.17 25);
+  @apply relative;
+}
+/* Screen only: printed on paper, code keeps the light colours whatever the scheme. */
+@media screen {
+  :where([data-scheme="dark"]) .code-block {
+    --code-keyword: oklch(76% 0.13 40);
+    --code-string: oklch(80% 0.13 150);
+    --code-number: oklch(78% 0.11 255);
+    --code-title: oklch(78% 0.12 300);
+    --code-type: oklch(80% 0.1 200);
+    --code-attr: oklch(78% 0.1 240);
+    --code-comment: oklch(68% 0.012 70);
+    --code-meta: oklch(80% 0.1 80);
+    --code-variable: oklch(78% 0.12 15);
+    --code-addition: oklch(80% 0.13 150);
+    --code-deletion: oklch(74% 0.15 25);
+  }
+}
+/* Keep Copy in the corner. Only a visible language label needs a line of its own. */
+@media screen {
+  .markdown .code-block > pre {
+    @apply pr-8;
+  }
+  /* Give plain text the full width after the first row. */
+  .markdown .code-block:not(:has(> [data-lang])) > pre:not([data-columns]) {
+    @apply pr-3;
+    code::before {
+      content: "";
+      @apply float-right w-6 h-4;
+    }
+  }
+}
+.code-block-tools {
+  @apply absolute top-2 right-1.5 flex items-center gap-1.5 font-mono text-xs text-ink-500 select-none;
+}
+@media screen and (width >= 40rem) {
+  .markdown .code-block:has(> [data-lang]) > pre {
+    @apply pt-8 pr-3;
+  }
+  .code-block-tools[data-lang] {
+    @apply top-1;
+  }
+  .code-block-tools[data-lang]::before {
+    @apply max-w-32 truncate;
+    content: attr(data-lang);
+  }
+}
+/* Clip just the content box so the preview always has room for twelve rows, whatever the padding. */
+.markdown .code-block[data-code-fold="folded"] > pre {
+  box-sizing: content-box;
+  max-height: 12lh;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 3.5rem), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.5rem), transparent);
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--code-comment);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-doctag,
+.hljs-section,
+.hljs-name,
+.hljs-meta .hljs-keyword {
+  color: var(--code-keyword);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-char,
+.hljs-meta .hljs-string,
+.hljs-template-tag,
+.hljs-code {
+  color: var(--code-string);
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+  color: var(--code-number);
+}
+.hljs-title,
+.hljs-title.function_ {
+  color: var(--code-title);
+}
+.hljs-type,
+.hljs-built_in,
+.hljs-title.class_,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: var(--code-type);
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-selector-attr,
+.hljs-selector-pseudo {
+  color: var(--code-attr);
+}
+.hljs-meta,
+.hljs-meta.prompt_ {
+  color: var(--code-meta);
+}
+.hljs-variable,
+.hljs-template-variable,
+.hljs-subst,
+.hljs-variable.language_ {
+  color: var(--code-variable);
+}
+.hljs-addition {
+  color: var(--code-addition);
+  background: color-mix(in oklab, var(--code-addition) 10%, transparent);
+  display: inline-block;
+  min-width: 100%;
+}
+.hljs-deletion {
+  color: var(--code-deletion);
+  background: color-mix(in oklab, var(--code-deletion) 10%, transparent);
+  display: inline-block;
+  min-width: 100%;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+/* Each screenshot starts at the same height. When space runs out, flex shrinks
+   the intrinsic widths proportionally, preserving every edge of the image. */
+.markdown .chat-images {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 600px;
+  margin-block: 8px;
+}
+.markdown .chat-images > button {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  position: relative;
+}
+.markdown .chat-images > button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-ink-500) 30%, transparent);
+}
+.markdown .chat-images > button:hover::after {
+  box-shadow: inset 0 0 0 2px var(--color-ink-400);
+}
+.markdown [data-sized-image] {
+  position: relative;
+}
+.markdown [data-sized-image] img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.markdown .chat-images > button { --image-height: 232px; }
+.markdown .chat-images > button:only-child { --image-height: min(340px, 44dvh); }
+.markdown .chat-images-row > button { --image-height: 154px; }
+.markdown .chat-images img {
+  border: 0;
+  border-radius: 0;
+  max-height: var(--image-height);
+}
+.markdown .chat-images:last-child {
+  margin-bottom: 0;
+}
+.markdown a[data-file-card]:not([data-pier-ref]) {
+  @apply my-2 flex w-full max-w-[302px] items-center gap-3 border border-hairline bg-ink-50 px-3 py-2 no-underline last:mb-0 hover:bg-ink-100 dark:bg-ink-900 dark:hover:bg-ink-800;
+}
+
+
+/*
+ * A diagram, drawn by Pele in a frame of its own (messages/diagram.ts, which also colours it). The box
+ * around the frame has a ground of its own: a diagram is also shown on the tint of a message or a card.
+ */
+.diagram {
+  @apply max-w-full min-w-0;
+}
+.diagram-frame {
+  @apply max-w-full overflow-x-hidden overflow-y-auto rounded-lg bg-paper p-3 ring-1 ring-hairline ring-inset;
+  /* Pele narrows a diagram to the width there is; one taller than most of the window scrolls in its box. */
+  max-height: 80vh;
+}
+/* Until the diagram is drawn the box is as wide as it will be and takes no room: the source is shown under it. */
+.diagram-frame[data-drawn="false"] {
+  @apply invisible h-0 py-0;
+}
+.diagram-frame iframe {
+  @apply block w-full max-w-full border-0;
+}
+.diagram figcaption {
+  @apply mt-1 font-mono text-xs break-words whitespace-pre-wrap text-ink-500 dark:text-ink-400;
+}
+
+/*
+ * An HTML block in a Doc (messages/htmlBlock.ts): nothing in its frame can say how tall it is, so the frame has a
+ * height of its own, scrolls inside, and on a desk can be dragged taller.
+ */
+.html-block {
+  @apply max-w-full min-w-0;
+}
+.html-block-frame {
+  @apply max-w-full overflow-hidden rounded-lg bg-white ring-1 ring-hairline ring-inset dark:bg-ink-950;
+  height: min(28rem, 60vh);
+  min-height: 6rem;
+  max-height: 90vh;
+  resize: vertical;
+}
+/* A question's mockups sit above the options that answer it: a shorter frame keeps them in sight (T-1268). */
+[data-question-card] .html-block-frame {
+  height: min(18rem, 50vh);
+}
+/* The Preview/Source labels are drawn, not written: quoting a passage of the source counts the block's text from its start. */
+.html-block-mode::before {
+  content: attr(data-label);
+}
+.html-block-frame iframe {
+  @apply block h-full w-full border-0;
+}
+
+/* A pier-view block (T-705): its Board cards keep the Board's look inside any prose, a Doc's or a message's. */
+.task-view {
+  @apply max-w-full min-w-0;
+}
+.markdown ul.task-view-list {
+  @apply list-none pl-0;
+}
+.markdown .task-view .task-view-list > li + li {
+  margin-top: 0;
+}
+.markdown .task-view h3.task-view-title {
+  @apply mt-0 text-sm leading-[34px];
+}
+.markdown .task-view a[data-task-card] {
+  font-weight: inherit;
+  color: inherit;
+  text-decoration: none;
+}

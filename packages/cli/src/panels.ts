@@ -15,8 +15,8 @@ import {
   type TaskReviewRequestBody,
 } from "@pier/shared/protocol";
 
-import { answerLost, UsageError, type Client } from "./api.ts";
-import { parseArgs } from "./arguments.ts";
+import { postAgainIfLost, UsageError, type Client } from "./api.ts";
+import { parseArgs, pullRequestNumber } from "./arguments.ts";
 import { formatRunActivity, table } from "./format.ts";
 
 export interface PanelCliContext {
@@ -31,15 +31,6 @@ const gutter = (text: string): string =>
     .split("\n")
     .map((line) => QUOTE_GUTTER + line)
     .join("\n");
-
-async function postWithIdempotentRetry<T>(client: Client, path: string, body: Record<string, unknown>): Promise<T> {
-  try {
-    return await client.post<T>(path, body);
-  } catch (error) {
-    if (!answerLost(error)) throw error;
-    return client.post<T>(path, body);
-  }
-}
 
 async function waitForPanel(client: Client, initial: PanelResponse): Promise<PanelResponse> {
   let current = initial;
@@ -74,14 +65,7 @@ export async function taskReviewCommand({ client, show }: PanelCliContext, args:
   if (values.commit !== undefined && values.pr !== undefined) {
     throw new UsageError("Use --commit <sha> or --pr <number>, not both.");
   }
-  let prNumber: number | undefined;
-  if (values.pr !== undefined) {
-    const cleaned = values.pr.replace(/^#/, "");
-    if (!/^[1-9]\d{0,8}$/.test(cleaned)) {
-      throw new UsageError(`--pr takes a pull request number, not "${values.pr}".`);
-    }
-    prNumber = Number(cleaned);
-  }
+  const prNumber = values.pr === undefined ? undefined : pullRequestNumber(values.pr);
 
   const body: TaskReviewRequestBody = {
     idempotency_key: randomUUID(),
@@ -92,11 +76,7 @@ export async function taskReviewCommand({ client, show }: PanelCliContext, args:
   };
 
   const refPath = /^T-\d+$/i.test(reference) ? reference.toUpperCase() : reference;
-  let response = await postWithIdempotentRetry<PanelResponse>(
-    client,
-    `/api/tasks/${encodeURIComponent(refPath)}/review`,
-    body as Record<string, unknown>,
-  );
+  let response = await postAgainIfLost<PanelResponse>(client, `/api/tasks/${encodeURIComponent(refPath)}/review`, body);
   if (values.wait) response = await waitForPanel(client, response);
   show(response, formatPanelResponse);
   return values.wait && response.panel.status !== "completed" ? EXIT.failed : EXIT.done;
@@ -104,10 +84,9 @@ export async function taskReviewCommand({ client, show }: PanelCliContext, args:
 
 function describePanelSubject(panel: PanelDto): string {
   const s = panel.subject;
-  if (s.kind === "message") return s.source_target;
   if (s.kind === "plan_doc") return `${s.doc_ref} v${s.doc_version}`;
   if (s.kind === "plan_message") return s.source_ref;
-  if (s.kind === "question") return s.channel;
+  if (s.kind === "exec") return s.code === undefined ? "no code" : `${s.code.repo} (${s.code.commit.slice(0, 7)})`;
   const range = `${s.base_commit.slice(0, 7)}..${s.head_commit.slice(0, 7)}`;
   return `${s.repo}${s.pr_number == null ? "" : `#${s.pr_number}`} (${range}${s.base_ref == null ? "" : ` vs ${s.base_ref}`})`;
 }
@@ -174,7 +153,7 @@ export function formatLivePanelRuns(panels: readonly LivePanelRunDto[] | undefin
   if (panels === undefined || panels.length === 0) return [];
   const rows = table(
     panels.map((run) => [
-      `panel:${run.runtime}`,
+      run.name ?? `panel:${run.runtime}`,
       run.kind,
       run.conversation === null ? "(a conversation you cannot see)" : `in ${run.task_ref ?? run.conversation.target}`,
       `on ${run.runner_name}`,

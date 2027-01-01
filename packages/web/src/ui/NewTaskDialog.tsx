@@ -17,6 +17,8 @@ import { newTaskAssigneeOptions, newTaskHomeOptions, resolveNewTaskChoice, resol
 import { channelOnScreen, creationBody, creationContext, draftFor, newDraft, resolveStart, type CreationDraft, type TaskStart } from "../tasks/newTask.ts";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
 import { messageOf, type TaskDialogRequest, useActors, useChannels, useDoc, useSession } from "./session.ts";
+import { ModelFields, OwnModel } from "./TaskModel.tsx";
+import { useMediaQuery } from "./useMediaQuery.ts";
 import { WhoFace } from "./Who.tsx";
 
 function showCreated({ task, replayed }: TaskResponse) {
@@ -79,7 +81,11 @@ function NewTaskForm({
     newTaskDrafts.set(scope, next);
     setDraft(next);
   };
-  const { title, assignee, brief, outcome, append } = draft;
+  const { title, assignee, model, brief, outcome, append } = draft;
+  const [choosingModel, setChoosingModel] = useState(false);
+  const phone = useMediaQuery("(width < 40rem)");
+  const modelOpen = choosingModel || model !== null;
+  const forAgent = assignee !== null && actors?.find((actor) => actor.handle === assignee)?.kind === "agent";
   const [adding, setAdding] = useState(false);
   const [problem, setProblem] = useState<string>();
   const source = start.kind === "doc" ? start.source : undefined;
@@ -119,6 +125,7 @@ function NewTaskForm({
         newTaskDrafts.set(scope, { ...fresh, assignee, home: draft.home });
       }
       setDraft(fresh);
+      setChoosingModel(false);
       showCreated(result);
       onCreated?.(result.task.ref);
       onClose();
@@ -134,6 +141,25 @@ function NewTaskForm({
       setAdding(false);
     }
   };
+
+  const homeField = (
+    <div key="home" className="min-w-0 space-y-1.5">
+      <span className={FIELD_LABEL}>Home channel</span>
+      <Select
+        label="Home channel of the new Task"
+        value={effectiveHome.value}
+        options={unresolved ? [{ value: effectiveHome.value, label: "Checking Home…" }] : effectiveHome.options}
+        onChange={(id) => change({ home: id === null ? null : channels?.find((channel) => channel.id === id) })}
+        disabled={adding || fixed || unresolved}
+        className={`${FIELD} w-full`}
+      />
+    </div>
+  );
+  const modelField = forAgent && modelOpen && (
+    <div key="model" className="col-span-full min-w-0">
+      <ModelFields of={{ assignee }} whose={`${assignee}'s`} value={model} onChange={(chosen) => change({ model: chosen })} disabled={adding} takesFocus={choosingModel} />
+    </div>
+  );
 
   const from = start.kind === "message" ? start.reference : source?.doc;
   return (
@@ -183,22 +209,19 @@ function NewTaskForm({
               label="Who the new Task is for"
               value={assignee}
               options={assigneeChoices.map((choice) => (choice.value === null ? choice : { ...choice, icon: <WhoFace handle={choice.value} /> }))}
-              onChange={(value) => change({ assignee: value })}
+              // What one agent's computer offers, another's may not.
+              onChange={(value) => {
+                if (value === assignee) return;
+                setChoosingModel(false);
+                change({ assignee: value, model: null });
+              }}
               disabled={adding}
               className={`${FIELD} w-full`}
             />
+            {forAgent && !modelOpen && <OwnModel whose={`${assignee}'s`} disabled={adding} onChoose={() => setChoosingModel(true)} />}
           </div>
-          <div className="min-w-0 space-y-1.5">
-            <span className={FIELD_LABEL}>Home channel</span>
-            <Select
-              label="Home channel of the new Task"
-              value={effectiveHome.value}
-              options={unresolved ? [{ value: effectiveHome.value, label: "Checking Home…" }] : effectiveHome.options}
-              onChange={(id) => change({ home: id === null ? null : channels?.find((channel) => channel.id === id) })}
-              disabled={adding || fixed || unresolved}
-              className={`${FIELD} w-full`}
-            />
-          </div>
+          {/* On a phone the model comes right under who writes with it. Both are moved in the page, so that Tab follows what is seen. */}
+          {phone ? [modelField, homeField] : [homeField, modelField]}
         </div>
         {missingAssignee && <p role="alert" className={ALERT}>Check the assignee. @{assignee} is unavailable.</p>}
         {effectiveHome.unavailable === "missing" ? (
@@ -221,7 +244,8 @@ function NewTaskForm({
             id="new-task-brief"
             value={brief}
             onChange={(event) => change({ brief: event.target.value })}
-            rows={source ? 5 : 4}
+            // One line less beside a model, so that a phone still shows the whole button below.
+            rows={source ? 5 : forAgent && modelOpen ? 3 : 4}
             readOnly={adding}
             placeholder="What should the assignee know?"
             className={`${FIELD} block w-full`}

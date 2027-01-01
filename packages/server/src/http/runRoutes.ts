@@ -45,7 +45,7 @@ import { beforeParsing, errorBody, jsonBody, valid, type Env } from "./requestHe
 
 export function serveRuns(
   app: Hono<Env>,
-  { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, panels, onRunEnded, onRunsChanged }: {
+  { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, panels, execs, onRunEnded, onRunsChanged }: {
     readonly db: DbPool;
     readonly now: () => Date;
     readonly runActivity: AppDependencies["runActivity"];
@@ -56,6 +56,7 @@ export function serveRuns(
     readonly runLogs: AppDependencies["runLogs"];
     readonly sideQuestions: AppDependencies["sideQuestions"];
     readonly panels?: AppDependencies["panels"];
+    readonly execs?: AppDependencies["execs"];
     readonly onRunEnded: AppDependencies["onRunEnded"];
     readonly onRunsChanged?: (() => void) | undefined;
   },
@@ -118,6 +119,11 @@ export function serveRuns(
       if (!(error instanceof RunNotFoundError)) throw error;
       const stoppedPanel = await stopPanelRunAsked(db, c.var.actor, id, now());
       if (stoppedPanel === undefined) throw error;
+      if (stoppedPanel.handsOver === true) {
+        await execs?.stopOne(stoppedPanel);
+        onRunsChanged?.();
+        return c.json({ stopped: true, run_id: stoppedPanel.id });
+      }
       if (stoppedPanel.runnerId !== null) {
         panels?.stopRuns([{ runnerId: stoppedPanel.runnerId, panelRunId: stoppedPanel.id }], "requested");
       }

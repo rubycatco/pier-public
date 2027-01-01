@@ -686,6 +686,7 @@ export async function applyChange(
     ]).then(() => undefined);
   }
   if (event.type === "inbox:updated") return refresher.refresh(queryPrefix("inbox"));
+  if (event.type === "github:updated") return refresher.refresh(queryPrefix("github"));
   // Refresh message receipts and conversation usage details. A delivery or a turn can arrive without
   // changing the Run's status or the badges that count Runs and spend.
   if (event.type === "trace:new") {

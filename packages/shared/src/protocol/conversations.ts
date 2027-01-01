@@ -102,7 +102,7 @@ export interface MessageDto {
   readonly request?: MessageRequestDto | undefined;
   /** On the owner's decision of such a request: which one, and what came of it. */
   readonly request_decision?: RequestDecisionDto | undefined;
-  /** On a `by_server` event card settled by a panel (`panels.ts`), including retired `pier discuss` ones: its provenance and model results. */
+  /** On a `by_server` event card settled by a panel (`panels.ts`): its provenance and model results. */
   readonly panel?: PanelConclusionDto | undefined;
 }
 

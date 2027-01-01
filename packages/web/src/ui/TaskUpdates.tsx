@@ -49,6 +49,9 @@ export function useActivityFold(onResize: () => void, { initiallyExpanded = fals
   return { expanded, toggle, anchor };
 }
 
+/** An approval asked, and what it was decided with. */
+const DECIDES: ReadonlySet<TaskWait["kind"]> = new Set(["approval", "approved", "declined"]);
+
 const DONE_TEXT = "text-emerald-800 dark:text-emerald-300";
 const QUIET_TEXT = "text-ink-600 dark:text-ink-300";
 
@@ -128,7 +131,7 @@ export function TaskUpdate({
         )}
         {expanded && detail !== undefined && (
           <div className="mt-1 min-w-0 break-words text-sm text-ink-900 dark:text-ink-100">
-            <Markdown text={detail} />
+            <Markdown text={detail} asWritten={parsed.projectedWaitingOn === "approval"} />
             {parsed.where !== undefined && <p className={`mt-1 text-xs ${QUIET_TEXT}`}>{parsed.where}</p>}
           </div>
         )}
@@ -463,7 +466,7 @@ function ExchangeOutcome({ askedAt, whom, handoff, rowRef, onResize }: {
         </p>
         {words !== "" && (
           <div className="mt-1 font-reading text-sm text-ink-900 dark:text-ink-100">
-            <CollapsibleMessageBody text={words} mentions={undefined} collapsible rowRef={rowRef} onUserResize={onResize} />
+            <CollapsibleMessageBody text={words} asWritten={DECIDES.has(kind)} mentions={undefined} collapsible rowRef={rowRef} onUserResize={onResize} />
           </div>
         )}
       </div>
@@ -575,7 +578,7 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
       {answers && !(questions && expanded) && <AnswerList answers={answers} />}
       {showText && (
         <div className={`mt-0.5 font-reading text-sm ${isReplyKind(kind) ? "text-ink-900 dark:text-ink-100" : "text-ink-800 dark:text-ink-200"}`}>
-          <CollapsibleMessageBody text={text} mentions={undefined} collapsible rowRef={rowRef} onUserResize={onResize} />
+          <CollapsibleMessageBody text={text} asWritten={DECIDES.has(kind)} mentions={undefined} collapsible rowRef={rowRef} onUserResize={onResize} />
         </div>
       )}
       {questions && expanded && <EarlierQuestions questions={questions} answers={answers} />}

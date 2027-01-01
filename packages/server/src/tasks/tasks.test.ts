@@ -69,6 +69,9 @@ const refs = (tasks: readonly { ref: string }[]) => tasks.map((task) => task.ref
 const events = async (task: TaskDto) =>
   (await messagesOf(database.db, task.workroom_conversation_id)).map((message) => [message.kind, message.content]);
 
+/** What an answer or a decision that ends a Task's wait is kept as (taskChange.ts), beside how it settled what was asked. */
+const backToWork = { status: { from: "waiting", to: "in_progress" }, asks_ended: [expect.any(Number) as number] };
+
 describe("a new Task", () => {
   it("gets the next number, starts as todo with nobody on it, and is seen by everyone when it has no Home", async () => {
     const { owner, agent } = await seed();
@@ -596,7 +599,13 @@ describe("whom a Task waits for, and approving or declining it", () => {
       .select({ metadata: messages.metadata })
       .from(messages)
       .where(and(eq(messages.conversationId, task.workroom_conversation_id), or(like(messages.content, "approved%"), like(messages.content, "declined%"))));
-    expect(metadata.map((row) => row.metadata)).toEqual([1, 2, 3].map(() => ({ wakes_assignee: true, answers: expect.any(String) as string })));
+    expect(metadata.map((row) => row.metadata)).toEqual(
+      [{ as: "declined", words: "Rebase instead." }, { as: "approved", words: "Only this once." }, { as: "approved" }].map((settled) => ({
+        wakes_assignee: true,
+        answers: expect.any(String) as string,
+        task_change: { ...backToWork, settled },
+      })),
+    );
   });
 
   it("is answered in words by the owner to discuss it first: nothing approved, no decision, and only the request named", async () => {
@@ -634,7 +643,11 @@ describe("whom a Task waits for, and approving or declining it", () => {
       request: `${task.ref}:${requestSeq}`,
     });
     const [wakes] = await database.db.select({ metadata: messages.metadata }).from(messages).where(eq(messages.content, said));
-    expect(wakes?.metadata).toEqual({ wakes_assignee: true, answers: expect.any(String) as string });
+    expect(wakes?.metadata).toEqual({
+      wakes_assignee: true,
+      answers: expect.any(String) as string,
+      task_change: { ...backToWork, settled: { as: "answered", words: "Why a migration? Let's talk first." } },
+    });
     // Nothing waits any more: neither approving nor answering again finds a request.
     expect((await api.decideTask(owner, task.ref, "approve", { waiting_event_id: again.waiting_event_id })).status).toBe(409);
     expect(await answer(owner, { waiting_event_id: again.waiting_event_id })).toEqual([409, "TASK_CONFLICT"]);
@@ -996,7 +1009,7 @@ describe("an answer asked of another agent", () => {
       .select({ metadata: messages.metadata })
       .from(messages)
       .where(and(eq(messages.conversationId, task.workroom_conversation_id), like(messages.content, "answered:%")));
-    expect(metadata?.metadata).toEqual({ wakes_assignee: true, answers: expect.any(String) as string });
+    expect(metadata?.metadata).toEqual({ wakes_assignee: true, answers: expect.any(String) as string, task_change: { ...backToWork, settled: { as: "answered", words: "Yes." } } });
     // Answered once, it waits for nothing.
     expect(await answer(reviewer, { answer: "Yes." }, await seenAll())).toEqual([409, "TASK_CONFLICT"]);
 
@@ -1122,7 +1135,8 @@ describe("what a Task needs done first", () => {
         .select({ metadata: messages.metadata })
         .from(messages)
         .where(and(eq(messages.conversationId, task.workroom_conversation_id), eq(messages.content, said?.content ?? "")));
-      expect(record?.metadata).toEqual({ wakes_assignee: true, answers: asked.waiting_event_id });
+      const settled = waitingOn === "answer" ? { as: "answered", words: "Yes, merge it." } : { as: "approved" };
+      expect(record?.metadata).toEqual({ wakes_assignee: true, answers: asked.waiting_event_id, task_change: { ...backToWork, settled } });
       expect((await findNeeds(database.db, 4)).some((need) => need.agentId === agent.id && need.conversationId === task.workroom_conversation_id)).toBe(true);
       // The card is answered: it is not answered twice.
       const again =
@@ -1651,7 +1665,9 @@ const worktreeOf = (task: TaskDto, repo = "/home/luo/code/app") => ({
 const toSettle = async (workspace: Workspace) => (await workspacesToSettle(database.db, [workspace.runnerId])).map(({ frame }) => frame);
 const settled = (workspace: Workspace, task: TaskDto, outcome: "removed" | "kept", reason?: string, runnerId = workspace.runnerId) =>
   inTx((tx) => workspaceSettled(tx, runnerId, { type: "workspace:settled", task_ref: task.ref, path: worktreeOf(task).path, outcome, reason }));
-const shownWorkspaces = async (caller: Caller, task: TaskDto) => (await api.task(caller, task.ref)).body.task.workspaces;
+/** Without the computer each is on, which is looked at where one is recorded. */
+const shownWorkspaces = async (caller: Caller, task: TaskDto) =>
+  (await api.task(caller, task.ref)).body.task.workspaces.map(({ repo_path, path, branch }) => ({ repo_path, path, branch }));
 const unreadIn = async (caller: Caller, task: TaskDto) =>
   (await api.inbox(caller)).body.entries.find((entry) => entry.conversation.target === task.ref)?.unread ?? 0;
 
@@ -1666,7 +1682,7 @@ describe("where a Task's code is worked on", () => {
     const recorded = await api.recordWorkspace(run.asRun, task.ref, worktreeOf(task));
 
     expect(recorded.status, JSON.stringify(recorded.body)).toBe(200);
-    expect(recorded.body.task.workspaces).toEqual([worktreeOf(task)]);
+    expect(recorded.body.task.workspaces).toEqual([{ ...worktreeOf(task), computer: `laptop-${workspace.owner.handle}` }]);
     expect(changed).toEqual([task.ref]);
     expect((await events(task)).at(-1)).toEqual([
       "event",

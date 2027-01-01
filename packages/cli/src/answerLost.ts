@@ -56,6 +56,9 @@ export function whereToLook(command: string, args: readonly string[]): string | 
       return args.length < 2 ? undefined : "pier channels";
     case "bg":
       return verb === "list" ? undefined : "pier bg list";
+    case "exec":
+      // The ones still at work are listed with where they were called from.
+      return args.length === 0 ? undefined : "pier runs";
     case "runs":
       return verb === "stop" ? "pier runs" : verb === "ask" ? null : undefined;
     case "watch":

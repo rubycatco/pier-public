@@ -149,6 +149,9 @@ function remoteMemory(handle: string, directory: string, ask: (call: ProcessCall
     },
     // Told in the hello, never asked.
     turnGoesOn: () => Promise.resolve(),
+    // The daemon's own to do, before a Run starts and between turns.
+    takeIn: () => Promise.resolve(),
+    giveRecorded: () => Promise.resolve(),
     takeMaintenance: async (sessionId): Promise<MaintenanceNote | undefined> => {
       const found = (await memory("takeMaintenance", sessionId)) as { text: string; note: string } | null;
       if (found === null) return undefined;

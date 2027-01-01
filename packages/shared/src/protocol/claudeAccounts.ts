@@ -126,10 +126,15 @@ export interface RunnerClaudeAccountsDto {
 }
 
 /**
- * The `error_class` of a Run or review not started because the account it was to use is not the one signed in there now,
- * or could not be confirmed. Nothing ran.
+ * The `error_class` of a Run or review not started because the account it was to use cannot be used there now: somebody
+ * else or nobody is signed in, a key comes before it, or its folder is gone. Nothing ran.
  */
 export const CLAUDE_ACCOUNT_CHANGED = "account_changed";
+/**
+ * The `error_class` of a Run or review not started because Claude Code did not say who is signed in, as on a busy computer,
+ * be it to the account it was to use or to the one its session is on. Nothing ran, and nothing is known against either.
+ */
+export const CLAUDE_ACCOUNT_UNCONFIRMED = "account_unconfirmed";
 /**
  * The `error_class` of a Run whose session of another account (`RunStartFrame.resume_account`) could not be gone on with.
  * Nothing ran, and the daemon began no new session by itself: only the server can put together what a new one has to be told.

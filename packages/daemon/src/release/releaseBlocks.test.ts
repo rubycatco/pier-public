@@ -88,7 +88,7 @@ Before: Pier server v1.1.0 (aaaaaaa) · daemon and CLI 0.1.0+dddddddddddd
     const shown = block.split("\n").filter((line) => line.startsWith("[#")).length;
     expect(shown).toBeGreaterThan(0);
     expect(block).toContain(
-      `\n[and ${50 - shown} more: curl -s -H "Authorization: Bearer $PIER_RUN_TOKEN" "$PIER_PROXY_URL/api/changelog?since=${A}&audience=agent"]\n`,
+      `\n[and ${50 - shown} more: curl -s -H "@$PIER_STATE_DIR/authorization" "$PIER_PROXY_URL/api/changelog?since=${A}&audience=agent"]\n`,
     );
   });
 

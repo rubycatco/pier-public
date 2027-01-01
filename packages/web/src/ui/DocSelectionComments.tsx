@@ -6,9 +6,9 @@ import { BOTTOM_SHEET, SURFACE } from "@pier/design/kit";
 
 import { hasDocCommentText } from "../docs/docCommentDrafts.ts";
 import { docSelectionOffer, placeBesideAnchor, placeBlockComment, type Box, type PopoverPlacement } from "../docs/docCommentPopup.ts";
-import type { Span } from "../docs/docBlocks.ts";
+import type { Span } from "@pier/editor/docBlocks";
 import { checkQuote, type QuoteCheck } from "../docs/docPage.ts";
-import type { Format } from "../docs/liveWrite.ts";
+import type { Format } from "@pier/editor/liveWrite";
 import type { DocOutline } from "../docs/toc.ts";
 import type { DocPassage } from "../tasks/docTaskSource.ts";
 import { DocBlockActions, type BlockControls } from "./DocBlockActions.tsx";

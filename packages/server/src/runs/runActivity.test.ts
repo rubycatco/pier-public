@@ -205,6 +205,8 @@ describe("live Run activity across orchestrator, /api/runs and /api/tasks", () =
       activity: "Running pnpm test",
       last_activity_at: "2026-12-06T17:00:26.000Z",
       started_at: "2026-12-06T17:00:00.000Z",
+      model: null,
+      ending: false,
     });
 
     // Finishing the turn clears the step, and a late `run:event` arriving while idle cannot bring it back.

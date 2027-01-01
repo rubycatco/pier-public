@@ -1,6 +1,6 @@
 /**
  * What was approved or declined on a Task, in its panel (T-2417): one line for each however long the request was, opened
- * in its place to all of it as Markdown, by pointer and by keyboard, in the side pane, on the Task's page and on a phone.
+ * in its place to all of it as it was written, by pointer and by keyboard, in the side pane, on the Task's page and on a phone.
  */
 
 import type { Page } from "playwright";
@@ -30,7 +30,7 @@ const lines = (page: Page) => page.getByRole("list", { name: "Decisions" }).loca
 const heights = (page: Page) => lines(page).evaluateAll((all) => all.map((each) => each.getBoundingClientRect().height));
 
 describeWeb("Decisions on a Task (T-2417)", () => {
-  it("shows a long request on one line and opens it as Markdown, with what was added", { timeout: 60_000 }, async ({
+  it("shows a long request on one line and opens it as it was written, with what was added", { timeout: 60_000 }, async ({
     web: { api, browser, server, signIn, workspace: { agent, owner } },
   }) => {
     const ref = await newTask(api, agent);
@@ -53,11 +53,13 @@ describeWeb("Decisions on a Task (T-2417)", () => {
         const button = declined.getByRole("button", { expanded: false });
         await button.press("Enter");
         const details = declined.locator("[data-decision-details]");
-        await details.getByText("What it cannot do:", { exact: true }).waitFor();
-        expect(await details.locator("strong").allTextContents()).toEqual(["What it allows:", "What it cannot do:", "Way back:", "a week"]);
-        expect(await details.locator("li").count()).toBe(3);
-        expect(await details.innerText()).not.toContain("**");
-        expect(await details.innerText()).toContain(`${owner.handle} added`);
+        // What was decided on is on record as it was seen, marks included (T-2710), and so is what was added.
+        await details.getByText("- **What it cannot do:** nothing goes to production").waitFor();
+        expect(await details.locator("strong, li").count()).toBe(0);
+        const shown = (await details.innerText()).replaceAll("\u00a0", " ");
+        for (const line of LONG.split("\n").filter(Boolean)) expect(shown).toContain(line);
+        expect(shown).toContain("Keep it for **a week**.");
+        expect(shown).toContain(`${owner.handle} added`);
         // The other one stays as it was, and the same key closes this one again.
         expect(await approved.locator("[data-decision-details]").count()).toBe(0);
         await declined.getByRole("button", { expanded: true }).press("Enter");

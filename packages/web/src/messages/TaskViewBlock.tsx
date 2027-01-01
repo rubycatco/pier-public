@@ -47,7 +47,7 @@ function LiveView({
   return (
     <figure className="task-view" data-task-view-block>
       <div className={`${SEGMENT_GROUP} mb-1.5`} role="group" aria-label="Show Task view as">
-        {/* Labels drawn from data-label (index.css), as an html block's: text here would be part of the block when a passage of its source is quoted. */}
+        {/* Labels drawn from data-label (prose.css), as an html block's: text here would be part of the block when a passage of its source is quoted. */}
         <button type="button" aria-label="Live" data-label="Live" aria-pressed={!showSource} className={`html-block-mode ${segmentClass(!showSource)}`} onClick={() => onShowSource(false)} />
         <button type="button" aria-label="Source" data-label="Source" aria-pressed={showSource} className={`html-block-mode ${segmentClass(showSource)}`} onClick={() => onShowSource(true)} />
       </div>

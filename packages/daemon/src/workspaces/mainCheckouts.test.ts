@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -44,6 +44,14 @@ async function pushed(file: string, content: string): Promise<string> {
   const tip = await commitFile(elsewhere, file, content);
   await git(elsewhere, "push", "--quiet", "origin", "main");
   return tip;
+}
+
+/** The same for a symbolic link. */
+async function pushedLink(link: string, target: string): Promise<void> {
+  await symlink(target, join(elsewhere, link));
+  await git(elsewhere, "add", link);
+  await git(elsewhere, "commit", "--quiet", "-m", `link ${link}`);
+  await git(elsewhere, "push", "--quiet", "origin", "main");
 }
 
 /** All of the main checkout that a fast-forward would change, and how git sees it. */
@@ -114,6 +122,8 @@ describe("the main checkout of a repository kept from Runs, moved on (T-1258)", 
     ),
     ["with a commit origin has not", () => commitFile(repo, "local.txt", "mine\n")],
     ["when moving on would change .pier/worktree-setup", () => pushed(".pier/worktree-setup", "#!/bin/sh\necho set up\n")],
+    ["when moving on would put a link in place of .pier", () => pushedLink(".pier", "src")],
+    ["when moving on would bring .Pier/worktree-setup", () => pushed(".Pier/worktree-setup", "#!/bin/sh\necho set up\n")],
   ];
   for (const [situation, arrange] of leaving) {
     it(`is left as it is ${situation}`, async () => {

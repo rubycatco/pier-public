@@ -16,15 +16,18 @@ import {
   reopenTaskBodySchema,
   taskAnswerBodySchema,
   taskDecisionBodySchema,
+  taskModelsQuerySchema,
   updateTaskBodySchema,
 } from "@pier/shared/core";
-import { SEEN_MESSAGE_IDS_HEADER, SEEN_UP_TO_SEQ_HEADER, type TaskResponse } from "@pier/shared/protocol";
+import { SEEN_MESSAGE_IDS_HEADER, SEEN_UP_TO_SEQ_HEADER, type TaskModelsResponse, type TaskResponse } from "@pier/shared/protocol";
 
 import type { DbPool } from "../db/client.ts";
 import { docChangesOfTask } from "../docs/docChanges.ts";
+import { computerOfTask } from "../runs/taskComputer.ts";
 import { toMessageDto } from "../messages/queries.ts";
 import { AnswerNotTakenUpError, recordRefusal } from "../tasks/answerTakenUp.ts";
 import { answerTask } from "../tasks/answerTask.ts";
+import { modelsToChoose } from "../tasks/chooseModel.ts";
 import { createTask } from "../tasks/createTask.ts";
 import { decideTask } from "../tasks/decideTask.ts";
 import { listTasks } from "../tasks/listTasks.ts";
@@ -56,6 +59,7 @@ export function serveTasks(
     onRunEnded,
     onActorsChanged,
     notWokenBy,
+    wakeDepthLimit,
   }: {
     readonly db: DbPool;
     readonly now: () => Date;
@@ -71,6 +75,7 @@ export function serveTasks(
     readonly onActorsChanged: AppDependencies["onActorsChanged"];
     /** `not_woken` for an answer: see `createApp`. */
     readonly notWokenBy: DocsRoutesOptions["notWokenBy"];
+    readonly wakeDepthLimit: number;
   },
 ): void {
   app.get("/api/tasks", async (c) => {
@@ -106,11 +111,19 @@ export function serveTasks(
     return c.json(response, 201);
   });
 
+  // What a Task, or one that is to be made, may be written with. Asked when somebody is about to choose, as it is long.
+  app.get("/api/task-models", async (c) => {
+    const query = valid(parseWith(taskModelsQuerySchema, c.req.query()));
+    c.header("Cache-Control", "no-store");
+    return c.json((await db.transaction((tx) => modelsToChoose(tx, c.var.actor.id, query))) satisfies TaskModelsResponse);
+  });
+
   serveTaskTrends(app, { db, now }); // Before `/:ref`, which would take `day`.
   app.get("/api/tasks/:ref", async (c) => {
     const task = await getTask(db, c.var.actor.id, c.req.param("ref"), { runActivity, waitingWakes, releases: liveReleases() });
     const docChanges = await docChangesOfTask(db, c.var.actor.id, task.id);
-    const response: TaskResponse = { task: { ...task, ...(docChanges.length === 0 ? {} : { doc_changes: docChanges }) } };
+    const computer = await computerOfTask(db, task.id);
+    const response: TaskResponse = { task: { ...task, ...(docChanges.length === 0 ? {} : { doc_changes: docChanges }), ...(computer === undefined ? {} : { computer }) } };
     return c.json(response);
   });
 
@@ -120,7 +133,7 @@ export function serveTasks(
     const prs = body.status === "done" ? await checkPrsBeforeDone(db, taskPrs, c.var.actor, c.req.param("ref"), body.result) : undefined;
     const { change, notWoken } = await db
       .transaction(async (tx) => {
-        const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs });
+        const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs, wakeDepthLimit });
         return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
       })
       .catch(async (error: unknown) => {

@@ -13,6 +13,7 @@ import { isRootOfConversation, root } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockChannelArchiveShared } from "../db/locks.ts";
 import { actors, conversations, messages, tasks } from "../db/schema.ts";
+import { choiceIn, sameModel, taskModelColumns, workroomLeftBy, type TaskModel } from "../tasks/taskModel.ts";
 import { carriedBy, type Delivery } from "./composeDelivery.ts";
 import { deliverySeqOf } from "./runLifecycle.ts";
 
@@ -72,7 +73,21 @@ export async function stillPicks(tx: DbTx, agentId: string, picked: readonly Cla
   return agent !== undefined && isDeepStrictEqual(agent.picked, picked);
 }
 
-/** What a Run for the Task depends on: whose it is and how far it is. Locked as `updateTask` locks it, when asked to. */
+/** Whether a Run may still be given more: one for a Task has to be on the model chosen for it now. With its row locked, as a change of that locks it. */
+export const stillWrites = async (tx: DbTx, runId: string): Promise<boolean> => (await workroomLeftBy(tx, runId)) === undefined;
+
+/**
+ * Whether the Task still stands as it was read, with the choice of model a Run for it was put together with. The choice is
+ * compared on its own: it may have changed between the start of the pass and that first look at the Task.
+ */
+export function standsAs(current: TaskAsItStands | undefined, read: TaskAsItStands, chosen: TaskModel | null): current is TaskAsItStands {
+  if (current === undefined || current.status !== read.status || current.assigneeId !== read.assigneeId || current.updatedAt.getTime() !== read.updatedAt.getTime()) return false;
+  const choice = choiceIn(current.model);
+  return choice === null || chosen === null ? choice === chosen : sameModel(choice, chosen);
+}
+export type TaskAsItStands = NonNullable<Awaited<ReturnType<typeof taskAsItStands>>>;
+
+/** What a Run for the Task depends on: whose it is, how far it is and what it is written with. Locked as `updateTask` locks it, when asked to. */
 export async function taskAsItStands(executor: DbPool | DbTx, taskId: string, { lock = false } = {}) {
   const query = executor
     .select({
@@ -82,6 +97,7 @@ export async function taskAsItStands(executor: DbPool | DbTx, taskId: string, { 
       assigneeId: tasks.assigneeId,
       updatedAt: tasks.updatedAt,
       labels: tasks.labels,
+      model: taskModelColumns,
     })
     .from(tasks)
     .where(eq(tasks.id, taskId));

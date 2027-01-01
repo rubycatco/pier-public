@@ -10,6 +10,9 @@
  * Reopening (`pier task reopen`, `reopening`) moves a closed Task back to `todo` and writes what is asked now in its
  * workroom in the same transaction, waking the assignee unless the request comes from its own Run.
  *
+ * The model it is written with (taskModel.ts) is changed by its assignee or the owner. That is always heard by whoever has
+ * the Task, also when its own Run changed it: the event is what the next Run, on the other model, is started for.
+ *
  * Becoming `done` needs the Task's pull requests merged when it has worktrees (taskPrs.ts), and, for an agent, what a
  * person chose on a question card taken up (answerTakenUp.ts); every way of making a Task done comes through here.
  */
@@ -46,7 +49,10 @@ import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { askToMerge, listedAnswers, listedAnswersRefusal, mergedAnswer, mergedAnswerRefusal } from "./listedAnswers.ts";
 import { refuseUntakenAnswer } from "./answerTakenUp.ts";
 import { dropRetriesOfTask, endRun, givenOnTask, type EndedRun } from "../runs/runLifecycle.ts";
-import { WAKES_ASSIGNEE } from "../runs/wake.ts";
+import { refuseOutOfReach } from "../runs/placement.ts";
+import { DEFAULT_WAKE_DEPTH_LIMIT, MODEL_CHANGED, taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
+import { ASSIGNEES_MODEL, chooseModel, refuseOwnWhereMissing, refuseUnoffered } from "./chooseModel.ts";
+import { ASKED_BY_RUN_KEY, askedByRun, choiceIn, fullNamesOf, sameModel, type TaskModel } from "./taskModel.ts";
 import type { ShownByDependents } from "./changedTasks.ts";
 import { addDependencies, dependencyIdsOf, removeDependencies, tasksNoLongerHeldUp } from "./dependencies.ts";
 import { enqueueTaskPush } from "../push/queue.ts";
@@ -66,6 +72,7 @@ import {
 } from "./waitingOptions.ts";
 import { ANSWERS_KEY, askLabel, foremostAsk, openAsksOf, OTHERS_OPEN_KEY, WAITING_NOTE_KEY, WAITING_ON_KEY, waitsSince, WAITS_SINCE_KEY, type OpenAsk } from "./asks.ts";
 import { endedByHandOn, keepWhatWasAsked, saysAnAsk, whatIsAsked } from "./severalAsks.ts";
+import { asksEnded, TASK_CHANGE_KEY, type EventChange, type Settled } from "./taskChange.ts";
 import type { DocChange } from "../docs/changeDoc.ts";
 import { putDocChangesUnder } from "../docs/docChanges.ts";
 import { heldActionOfEvent, prepareAction, sameHeldAction, WAITING_ACTION_KEY, type PreparedAction } from "./waitingAction.ts";
@@ -133,18 +140,19 @@ export async function updateTask(
      */
     readonly answering?: boolean;
     /**
-     * The one thing the change answers or decides, of what the Task asks (`answerTask`, `decideTask`). What else it asks
-     * stays open, and the Task waiting with it.
+     * The one thing the change answers or decides, of what the Task asks (`answerTask`, `decideTask`), and how. What else
+     * it asks stays open, and the Task waiting with it.
      */
-    readonly settles?: OpenAsk;
+    readonly settles?: Settled & { readonly ask: OpenAsk };
     /**
      * What the daemons holding the Task's worktrees said of its pull requests, read just before (`taskPrs.ts`).
      * A change that makes the Task done is refused while one of them is open, or when they could not be read.
      */
     readonly prs?: PrCheck | undefined;
+    readonly wakeDepthLimit?: number | undefined;
   } = {},
 ): Promise<TaskChange> {
-  const { lead, reopening, answering = false, settles, prs } = options;
+  const { lead, reopening, answering = false, settles, prs, wakeDepthLimit = DEFAULT_WAKE_DEPTH_LIMIT } = options;
   // The Task's row is locked until commit: two changes to one Task happen one after the other.
   // Not `FOR UPDATE`: that would also keep others from adding a dependency on this Task, whose
   // foreign key only needs the row to stay, and two Tasks made to depend on each other at the
@@ -180,11 +188,15 @@ export async function updateTask(
   }
   // People hand Tasks around and move them along. An agent leaves a Task that is someone else's
   // where it is and whose it is, whatever its status: taking one that is only waiting to be
-  // started would be taking it all the same.
+  // started would be taking it all the same. So it does what the Task asks, its result and what it
+  // needs first: an answer or an approval goes to whoever has the Task, for what they asked.
   const anothers = !answering && actor.kind === "agent" && task.assigneeId !== null && task.assigneeId !== actor.id;
   const refuseAnothers = (): never => {
     throw new TaskConflictError(`${ref} is someone else's (${spoken(task.status)}). Ask them, or a person, to hand it over.`);
   };
+  const saysWhatItAsks = saysAnAsk(body);
+  // Also when the status asked for is the one it has: an agent that lost the race for a Task must hear that it did.
+  if (anothers && (body.status !== undefined || saysWhatItAsks || body.result !== undefined || body.remove_dependencies !== undefined)) refuseAnothers();
 
   // --- What must be done first ---
   const toAdd = await tasksNamed(tx, actor.id, body.add_dependencies ?? []);
@@ -220,16 +232,13 @@ export async function updateTask(
 
   // --- What it asks already (asks.ts), each of which ends on its own (severalAsks.ts) ---
   const open = task.status === "waiting" ? ((await openAsksOf(tx, [task.id])).get(task.id) ?? []) : [];
-  const settled = open.filter((ask) => settles !== undefined && ask.eventId === settles.eventId);
+  const settled = open.filter((ask) => settles !== undefined && ask.eventId === settles.ask.eventId);
   const endedAlone = settled.length > 0 ? settled : assigneeId !== task.assigneeId ? endedByHandOn(open, assigneeId) : [];
   const stillOpen = open.filter((ask) => !endedAlone.includes(ask));
-  const saysWhatItAsks = saysAnAsk(body);
 
   // --- How far it is ---
   const endsTheWait = open.length > 0 && stillOpen.length === 0 && !saysWhatItAsks;
   const status = settled.length > 0 && stillOpen.length > 0 ? task.status : (body.status ?? (endsTheWait ? "in_progress" : task.status));
-  // Also when the status asked for is the one it has: an agent that lost the race for a Task must hear that it did.
-  if (body.status !== undefined && anothers) refuseAnothers();
   if (status !== task.status) {
     if (!TASK_TRANSITIONS[task.status].includes(status)) {
       throw new TaskConflictError(
@@ -266,7 +275,7 @@ export async function updateTask(
 
   // --- Its pull requests: a Task is done once its work is merged (T-39), and keeps those that were (T-108) ---
   let mergedPrs = task.mergedPrs;
-  let mergedNow = false;
+  let newlyMerged: typeof mergedPrs = [];
   if (status === "done" && task.status !== "done") {
     const held = await tx
       .select({ runnerId: taskWorkspaces.runnerId, repoPath: taskWorkspaces.repoPath })
@@ -295,14 +304,13 @@ export async function updateTask(
       if (check.kind === "not_checked") changes.push(`its pull requests were not checked: ${check.reason}`);
       const found = check.merged ?? [];
       const known = new Set(mergedPrs.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`));
-      const newlyMerged = found.filter((pr) => !known.has(`${pr.repo.toLowerCase()}#${pr.number}`));
+      newlyMerged = withMerged([], found.filter((pr) => !known.has(`${pr.repo.toLowerCase()}#${pr.number}`)));
       mergedPrs = withMerged(mergedPrs, found, new Date().toISOString());
-      mergedNow = newlyMerged.length > 0;
-      if (newlyMerged.length > 0) changes.push(`merged: ${withMerged([], newlyMerged).map(describeMerged).join(", ")}`);
+      if (newlyMerged.length > 0) changes.push(`merged: ${newlyMerged.map(describeMerged).join(", ")}`);
       if ((check.unread ?? []).length > 0) changes.push(`its merged pull requests were not all recorded: ${(check.unread ?? []).join("; ")}`);
     }
     // --- And what a person chose on a question card is taken up, when an agent closes it (T-1341, a trial) ---
-    if (actor.kind === "agent" && !mergedNow) {
+    if (actor.kind === "agent" && newlyMerged.length === 0) {
       await refuseUntakenAnswer(tx, actor, { id: task.id, number: task.taskNumber, workroomId: task.workroomConversationId }, body.result ?? task.result?.summary ?? null);
     }
   }
@@ -467,6 +475,29 @@ export async function updateTask(
   });
   if (JSON.stringify(labels) !== JSON.stringify(task.labels)) changes.push(LABELS_CHANGED);
 
+  // --- What it is written with: by the labels and the assignee it has from now on ---
+  const hadModel = choiceIn(task);
+  let model = hadModel;
+  if (body.model !== undefined) {
+    if (!(actor.kind === "human" ? isOwner(actor) : actor.id === task.assigneeId || actor.id === assigneeId)) {
+      throw new TaskConflictError(`Only whoever has ${ref}, or the owner, changes the model it is written with. Nothing was changed.`);
+    }
+    if (isClosed(status)) throw new TaskConflictError(`${ref} is ${spoken(status)}: nothing more is written for it. Reopen it first. Nothing was changed.`);
+    const chosen = body.model === null || body.model.trim().toLowerCase() === ASSIGNEES_MODEL ? null : body.model;
+    model = chosen === null ? null : await chooseModel(tx, ref, chosen, { id: task.id, labels }, assigneeId);
+    if (chosen === null && hadModel !== null) await refuseOwnWhereMissing(tx, ref, { id: task.id, labels }, assigneeId);
+  }
+  const modelChanged = model === null || hadModel === null ? model !== hadModel : !sameModel(model, hadModel);
+  if (modelChanged) {
+    // The next Run is started by the event: too many hops from a person's message, it would wake nobody, and nobody would go on.
+    const limit = taskWakeDepthLimit(wakeDepthLimit);
+    if (wakeDepthOf(actor, callersRun) >= limit) {
+      throw new TaskConflictError(`${ref} stays with the model it has: this is hop ${wakeDepthOf(actor, callersRun)} since a person's message, and from hop ${limit} on nothing agents do wakes an agent, so nobody would go on with it. A person's message starts the count over. Nothing was changed.`);
+    }
+    // The sentence stands after the name of whoever changed it.
+    changes.push(`chose ${model === null ? "the assignee's own model" : await calledNow(tx, model)} to write this Task from now on`);
+  }
+
   if (changes.length === 0) return { task: await getTask(tx, actor.id, task.id), unblockedWorkroomIds: [] };
 
   // An archived agent has no open Task and answers for none (actors/agentArchive.ts): whether the request names it,
@@ -476,6 +507,11 @@ export async function updateTask(
     isClosed(status) ? [assigneeId === task.assigneeId ? null : assigneeId] : [assigneeId, waitingForId],
     () => `it cannot have ${ref} or be asked to answer for it`,
   );
+  // Whoever has it from now on, given it or claiming it, can go on with it where its worktree is.
+  if (assigneeId !== null && assigneeId !== task.assigneeId && !isClosed(status)) {
+    await refuseOutOfReach(tx, { ...task, labels }, assigneeId, model);
+    if (model !== null) await refuseUnoffered(tx, ref, model, { id: task.id, labels }, assigneeId);
+  }
 
   // Asked while it waits already, it goes on with the wait it is in.
   const waitedSince = asksAnew && task.status === "waiting" ? await waitsSince(tx, task.id) : undefined;
@@ -491,6 +527,9 @@ export async function updateTask(
       // Set to the event below when that asks it.
       waitingEventId: keptForemost !== undefined ? keptForemost.eventId : status === "waiting" && !asksAnew ? task.waitingEventId : null,
       assigneeId,
+      runtime: model?.runtime ?? null,
+      model: model?.model ?? null,
+      effort: model?.effort ?? null,
       labels,
       result,
       mergedPrs,
@@ -525,6 +564,14 @@ export async function updateTask(
     stoppedPanelRuns = await cancelRunningPanelsOfClosedTask(tx, task.id, new Date());
   }
 
+  // What the sentence says, for the server to read (taskChange.ts). Always there, or the sentence would be read instead.
+  const recordedChange: EventChange = {
+    ...(status === task.status ? {} : { status: { from: task.status, to: status } }),
+    ...(settles === undefined ? {} : { settled: { as: settles.as, words: settles.words } }),
+    ...asksEnded(open, others),
+    ...(newlyMerged.length === 0 ? {} : { merged: newlyMerged.map((pr) => `${pr.repo}#${pr.number}`) }),
+  };
+
   const wakeDepth = wakeDepthOf(actor, callersRun);
   const unblocked = status === "done" && task.status !== "done" ? await tasksNoLongerHeldUp(tx, task.id) : [];
   // Where the Task came from hears when it asks a person something. What one agent asks another is between them, in the
@@ -555,10 +602,12 @@ export async function updateTask(
     kind: "event",
     content: changes.join("; "),
     // The Task's own Run knows what it did; whom it gave the Task to does not (T-1770). Anyone else's change is for
-    // whoever has the Task to hear of, unless it is only bookkeeping.
+    // whoever has the Task to hear of, unless it is only bookkeeping. On another model, whoever goes on is another session.
     metadata: {
-      ...((fromItsOwnRun && (assigneeId === null || assigneeId === actor.id)) || changes.every((change) => change === LABELS_CHANGED) ? {} : WAKES_ASSIGNEE),
+      ...((fromItsOwnRun && !modelChanged && (assigneeId === null || assigneeId === actor.id)) || changes.every((change) => change === LABELS_CHANGED) ? {} : WAKES_ASSIGNEE),
+      ...(modelChanged ? MODEL_CHANGED : {}),
       ...(!isClosed(task.status) && isClosed(status) ? CLOSES_TASK : {}),
+      [TASK_CHANGE_KEY]: recordedChange,
       // What was offered with the question, with the event that asks it.
       ...(asksAnew && waitingOptions.length > 0 ? { [WAITING_OPTIONS_KEY]: waitingOptions } : {}),
       ...(asksAnew && waitingQuestions.length > 0 ? { [WAITING_QUESTIONS_KEY]: waitingQuestions } : {}),
@@ -566,10 +615,12 @@ export async function updateTask(
       ...(asksAnew && action !== undefined ? { [WAITING_ACTION_KEY]: action.held } : {}),
       // Whom the event asks, so that the question is on record as owed by them (obligations/owedBy.ts).
       ...(asksAnew && waitsForSomeone && waitingForId !== null ? { [ASKS_KEY]: waitingForId } : {}),
+      // And, for an approval, which Run asked it, on which model: two sessions may speak for one agent.
+      ...(asksAnew && waitingOn === "approval" && actor.run !== undefined ? { [ASKED_BY_RUN_KEY]: await askedByRun(tx, actor.run.id) } : {}),
       // And for what, so that it stands on its own beside whatever else the Task asks (asks.ts).
       ...(asksAnew && waitsForSomeone ? { [WAITING_ON_KEY]: waitingOn, [WAITING_NOTE_KEY]: waitingNote } : {}),
       ...(waitedSince === undefined ? {} : { [WAITS_SINCE_KEY]: waitedSince }),
-      ...(settles === undefined || settles.eventId === null ? {} : { [ANSWERS_KEY]: settles.eventId }),
+      ...(settles === undefined || settles.ask.eventId === null ? {} : { [ANSWERS_KEY]: settles.ask.eventId }),
       ...(settled.length > 0 && others.length > 0 ? { [OTHERS_OPEN_KEY]: true } : {}),
     },
     wakeDepth,
@@ -588,7 +639,7 @@ export async function updateTask(
       conversationId: other.workroomConversationId,
       senderId: actor.id,
       kind: "event",
-      // `taskFlow.ts` and the page (`followUps.ts`) read both sentences.
+      // The page (`followUps.ts`) reads both sentences.
       content: `${ref}, which this needed first, is done. ${other.status === "backlog" ? "This is still in the backlog: it is not picked up until it is moved to todo." : "Nothing holds this up now."}`,
       // Also when one agent has both Tasks: each has a session of its own.
       metadata: WAKES_ASSIGNEE,
@@ -661,6 +712,9 @@ export async function updateTask(
     ...(asksAnew && replaced?.seq != null ? { replacedAsk: replaced.seq } : {}),
   };
 }
+
+/** The chosen model as people are told it. */
+const calledNow = async (tx: DbTx, model: TaskModel): Promise<string> => (await fullNamesOf(tx, [model])).shown(model)?.name ?? model.model;
 
 /**
  * Says in the workroom what is asked of the Task now, as the message of whoever reopens it. Those it names

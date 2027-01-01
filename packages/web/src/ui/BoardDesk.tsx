@@ -27,6 +27,7 @@ import { BoardDependencies, DependencySummary } from "./BoardDependencies.tsx";
 import type { Dependencies } from "../tasks/boardDependencies.ts";
 import { BackgroundFold, ProcessHint } from "./BoardBackground.tsx";
 import { Card } from "./BoardCard.tsx";
+import { ModelName } from "./ModelName.tsx";
 import { LineAsks } from "./CardAsks.tsx";
 import { BackLaterFold, LaterFold } from "./BoardFolds.tsx";
 import { StillWhileScrolled } from "./StillWhileScrolled.tsx";
@@ -223,6 +224,9 @@ function WorkLine({ phone, card, ball: known, icon, selected, background, onSele
       <Working label={`@${ball.who ?? "an agent"} is working on ${task.ref}${phone ? `: ${ball.next}` : ""}`} />
     </span>
   );
+  const model = ball.kind === "working" ? card.activeRun?.model : undefined;
+  // The link of the row lies over it, as over the name before it.
+  const runs = model && <ModelName model={model} className="desk-model pointer-events-none ml-1.5 align-bottom" />;
   const row = `relative scroll-my-3 px-2 py-2 transition-colors has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-focus has-[[data-task-card]:focus-visible]:ring-inset ${tone}`;
   if (phone) {
     const step = phoneStep({ card, ball });
@@ -240,7 +244,7 @@ function WorkLine({ phone, card, ball: known, icon, selected, background, onSele
               <span className={TONE[ball.kind]}>Waiting for {who}</span>
             ) : (
               <>
-                {who}
+                {who}{runs}
                 {step.workingDots && <span className="ml-1.5 inline-flex align-middle">{working}</span>}
                 {step.caption && (
                   <>
@@ -277,7 +281,7 @@ function WorkLine({ phone, card, ball: known, icon, selected, background, onSele
           {next}
         </span>
         <span className="col-span-2 col-start-2 row-start-3 min-w-0 truncate text-xs text-ink-600 @3xl/desk:col-span-1 @3xl/desk:col-start-auto @3xl/desk:row-start-auto dark:text-ink-300">
-          {who}
+          {who}{runs}
           <span className="@3xl/desk:hidden">
             {" · "}
             <span className={`font-medium ${TONE[ball.kind]}`}>{waits}</span>
@@ -454,7 +458,9 @@ export function BoardDesk(props: DeskProps) {
   const nothingElse = desk.nobody.length === 0 && desk.work.length === 0 && desk.backLater.length === 0;
   return (
     // A floating Task pane lies over the desk, which keeps its width and layout (T-512); side by side, the desk narrows.
-    <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : props.review ? "review" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 max-sm:data-[board-view=overview]:px-2 data-[board-view=overview]:[overflow-anchor:none] @min-[40rem]:px-5 bg-paper data-[board-view=decisions]:bg-transparent dark:bg-ink-900 dark:data-[board-view=decisions]:bg-ink-900">
+    // `isolate` keeps what the lines raise (`z-index`) in the list's own layer. Without it WebKit can give each such part
+    // a layer of its own, a thousand and more, and an iPhone then draws a few frames a second while it scrolls (T-2614).
+    <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : props.review ? "review" : only === "requests" ? "decisions" : undefined} className="isolate min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 max-sm:data-[board-view=overview]:px-2 data-[board-view=overview]:[overflow-anchor:none] @min-[40rem]:px-5 bg-paper data-[board-view=decisions]:bg-transparent dark:bg-ink-900 dark:data-[board-view=decisions]:bg-ink-900">
       <StillWhileScrolled on={props.overview !== undefined} alone={props.alone} own={props.chosen} onDrawn={props.onDrawn} className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
         {props.overview ? (
           <>

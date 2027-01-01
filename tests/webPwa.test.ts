@@ -657,6 +657,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       // Manual tap focus + Home Screen PWA keyboard open (including WebKit bug 237851):
       // `visualViewport` fires `resize` when `height` shrinks from 844px to 520px while `offsetTop`
       // still reads 0, then mutates `offsetTop` to 324px after `resize` returns without firing `scroll`.
+      // On iOS `innerHeight` shrinks with it, which WebKit on a computer does not do (T-2666).
       await replyBox.click();
       expect((await page.evaluate('document.activeElement?.tagName ?? "BODY"')) as string).toBe("TEXTAREA");
       const openKeyboardMetrics = (await page.evaluate(`(async () => {
@@ -664,6 +665,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
         if (vv === null) throw new Error("visualViewport missing");
         Object.defineProperty(vv, "height", { value: 520, configurable: true });
         Object.defineProperty(vv, "offsetTop", { value: 0, configurable: true });
+        Object.defineProperty(window, "innerHeight", { value: 520, configurable: true });
         vv.dispatchEvent(new Event("resize"));
         // Mutate offsetTop asynchronously after resize without dispatching any scroll or second resize event.
         Object.defineProperty(vv, "offsetTop", { value: 324, configurable: true });
@@ -738,6 +740,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
         const vv = window.visualViewport;
         Object.defineProperty(vv, "height", { value: 844, configurable: true });
         Object.defineProperty(vv, "offsetTop", { value: 0, configurable: true });
+        Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
         vv.dispatchEvent(new Event("resize"));
         vv.dispatchEvent(new Event("scroll"));
 
@@ -825,6 +828,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
         const ta = document.querySelector('textarea[aria-label="Reply…"]');
         ta.focus();
         Object.defineProperty(vv, "height", { value: 520, configurable: true });
+        Object.defineProperty(window, "innerHeight", { value: 520, configurable: true });
         Object.defineProperty(vv, "offsetTop", { value: 324, configurable: true });
         vv.dispatchEvent(new Event("resize"));
         const whileFocusedOpen = document.documentElement.dataset.keyboardOpen;
@@ -844,6 +848,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
           bottomNavDisplay: bottomNav ? getComputedStyle(bottomNav).display : "missing",
         };
         Object.defineProperty(vv, "height", { value: 844, configurable: true });
+        Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
         Object.defineProperty(vv, "offsetTop", { value: 0, configurable: true });
         vv.dispatchEvent(new Event("resize"));
         return afterBlur;
@@ -873,17 +878,51 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
         const vv = window.visualViewport;
         Object.defineProperty(vv, "height", { value: 490, configurable: true });
         Object.defineProperty(vv, "offsetTop", { value: 0, configurable: true });
+        Object.defineProperty(window, "innerHeight", { value: 490, configurable: true });
         vv.dispatchEvent(new Event("resize"));
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const ta = document.querySelector("[data-composer-box] textarea");
         const scroller = document.querySelector("main [data-message-scroller]");
         return {
           textareaHeight: Math.round(ta.getBoundingClientRect().height),
+          textBelow: Math.round(ta.scrollHeight - ta.clientHeight - ta.scrollTop),
           scrollerHeight: Math.round(scroller.getBoundingClientRect().height),
         };
-      })()`)) as { textareaHeight: number; scrollerHeight: number };
+      })()`)) as { textareaHeight: number; textBelow: number; scrollerHeight: number };
       expect(keyboardContextMetrics.textareaHeight).toBeLessThanOrEqual(112);
+      // The last line, where the text is being written, is in sight in the lower box.
+      expect(keyboardContextMetrics.textBelow).toBeLessThanOrEqual(1);
       expect(keyboardContextMetrics.scrollerHeight).toBeGreaterThanOrEqual(240);
+
+      // The keyboard comes up with the cursor inside a line of that draft: the line is in sight, and the start stays put for whoever writes there.
+      const cursorInLine = (await page.evaluate(`(async () => {
+        const vv = window.visualViewport;
+        const ta = document.querySelector("[data-composer-box] textarea");
+        const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const keyboard = async (height) => {
+          Object.defineProperty(vv, "height", { value: height, configurable: true });
+          Object.defineProperty(window, "innerHeight", { value: height, configurable: true });
+          vv.dispatchEvent(new Event("resize"));
+          await frames();
+        };
+        const seen = [];
+        for (const line of [1, 7, 10]) {
+          await keyboard(844);
+          const at = ta.value.indexOf("L" + line) + 1;
+          ta.setSelectionRange(at, at);
+          ta.scrollTop = 0;
+          await keyboard(490);
+          const style = getComputedStyle(ta);
+          const top = parseFloat(style.paddingTop) + (line - 1) * parseFloat(style.lineHeight);
+          seen.push({ line, inSight: ta.scrollTop <= top && top + parseFloat(style.lineHeight) <= ta.scrollTop + ta.clientHeight, cursor: ta.selectionStart === at, atStart: ta.scrollTop === 0 });
+        }
+        return seen;
+      })()`)) as { line: number; inSight: boolean; cursor: boolean; atStart: boolean }[];
+      expect(cursorInLine).toEqual([
+        { line: 1, inSight: true, cursor: true, atStart: true },
+        { line: 7, inSight: true, cursor: true, atStart: false },
+        { line: 10, inSight: true, cursor: true, atStart: false },
+      ]);
 
       await composer.fill("Line 1\nLine 2\nLine 3\nLine 4 @");
       await page.evaluate(`(() => {
@@ -905,6 +944,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
         const vv = window.visualViewport;
         Object.defineProperty(vv, "height", { value: 844, configurable: true });
         Object.defineProperty(vv, "offsetTop", { value: 0, configurable: true });
+        Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
         vv.dispatchEvent(new Event("resize"));
         return result;
       })()`)) as { headerBottom: number; listboxTop: number; listboxHeight: number };
@@ -1020,6 +1060,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
         const vv = window.visualViewport;
         if (vv === null) throw new Error("visualViewport missing");
         Object.defineProperty(vv, "height", { value: 508, configurable: true });
+        Object.defineProperty(window, "innerHeight", { value: 508, configurable: true });
         Object.defineProperty(vv, "offsetTop", { value: 336, configurable: true });
         vv.dispatchEvent(new Event("resize"));
         vv.dispatchEvent(new Event("scroll"));

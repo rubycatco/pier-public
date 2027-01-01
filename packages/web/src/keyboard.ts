@@ -25,7 +25,6 @@ import {
   hashForTarget,
   placeFromHash,
   RUNS_HASH,
-  SAVED_HASH,
   threadOf,
 } from "./routes.ts";
 
@@ -362,7 +361,6 @@ export const GO_TO_KEYS: Readonly<Record<string, string>> = {
   q: DECISIONS_HASH,
   b: BOARD_HASH,
   d: DOCS_HASH,
-  s: SAVED_HASH,
   r: RUNS_HASH,
   a: ACTIVITY_HASH,
 };

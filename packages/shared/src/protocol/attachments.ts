@@ -23,9 +23,13 @@ export const attachmentPath = (id: string, filename: string): string => `${ATTAC
  */
 export const attachmentPreviewPath = (path: string): string => `${path.split(/[?#]/)[0] ?? path}?preview=1`;
 
-/** The id of the attachment a link points at: its path, alone or after any origin, or the id itself. */
+/**
+ * The id of the attachment a link points at: its path, alone or after any origin, or the id itself. The file name is one
+ * part of the path, as the server serves it. One that a browser would read as a step to another path (`..`, `%2e%2e`,
+ * a backslash) names no attachment: a page asks for these paths with the reader's session.
+ */
 export function attachmentIdOf(text: string): string | undefined {
-  const match = /^(?:[a-z][a-z0-9+.-]*:\/\/[^/]+)?(?:\/api\/attachments\/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/[^?#]*)?$/i.exec(
+  const match = /^(?:[a-z][a-z0-9+.-]*:\/\/[^/]+)?(?:\/api\/attachments\/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(?!(?:\.|%2e){1,2}$)[^/\\?#\p{Cc}]*)?$/iu.exec(
     text.trim(),
   );
   return match?.[1]?.toLowerCase();

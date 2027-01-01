@@ -34,6 +34,7 @@ import {
   type RunsLiveItemView,
 } from "../runs/runsView.ts";
 import { askEntry } from "../runs/sideQuestion.ts";
+import { ModelName } from "./ModelName.tsx";
 import { RuntimeIcon } from "./RuntimeIcon.tsx";
 import { ReturningBackLink } from "./ReturningBackLink.tsx";
 import { formatTime } from "../time.ts";
@@ -579,10 +580,12 @@ function RunRow({
       <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm break-words">
-            {run.runtime !== null && (
+            <Who handle={run.agent_handle} size="tiny" className="font-semibold text-ink-900 dark:text-ink-100" />
+            {run.model ? (
+              <ModelName model={run.model} className="max-w-full text-xs text-ink-700 dark:text-ink-300" />
+            ) : run.runtime !== null && (
               <RuntimeIcon runtime={run.runtime} className="size-3.5" title={item.runtimeLabel ?? undefined} />
             )}
-            <Who handle={run.agent_handle} size="tiny" className="font-semibold text-ink-900 dark:text-ink-100" />
             {run.status === "running" && <Working label={`@${run.agent_handle} is working`} />}
             <span className={`${CHIP} ${TONE[item.statusTone]}`}>{item.statusLabel}</span>
             <TargetWhere conversation={run.conversation} taskTitle={item.taskTitle} />

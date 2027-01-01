@@ -105,7 +105,7 @@ export function runtimeModelsLister(
   loadDriver: (kind: RuntimeKind) => Promise<RuntimeDriver>,
   cwd: string,
   timeoutMs = LIST_MODELS_TIMEOUT_MS,
-  accounts?: () => Promise<ClaudeAccountsReport>,
+  accounts?: (ownList: Promise<RuntimeCatalogDto>) => Promise<ClaudeAccountsReport>,
 ): () => Promise<RunnerModelsFrame> {
   const lastOk = new Map<RuntimeKind, RuntimeCatalogDto>();
 
@@ -132,7 +132,9 @@ export function runtimeModelsLister(
   }
 
   return async () => {
-    const [listed, claudeAccounts] = await Promise.all([Promise.all(RUNTIME_KINDS.map(async (kind) => [kind, await listOne(kind)] as const)), accounts?.()]);
+    const lists = Object.fromEntries(RUNTIME_KINDS.map((kind) => [kind, listOne(kind)])) as Record<RuntimeKind, Promise<RuntimeCatalogDto>>;
+    // Claude's list is that of the computer's own sign-in, and may say that nobody is signed in to it.
+    const [listed, claudeAccounts] = await Promise.all([Promise.all(RUNTIME_KINDS.map(async (kind) => [kind, await lists[kind]] as const)), accounts?.(lists.claude)]);
     return { type: "runner:models", runtimes: Object.fromEntries(listed), ...(claudeAccounts === undefined ? {} : { claude_accounts: claudeAccounts }) };
   };
 }

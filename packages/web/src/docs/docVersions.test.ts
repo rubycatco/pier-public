@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { docBlocks } from "./docBlocks.ts";
+import { docBlocks } from "@pier/editor/docBlocks";
 import { linkIntoText } from "./docVersions.ts";
 import { quotedBlock } from "./passageLink.ts";
 import { sectionNumberOf } from "./sectionLanding.ts";

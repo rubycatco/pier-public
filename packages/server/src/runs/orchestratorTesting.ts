@@ -32,6 +32,8 @@ export let workspace: Workspace;
 export let api: ApiClient;
 export let orchestrator: Orchestrator;
 export let sent: ServerFrame[];
+/** Where each `run:start` went: with more than the workspace's own computer, which one a Run started on. */
+export let startedOn: { readonly runnerId: string; readonly frame: RunStartFrame }[];
 export let connected: boolean;
 export let now: Date;
 export let channel: string;
@@ -83,8 +85,9 @@ export function build(config: Partial<OrchestratorConfig> = {}): void {
   orchestrator = createOrchestrator({
     db: database.db,
     accountUsage,
-    send: (_runnerId, frame) => {
+    send: (runnerId, frame) => {
       if (connected) sent.push(frame);
+      if (connected && frame.type === "run:start") startedOn.push({ runnerId, frame });
       return connected;
     },
     onRunsChanged: () => announced.push("runs"),
@@ -121,6 +124,7 @@ export function build(config: Partial<OrchestratorConfig> = {}): void {
 /** Starts over with what was sent, as a test does before the part it looks at. */
 export const forgetSent = (): void => {
   sent = [];
+  startedOn = [];
 };
 export const forgetAnnounced = (): void => {
   announced = [];
@@ -152,6 +156,7 @@ export function useOrchestrator(): void {
     channel = `#${workspace.channelName}`;
     mention = `@${workspace.agent.handle}`;
     sent = [];
+    startedOn = [];
     announced = [];
     tasksAnnounced = [];
     receiptsAnnounced = [];

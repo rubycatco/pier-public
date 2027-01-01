@@ -4,7 +4,7 @@ import { minimalSetup } from "codemirror";
 import { expect, it } from "vitest";
 
 import { cutDoc, layIn } from "./theirChanges.ts";
-import { undoSteps } from "./undoSteps.ts";
+import { undoSteps } from "@pier/editor/undoSteps";
 
 const open = (doc: string) => EditorState.create({ doc, extensions: [EditorState.lineSeparator.of("\n"), minimalSetup] });
 const edit = (state: EditorState, from: number, to: number, insert: string, userEvent = "input.type") =>

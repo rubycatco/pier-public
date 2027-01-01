@@ -432,7 +432,7 @@ export const MESSAGE_ROW = {
   detail: "grid min-h-6 min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-1.5 rounded-md px-1 py-0.5 text-xs hover:bg-ink-50 focus-visible:outline-focus pointer-coarse:min-h-11 @md:grid-cols-[auto_minmax(0,1fr)_fit-content(35%)] dark:hover:bg-ink-800",
   branchFold: `${MESSAGE_FOLD} min-h-[25px] w-full px-1.5 text-xs text-ink-600 hover:bg-ink-50 aria-expanded:text-ink-900 pointer-coarse:min-h-[37px] dark:text-ink-300 dark:hover:bg-ink-800 dark:aria-expanded:text-ink-50`,
   more: `${CHIP_BUTTON} pointer-coarse:min-h-7`,
-  progress: `${STATUS_CELLS} min-h-6 w-full grid-cols-[auto_minmax(0,auto)_minmax(0,auto)_auto] justify-start gap-x-1 rounded-md pr-1.5 no-underline hover:bg-ink-100 focus-visible:outline-focus pointer-coarse:min-h-9 @line/messages:gap-x-1.5 dark:hover:bg-ink-800`,
+  progress: `${STATUS_CELLS} min-h-6 w-full grid-cols-[auto_max-content_minmax(0,auto)_auto] justify-start gap-x-1 rounded-md pr-1.5 no-underline hover:bg-ink-100 focus-visible:outline-focus pointer-coarse:min-h-9 @line/messages:gap-x-1.5 dark:hover:bg-ink-800`,
   byline: "mb-0.5 flex min-h-5 flex-wrap items-center gap-x-2 gap-y-1 leading-5",
   name: "min-w-0 text-[13px] leading-5 font-bold wrap-anywhere @line/messages:text-sm @line/messages:leading-5",
   menu: "shrink-0",

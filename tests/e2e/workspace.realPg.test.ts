@@ -123,6 +123,7 @@ describe("a Task's worktree", () => {
       },
     });
     const page = await stack.listen(stack.workspace.owner.token);
+    const computer = `laptop-${stack.workspace.owner.handle}`;
     const ref = await give("Write the notes");
     const path = await wrote;
 
@@ -132,7 +133,7 @@ describe("a Task's worktree", () => {
       const task = await shown(ref);
       return (await record(task)).includes(told) ? task : undefined;
     }, "the workroom to be told that the worktree was kept");
-    expect(canceled.workspaces).toEqual([{ repo_path: repo, path, branch: `pier/${ref}` }]);
+    expect(canceled.workspaces).toEqual([{ repo_path: repo, path, branch: `pier/${ref}`, computer }]);
     // An open page heard of each change to the Task: made, claimed, given a worktree, canceled; and then
     // of the one nobody asked for over the API, when the daemon said what became of the worktree.
     await eventually(
@@ -142,14 +143,14 @@ describe("a Task's worktree", () => {
     expect(await readFile(join(path, "notes.txt"), "utf8")).toBe("half done\n");
     // News for the owner, who made the Task: there is work on their disk that is in no commit.
     expect((await stack.asOwner("inbox")).stdout).toContain(ref);
-    expect((await stack.asOwner("task", "show", ref)).stdout).toContain(`  workspace   ${path} (branch pier/${ref} of ${repo})`);
+    expect((await stack.asOwner("task", "show", ref)).stdout).toContain(`  workspace   ${path} on ${computer} (branch pier/${ref} of ${repo})`);
 
     // Reopened, the Task gets a new Run, which is shown the workspace and finds its work there.
     expect((await stack.asOwner("task", "update", ref, "--status", "todo")).code).toBe(0);
     await until(ref, "to be done and its worktree gone", (task) => task.status === "done" && task.workspaces.length === 0);
 
     expect(inputs).toHaveLength(2);
-    expect(inputs[1]).toContain(`\nWorkspace: ${path} (branch pier/${ref} of ${repo})\n`);
+    expect(inputs[1]).toContain(`\nWorkspace: ${path} on ${computer} (branch pier/${ref} of ${repo})\n`);
     expect(answers[1]).toContain(`${ref} had this worktree already. It is as it was left.`);
     expect(existsSync(path)).toBe(false);
     expect(await git(repo, "show", `pier/${ref}:notes.txt`)).toBe("half done\nand finished");

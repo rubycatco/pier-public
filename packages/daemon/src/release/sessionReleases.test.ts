@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -38,6 +38,14 @@ describe("the versions a session is told", () => {
     expect(await tell(releases, "s1")).toBe("");
     expect(await tell(sessionReleases(directory, fake.versions), "s1")).toBe("");
     expect(fake.asked).toEqual([]);
+  });
+
+  it("are kept for this user alone", async () => {
+    const own = join(directory, "releases");
+    await tell(sessionReleases(own, fakeVersions({ version: "v1.1.0", commit: A }).versions), "s1", true);
+
+    const [file] = await readdir(own);
+    expect([(await stat(own)).mode & 0o777, (await stat(join(own, file!))).mode & 0o777]).toEqual([0o700, 0o600]);
   });
 
   it("are told whole to a session from before they were kept", async () => {

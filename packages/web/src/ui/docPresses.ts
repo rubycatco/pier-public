@@ -1,7 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 
-import type { EditPoint } from "../docs/docBlocks.ts";
-import { boxAt, ticked } from "../docs/liveLine.ts";
+import { onBox, type EditPoint } from "@pier/editor/docBlocks";
+import { boxAt, ticked } from "@pier/editor/liveLine";
 import { selectedToRead } from "./DocBlockActions.tsx";
 
 /** The to-do of this Doc under a press. A section of another Doc shown under a line has places of its own. */
@@ -64,8 +64,7 @@ export function docPresses({ pressed, on, phone, content, end, tick, change, wri
       pressed.current.onBox = false;
       if (!on || event.button !== 0) return;
       const item = itemOf(event.target);
-      const area = item?.querySelector(":scope > input, :scope > p > input")?.getBoundingClientRect();
-      if (!item || !area || event.clientX < area.left - 6 || event.clientX > area.right + 4 || event.clientY < area.top - 6 || event.clientY > area.bottom + 6) return;
+      if (!onBox(item, event.clientX, event.clientY)) return;
       if (!pressed.current.closes && !toggled(item)) return;
       pressed.current.onBox = true;
       event.preventDefault();

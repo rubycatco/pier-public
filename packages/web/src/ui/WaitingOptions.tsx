@@ -99,7 +99,7 @@ export function WaitingOptionButtons({
           className={option.decision === "approved" ? ANSWER_BUTTON : DECLINE_BUTTON}
           {...tap(option)}
         >
-          {option.text}
+          {optionLabel(option)}
         </button>
       ))}
       {hasNote && <span className="text-xs">Open Other… to review or clear your saved note.</span>}

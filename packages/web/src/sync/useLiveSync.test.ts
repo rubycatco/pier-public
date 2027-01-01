@@ -565,7 +565,7 @@ it("does not coalesce deletions under different messages of one channel", async 
 });
 
 describe("background tab deferral, timeline failure recovery, and mutation batching (T-1743)", () => {
-  it("fetches only what waits on the reader while hidden (T-2122), then catches up dirty lists, saved fallback, and timelines on return", async () => {
+  it("fetches only what waits on the reader while hidden (T-2122), then catches up dirty lists, fallback lists, and timelines on return", async () => {
     const { api, asked, counts, receipts } = createFakeServer({ "#general": 2 });
     const queries = await openConversations(api, "#general");
     // Give message 1 an unread receipt so `conv:receipts` genuinely queries `/receipts`.
@@ -604,7 +604,6 @@ describe("background tab deferral, timeline failure recovery, and mutation batch
     watch(["tasks", "open"], { tasks: [] });
     watch(["runs"], { runs: [] });
     watch(["docs", "list"], { docs: [] });
-    watch(["saved", "ids"], { ids: [] });
     watch(["channels"], { channels: [] });
     watch(["channels", "manage"], { channels: [] });
     watch(["manage", "agents"], { agents: [] });
@@ -670,7 +669,6 @@ describe("background tab deferral, timeline failure recovery, and mutation batch
       "me",
       "runs/agent/max/usage/24h/",
       "runs/workspace-usage/7d/UTC/2026-12-23",
-      "saved/ids",
       "search/sync/newest",
     ]);
     expect(asked).toEqual([]);

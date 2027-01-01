@@ -1,5 +1,5 @@
 /**
- * Source boundaries from docs/SUBSTRATE_AND_STACK.md §1.1, §1.2, §3.1 and docs/DESIGN.md §4.5.
+ * Source boundaries from docs/SUBSTRATE_AND_STACK.md §1.1, §1.2, §3.1 and docs/DESIGN.md §3.2 item 13 and §4.5.
  *
  * These are checked by scanning source text, not by a lint rule: the OAR adapters are
  * loaded with dynamic `import()` and computed specifiers, which import lint rules do not see.
@@ -10,6 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, posix, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parseSync, Visitor, type Expression } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 
 interface SourceFile {
@@ -31,6 +32,27 @@ const DESIGN_SAMPLES_HOME = DESIGN_HOME + "samples/";
 /** What the controls and their samples may import beside their own files. */
 const DESIGN_IMPORT = /^(?:react(?:\/.+)?|@base-ui\/react(?:\/.+)?|@pier\/shared\/protocol)$/;
 
+const EDITOR_SRC_HOME = "packages/editor/src/";
+/** What the editor of a Doc may import beside its own files: React, CodeMirror and what reads Markdown. */
+const EDITOR_IMPORT = /^(?:react(?:\/.+)?|@codemirror\/[\w-]+|unified|remark-parse|remark-gfm|micromark-util-decode-string)$/;
+/** What a file imports, exports from elsewhere or loads later, as written. One that is not a plain string is given as its code in parentheses, so that a variable named `react` is not taken for the package. */
+function importedBy(path: string, source: string): string[] {
+  const { program, errors } = parseSync(path, source);
+  if (errors.length > 0) throw new Error(`${path}: ${errors[0]!.message}`);
+  const found: string[] = [];
+  const take = (from: Expression | null) => {
+    if (from) found.push(from.type === "Literal" && typeof from.value === "string" ? from.value : `(${source.slice(from.start, from.end)})`);
+  };
+  new Visitor({
+    ImportDeclaration: (node) => take(node.source),
+    ExportNamedDeclaration: (node) => take(node.source),
+    ExportAllDeclaration: (node) => take(node.source),
+    ImportExpression: (node) => take(node.source),
+    TSImportType: (node) => take(node.source),
+  }).visit(program);
+  return found;
+}
+
 const RAW_WEB_DATE_TIME =
   /\bIntl\.DateTimeFormat\b|\.(?:toLocaleDateString|toLocaleTimeString|toDateString|toTimeString|getFullYear|getMonth|getDate|getDay|getHours|getMinutes|getSeconds)\s*\(|(?:new\s+Date\s*\([^)]*\)|\b(?:at|date|now|parsed|when|createdAt|updatedAt|startedAt|endedAt)\b)\s*\.toLocaleString\s*\(|\btoLocaleString\s*\(\s*undefined\b|\.toLocaleString\s*\([^)]*\b(?:hour|minute|second|month|day|year|weekday|dateStyle|timeStyle|timeZone)\s*:/;
 
@@ -51,6 +73,22 @@ const inlineRoleComparison = new RegExp([
   String.raw`\.includes\s*\(\s*(?:[\w?.]+)?${roleField}\s*\)`,
 ].join("|"));
 
+/**
+ * What an event says is for people: the server goes by its metadata (docs/DESIGN.md §3.2 item 13). So no pattern is held
+ * against the text of a message, in SQL or here, but in these files. A text put into a variable first is not seen.
+ */
+const READS_MESSAGE_TEXT: ReadonlyMap<string, string> = new Map([
+  [SERVER_HOME + "tasks/taskFlow.ts", "changes to a Task from before they were kept in fields (T-2604)"],
+  [SERVER_HOME + "conversations/threadDelete.ts", "finds what refers to a thread, wherever it is written"],
+]);
+const inSqlText = String.raw`\$\{\s*messages\.content\s*\}\s*(?:!?~~?\*?|(?:not\s+)?(?:i?like|similar\s+to)\b)`;
+const matchedText = new RegExp([
+  inSqlText,
+  String.raw`\b(?:not)?i?like\s*\(\s*messages\.content\b`,
+  String.raw`\b(?:event|message|row)\??\.content\)?\s*\.(?:match|matchAll|search|startsWith|endsWith|includes)\s*\(`,
+  String.raw`\.(?:test|exec)\s*\(\s*(?:event|message|row)\??\.content\b`,
+].join("|"), "i");
+
 function findBoundaryViolations(files: readonly SourceFile[]): string[] {
   const violations: string[] = [];
 
@@ -62,6 +100,10 @@ function findBoundaryViolations(files: readonly SourceFile[]): string[] {
     if (path.startsWith(SERVER_HOME) && !path.endsWith(".test.ts") &&
         path !== SERVER_HOME + "admin.ts" && path !== SERVER_HOME + "main.ts" && /\bserverCommand\b/.test(source)) {
       violations.push(`${path}: only the local pier-server command can act without an authenticated actor`);
+    }
+
+    if (path.startsWith(SERVER_HOME) && !/\.(?:test|scenarios)\.ts$/.test(path) && !READS_MESSAGE_TEXT.has(path) && matchedText.test(source)) {
+      violations.push(`${path}: decide by the metadata of a message, not by its words`);
     }
 
     if (source.includes(OAR)) {
@@ -103,8 +145,16 @@ function findBoundaryViolations(files: readonly SourceFile[]): string[] {
       }
     }
 
+    // The editor is to work in a page that is not Pier's: completion, saving and others' changes are passed in (T-2652).
+    if (path.startsWith(EDITOR_SRC_HOME) && !path.endsWith(".test.ts")) {
+      for (const specifier of importedBy(path, source)) {
+        const own = specifier.startsWith(".") && posix.join(posix.dirname(path), specifier).startsWith(EDITOR_SRC_HOME);
+        if (!own && !EDITOR_IMPORT.test(specifier)) violations.push(`${path}: the editor may not import "${specifier}"`);
+      }
+    }
+
     if (
-      (path.startsWith(WEB_SRC_HOME) || path.startsWith(DESIGN_SRC_HOME)) &&
+      (path.startsWith(WEB_SRC_HOME) || path.startsWith(DESIGN_SRC_HOME) || path.startsWith(EDITOR_SRC_HOME)) &&
       !path.endsWith(".test.ts") &&
       !path.endsWith(".test.tsx") &&
       path !== WEB_TIME_HOME &&
@@ -168,6 +218,14 @@ describe("source boundary detector", () => {
       },
     ],
     [
+      "the editor importing CodeMirror, what reads Markdown and its own files",
+      { path: "packages/editor/src/passages.ts", source: 'import { keymap } from "@codemirror/view";\nimport remarkGfm from "remark-gfm";\nimport { docBlocks } from "./docBlocks.ts";' },
+    ],
+    [
+      "the editor speaking of where something comes from",
+      { path: "packages/editor/src/liveHalves.ts", source: 'const at = next("from", head);\nexport const said = `from "${name}"`;' },
+    ],
+    [
       "a sample importing the controls and another sample",
       { path: "packages/design/samples/controlSamples.tsx", source: 'import { FIELD } from "../src/bits.tsx";\nimport { ANSWER_SECTION } from "./answerSamples.tsx";' },
     ],
@@ -207,6 +265,25 @@ describe("source boundary detector", () => {
 
   it("allows checking whether a request supplied a role", () => {
     expect(findBoundaryViolations([{ path: SERVER_HOME + "http/app.ts", source: "if (role !== undefined) change(role);" }])).toEqual([]);
+  });
+
+  it.each([
+    "sql`${messages.content} ~ '^answered: '`",
+    "sql`${messages.content} NOT LIKE ${pattern}`",
+    'like(messages.content, "approved%")',
+    'event.content.startsWith("answered: ")',
+    "row.content.match(CLOSED)",
+    "CLOSED.exec(message.content)",
+  ])("keeps the server from deciding by the words of a message: %s", (source) => {
+    expect(findBoundaryViolations([{ path: SERVER_HOME + "tasks/answerTakenUp.ts", source }])).toHaveLength(1);
+    expect(findBoundaryViolations([{ path: SERVER_HOME + "tasks/taskFlow.ts", source }])).toEqual([]);
+    expect(findBoundaryViolations([{ path: SERVER_HOME + "tasks/answerTakenUp.test.ts", source }])).toEqual([]);
+  });
+
+  it("allows what is no pattern on a message's words", () => {
+    for (const source of ["sql`${messages.content} AS \"content\"`", "doc.content.includes(quote)", 'event.content.split("\\n")', "sql`${messages.metadata} ->> 'key' LIKE 'feedback:%'`"]) {
+      expect(findBoundaryViolations([{ path: SERVER_HOME + "tasks/answerTakenUp.ts", source }]), source).toEqual([]);
+    }
   });
 
   it("keeps the local operator out of production API and Task call sites", () => {
@@ -285,6 +362,58 @@ describe("source boundary detector", () => {
       { path: "packages/design/src/kit.tsx", source: 'import { KIT_SECTIONS } from "../samples/sections.ts";' },
     ],
     [
+      "the editor importing a file of the page",
+      { path: "packages/editor/src/LiveEditor.tsx", source: 'import { useSession } from "../../web/src/ui/session.ts";' },
+    ],
+    [
+      "the editor importing a control, in single quotes",
+      { path: "packages/editor/src/LiveEditor.tsx", source: "import { PRIMARY_BUTTON } from '@pier/design/bits';" },
+    ],
+    [
+      "the editor importing another package over several lines",
+      { path: "packages/editor/src/slash.ts", source: "  import {\n    debounce,\n  }from 'lodash';" },
+    ],
+    [
+      "the editor passing on what another package has",
+      { path: "packages/editor/src/slash.ts", source: "export * from 'lodash';" },
+    ],
+    [
+      "the editor importing a stylesheet of the page",
+      { path: "packages/editor/src/LiveEditor.tsx", source: 'import"../../web/src/index.css";' },
+    ],
+    [
+      "the editor lazily importing another package",
+      { path: "packages/editor/src/slash.ts", source: "const more = await import( 'lodash');" },
+    ],
+    [
+      "the editor importing a control, with a comment among the names",
+      { path: "packages/editor/src/LiveEditor.tsx", source: 'import {\n  PRIMARY_BUTTON, // Save (primary)\n} from "@pier/design/bits";' },
+    ],
+    [
+      "the editor passing on another package behind another statement",
+      { path: "packages/editor/src/slash.ts", source: 'import "react"; export * from "lodash";' },
+    ],
+    [
+      "the editor lazily importing another package, with a comment before its name",
+      { path: "packages/editor/src/slash.ts", source: 'const more = await import(/* optional */ "lodash");' },
+    ],
+    [
+      "the editor lazily importing what only runs show",
+      { path: "packages/editor/src/slash.ts", source: "export const more = (name: string) => import(name);" },
+    ],
+    [
+      "the editor lazily importing by a variable that has the name of a package it may use",
+      { path: "packages/editor/src/slash.ts", source: 'const react = "@pier/design/bits";\nexport const load = () => import(react);' },
+    ],
+    [
+      "the editor taking a type from another package in place",
+      { path: "packages/editor/src/slash.ts", source: 'export type Doc = import("@pier/shared/protocol").DocDto;' },
+    ],
+    [
+      "the editor importing Pier's types",
+      { path: "packages/editor/src/LiveEditor.tsx", source: 'import type { DocDto } from "@pier/shared/protocol";' },
+    ],
+    [
       "raw toLocaleTimeString in a control",
       { path: "packages/design/src/bits.tsx", source: "const t = new Date(at).toLocaleTimeString();" },
     ],
@@ -332,10 +461,15 @@ describe("repository source boundaries", () => {
   const files = readPackageSources(repositoryRoot);
 
   it("scans the package sources", () => {
-    expect(files.map((file) => file.path)).toEqual(expect.arrayContaining(["packages/shared/src/protocol/index.ts", "packages/design/src/bits.tsx"]));
+    expect(files.map((file) => file.path)).toEqual(expect.arrayContaining(["packages/shared/src/protocol/index.ts", "packages/design/src/bits.tsx", "packages/editor/src/LiveEditor.tsx"]));
   });
 
   it("has no violations", () => {
     expect(findBoundaryViolations(files)).toEqual([]);
+  });
+
+  it("lists no file as reading the words of messages that no longer does", () => {
+    const reading = files.filter(({ path, source }) => READS_MESSAGE_TEXT.has(path) && matchedText.test(source)).map(({ path }) => path);
+    expect(reading.toSorted()).toEqual([...READS_MESSAGE_TEXT.keys()].toSorted());
   });
 });

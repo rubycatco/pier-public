@@ -19,7 +19,6 @@ import {
   hashForScheduled,
   hashForUsage,
   hashForManageSection,
-  hashForRecap,
   hashForSearch,
   hashForTarget,
   INBOX_HASH,
@@ -83,12 +82,10 @@ describe("the place in the URL", () => {
     expect(placeFromHash("#/activity?task=t-112")).toEqual({ kind: "activity", taskRef: "T-112" });
     expect(placeFromHash("#/inbox?task=t-112")).toEqual({ kind: "activity", taskRef: "T-112" });
     expect(placeFromHash("#/activity?task=T-0")).toEqual({ kind: "activity" });
-    // The sidebar's Threads entry (T-655), its own page since T-1213; its old address as Activity's filter still opens it.
+    // The sidebar's Threads entry (T-655), its own page since T-1213.
     expect(THREADS_HASH).toBe("#/threads");
     expect(placeFromHash(THREADS_HASH)).toEqual({ kind: "activity", threads: true });
     expect(placeFromHash("#/threads?task=t-3")).toEqual({ kind: "activity", taskRef: "T-3", threads: true });
-    expect(placeFromHash("#/activity?kind=thread")).toEqual({ kind: "activity", threads: true });
-    expect(placeFromHash("#/activity?kind=thread&task=t-3")).toEqual({ kind: "activity", taskRef: "T-3", threads: true });
     // A Task opened beside Threads keeps Threads behind it.
     expect(hashForActivity("t-3", THREADS_HASH)).toBe("#/threads?task=T-3");
     expect(hashForActivity("t-3", `${THREADS_HASH}?pane=/c/general:3`)).toBe("#/threads?task=T-3");
@@ -227,19 +224,17 @@ describe("the place in the URL", () => {
     expect(isPlainLeftClick({ ...base, defaultPrevented: true })).toBe(false);
   });
 
-  it("opens Computers, Token usage and Manage from current and legacy links", () => {
+  it("opens Computers, Token usage and Manage from their links", () => {
     expect(placeFromHash("#/settings")).toEqual({ kind: "settings" });
     for (const section of ["agents", "github", "channels"] as const) {
       expect(placeFromHash(hashForManageSection(section))).toEqual({ kind: "manage", section });
     }
     expect(placeFromHash("#/manage?section=repeating-wakes")).toEqual({ kind: "manage" });
     expect(placeFromHash("#/manage?section=unknown")).toEqual({ kind: "manage" });
-    // The retired Agent review page (T-690): bookmarks open Manage at its Agents.
-    expect(placeFromHash("#/manage/review?period=30d")).toEqual({ kind: "manage", section: "agents" });
     expect(placeFromHash(MANAGE_HASH)).toEqual({ kind: "manage" });
     expect(placeFromHash("#/computers")).toEqual({ kind: "computers" });
     expect(placeFromHash("#/manage?section=computers")).toEqual({ kind: "computers" });
-    expect(placeFromHash("#/manage/usage?period=7d&by=computer&metric=output")).toEqual({
+    expect(placeFromHash("#/usage?period=7d&by=computer&metric=output")).toEqual({
       kind: "usage", filters: { period: "7d", by: "computer", metric: "output" },
     });
     expect(placeFromHash(USAGE_HASH)).toEqual({ kind: "usage", filters: {} });
@@ -256,9 +251,6 @@ describe("the place in the URL", () => {
       kind: "usage",
       filters: {},
     });
-    expect(placeFromHash("#/recap")).toEqual({ kind: "recap" });
-    expect(placeFromHash(hashForRecap("2026-12-26"))).toEqual({ kind: "recap", day: "2026-12-26" });
-    expect(placeFromHash("#/recap?day=2026-02-30")).toEqual({ kind: "recap" });
     expect(placeFromHash("#/pair/abcd-efgh")).toEqual({ kind: "computers", pairCode: "ABCD-EFGH" });
     expect(placeFromHash("#/pair/")).toBeUndefined();
     expect(placeFromHash("#/pair/<script>")).toBeUndefined();
@@ -291,10 +283,10 @@ describe("the place in the URL", () => {
     expect(placeFromHash("#/c/search")).toEqual({ kind: "conversation", target: "#search" });
   });
 
-  it("leaves retired Debug links to the normal landing page and keeps the channel named debug", () => {
-    expect(placeFromHash("#/debug")).toBeUndefined();
-    expect(placeFromHash("#/debug?agent=max")).toBeUndefined();
-    expect(placeFromHash("#/c/debug")).toEqual({ kind: "conversation", target: "#debug" });
+  it("leaves an address that names no page to the normal landing page, and keeps the channel of that name", () => {
+    expect(placeFromHash("#/nowhere")).toBeUndefined();
+    expect(placeFromHash("#/nowhere?agent=max")).toBeUndefined();
+    expect(placeFromHash("#/c/nowhere")).toEqual({ kind: "conversation", target: "#nowhere" });
   });
 });
 
@@ -391,9 +383,6 @@ describe("Doc section links and same-origin hash normalization", () => {
     );
 
     expect(placeFromHash("#/d/D-7")).toEqual({ kind: "doc", ref: "D-7" });
-    // The retired Map (T-1210): an old link opens the text.
-    expect(placeFromHash("#/d/d-7?v=links")).toEqual({ kind: "doc", ref: "D-7" });
-    expect(placeFromHash("#/d/D-7?v=flow")).toEqual({ kind: "doc", ref: "D-7" });
     expect(placeFromHash("#/d/d-7?section=%E9%9C%80%E8%A6%81-marlow-%E6%8B%8D%E6%9D%BF")).toEqual({
       kind: "doc",
       ref: "D-7",
@@ -422,7 +411,7 @@ describe("Doc section links and same-origin hash normalization", () => {
     expect(placeFromHash("#/d/D-46?only=1")).toEqual({ kind: "doc", ref: "D-46" });
   });
 
-  it("normalizes same-origin workspace URLs to internal fragments without intercepting /p/ or external origins", () => {
+  it("normalizes same-origin workspace URLs to internal fragments without intercepting server routes or external origins", () => {
     const origin = "https://pier.example.com";
     expect(internalHashFromHref("#/d/D-7?section=共识", origin)).toBe("#/d/D-7?section=共识");
     expect(internalHashFromHref("/#/d/D-7?section=%E5%85%B1%E8%AF%86", origin)).toBe(
@@ -453,26 +442,6 @@ describe("a message brought into view (?m=, T-212)", () => {
     expect(placeFromHash("#/c/general%3A12")).toEqual({ kind: "conversation", target: "#general:12" });
     expect(placeFromHash("#/t/T-12?m=0")).toEqual({ kind: "conversation", target: "T-12" });
     expect(placeFromHash("#/t/T-12?m=x")).toEqual({ kind: "conversation", target: "T-12" });
-  });
-});
-
-describe("a Task's retired Map (?v=links, T-679, retired in T-1210)", () => {
-  it("opens the Task's conversation from an old Map or Flow link", () => {
-    expect(placeFromHash("#/t/T-42?v=links")).toEqual({ kind: "conversation", target: "T-42" });
-    expect(placeFromHash("#/t/T-42?v=flow")).toEqual({ kind: "conversation", target: "T-42" });
-    expect(placeFromHash("#/t/D-12?v=flow")).toEqual({ kind: "conversation", target: "D-12" });
-    expect(placeFromHash("#/t/T-42?v=links&m=5")).toEqual({ kind: "conversation", target: "T-42", message: 5 });
-  });
-});
-
-describe("retired pages: Today (T-1192), the collaboration map (T-1274) and Agent DMs (T-471)", () => {
-  it("open the Board from an old link, whatever day, period or panel it named", () => {
-    for (const hash of [
-      "#/today", "#/today?day=2026-12-11", "#/today?day=2026-12-11&pane=hour-3", "#/today?pane=week",
-      "#/collab", "#/collab?period=today", "#/collab?period=30d", "#/agent-dms",
-    ]) {
-      expect(placeFromHash(hash)).toEqual({ kind: "board" });
-    }
   });
 });
 

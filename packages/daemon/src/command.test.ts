@@ -277,6 +277,20 @@ describe("pier daemon", () => {
     expect((await stat(launchd.plistPath)).mode & 0o777).toBe(0o600);
   });
 
+  it("install again after a login leaves out the runner token the service was given before", async () => {
+    const pierHome = join(root, "home");
+    const installed = await fakePackage(join(root, "global", "pier"), "0.1.0");
+    const service = fakeLaunchd(join(root, "agent.plist"));
+    const options = { build: packagedBuild(installed), platform: "darwin" as const, service };
+    const env = { PIER_HOME: pierHome, PATH: "/bin", PIER_URL: "https://pier.example" };
+    expect((await runCommand(["install"], { ...env, PIER_RUNNER_TOKEN: "made-up" }, options)).code).toBe(0);
+    expect((await readService(service))?.environment).toMatchObject({ PIER_RUNNER_TOKEN: "made-up" });
+
+    await writeFile(join(pierHome, "runner.json"), SAVED_RUNNER);
+    expect((await runCommand(["install"], env, options)).code).toBe(0);
+    expect((await readService(service))?.environment).toEqual(env);
+  });
+
   it.each(["launchd", "systemd"] as const)("install again, on %s, takes this shell's PATH and keeps the variables named before, unless named anew", async (kind) => {
     const pierHome = join(root, "home");
     await mkdir(pierHome);

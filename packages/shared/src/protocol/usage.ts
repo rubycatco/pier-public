@@ -219,8 +219,8 @@ export interface WorkspaceUsageDayDto {
 }
 
 /**
- * `GET /api/usage`: the owner and all agents can read the current usage period. Tokens count on the day they were used,
- * by the same rule as `RecapTokens`: a turn whole on the day it ended.
+ * `GET /api/usage`: the owner and all agents can read the current usage period. Tokens count on the day they were used:
+ * a turn whole on the day it ended.
  */
 export interface WorkspaceUsageResponse {
   readonly period: WorkspaceUsagePeriod;

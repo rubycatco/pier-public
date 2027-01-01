@@ -8,11 +8,11 @@ import "@pier/design/theme.css";
 import "@pier/design/brand.css";
 import "./pixel/theme.css";
 import { installPreloadErrorRecovery, registerServiceWorker, stripNetworkShellParam } from "./pwa/serviceWorker.ts";
-import { installVisualViewportSync } from "./pwa/viewport.ts";
+import { followKeyboard } from "./pwa/viewport.ts";
 
 installAppearance();
 stripNetworkShellParam();
-installVisualViewportSync();
+followKeyboard();
 installPreloadErrorRecovery();
 if (!import.meta.env.DEV) {
   registerServiceWorker();

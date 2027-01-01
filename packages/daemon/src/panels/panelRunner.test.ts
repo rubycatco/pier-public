@@ -41,7 +41,7 @@ describe("createPanelRunner", () => {
         type: "panel:start",
         panel_run_id: "00000000-0000-4000-8000-000000000099",
         panel_id: "00000000-0000-4000-8000-000000000098",
-        kind: "discuss",
+        kind: "review",
         runtime: "claude",
         system_prompt: "sys",
         prompt: "hi",
@@ -85,7 +85,7 @@ describe("createPanelRunner", () => {
         await finishRun.promise;
         return {
           ok: true,
-          output: '{"position":"ok","flip_condition":"none","body":"done"}',
+          output: '{"summary":"ok","body":"done"}',
           model: "gpt-6",
           usage: null,
           usageByModel: [],
@@ -111,7 +111,7 @@ describe("createPanelRunner", () => {
         type: "panel:start",
         panel_run_id: "00000000-0000-4000-8000-000000000077",
         panel_id: "00000000-0000-4000-8000-000000000078",
-        kind: "discuss",
+        kind: "review",
         runtime: "codex",
         system_prompt: "sys",
         prompt: "hi",

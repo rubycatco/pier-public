@@ -48,7 +48,6 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { keys: [["G", "Q"]], description: "Decisions on the Board, across all work." },
       { keys: [["G", "B"]], description: "Board." },
       { keys: [["G", "D"]], description: "Docs." },
-      { keys: [["G", "S"]], description: "Saved." },
       { keys: [["G", "R"]], description: "Runs." },
       { keys: [["G", "A"]], description: "Activity." },
     ],

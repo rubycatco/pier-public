@@ -7,6 +7,7 @@ import {
   type QueuedWakeDto,
   type RunDto,
   type TaskDto,
+  type TaskModelDto,
 } from "@pier/shared/protocol";
 
 import {
@@ -83,6 +84,13 @@ function makeTask(ref: string, title: string, conversationId = `conv-${ref}`): P
   return { ref, title, workroom_conversation_id: conversationId };
 }
 
+function taskRun(ref: string, model: TaskModelDto): RunDto {
+  return makeRun({
+    id: ref, agent_handle: "sam", status: "running", for_task: true, runtime: model.runtime, model,
+    conversation: { id: `conv-${ref}`, kind: "task", name: null, target: ref },
+  });
+}
+
 describe("runsView priority and partitioning (T-167)", () => {
   it("omits headerAtWorkLabel and empty state while /api/runs is loading or failed", () => {
     const model = buildRunsPageModel({
@@ -92,6 +100,16 @@ describe("runsView priority and partitioning (T-167)", () => {
     });
     expect(model.headerAtWorkLabel).toBeNull();
     expect(model.showEmptyState).toBe(false);
+  });
+
+  it("keeps each Run's model beside its own Task when one agent works on two Tasks", () => {
+    const codex = { runtime: "codex", name: "codex-gpt-6.3-astra-xhigh", effort: "xhigh" };
+    const opus = { runtime: "claude", name: "claude-opus-5.6-high", effort: "high" };
+    const openTasks = [{ ...makeTask("T-1", "First"), model: opus }, makeTask("T-2", "Second")];
+    const { atWork } = buildRunsPageModel({
+      runsResponse: { runs: [taskRun("T-2", opus), taskRun("T-1", codex)] }, openTasks, nowMs: NOW_MS, formatAt: formatIso,
+    });
+    expect(Object.fromEntries(atWork.map(({ run, taskTitle }) => [taskTitle, run.model]))).toEqual({ First: codex, Second: opus });
   });
 
   it("distinguishes runtime-reported reset times from Pier retry estimates in limit headlines", () => {

@@ -42,6 +42,15 @@ describe("attachment paths and filenames", () => {
     expect(isAttachmentPath(undefined)).toBe(false);
   });
 
+  it("takes no path that a browser follows to somewhere else", () => {
+    for (const rest of ["../../conversations/T-1/messages", "..", ".", "%2e%2E", ".%2e", "a/../../b", "..\\..\\b", ".\t./b", "a/b"]) {
+      expect(isAttachmentPath(`/api/attachments/${ID_A}/${rest}`), rest).toBe(false);
+    }
+    for (const name of ["...", "..a.png", "a..png", "%2e%2e%2e", "100%.png", "截图.png"]) {
+      expect(isAttachmentPath(`/api/attachments/${ID_A}/${name}`), name).toBe(true);
+    }
+  });
+
   it("decodes the filename segment and falls back when none is present", () => {
     expect(attachmentFilename(`/api/attachments/${ID_A}/board%20wide%20(1).png`)).toBe("board wide (1).png");
     expect(attachmentFilename(`/api/attachments/${ID_A}/%E6%88%AA%E5%9B%BE.png`)).toBe("截图.png");

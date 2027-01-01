@@ -60,6 +60,7 @@ export const updateRunnerBodySchema: z.ZodType<UpdateRunnerBody, unknown> = z
     ]).optional(),
     idle_stop_minutes: idleStopMinutes.nullable().optional(),
     claude_default_account: claudeAccountRefSchema.nullable().optional(),
+    open: z.boolean().optional(),
     task_slots: z
       .number()
       .int("Give a whole number of Task slots.")
@@ -67,7 +68,7 @@ export const updateRunnerBodySchema: z.ZodType<UpdateRunnerBody, unknown> = z
       .max(MAX_TASK_SLOTS, `At most ${MAX_TASK_SLOTS} Task slots per runtime may be set.`)
       .optional(),
   })
-  .refine((body) => Object.values(body).some((value) => value !== undefined), { message: "Give a name, task_slots, idle_stop_minutes, runtime_change or claude_default_account." });
+  .refine((body) => Object.values(body).some((value) => value !== undefined), { message: "Give a name, task_slots, idle_stop_minutes, runtime_change, claude_default_account or open." });
 
 export const createAgentBodySchema: z.ZodType<CreateAgentBody, unknown> = z.strictObject({
   handle: nameSchema,

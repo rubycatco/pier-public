@@ -138,6 +138,8 @@ export interface Named {
   /** The message's number, when a message is named. */
   readonly seq?: number | undefined;
   readonly message?: ReturnType<typeof toMessageDto> | undefined;
+  /** What the server keeps with that message, as it was when its text was read: what may be done with the text can rest on it. */
+  readonly metadata?: Readonly<Record<string, unknown>> | undefined;
 }
 
 /**
@@ -179,7 +181,7 @@ export async function resolve(db: DbPool, reader: Actor, asked: string): Promise
   if (row === undefined) {
     throw new ConversationNotFoundError(asked, `Message ${asked} was not found: ${conversation.target} has ${conversation.kind === "thread" ? "replies" : "messages"} 1 to ${conversation.lastSeq}.`);
   }
-  return { ref: messageRef(conversation.target, seq, reader.handle.toLowerCase()), conversation, seq, message: toMessageDto(row) };
+  return { ref: messageRef(conversation.target, seq, reader.handle.toLowerCase()), conversation, seq, message: toMessageDto(row), metadata: row.metadata };
 }
 
 /**

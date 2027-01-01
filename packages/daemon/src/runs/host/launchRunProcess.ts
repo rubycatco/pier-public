@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import { open } from "node:fs/promises";
 
+import type { ExecJob } from "../../execs/execJob.ts";
 import type { RuntimeDriver, RuntimeKind } from "../../runtime/runtimeSession.ts";
 import type { RunProcessConfig } from "./hostProtocol.ts";
 import { startRunProcess, type RunProcess } from "./runProcess.ts";
@@ -19,26 +20,31 @@ function processEnvironment(runId: string): NodeJS.ProcessEnv {
 }
 
 /** Starts `node <entry>` for the Run, in a process group of its own, writing to the daemon's log. */
-export function spawnRunProcess(entry: string, logPath: string): LaunchRunProcess {
-  return (config) => {
-    void (async () => {
-      const log = await open(logPath, "a", 0o600);
-      try {
-        // The daemon's own flags, such as its memory limit, but not a debugger's port.
-        const flags = process.execArgv.filter((flag) => !flag.startsWith("--inspect"));
-        const child = spawn(process.execPath, [...flags, entry], {
-          detached: true,
-          stdio: ["pipe", log.fd, log.fd],
-          env: processEnvironment(config.spec.runId),
-        });
-        child.stdin?.end(JSON.stringify(config));
-        child.on("error", (error) => console.error(`Run ${config.spec.runId}: its process could not start.`, error));
-        child.unref();
-      } finally {
-        await log.close();
-      }
-    })().catch((error: unknown) => console.error(`Run ${config.spec.runId}: its process could not start.`, error));
-  };
+export const spawnRunProcess =
+  (entry: string, logPath: string): LaunchRunProcess =>
+  (config) =>
+    spawnDetached(entry, logPath, { what: `Run ${config.spec.runId}`, input: config, env: processEnvironment(config.spec.runId) });
+
+/** Starts the process of a model called with `pier exec` the same way, with only what `env` says of the daemon's environment. */
+export const spawnExecProcess =
+  (entry: string, logPath: string, env: (job: ExecJob) => NodeJS.ProcessEnv): ((job: ExecJob) => void) =>
+  (job) =>
+    spawnDetached(entry, logPath, { what: `Called model ${job.id}`, input: { exec: job }, env: env(job) });
+
+function spawnDetached(entry: string, logPath: string, { what, input, env }: { readonly what: string; readonly input: unknown; readonly env: NodeJS.ProcessEnv }): void {
+  void (async () => {
+    const log = await open(logPath, "a", 0o600);
+    try {
+      // The daemon's own flags, such as its memory limit, but not a debugger's port.
+      const flags = process.execArgv.filter((flag) => !flag.startsWith("--inspect"));
+      const child = spawn(process.execPath, [...flags, entry], { detached: true, stdio: ["pipe", log.fd, log.fd], env });
+      child.stdin?.end(JSON.stringify(input));
+      child.on("error", (error) => console.error(`${what}: its process could not start.`, error));
+      child.unref();
+    } finally {
+      await log.close();
+    }
+  })().catch((error: unknown) => console.error(`${what}: its process could not start.`, error));
 }
 
 /** The Run processes `runInThisProcess` started that have not ended. */

@@ -40,11 +40,11 @@ const CONTENT_SECURITY_POLICY = [
 
 /**
  * A path the page's own router handles: no file extension (even before trailing slashes), and not the API's, git's or
- * a probe's. `/p` was the retired public pages' (T-1361): its old links get the server's 404, not the sign-in page.
+ * a probe's.
  */
 const isPagePath = (path: string): boolean => {
   const trimmed = path.replace(/\/+$/, "");
-  return !/^\/(api|git|healthz|readyz|p)(\/|$)/.test(path) && trimmed !== "/robots.txt" && !/\.[a-z0-9]+$/i.test(trimmed);
+  return !/^\/(api|git|healthz|readyz)(\/|$)/.test(path) && trimmed !== "/robots.txt" && !/\.[a-z0-9]+$/i.test(trimmed);
 };
 
 /** Precompressed sidecars are served only through content negotiation, never as direct URLs. */

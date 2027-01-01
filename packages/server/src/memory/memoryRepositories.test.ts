@@ -8,7 +8,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { memoryRepositoryPath } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { createActor, createPgliteDatabase, seedWorkspace, type Workspace } from "../db/testing.ts";
+import { runs } from "../db/schema.ts";
+import { createActor, createPgliteDatabase, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { listen } from "../http/testing.ts";
 
@@ -83,6 +84,8 @@ async function commit(directory: string, file: string, content: string): Promise
 }
 
 const push = (directory: string, token: string, ...args: string[]) => git(directory, token, "push", "--quiet", "origin", ...(args.length === 0 ? ["HEAD:refs/heads/main"] : args));
+
+const daysAgo = (days: number): Date => new Date(Date.now() - days * 24 * 60 * 60_000);
 
 describe("an agent's memory repository", () => {
   it("is there to clone, empty, before anything was pushed; what one clone pushes, the next one has", async () => {
@@ -180,6 +183,35 @@ describe("who reaches an agent's memory", () => {
     const adminAgent = await database.db.transaction((tx) => createActor(tx, "agent", { role: "admin" }));
     expect((await ask(`Bearer ${adminAgent.token}`)).status).toBe(403);
     expect(await readdir(memoryRoot).catch(() => [])).toEqual([]);
+  });
+
+  it("is also the daemon of a machine the server sent the agent to, from when it is sent until a week after a Run in which a turn began", async () => {
+    const other = await database.db.transaction(seedWorkspace);
+    const mayReach = async (): Promise<boolean> => {
+      const statuses = await Promise.all(["git-upload-pack", "git-receive-pack"].map(async (service) => (await ask(`Bearer ${other.runnerToken}`, workspace.agent.handle, service)).status));
+      expect(new Set(statuses).size, "reading and saving go together").toBe(1);
+      return statuses[0] === 200;
+    };
+    const ran = async (values: Partial<typeof runs.$inferInsert>): Promise<boolean> => {
+      await database.db.delete(runs);
+      await database.db.transaction((tx) => startRun(tx, workspace, { runnerId: other.runnerId, startedAt: daysAgo(30), ...values }));
+      return mayReach();
+    };
+
+    // Its memory is read before the Run begins, and the Run may last.
+    expect(await ran({ status: "starting", away: true, turnBegan: false })).toBe(true);
+    expect(await ran({ status: "idle", away: true, turnBegan: true })).toBe(true);
+    // Over: only when a turn began, whatever its status and session say otherwise, and counted from the end.
+    expect(await ran({ status: "stopped", away: true, turnBegan: true, endedAt: daysAgo(6.9) })).toBe(true);
+    expect(await ran({ status: "stopped", away: true, turnBegan: true, endedAt: daysAgo(7.1) })).toBe(false);
+    expect(await ran({ status: "failed", away: true, turnBegan: false, endedAt: daysAgo(0), runtimeSessionId: "s", lastTurnEndedAt: daysAgo(0) })).toBe(false);
+    // A Run on what was the agent's own computer then gives nothing once it was moved, nor does one from before this was kept.
+    expect(await ran({ status: "stopped", endedAt: daysAgo(0), runtimeSessionId: "s" })).toBe(false);
+    expect(await ran({ status: "running", runtimeSessionId: "s" })).toBe(false);
+    // Another agent's Run there, or this agent's on a third computer, says nothing of it.
+    const elsewhere = await database.db.transaction(seedWorkspace);
+    expect(await ran({ agentId: other.agentId, status: "running", away: true, turnBegan: true })).toBe(false);
+    expect(await ran({ runnerId: elsewhere.runnerId, status: "running", away: true, turnBegan: true })).toBe(false);
   });
 
   it("finds no repository for a person, an unknown handle, or a name that is no handle", async () => {

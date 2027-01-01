@@ -76,7 +76,7 @@ export async function syncDeletedThread(
   queries.removeQueries({ ...preview, type: "inactive" });
   await refresher.refresh(
     queryPrefix("threads"), queryPrefix("inbox"), preview, queryPrefix("refPreview"),
-    queryPrefix("saved"), queryPrefix("refs"), queryPrefix("tasks"), queryPrefix("search"), queryPrefix("wakes", "all"),
+    queryPrefix("refs"), queryPrefix("tasks"), queryPrefix("search"), queryPrefix("wakes", "all"),
   );
   return true;
 }

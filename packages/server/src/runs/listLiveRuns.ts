@@ -9,9 +9,10 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversations, runners, runs } from "../db/schema.ts";
 import { docsBeingEdited } from "../docs/docChanges.ts";
 import { listLivePanelRuns } from "../panels/panelView.ts";
+import { choicesOf, isChosen, shownStart, startedWithColumns, type StartedWith } from "../tasks/taskModel.ts";
 import { credentialOf, listLimits, namesNoAccount } from "./credentialLimits.ts";
 import { lastSaidIn, toLastSaid } from "./lastSaid.ts";
-import { isLive } from "./liveRun.ts";
+import { isLive, runtimeOfRun } from "./liveRun.ts";
 import type { RunActivityReader } from "./runActivity.ts";
 import { ownSettings } from "./runnerConfig.ts";
 import { answersSideQuestionsSql, sideQuestionAvailability } from "./sideQuestions.ts";
@@ -56,7 +57,8 @@ export async function listLiveRuns(
       config: ownSettings,
       // Only the owner may ask one, so for anyone else the catalogues are not even opened.
       answers: isOwner(actor) ? answersSideQuestionsSql : sql<boolean>`false`,
-      runtime: actors.runtime,
+      runtime: runtimeOfRun,
+      startedWith: startedWithColumns,
       status: runs.status,
       credentialKey: runs.credentialKey,
       startedAt: runs.startedAt,
@@ -96,6 +98,7 @@ export async function listLiveRuns(
           runner_id: row.runnerId,
           runner_name: row.runnerName,
           runtime: row.runtime,
+          model: shownStart(row.startedWith),
           account: namesNoAccount(row.credentialKey) ? undefined : credentialOf(row.credentialKey, row.runnerId).account,
           for_task: row.taskId !== null,
           status: row.status,
@@ -133,13 +136,13 @@ async function listQueued(
   waiting: readonly WaitingWake[],
   options: {
     /** The Runs at work, oldest first, already narrowed as the response is. */
-    readonly atWork: readonly { readonly id: string; readonly runnerId: string; readonly runtime: string | null; readonly taskId: string | null }[];
+    readonly atWork: readonly { readonly id: string; readonly runnerId: string; readonly runtime: string | null; readonly taskId: string | null; readonly startedWith: StartedWith }[];
     readonly runnerIds?: readonly string[];
   },
 ): Promise<QueuedWakeDto[]> {
   if (waiting.length === 0) return [];
   const agents = await db
-    .select({ id: actors.id, handle: actors.handle, runtime: actors.runtime, runnerId: actors.defaultRunnerId, runnerName: runners.name })
+    .select({ id: actors.id, handle: actors.handle, runtime: actors.runtime, model: actors.model, effort: actors.effort, runnerId: actors.defaultRunnerId, runnerName: runners.name })
     .from(actors)
     .leftJoin(runners, eq(runners.id, actors.defaultRunnerId))
     .where(inArray(actors.id, [...new Set(waiting.map((wake) => wake.agentId))]));
@@ -168,6 +171,7 @@ async function listQueued(
     .from(conversations)
     .innerJoin(root, isRootOfConversation)
     .where(inArray(conversations.id, [...new Set(waiting.map((wake) => wake.conversationId))]));
+  const choices = await choicesOf(db, waiting.flatMap((wake) => wake.taskId ?? []));
 
   return waiting
     .toSorted((a, b) => a.since.getTime() - b.since.getTime())
@@ -179,7 +183,10 @@ async function listQueued(
       const runnerId = "runnerId" in cause ? cause.runnerId : (busyRun?.runnerId ?? agent.runnerId);
       if (options.runnerIds !== undefined && (runnerId === null || !options.runnerIds.includes(runnerId))) return [];
       const runnerName = runnerId === null ? null : (runnerNameById.get(runnerId) ?? agent.runnerName);
-      const runtime = "runtime" in cause ? cause.runtime : (busyRun?.runtime ?? agent.runtime);
+      const choice = choices.get(wake.taskId ?? "") ?? null;
+      // The Run it waits for takes it, unless that one makes way for another model: then it is what the next one runs on.
+      const goesOn = busyRun !== undefined && isChosen(busyRun.startedWith, choice, agent);
+      const runtime = "runtime" in cause ? cause.runtime : goesOn ? busyRun.runtime : (choice?.runtime ?? agent.runtime);
       const place = places.find((candidate) => candidate.id === wake.conversationId);
       const heldBy =
         cause.reason === "busy"

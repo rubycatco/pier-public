@@ -41,6 +41,7 @@ import { formatMinute, type CredentialLimitDto, type RunTurnEndFrame } from "@pi
 
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, credentialLimits, runners, runs } from "../db/schema.ts";
+import { runtimeOfRun } from "./liveRun.ts";
 import { shortReason } from "./runLifecycle.ts";
 
 /** The account the Runs of `runtime` on a machine are admitted by: the machine's own sign-in, or the one called `account`. */
@@ -102,11 +103,11 @@ export const credentialOf = (key: string, runnerId: string): Credential => ({ ke
 
 /**
  * The account a Run was admitted by, and when the Run began. One that names none, made before accounts were told apart,
- * is on the machine's own sign-in to its agent's runtime.
+ * is on the machine's own sign-in to the Run's runtime.
  */
 export async function credentialOfRun(tx: DbTx, runId: string): Promise<(Credential & { readonly startedAt: Date }) | undefined> {
   const [run] = await tx
-    .select({ stored: runs.credentialKey, startedAt: runs.startedAt, runnerId: runs.runnerId, runtime: actors.runtime })
+    .select({ stored: runs.credentialKey, startedAt: runs.startedAt, runnerId: runs.runnerId, runtime: runtimeOfRun })
     .from(runs)
     .innerJoin(actors, eq(actors.id, runs.agentId))
     .where(eq(runs.id, runId));

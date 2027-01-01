@@ -652,6 +652,33 @@ describe("live Run activity in pier runs and pier task show", () => {
     );
   });
 
+  it("says which model was chosen for the Task, and which is still at work until its turn ends (T-2545)", () => {
+    const model = { name: "codex-gpt-6.3-astra-xhigh", runtime: "codex", effort: "xhigh" };
+    const opus = { name: "claude-opus-5.6-high", runtime: "claude", effort: "high" };
+    const run = { id: "r1", agent_handle: baseTask.assignee ?? "", status: "running" as const, activity: null, last_activity_at: null, started_at: "2026-12-06T17:01:00.000Z" };
+    expect(formatTask({ ...baseTask, model, active_run: { ...run, model } }, clock)).toContain("  model       codex-gpt-6.3-astra-xhigh, chosen for this Task\n");
+    expect(formatTask({ ...baseTask, model, active_run: { ...run, model: opus } }, clock)).toContain("chosen for this Task. claude-opus-5.6-high is at work until its turn ends\n");
+    // Another agent asked there works with its own.
+    expect(formatTask({ ...baseTask, model, active_run: { ...run, agent_handle: "someone", model: opus } }, clock)).not.toContain("until its turn ends");
+    expect(formatTask({ ...baseTask, model: null }, clock)).not.toContain("  model ");
+    expect(formatTask(baseTask, clock)).not.toContain("  model ");
+  });
+
+  it("says which computer the last Run was started on, why the others were not chosen, and where each worktree is", () => {
+    const computer = { name: "studio", away: true, started_at: "2026-12-06T17:01:00.000Z" };
+    const sent = formatTask({ ...baseTask, computer: { ...computer, passed_over: { mini: "no_slot", local: "closed" } } }, clock);
+    expect(sent).toContain(
+      [
+        `  computer    studio, not @${baseTask.assignee}'s own, last started there 2026-12-06 17:01 UTC`,
+        "    not chosen: mini had no place free",
+        "    not chosen: local does not share new Tasks with other computers",
+      ].join("\n"),
+    );
+    const begun = formatTask({ ...baseTask, computer: { ...computer, away: false }, workspaces: [{ repo_path: "/r", path: "/w", branch: "b", computer: "studio" }] }, clock);
+    expect(begun).toContain("  computer    studio, last started there 2026-12-06 17:01 UTC\n  workspace   /w on studio (branch b of /r)\n");
+    expect(formatTask(baseTask, clock)).not.toContain("  computer ");
+  });
+
   it("lists the pull requests a done Task merged, each with its merge commit", () => {
     const done: TaskDto = {
       ...baseTask,

@@ -53,13 +53,13 @@ function sources(dir: string): string[] {
   });
 }
 
-/** Each `<Markdown …>` element's attributes, by file. */
+/** Each `<Markdown …>` element's attributes, by file, and each `<RequestText …>`'s, which hands them on to one. */
 function markdownElements(): { readonly path: string; readonly attributes: string }[] {
   return sources(WEB_SRC).flatMap((file) => {
     const text = readFileSync(file, "utf8");
     const path = relative(ROOT, file).split(sep).join("/");
     // Every one closes itself; an attribute may hold a `>` of its own (an arrow, a comparison).
-    return [...text.matchAll(/<Markdown\b(.*?)\/>/gs)].map((match) => ({ path, attributes: match[1] ?? "" }));
+    return [...text.matchAll(/<(?:Markdown|RequestText)\b(.*?)\/>/gs)].map((match) => ({ path, attributes: match[1] ?? "" }));
   });
 }
 

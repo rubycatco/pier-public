@@ -24,6 +24,8 @@ import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
 import type { RunLogs } from "../runs/runLogs.ts";
 import type { TaskPrs } from "../tasks/taskPrs.ts";
 import type { SideQuestions } from "../runs/sideQuestions.ts";
+import { keepMadePicture } from "../execs/madePictures.ts";
+import type { Execs } from "../execs/service.ts";
 import type { Panels } from "../panels/service.ts";
 import type { RuntimeLogins } from "../runs/runtimeLogins.ts";
 import type { RuntimeUsage } from "../runs/runtimeUsage.ts";
@@ -32,6 +34,7 @@ import { authenticate, type Actor } from "../auth/tokens.ts";
 import type { TwoFactorKey } from "../auth/twoFactorKey.ts";
 import { serveEmail } from "../auth/emailRoutes.ts";
 import type { EmailSender } from "../email/sender.ts";
+import { knownBrowsers } from "../auth/knownBrowsers.ts";
 import { serveTwoFactor } from "../auth/twoFactorRoutes.ts";
 import { requireOwnOrigin, requireOwnPageRead, serveWebLogin } from "../auth/webLogin.ts";
 import { actorOfSession } from "../auth/webSessions.ts";
@@ -51,7 +54,6 @@ import { serveAgents } from "./agentRoutes.ts";
 import { apiV1 } from "./apiV1.ts";
 import { serveChannels } from "./channelRoutes.ts";
 import { serveThreadDeletion } from "./threadRoutes.ts";
-import { refuseRuntimeAccounts } from "./runtimeAccountRoutes.ts";
 import { serveRuntimeLogins } from "./runtimeLoginRoutes.ts";
 import { serveAgentMcp } from "./agentMcpRoutes.ts";
 import { serveConversationUsage } from "./conversationUsageRoutes.ts";
@@ -60,14 +62,13 @@ import { serveInbox } from "./inboxRoutes.ts";
 import { serveManual } from "./manualRoutes.ts";
 import { serveMessages } from "./messageRoutes.ts";
 import { serveLater } from "./laterRoutes.ts";
-import { serveSaved } from "./savedRoutes.ts";
 import { serveSidebar } from "./sidebarRoutes.ts";
-import { serveRecap } from "./recapRoutes.ts";
 import { serveRefs } from "./refsRoutes.ts";
 import { serveRequests } from "./requestRoutes.ts";
 import { serveRunners } from "./runnerRoutes.ts";
 import { serveRuns } from "./runRoutes.ts";
 import { servePanels } from "./panelRoutes.ts";
+import { serveExecs } from "./execRoutes.ts";
 import { serveTasks } from "./taskRoutes.ts";
 import { serveWakes } from "./wakeRoutes.ts";
 import { serveInstallScript } from "../install/installScript.ts";
@@ -76,7 +77,7 @@ import { serveRunnerControl, type RunnerPauses } from "./runnerControl.ts";
 import { errorBody, jsonBody, valid, type Env } from "./requestHelpers.ts";
 import { peopleRowsReady } from "../obligations/peopleAtStart.ts";
 import { serveRobotsTxt, serveWebPage } from "./webPage.ts";
-import { serveGithubSetup, serveGithubWebhook, type GithubWebhookDependencies } from "./githubRoutes.ts";
+import { serveGithubItems, serveGithubSetup, serveGithubWebhook, type GithubItemsDependencies, type GithubWebhookDependencies } from "./githubRoutes.ts";
 
 export interface AppDependencies {
   readonly db: DbPool;
@@ -130,6 +131,8 @@ export interface AppDependencies {
   readonly taskPrs?: TaskPrs;
   readonly sideQuestions?: SideQuestions;
   readonly panels?: Panels;
+  /** Calls of `pier exec`. Without it no model can be called. */
+  readonly execs?: Execs | undefined;
   /** The runtimes' account usage, asked of the computers' daemons. Without it there is none to read. */
   readonly runtimeUsage?: RuntimeUsage;
   readonly runtimeLogins?: RuntimeLogins;
@@ -171,6 +174,8 @@ export interface AppDependencies {
   readonly attachmentStore?: FileStore | undefined;
   /** Which secret GitHub's deliveries are checked with, and what a signed one rings (githubRoutes.ts). Without it there are no such routes. */
   readonly githubWebhook?: GithubWebhookDependencies | undefined;
+  /** How the page's pull requests and issues are read (T-2720). Without it there is no such route. */
+  readonly githubItems?: GithubItemsDependencies | undefined;
 }
 
 export function createApp({
@@ -200,6 +205,7 @@ export function createApp({
   taskPrs,
   sideQuestions,
   panels,
+  execs,
   runtimeUsage,
   runtimeLogins,
   runActivity,
@@ -219,6 +225,7 @@ export function createApp({
   attachmentStore,
   runnerPackage,
   githubWebhook,
+  githubItems,
 }: AppDependencies): Hono<Env> {
   const app = new Hono<Env>();
   app.use(captureRoute);
@@ -251,7 +258,8 @@ export function createApp({
   });
 
   serveRobotsTxt(app);
-  const signInLimits = serveWebLogin(app, { db, twoFactorKey });
+  const browsers = knownBrowsers(db, twoFactorKey);
+  const signInLimits = serveWebLogin(app, { db, browsers, twoFactorKey });
   serveRunnerPackage(app, db, runnerPackage);
   serveInstallScript(app, runnerPackage);
   if (githubWebhook !== undefined) serveGithubWebhook(app, githubWebhook);
@@ -287,7 +295,20 @@ export function createApp({
     defaultTaskSlots,
   };
   // A runner's own daemon, by its runner token (runnerControl.ts).
-  serveRunnerControl(app, { db, liveness, pauses: runnerPauses, readJson: (c) => jsonBody(c.req) });
+  const fileStore = attachmentStore ?? (attachmentsRoot === undefined ? undefined : diskStore(attachmentsRoot));
+  const files = fileStore === undefined ? undefined : attachmentFiles(db, fileStore);
+  serveRunnerControl(app, {
+    db,
+    liveness,
+    pauses: runnerPauses,
+    readJson: (c) => jsonBody(c.req),
+    async execPicture(runnerId, panelRunId, pictureId) {
+      const picture = await execs?.pictureFor(runnerId, panelRunId, pictureId);
+      const file = picture === undefined ? undefined : await fileStore?.get(picture.storageKey);
+      return picture === undefined || file === undefined ? undefined : { ...file, mime: picture.mime };
+    },
+    keepMadePicture: async (upload) => files !== undefined && keepMadePicture(db, files, upload),
+  });
 
   app.on(...apiV1.discoverVersion.route, (c) => c.json({ product: "pier", api_majors: [1], capabilities: [], ...release?.build }));
 
@@ -311,13 +332,13 @@ export function createApp({
   });
 
   servePushSettings(app, db);
-  serveTwoFactor(app, { db, throttle: signInLimits, twoFactorKey });
-  serveEmail(app, { db, sender: emailSender, key: twoFactorKey, throttle: signInLimits });
+  serveTwoFactor(app, { db, throttle: signInLimits, browsers, twoFactorKey });
+  serveEmail(app, { db, sender: emailSender, key: twoFactorKey, throttle: signInLimits, browsers });
   if (githubWebhook !== undefined) serveGithubSetup(app, githubWebhook);
+  if (githubItems !== undefined) serveGithubItems(app, { db, ...githubItems });
 
   serveManual(app, { release });
-  serveActors(app, { db, smallBody, onActorsChanged, memoryRoot, now });
-  serveRecap(app, { db, now });
+  serveActors(app, { db, browsers, smallBody, onActorsChanged, memoryRoot, now });
   // What waits on a person, listed, read or put off, once the record it is read from is checked.
   app.use("/api/inbox/*", async (c, next) => {
     if (!(await peopleReady())) return c.json(errorBody("NOT_READY", "The server is still starting. Try again."), 503);
@@ -327,11 +348,10 @@ export function createApp({
   serveRunners(app, { db, liveness, runtimeUsage, runnerPauses, onRunnerChanged });
   serveAgents(app, { db, now, shownAccounts, onActorsChanged, onRunEnded });
   serveChannels(app, { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onMembershipChanged, onDocChanged, onRunEnded });
-  const fileStore = attachmentStore ?? (attachmentsRoot === undefined ? undefined : diskStore(attachmentsRoot));
-  const files = fileStore === undefined ? undefined : attachmentFiles(db, fileStore);
   serveThreadDeletion(app, { db, now, files, onRunEnded, onThreadDeleted, onInboxChanged });
-  serveRuns(app, { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, panels, onRunEnded, onRunsChanged });
+  serveRuns(app, { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, panels, execs, onRunEnded, onRunsChanged });
   servePanels(app, { db, panels });
+  serveExecs(app, { execs });
   serveWakes(app, { db, wakeLimits, now, onMessageSent, onWakeCalledOff });
   const searchTurn = searchTurns(db);
   app.get("/api/search", async (c) => {
@@ -341,11 +361,9 @@ export function createApp({
   serveRefs(app, { db, liveReleases });
 
   serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, onMembershipChanged, onRunsChanged, notWokenBy, wakeDepthLimit: wakeLimits.depthLimit });
-  serveTasks(app, { db, now, liveReleases, runActivity, waitingWakes, taskPrs, runnerPauses, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy });
+  serveTasks(app, { db, now, liveReleases, runActivity, waitingWakes, taskPrs, runnerPauses, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy, wakeDepthLimit: wakeLimits.depthLimit });
   serveRequests(app, { db, now, onMessageSent, onActorsChanged, onRunEnded, onRunsChanged });
-  refuseRuntimeAccounts(app);
   serveRuntimeLogins(app, runtimeLogins);
-  serveSaved(app, { db });
   serveLater(app, { db, onLaterChanged });
   serveConversationUsage(app, { db, runLogs });
   serveAgentMcp(app, { db, runLogs });

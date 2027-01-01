@@ -6,7 +6,7 @@ import type { MessageDto, TaskDto, TaskMergedPrDto, TaskPrsFrame, TaskPullReques
 import type { Actor } from "../auth/tokens.ts";
 import type { Database, DbTx } from "../db/client.ts";
 import { messages, obligations, tasks } from "../db/schema.ts";
-import { createActor, createConversation, createPgliteDatabase, seedWorkspace, setRunStatus, startRun, type Workspace } from "../db/testing.ts";
+import { createActor, createConversation, createPgliteDatabase, rewordChanges, seedWorkspace, setRunStatus, startRun, untieQuestions, type Workspace } from "../db/testing.ts";
 import { RunFencedError } from "../errors.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
@@ -309,6 +309,57 @@ describe("an agent closing a Task after the owner answered its question card (T-
     await ok(workspace.owner, reopened.task.ref, { status: "todo" });
     await ok(workspace.agent, reopened.task.ref, { status: "in_progress" });
     expect((await ok(workspace.agent, reopened.task.ref, { status: "done", result: "Done." })).status).toBe("done");
+  });
+
+  it("goes by what the events hold in fields, whatever their sentences say (T-2604)", async () => {
+    const workspace = await inTx(seedWorkspace);
+    const { task, run, answer } = await answeredCard(workspace);
+    // Approving after it is no answer, and a sentence that reads like a reopening is none.
+    const asked = await ok(run.asRun, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "Deploy?" });
+    expect((await api.decideTask(workspace.owner, task.ref, "approve", { waiting_event_id: asked.waiting_event_id })).status).toBe(200);
+    await rewordChanges(database.db, task.workroom_conversation_id);
+    const refused = await api.updateTask(run.asRun, task.ref, { status: "done", result: "Built A." });
+    expect(refused.error?.code).toBe("TASK_CONFLICT");
+    expect(refused.error?.message).toContain(`(${task.ref}:${answer.seq})`);
+    for (const line of longAnswer.split("\n")) expect(refused.error?.message).toContain(`  ${line}`);
+
+    // Reopened since, whatever the record of that says, its next round has no answer.
+    for (const status of ["done", "todo", "in_progress"]) await ok(workspace.owner, task.ref, { status });
+    await database.db.update(messages).set({ content: "Reworded." }).where(eq(messages.conversationId, task.workroom_conversation_id));
+    expect((await ok(workspace.agent, task.ref, { status: "done", result: "Done." })).status).toBe("done");
+  });
+
+  it("takes an answer to a question from before those were kept for that one's, not for a card beside it (T-2604)", async () => {
+    const workspace = await inTx(seedWorkspace);
+    const { owner, agent } = workspace;
+    const reviewer = await inTx((tx) => createActor(tx, "agent"));
+    const askedLongAgo = async () => {
+      const { task } = (await api.createTask(owner, { title: "Asks two", assignee: agent.handle })).body;
+      await ok(agent, task.ref, { status: "in_progress" });
+      await ok(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: "Which format?" });
+      await untieQuestions(database.db, task.id);
+      return task;
+    };
+    const close = (task: TaskDto) => api.updateTask(agent, task.ref, { status: "done", result: "Complete" });
+
+    for (const reviewerFirst of [false, true]) {
+      const task = await askedLongAgo();
+      const { asks } = await ok(agent, task.ref, { ...card, waiting_for: reviewer.handle, waiting_also: true });
+      expect(asks?.map((ask) => ask.waiting_event_id === null)).toEqual([true, false]);
+      const answers = [
+        () => api.answerTask(owner, task.ref, { answer: "Use csv" }),
+        () => api.answerTask(reviewer, task.ref, { answer: longAnswer, waiting_event_id: asks![1]!.waiting_event_id! }),
+      ];
+      for (const answer of reviewerFirst ? answers.toReversed() : answers) expect((await answer()).status).toBe(200);
+      const closed = await close(task);
+      expect(closed.status, `${reviewerFirst}: ${closed.error?.message}`).toBe(200);
+    }
+
+    // A card to the owner in its place is theirs to answer, and what they choose is to be taken up.
+    const task = await askedLongAgo();
+    await ok(agent, task.ref, card);
+    expect((await api.answerTask(owner, task.ref, { answer: longAnswer })).status).toBe(200);
+    expect((await close(task)).error?.message).toContain("A · one boat");
   });
 
   it("goes through when the card was another agent's to answer", async () => {

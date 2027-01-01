@@ -145,6 +145,7 @@ export function AttachmentLink({
   };
 
   const name = attachmentFilename(href, "file");
+  const cut = scope?.wholeNames ? "wrap-anywhere" : "truncate";
   return (
     <a
       href={href}
@@ -172,8 +173,8 @@ export function AttachmentLink({
         <>
           <Icon name="docs" className="mx-1 size-6 text-ink-500" />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-semibold">{children || name}</span>
-            <span className="block truncate text-xs text-ink-500 dark:text-ink-400">
+            <span className={`block ${cut} text-sm font-semibold`}>{children || name}</span>
+            <span className={`block ${cut} text-xs text-ink-500 dark:text-ink-400`}>
               {problem ?? (typeof children === "string" && children !== name ? name : attachmentType(name))}
             </span>
           </span>

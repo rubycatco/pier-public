@@ -46,6 +46,7 @@ import { borrowPiPackages, PI_PACKAGES_MISSING } from "./piPackages.ts";
 import { ISOLATED_RUNTIME_IDS, isolatedPanelCapability } from "./oarIsolatedPanel.ts";
 import { isolatedDriver } from "./oarIsolatedSession.ts";
 import { signInBy } from "./oarSignIn.ts";
+import { execSandboxedCommand } from "./execSandbox.ts";
 import { sandboxedCommand, whyNotSandboxed } from "./signalSandbox.ts";
 import {
   ResumeTargetMissingError,
@@ -419,6 +420,13 @@ const LIST_MODELS_TIMEOUT_MS = 45_000;
  */
 const ANTIGRAVITY_CHECK_TIMEOUT_MS = 180_000;
 
+/**
+ * Longer than OAR's own 30 s, which a machine short of memory has passed (T-2162): for each thing Claude Code is asked while
+ * a session opens (a switch of its account waits for that, so no longer), and for each page of the sessions `agy` has saved.
+ */
+const CLAUDE_OPEN_READBACK_MS = 45_000;
+const ANTIGRAVITY_LIST_PAGE_MS = 60_000;
+
 /** Asks the runtime what it would run now, in Pier's words. A failure to ask throws: the daemon keeps its last list. */
 async function listModelsOf(runtime: Runtime, cwd: string, changes: Readonly<Record<string, string | null>> = {}): Promise<RuntimeCatalogDto> {
   const env = runtimeEnv(runtime, changes);
@@ -461,6 +469,11 @@ function canAskSideQuestions(runtime: Runtime, installation: Installation & { ki
  * of the Run's own (runtime/signalSandbox.ts). The daemon's log says why one is not.
  */
 async function sandboxed(runtime: Runtime, installation: AvailableInstallation, options: OpenSessionOptions): Promise<AvailableInstallation> {
+  if (options.execSandbox !== undefined) {
+    if (installation.via !== "executable") throw new RuntimeUnavailableError(`The ${runtime.id} runtime is no program here that Pier can put in a sandbox.`);
+    // One that puts itself in a sandbox cannot start inside another: it says so itself, and nothing runs outside Pier's.
+    return { ...installation, command: await execSandboxedCommand(runtime.id as RuntimeKind, options.execSandbox, installation.command) };
+  }
   if (options.signalSandbox === undefined || installation.via !== "executable") return installation;
   const why = await whyNotSandboxed(runtime.id as RuntimeKind, options.cwd, options.env);
   if (why !== undefined) {
@@ -689,7 +702,8 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
     ...(runtime.login === undefined || loginRuntime(runtime.id) === undefined ? {} : { signIn: (options: SignInOptions) => signInBy(runtime, options) }),
     async open(options, onEvent) {
       const installation = await runtime.installation?.({
-        env: options.env,
+        // A called model's home is another than the one its runtime is installed in.
+        env: options.execSandbox === undefined ? options.env : {},
         ...(runtime.id === "antigravity" ? { timeoutMs: ANTIGRAVITY_CHECK_TIMEOUT_MS } : {}),
       });
       if (installation?.kind !== "available") {
@@ -724,6 +738,8 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
           ...(options.model === undefined ? {} : { model: options.model }),
           ...(options.effort === undefined ? {} : { effort: options.effort }),
           ...(options.resume === undefined ? {} : { resume: options.resume }),
+          ...(runtime.id === "claude" ? { openReadbackTimeoutMs: CLAUDE_OPEN_READBACK_MS } : {}),
+          ...(runtime.id === "antigravity" && options.resume !== undefined ? { resumeCwdPageTimeoutMs: ANTIGRAVITY_LIST_PAGE_MS } : {}),
           // Begun on another account: without the flag Claude Code refuses to go on with it (claudeHandover.ts).
           ...(options.fork === true ? { fork: {}, launchArgs: ["--allow-account-switch"] } : {}),
           // Given only to runtimes that take them (PROJECT_CWD_RUNTIMES): one that refuses them would not start.
@@ -866,14 +882,17 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
         if (mapped !== undefined) onEvent(mapped);
       });
       observeCarriedDispatches(session, onEvent);
-      const { onLog } = options;
-      if (onLog !== undefined) {
+      const { onLog, onSaid } = options;
+      if (onLog !== undefined || onSaid !== undefined) {
         const calls = new Map<string, ToolCall>();
         // Text in whole pieces, not in the fragments the runtime streams it in.
         session.events(
           (event) => {
             const entry = logEntry(asReported(event), calls);
-            if (entry !== undefined) onLog(entry);
+            if (entry !== undefined) onLog?.(entry);
+            if (!isRootEvent(event, session.id)) return;
+            if (event.kind === "text_delta" && event.text.trim() !== "") onSaid?.(event.text);
+            if (event.kind === "tool_call_started") onSaid?.(null);
           },
           { coalesceText: true },
         );

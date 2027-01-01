@@ -111,20 +111,18 @@ describe("buildTimelineItems", () => {
 
   it("keeps each failure visible and only flags a Run when Pier has stopped retrying", () => {
     const retry = "Run failed (connection lost). Pier will try again in 15 s.";
-    const stopped = "Run failed 3 times in a row (bad input). Pier has stopped retrying";
-    const restart = "; a new message starts a new attempt.";
+    const stopped = "Run failed 5 times in a row, so Pier stopped. Mention @qi here to try again. ";
+    const cause = "Fix the cause first, if it still stands (bad input). The messages up to [1] here are not retried.";
     const items = buildTimelineItems([
       makeMessage(1, "event", retry),
-      makeMessage(2, "event", stopped + " the messages up to [1] here" + restart),
-      makeMessage(3, "event", stopped + restart),
-      makeMessage(4, "chat", stopped + restart),
-      makeMessage(5, "event", "Run failed is mentioned in the title"),
-      makeMessage(6, "event", "todo → in progress"),
-      makeMessage(7, "event", "Run failed 5 times in a row, so Pier stopped. Mention @qi here to try again. @marlow: fix the cause first, if it still stands (bad input). The messages up to [1] here are not retried."),
-      makeMessage(8, "event", "Run failed 5 times in a row, so Pier stopped. Mention @qi here to try again. Fix the cause first, if it still stands (bad input). The messages up to [1] here are not retried."),
+      makeMessage(2, "chat", stopped + cause),
+      makeMessage(3, "event", "Run failed is mentioned in the title"),
+      makeMessage(4, "event", "todo → in progress"),
+      makeMessage(5, "event", stopped + "@marlow: fix the cause first, if it still stands (bad input). The messages up to [1] here are not retried."),
+      makeMessage(6, "event", stopped + cause),
     ], { newFrom: undefined, myHandle: "marlow", tasksByRef: new Map() });
     expect(items.map((row) => row.kind === "activity" && row.entry.kind === "event" ? row.entry.failure : row.kind))
-      .toEqual(["retrying", "stopped", "stopped", "chat", "activity_group", "stopped", "stopped"]);
+      .toEqual(["retrying", "chat", "activity_group", "stopped", "stopped"]);
   });
 
   it("uses the last report per Task, preferring a known current status after a reopen", () => {
@@ -719,20 +717,20 @@ describe("a fold of other events (T-706)", () => {
 
 /** T-693's pull request events as they were said, with the two other events between them. */
 const T693 = [
-  "watches acme/app#425 (https://github.com/acme/app/pull/425) for T-7: when its checks finish, Codex reviews it, or it is merged or closed, it is said here and whoever has the Task is woken. No pier wake is needed for these.",
-  "sees Codex's code review of acme/app#425 at 5d7c009: it found nothing.",
-  "sees Codex's security review of acme/app#425 at 5d7c009: it is done.",
-  "sees the checks on acme/app#425 fail at 5d7c009: check (failure).",
-  "sees the checks on acme/app#425 fail at 56c9944: check (failure).",
-  "sees the checks on acme/app#425 fail at 2a719a0: check (failure).",
+  "watches acme/app#425 for T-7 (https://github.com/acme/app/pull/425): checks, Codex reviews, the owner's comments and merge or close are posted here and wake whoever has the Task. No pier wake needed.",
+  "acme/app#425: Codex code review at 5d7c009 found nothing.",
+  "acme/app#425: Codex security review at 5d7c009 is done.",
+  "acme/app#425: checks fail at 5d7c009. Failed: check.",
+  "acme/app#425: checks fail at 56c9944. Failed: check.",
+  "acme/app#425: checks fail at 2a719a0. Failed: check.",
   "@will come back here at 2026-12-14 12:55 UTC, in 30 min (wake 757): rebase",
   "@is back, as it said at 2026-12-14 12:25 UTC (wake 757): rebase",
-  "sees the checks on acme/app#425 pass at 269f8cc: all 4 checks GitHub listed at the time. Checks not created by then are not counted: before merging, make sure the required ones are among them.",
-  "sees Codex's code review of acme/app#425 at 269f8cc: it found nothing.",
-  "sees Codex's security review of acme/app#425 at 269f8cc: it is done.",
-  "sees Codex's code review of acme/app#425 at 28beb42: it found nothing.",
-  "sees Codex's security review of acme/app#425 at 28beb42: it is done.",
-  "sees the checks on acme/app#425 pass at 28beb42: all 4 checks GitHub listed at the time. Checks not created by then are not counted: before merging, make sure the required ones are among them.",
+  "acme/app#425: checks pass at 269f8cc (4/4).",
+  "acme/app#425: Codex code review at 269f8cc found nothing.",
+  "acme/app#425: Codex security review at 269f8cc is done.",
+  "acme/app#425: Codex code review at 28beb42 found nothing.",
+  "acme/app#425: Codex security review at 28beb42 is done.",
+  "acme/app#425: checks pass at 28beb42 (4/4).",
 ];
 
 const prEvent = (seq: number, content: string): MessageDto =>
@@ -831,15 +829,6 @@ describe("one short row per pull request (T-919)", () => {
       "chat",
       "rubycatco/pier#502 · live 2fa718c",
     ]);
-  });
-
-  it("reads the wording said before T-706 the same way", () => {
-    expect(rows(t909([
-      "sees the checks on acme/app#425 fail at 5d7c009: check (failure).",
-      "chat: 修一下",
-      "sees the checks on acme/app#425 pass at 269f8cc: all 4 checks GitHub listed at the time. Checks not created by then are not counted.",
-      "sees acme/app#425 merged as 3dfaefb. If that was all of T-7's work, close it: pier task done T-7 \"…\"",
-    ]))).toEqual(["PR #425 · checks failed: check", "chat", "PR #425 · checks 4/4 ✓ · merged 3dfaefb"]);
   });
 });
 

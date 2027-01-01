@@ -1,6 +1,6 @@
 /**
  * The timeline folds Pier server's pull request events into one row that says where each pull request stands (T-706).
- * The page reads them back from their text, so what the server says now, and what it said before, must both read.
+ * The page reads them back from their text, so what the server says must read.
  */
 import { describe, expect, it } from "vitest";
 
@@ -35,19 +35,6 @@ describe("what the server says of a pull request", () => {
       { kind: "merged", pr: "acme/app#425", commit: "3dfaefb" },
       { kind: "closed", pr: "acme/app#425", head: "28beb42" },
     ]);
-  });
-
-  it("reads back as it was said before, too", () => {
-    expect([
-      "watches acme/app#425 (https://github.com/acme/app/pull/425) for T-7: when its checks finish, Codex reviews it, or it is merged or closed, it is said here and whoever has the Task is woken. No pier wake is needed for these.",
-      "sees the checks on acme/app#425 pass at 269f8cc: all 4 checks GitHub listed at the time. Checks not created by then are not counted: before merging, make sure the required ones are among them.",
-      "sees the checks on acme/app#425 pass again at 269f8cc, after failing: the 1 check GitHub listed at the time. Checks not created by then are not counted.",
-      "sees the checks on acme/app#425 fail at 5d7c009: check (failure).",
-      "sees Codex's security review of acme/app#425 at 5d7c009: it is done.",
-      "sees acme/app#425 merged as 3dfaefb. If that was all of T-7's work, close it: pier task done T-7 \"…\"",
-      "sees acme/app#425 closed without being merged, at 5d7c009.",
-      "is live at 45ba7a1, with 4 new pull requests.",
-    ].map((each) => parsePrEvent(each)?.kind)).toEqual(["watch", "checks", "checks", "checks", "review", "merged", "closed", undefined]);
   });
 });
 

@@ -35,7 +35,7 @@ import {
 
 import { docFolder } from "./docs.ts";
 import { waitingOptions, waitingQuestions } from "./taskWaiting.ts";
-import { nameSchema, absolutePath } from "./fields.ts";
+import { nameSchema, absolutePath, oneLine } from "./fields.ts";
 
 // --- Tasks ---
 
@@ -57,6 +57,9 @@ const handOff = z
   .max(MAX_MESSAGE_CONTENT_LENGTH)
   .refine((text) => text.trim() !== "", { message: "It is empty" });
 
+/** A model's full name: runtime, model and effort in one word. */
+const modelName = z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.id + RUNTIME_CATALOG_LIMITS.effort + 40);
+
 export const createTaskBodySchema: z.ZodType<CreateTaskBody> = z.strictObject({
   idempotency_key: z.string().min(1).max(200).optional(),
   title: taskTitle,
@@ -70,6 +73,7 @@ export const createTaskBodySchema: z.ZodType<CreateTaskBody> = z.strictObject({
     .optional(),
   depends_on: taskReferences.optional(),
   assignee: z.string().min(1).max(40).optional(),
+  model: modelName.optional(),
   backlog: z.boolean().optional(),
   labels: z.record(labelName, labelValue.nullable()).refine(atMostLabels, tooManyLabels).optional(),
   brief: handOff.optional(),
@@ -83,8 +87,8 @@ const createAgentAction = z.strictObject({
   kind: z.literal("create_agent"),
   handle: nameSchema,
   runtime: z.enum(AGENT_RUNTIMES),
-  model: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.id).optional(),
-  effort: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.effort).optional(),
+  model: oneLine(RUNTIME_CATALOG_LIMITS.id).optional(),
+  effort: oneLine(RUNTIME_CATALOG_LIMITS.effort).optional(),
   runner: z.string().min(1).max(100).optional(),
   channels: z.array(nameSchema).max(50).optional(),
 });
@@ -106,8 +110,8 @@ const waitingAction = z.discriminatedUnion("kind", [
     .strictObject({
       kind: z.literal("update_agent"),
       handle: nameSchema,
-      model: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.id).nullable().optional(),
-      effort: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.effort).nullable().optional(),
+      model: oneLine(RUNTIME_CATALOG_LIMITS.id).nullable().optional(),
+      effort: oneLine(RUNTIME_CATALOG_LIMITS.effort).nullable().optional(),
       runner: z.string().min(1).max(100).optional(),
       new_handle: nameSchema.optional(),
     })
@@ -132,6 +136,7 @@ export const updateTaskBodySchema: z.ZodType<UpdateTaskBody> = z.strictObject({
   waiting_replaces: z.string().regex(UUID_PATTERN, "waiting_replaces is a message id").optional(),
   result: z.string().trim().min(1).max(MAX_TASK_RESULT_LENGTH).optional(),
   assignee: z.string().min(1).max(40).nullable().optional(),
+  model: modelName.nullable().optional(),
   add_dependencies: taskReferences.optional(),
   remove_dependencies: taskReferences.optional(),
   labels: z.record(labelName, labelValue.nullable()).refine(atMostLabels, tooManyLabels).optional(),
@@ -197,6 +202,12 @@ export const listTasksQuerySchema = z.strictObject({
   limit: z.coerce.number().int().min(1).max(200).default(100),
 });
 export type ListTasksQuery = z.infer<typeof listTasksQuerySchema>;
+
+/** Query of `GET /api/task-models`: a Task, or the handle of whom one is to be made for. */
+export const taskModelsQuerySchema = z
+  .strictObject({ task: z.string().min(1).max(40).optional(), assignee: z.string().min(1).max(40).optional() })
+  .refine(({ task, assignee }) => (task === undefined) !== (assignee === undefined), "Name either a Task (task=) or whom it is for (assignee=).");
+export type TaskModelsQuery = z.infer<typeof taskModelsQuerySchema>;
 
 /** Query of `GET /api/docs`. */
 export const listDocsQuerySchema = z.strictObject({

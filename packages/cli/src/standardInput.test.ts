@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,7 +61,9 @@ describe("- alone where a command takes a text (T-2453)", () => {
   const pier = (args: readonly string[], input: string) =>
     new Promise<{ code: number | null; stderr: string; asked: Record<string, unknown>[] }>((resolve, reject) => {
       const caller = `caller-${(started += 1)}`;
-      const env = { PATH: process.env.PATH, PIER_PROXY_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, PIER_RUN_TOKEN: caller, PIER_RUN_ID: RUN, PIER_STATE_DIR: directory };
+      mkdirSync(join(directory, caller));
+      writeFileSync(join(directory, caller, "authorization"), `Authorization: Bearer ${caller}\n`);
+      const env = { PATH: process.env.PATH, PIER_PROXY_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, PIER_RUN_ID: RUN, PIER_STATE_DIR: join(directory, caller) };
       const child = spawn(process.execPath, [cli, ...args], { env, stdio: ["pipe", "ignore", "pipe"] });
       let stderr = "";
       child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));

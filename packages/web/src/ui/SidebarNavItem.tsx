@@ -20,7 +20,7 @@ export const rowIcon = (open: boolean) => `size-4 p-px ${open ? "" : "text-ink-5
 interface NavItemProps {
   readonly href: string;
   readonly open: boolean;
-  readonly sigil: "thread" | "board" | "docs" | "saved" | "search";
+  readonly sigil: "thread" | "board" | "docs" | "search";
   readonly label: string;
   readonly action?: SidebarActionIndicator | undefined;
   readonly onClick?: MouseEventHandler<HTMLAnchorElement>;
@@ -28,7 +28,7 @@ interface NavItemProps {
   readonly unread?: Unread | undefined;
 }
 
-/** A place on the desktop rail: Threads, Board, Docs, Saved, Search. */
+/** A place on the desktop rail: Threads, Board, Docs, Search. */
 export function NavItem({ href, open, sigil, label, action, onClick, unread }: NavItemProps) {
   const hasAttention = action?.kind === "count" || (unread?.count ?? 0) > 0;
   return (

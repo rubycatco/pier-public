@@ -1,6 +1,6 @@
 import { useEffect, type RefObject } from "react";
 
-import { renderedBlock } from "../docs/docBlocks.ts";
+import { renderedBlock } from "@pier/editor/docBlocks";
 import { passageRange } from "../docs/docSelection.ts";
 import { quoteOccurrence } from "../docs/passageMarks.ts";
 import type { DocReadingScope, OpenAnchoredComment } from "../docs/toc.ts";

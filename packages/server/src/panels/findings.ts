@@ -122,8 +122,7 @@ export function isReviewMaterialComplete(subject: PanelSubjectDto): boolean {
       return subject.truncated !== true;
     case "code":
       return !subject.diff_truncated;
-    case "message":
-    case "question":
+    case "exec":
       return true;
   }
 }

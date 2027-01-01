@@ -2,6 +2,8 @@
 
 import type { TaskDto, TaskWaitingOption } from "@pier/shared/protocol";
 
+import { showUnseen } from "../messages/unseen.ts";
+
 /**
  * The ready answers offered with what a Task waits for, as far as the one looking may give them: an answer's
  * for whom it waits (`answerable`), an approval's for whoever may decide it. None otherwise, and none when
@@ -20,10 +22,13 @@ export function offeredOptions(
   return [];
 }
 
-/** What a tap on the option says it does, in words a screen reader and a tooltip give. */
+/**
+ * What a tap on the option does. A decision's button says it on its face: its text is the asker's, and could say the
+ * opposite. An answer's button has the text alone, and this for a screen reader and a tooltip.
+ */
 export const optionLabel = (option: TaskWaitingOption): string =>
-  (option.decision === "approved" ? `Approve: ${option.text}` : option.decision === "declined" ? `Decline: ${option.text}` : `Answer: ${option.text}`) +
-  (option.detail === undefined ? "" : ` (${option.detail})`);
+  showUnseen((option.decision === "approved" ? `Approve: ${option.text}` : option.decision === "declined" ? `Decline: ${option.text}` : `Answer: ${option.text}`) +
+  (option.detail === undefined ? "" : ` (${option.detail})`));
 
 /** More ready answers than this, or any with a detail line, no longer fit in a few lines above a Task's messages. */
 const INLINE_OPTIONS = 3;

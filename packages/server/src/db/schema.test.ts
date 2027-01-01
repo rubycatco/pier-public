@@ -61,14 +61,22 @@ describe("the Step 1 migration on an empty database", () => {
 
 describe("live Runs", () => {
   it.each(["starting", "running", "idle"] as const)(
-    "refuses a second non-Task Run for an agent whose first is %s",
+    "refuses a second non-Task Run for an agent in a conversation where its first is %s",
     async (status) => {
       const workspace = await seed();
       await startRun(workspace, { status });
 
-      expect(await violatedConstraint(startRun(workspace))).toBe("uq_active_coordinator_run");
+      expect(await violatedConstraint(startRun(workspace))).toBe("uq_active_conversation_run");
     },
   );
+
+  it("lets an agent have a live non-Task Run in each of several conversations", async () => {
+    const workspace = await seed();
+    const [elsewhere] = await database.db.insert(conversations).values({ kind: "channel", name: "elsewhere" }).returning({ id: conversations.id });
+    await startRun(workspace);
+
+    await expect(startRun(workspace, { targetConversationId: elsewhere?.id ?? "" })).resolves.toHaveLength(1);
+  });
 
   it.each(["stopped", "failed", "fenced"] as const)(
     "allows a new non-Task Run once the previous one is %s",

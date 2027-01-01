@@ -118,14 +118,20 @@
   background: light-dark(var(--color-ink-200), var(--color-ink-700));
 }
 
+/* The words of the model at work, beside its icon: read out everywhere, drawn where a line has the room. */
+.line-model { font-size: 0; }
+@container messages (width >= 42rem) { .line-model { font-size: inherit; } }
+
 /* A single Task gets a second line for progress on a phone. Keep longer lists compact. */
 @container branches (width < 34rem) {
   .message-branches > a[data-origin-task]:only-of-type {
-    grid-template-columns: max-content max-content minmax(0, 1fr);
+    grid-template-columns: max-content minmax(0, max-content) minmax(3.25rem, 1fr);
     row-gap: 2px;
     > [data-task-status] { grid-area: 2 / 1 / auto / -1; }
     &::before { height: 11px; }
   }
+  /* Its first line has room for the words of the model at work, not only its icon. */
+  a:only-of-type .line-model { font-size: inherit; }
 }
 
 /* A reply and its Task may share a branch. Each row draws its own elbow so a wrapped preview or a folded list

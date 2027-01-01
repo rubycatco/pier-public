@@ -12,6 +12,9 @@
  * - A Task changes hands (`handOn`) or is closed (`closeTask`).
  * - A person's reply is passed to the Task reporting in its thread (`settlePassed`).
  *
+ * A Task's Run that is not on the model chosen for the Task any more settles nothing in its workroom by any of these
+ * (tasks/taskModel.ts `workroomLeftBy`): what it was given, read or answered there is for the Run that goes on.
+ *
  * Reading settles nothing by itself, wherever the agent reads: a turn that reads what woke it and then fails has it
  * to do again (T-1136:38).
  *
@@ -26,6 +29,7 @@ import { AT_WORK_RUN_STATUSES, type ObligationSettlement } from "@pier/shared/pr
 
 import type { DbTx } from "../db/client.ts";
 import { actors, conversations, messages, obligations, runs, type PendingDelivery } from "../db/schema.ts";
+import { workroomLeftBy } from "../tasks/taskModel.ts";
 import { REMINDS_KEY, UNANSWERED_KEY } from "./owedBy.ts";
 
 const open = isNull(obligations.settledAt);
@@ -56,7 +60,7 @@ const readByRun = (runId: string | undefined): SQL | undefined =>
  * the agent forever; but not the deliveries it leaves `untaken`, other than what its Run read there itself. `read`, for
  * a turn that ended well: it is done with what its Run read (`markRead`), up to when it ended where that is known, by
  * the daemon's clock (a read the daemon dated is compared by that clock too). Left out when the turn that ended may not
- * be the one that read it (T-1136:55).
+ * be the one that read it (T-1136:55). `makesWayIn`: the workroom of the Task the Run makes way in, where it is done with nothing.
  */
 export async function settleGiven(
   tx: DbTx,
@@ -65,12 +69,14 @@ export async function settleGiven(
   runId: string | undefined,
   ended: boolean,
   read?: { readonly before: Date | undefined },
+  makesWayIn?: string,
 ): Promise<void> {
   if (ended && runId !== undefined && read !== undefined) {
-    await tx.update(obligations).set(settled("read", runId)).where(and(readByTurn(agentId, runId, read), open));
+    const elsewhere = makesWayIn === undefined ? undefined : ne(obligations.conversationId, makesWayIn);
+    await tx.update(obligations).set(settled("read", runId)).where(and(readByTurn(agentId, runId, read), elsewhere, open));
   }
   for (const [conversationId, delivery] of Object.entries(pending)) {
-    if (delivery.delivered <= 0) continue;
+    if (delivery.delivered <= 0 || conversationId === makesWayIn) continue;
     const left = ended ? [] : (delivery.untaken ?? []);
     const handed = ended ? [...(delivery.shown ?? []), ...(delivery.announced ?? [])].map(({ id }) => id) : undefined;
     if (handed?.length === 0) continue;
@@ -162,6 +168,7 @@ export async function settleByReply(
   sawTopic: boolean,
 ): Promise<void> {
   if (conversation.kind === "channel" || conversation.kind === "private") return;
+  if (conversation.kind === "task" && runId !== undefined && (await workroomLeftBy(tx, runId)) === conversation.id) return;
   const sawIt: SQL | undefined =
     seen.messageIds.length === 0
       ? lte(obligations.causeSeq, seen.upToSeq)

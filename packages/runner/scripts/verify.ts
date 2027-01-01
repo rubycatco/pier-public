@@ -12,7 +12,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -243,7 +243,11 @@ try {
     "after current moves on, a new start takes the next version, and the Run's pier stays with its own",
   );
 
-  // That pier reaches a Run's proxy with the Run's token.
+  // That pier reaches a Run's proxy with the key the daemon wrote for the Run, which only this user can read.
+  const runDirectory = join(pierHome, "runs", runId);
+  const key = join(runDirectory, "authorization");
+  const signIn = /^Authorization: (Bearer pier_run_\S+)\n$/.exec(await readFile(key, "utf8"))?.[1];
+  check(signIn !== undefined && ((await stat(key)).mode & 0o777) === 0o600, "the Run's key is in its directory, for this user alone");
   const requests: IncomingMessage[] = [];
   const proxy = createServer((request, response) => {
     requests.push(request);
@@ -251,14 +255,14 @@ try {
   });
   servers.push(proxy);
   await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
-  const runEnv = cleanEnv({ PIER_PROXY_URL: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, PIER_RUN_TOKEN: "run-token", PIER_RUN_ID: runId });
+  const runEnv = cleanEnv({ PIER_PROXY_URL: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, PIER_STATE_DIR: runDirectory, PIER_RUN_ID: runId });
   const inbox = await run(wrapper, ["inbox"], { cwd: scratch, env: runEnv });
   check(
     // In a Run, an agent's: only what is unread where it owes a response (T-1262).
     inbox.stdout.startsWith("No unread conversation waits on you.") &&
       requests[0]?.url === "/api/inbox" &&
-      requests[0].headers.authorization === "Bearer run-token",
-    "in the Run, pier inbox goes to the proxy with the Run's token",
+      requests[0].headers.authorization === signIn,
+    "in the Run, pier inbox goes to the proxy with the Run's key",
   );
 
   // The Run ends before the daemon does: a daemon that goes leaves its Runs running for the next one.
@@ -280,13 +284,17 @@ try {
 
   const checkoutCli = join(packageDirectory, "..", "cli", "dist", "pier.js");
   const times = { checkout: [] as number[], installed: [] as number[] };
+  // The Run's directory went with it.
+  const timedEnv = { ...runEnv, PIER_STATE_DIR: join(scratch, "timed-run") };
+  await mkdir(timedEnv.PIER_STATE_DIR);
+  await writeFile(join(timedEnv.PIER_STATE_DIR, "authorization"), "Authorization: Bearer run-token\n", { mode: 0o600 });
   for (let round = 0; round < 15; round += 1) {
     for (const [which, entry] of [
       ["checkout", checkoutCli],
       ["installed", versionCli],
     ] as const) {
       const start = performance.now();
-      await run(process.execPath, [entry, "inbox"], { cwd: scratch, env: runEnv });
+      await run(process.execPath, [entry, "inbox"], { cwd: scratch, env: timedEnv });
       times[which].push(performance.now() - start);
     }
   }

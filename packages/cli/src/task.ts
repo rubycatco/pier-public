@@ -62,6 +62,9 @@ export const TASK_HELP = `Usage: pier task <command> [options]
       --assign <@handle>           who is responsible
       --backlog                    not to be picked up yet, as when a decision is still to come. A Task that only
                                    waits for others (--depends-on) goes in todo: it waits there by itself
+      --model <full name>          the model it is written with, in place of its assignee's own, such as
+                                   codex-gpt-6.3-astra-xhigh. Refused, with the names there are, when the computer
+                                   it is worked on does not offer it (pier manual tasks)
       --label <name=value>         (repeatable)
       --no-label <name>            leave this label out (repeatable). Made in the session of a Task labelled
                                    outcome=D-n, the Task gets that label too, unless you give --label outcome=...
@@ -97,6 +100,7 @@ export const TASK_HELP = `Usage: pier task <command> [options]
                                    who then acts, and how to answer, such as
                                    "Which layout for the list (T-9:5)? Pick one and I build it", and with
                                    --on approval "May I merge PR #81 (<link>)? Approve and I merge it".
+                                   An approval is shown as you wrote it, Markdown marks included: plain lines.
                                    A question that offers "merged" as an answer is refused: ask for that approval,
                                    and Pier wakes you too if they merge it themselves.
                                    Send the background to the Task first, as a message of its own, and cite it
@@ -147,6 +151,8 @@ export const TASK_HELP = `Usage: pier task <command> [options]
       --title <text>
       --assign <@handle> | --unassign
       --depends-on <T-n> | --no-depends-on <T-n>   (repeatable): a result it needs, not a queue
+      --model <full name>|default  whoever has it, or the owner: another model goes on with it once the turn at work
+                                   ends, in the same worktree. default: its assignee's own again
       --label <name=value> | --no-label <name>     (repeatable)
 
 Talk in a Task's workroom like in any conversation: pier read T-42, pier send T-42 "..."`;
@@ -299,6 +305,7 @@ async function create({ client, env, show }: TaskContext, args: string[]): Promi
       "depends-on": multiple,
       ...assigning,
       backlog: { type: "boolean", default: false },
+      model: { type: "string" },
       label: multiple,
       "no-label": multiple,
       brief: { type: "string" },
@@ -320,6 +327,7 @@ async function create({ client, env, show }: TaskContext, args: string[]): Promi
     ...(values["depends-on"] === undefined ? {} : { depends_on: values["depends-on"] }),
     ...(assignee === undefined ? {} : { assignee }),
     ...(values.backlog ? { backlog: true } : {}),
+    ...(values.model === undefined ? {} : { model: values.model }),
     ...(values.label === undefined && values["no-label"] === undefined ? {} : { labels: labelsGiven(values.label, values["no-label"]) }),
     ...(fromDoc === undefined
       ? brief === undefined
@@ -599,6 +607,7 @@ async function update(context: TaskContext, args: string[]): Promise<number> {
       unassign: { type: "boolean", default: false },
       "depends-on": multiple,
       "no-depends-on": multiple,
+      model: { type: "string" },
       label: multiple,
       "no-label": multiple,
     },
@@ -619,6 +628,7 @@ async function update(context: TaskContext, args: string[]): Promise<number> {
     ...(values.unassign ? { assignee: null } : {}),
     ...(values["depends-on"] === undefined ? {} : { add_dependencies: values["depends-on"] }),
     ...(values["no-depends-on"] === undefined ? {} : { remove_dependencies: values["no-depends-on"] }),
+    ...(values.model === undefined ? {} : { model: values.model }),
     ...(Object.keys(labels).length === 0 ? {} : { labels }),
   };
   if (Object.keys(body).length === 0) throw new UsageError("Say what to change. `pier task --help` lists the options.");

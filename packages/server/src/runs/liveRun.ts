@@ -1,9 +1,9 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import { ACTIVE_RUN_STATUSES, type ActiveRunStatus, type ActorKind, type RunStatus } from "@pier/shared/protocol";
 
 import type { DbTx } from "../db/client.ts";
-import { runs } from "../db/schema.ts";
+import { actors, runs } from "../db/schema.ts";
 import { RunFencedError } from "../errors.ts";
 import { withActiveTarget } from "./activeTarget.ts";
 
@@ -11,6 +11,22 @@ import { withActiveTarget } from "./activeTarget.ts";
 export function isLive(status: RunStatus): status is ActiveRunStatus {
   return (ACTIVE_RUN_STATUSES as readonly RunStatus[]).includes(status);
 }
+
+/**
+ * The runtime a Run uses, with `runs` and `actors` in scope: the one it was started with, whatever its agent is set to
+ * since. Its agent's, for a Run from before that was kept.
+ */
+export const runtimeOfRun = sql<string | null>`coalesce(${runs.runtime}, ${actors.runtime})`;
+
+/** The model it was started with, likewise; null for one left to the runtime. Its agent's, for a Run from before that was kept. */
+export const modelOfRun = sql<string | null>`CASE WHEN ${runs.askedByTask} IS NULL THEN ${actors.model} ELSE ${runs.askedModel} END`;
+
+/**
+ * Whether a turn began in the Run, as was noted when it did (`turn_began`). Only a Run from before that was kept tells it by what
+ * it left when a turn ended: tokens spent, or a session that is new. One that goes on in a session has its id from the start,
+ * also when it did nothing.
+ */
+export const turnBeganInRun = sql<boolean>`coalesce(${runs.turnBegan}, ${runs.outputTokens} > 0 OR (${runs.runtimeSessionId} IS NOT NULL AND ${runs.sessionStart} IS DISTINCT FROM 'resumed'))`;
 
 /**
  * Refuses to go on unless the Run is live, and keeps it from being ended until

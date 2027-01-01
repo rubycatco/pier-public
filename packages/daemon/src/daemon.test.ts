@@ -19,10 +19,12 @@ import { runnerDigest } from "./link/runnerDigest.ts";
 import type { RuntimeDriver, SignInAnswer } from "./runtime/runtimeSession.ts";
 import { pierSystemPrompt } from "./runs/systemPrompt.ts";
 import { pruneTranscripts } from "./runs/transcripts.ts";
+import { authorizationOf, changes } from "./testing.ts";
 import { heldTurns, scriptedDriver } from "./runtime/testing.ts";
 import { endRunsInThisProcess } from "./runs/host/launchRunProcess.ts";
 import { findRunProcesses } from "./runs/processSweep.ts";
 import { readDrainStatus, type DrainStatus } from "./service/drainStatus.ts";
+import { TASK_REPOS_FILE } from "./workspaces/taskRepos.ts";
 import { ensureTaskWorktree } from "./workspaces/taskWorktree.ts";
 import { GIT_ENV, git, makeRepository } from "./workspaces/testing.ts";
 
@@ -104,7 +106,7 @@ onThisPlatform("a background process", () => {
     const { env } = (await runtime.untilTurn(1)).options;
     const response = await fetch(`${env?.PIER_PROXY_URL}${LOCAL_BACKGROUND_PATHS.start}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${env?.PIER_RUN_TOKEN}`, "content-type": "application/json" },
+      headers: { authorization: authorizationOf(env), "content-type": "application/json" },
       body: JSON.stringify({ name: "deploy", command: ["sh", "-c", "echo building; sleep 0.3; echo live; exit 4"], cwd: home }),
     });
     expect(response.status).toBe(201);
@@ -732,8 +734,8 @@ onThisPlatform("after a lost connection", () => {
     await untilSent("runner:ready", 2);
 
     expect(sentOf("runner:ready")).toEqual([
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], active_panel_run_ids: [], received_through: {}, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_login", "limit_reset", "panel_run", "release_watch", "repo_pulls", "claude_accounts", "claude_handover"], protocols: [1] },
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], active_panel_run_ids: [], received_through: { [RUN_ID]: 0 }, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_login", "limit_reset", "panel_run", "release_watch", "repo_pulls", "claude_accounts", "claude_handover"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], active_panel_run_ids: [], received_through: {}, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_login", "limit_reset", "panel_run", "release_watch", "repo_pulls", "repo_items", "claude_accounts", "claude_handover", "away_runs", "exec"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], active_panel_run_ids: [], received_through: { [RUN_ID]: 0 }, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "steer", "runtime_login", "limit_reset", "panel_run", "release_watch", "repo_pulls", "repo_items", "claude_accounts", "claude_handover", "away_runs", "exec"], protocols: [1] },
     ]);
     expect(running.connected).toBe(true);
   });
@@ -1205,7 +1207,7 @@ describe("the machine's memory and disk", () => {
     });
     server.send({ type: "runner:welcome", live_run_ids: [] });
     await untilSent("runner:machine", 2);
-    expect(sentOf("runner:machine").slice(0, 2)).toEqual(readings.map((reading) => ({ type: "runner:machine", ...reading })));
+    expect(sentOf("runner:machine").slice(0, 2)).toEqual(readings.map((reading) => ({ type: "runner:machine", ...reading, repositories: [] })));
     expect(asked[0]).toBe(home);
 
     // A new connection hears it too.
@@ -1213,6 +1215,65 @@ describe("the machine's memory and disk", () => {
     await untilSent("runner:ready", 2);
     server.send({ type: "runner:welcome", live_run_ids: [] });
     await server.until(() => server.connections[1]?.frames.some((frame) => frame.type === "runner:machine") === true);
+  });
+
+  it("come with the names of the repositories a Task can start in here, until they are listed no more", async () => {
+    const app = await makeRepository(join(home, "space", "app"));
+    const list = join(home, TASK_REPOS_FILE);
+    await writeFile(list, JSON.stringify({ app, gone: join(home, "space", "gone") }));
+    await daemon(scriptedDriver(() => {}), { machineReportMs: 30, readMachine: async () => ({ memory: null, disk: null }) });
+    server.send({ type: "runner:welcome", live_run_ids: [] });
+    await untilSent("runner:machine");
+    expect(sentOf("runner:machine")[0]).toEqual({ type: "runner:machine", memory: null, disk: null, repositories: ["app"] });
+    expect(parseWith(daemonFrameSchema, sentOf("runner:machine")[0])).toEqual({ ok: true, value: sentOf("runner:machine")[0] });
+
+    await rm(list);
+    await server.until(() => sentOf("runner:machine").at(-1)?.repositories?.length === 0);
+  });
+});
+
+describe("an agent's memory between its turns", () => {
+  it("is given to the server on each connection, with no Run of the agent here", async () => {
+    await mkdir(join(home, "memory", "linus.git"), { recursive: true });
+    await mkdir(join(home, "agents", "linus"), { recursive: true });
+    const given: string[] = [];
+    const reported = changes();
+    await daemon(scriptedDriver(() => {}), {
+      openMemory: ({ handle, directory }) => ({
+        ...fileMemory(directory),
+        giveRecorded: async () => {
+          given.push(handle);
+          reported.notify();
+        },
+      }),
+    });
+    expect(given).toEqual([]);
+
+    server.send({ type: "runner:welcome", live_run_ids: [] });
+    await reported.until(() => given.length === 1);
+    server.drop();
+    await untilSent("runner:ready", 2);
+    server.send({ type: "runner:welcome", live_run_ids: [] });
+    await reported.until(() => given.length === 2);
+    expect(given).toEqual(["linus", "linus"]);
+  });
+
+  onThisPlatform("away from its own computer", () => {
+    it("is read before a Run starts, which ends with the reason when it cannot be", async () => {
+      const runtime = heldTurns();
+      await daemon(runtime.driver, {
+        openMemory: ({ directory }) => ({ ...fileMemory(directory), takeIn: () => Promise.reject(new Error("git fetch: no answer")) }),
+      });
+
+      start(RUN_ID, { task_ref: "T-42", repo: "app", away: true });
+      deliver("fix the clock");
+      await untilSent("run:turn_end");
+
+      expect(sentOf("run:turn_end")).toMatchObject([
+        { run_id: RUN_ID, outcome: "error", error_class: "start_failed", reason: expect.stringContaining("the agent's memory could not be read from the server (git fetch: no answer)") },
+      ]);
+      expect(runtime.turns).toHaveLength(0);
+    });
   });
 });
 

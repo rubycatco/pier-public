@@ -30,7 +30,10 @@ import { threadOfKnownMessage } from "../conversations/access.ts";
 import { follow } from "../conversations/readState.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
+import { ASKS_KEY } from "../obligations/owedBy.ts";
+import { WAITING_NOTE_KEY, WAITING_ON_KEY } from "../tasks/asks.ts";
 import { PR_RESULT_KEY } from "../tasks/prWatch.ts";
+import { TASK_CHANGE_KEY } from "../tasks/taskChange.ts";
 
 /** The database that deploy/docker-compose.yml provides. */
 export const DEV_DATABASE_URL = "postgres://pier:pier@127.0.0.1:54329/pier";
@@ -457,6 +460,31 @@ export async function sayTaskEvent(db: DbPool, taskNumber: number, content: stri
       breaksFreshness: false,
     });
   });
+}
+
+/**
+ * Words the sentence of every change to the Task of this workroom anew, as a later release may, into one that says something
+ * else: what the server decides by such an event is not to change with it (tasks/taskChange.ts).
+ */
+export async function rewordChanges(db: DbPool, workroomId: string): Promise<void> {
+  await db
+    .update(schema.messages)
+    .set({ content: "canceled → todo; no longer asks [1]" })
+    .where(and(eq(schema.messages.conversationId, workroomId), sql`${schema.messages.metadata} ? ${TASK_CHANGE_KEY}::text`));
+}
+
+/**
+ * Leaves the Task as one that waits since before its question was kept with it (tasks/asks.ts): its own fields say what it
+ * asks and whom, a sentence of its workroom says it too, and nothing ties the two together.
+ */
+export async function untieQuestions(db: DbPool, taskId: string): Promise<void> {
+  const [task] = await db.update(schema.tasks).set({ waitingEventId: null }).where(eq(schema.tasks.id, taskId)).returning();
+  const kept = [TASK_CHANGE_KEY, ASKS_KEY, WAITING_ON_KEY, WAITING_NOTE_KEY];
+  await db
+    .update(schema.messages)
+    .set({ metadata: sql`${schema.messages.metadata} - ${sql.param(kept)}::text[]` })
+    .where(eq(schema.messages.conversationId, task!.workroomConversationId));
+  await db.delete(schema.obligations).where(eq(schema.obligations.taskId, taskId));
 }
 
 // --- Looking at what the server stored, for tests outside this package ---

@@ -8,7 +8,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
-import { blockAt } from "../docs/docBlocks.ts";
+import { blockAt } from "@pier/editor/docBlocks";
 import { DocUnderContext, findLine, sameItem, type DocUnderControls, type UnderGuard, type UnderItem, type UnderLine } from "../docs/docUnder.ts";
 import type { DocReadingScope } from "../docs/toc.ts";
 import { DocReadingContext } from "../messages/Markdown.tsx";

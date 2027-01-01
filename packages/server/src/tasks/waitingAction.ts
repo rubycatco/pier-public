@@ -269,6 +269,12 @@ export function describe(held: HeldAction, askedBy: string): string {
       }
       if (held.runner !== undefined) {
         lines.push(`- runner: ${held.runner.from?.name ?? "none"} → ${held.runner.to.name}`);
+        if (held.runner.from !== null) {
+          const from = held.runner.from.name;
+          lines.push(
+            `- what stays on ${from}: the Tasks it has begun in a worktree there, whether or not ${from} shares new Tasks with other computers. They go on there, and wait while ${from} is away. For them ${from} still reads and saves its memory, until 7 days after the last Run there that did something. Everything else goes to ${held.runner.to.name}.`,
+          );
+        }
         lines.push(
           held.runs.length === 0
             ? "- Runs it ends: none (it has no Run now)."

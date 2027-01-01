@@ -85,6 +85,11 @@ export const READ_AT_HEADER = "x-pier-read-at";
  * token: the request then acts as that Run's agent, for as long as the Run is live.
  */
 export const RUN_ID_HEADER = "x-pier-run-id";
+/**
+ * The file in a Run's own directory (`PIER_STATE_DIR`) that holds the Run's key to the daemon's proxy, as the one line of a
+ * request's header, `Authorization: Bearer <key>`: `pier` reads it, and `curl -H "@$PIER_STATE_DIR/authorization"` sends it.
+ */
+export const RUN_AUTHORIZATION_FILE = "authorization";
 
 /**
  * Where the server serves an agent's memory as a git repository (docs/DESIGN.md §4.4):

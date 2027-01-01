@@ -284,7 +284,7 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
   await api("GET", `/api/conversations/${encodeURIComponent(push)}/messages?limit=50`);
   await api("POST", `/api/tasks/${push}/answer`, { answer: "One push per conversation." });
   for (const [head, status] of [["5d1c0a2", "completed"], ["43e870c", "completed"]] as const) {
-    await sayPrResult(database.db, Number(push.slice(2)), "rubycatco/pier#364", `review:code:${head.padEnd(40, "0")}:${status}`, head.padEnd(40, "0"), `sees Codex's code review of rubycatco/pier#364 at ${head}: it found nothing.`);
+    await sayPrResult(database.db, Number(push.slice(2)), "rubycatco/pier#364", `review:code:${head.padEnd(40, "0")}:${status}`, head.padEnd(40, "0"), `rubycatco/pier#364: Codex code review at ${head} found nothing.`);
   }
   await api("PATCH", `/api/tasks/${push}`, { status: "waiting", waiting_on: "approval", waiting_note: "Merge it?" }, keel.token);
   await api("POST", `/api/tasks/${push}/approve`, {});
@@ -374,27 +374,26 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
     content: "# Waiting the longest\n\n```pier-view\nfilter: status=waiting\ngroup: assignee\nsort: waiting-age\nlayout: list\n```\n",
   });
 
-  // A pull request watched through three pushes (T-706), in the words Pier server used before then: its events fold
-  // into rows that say where it stands, around a wake set and come back between them.
+  // A pull request watched through three pushes (T-706): its events fold into rows that say where it stands, around a
+  // wake set and come back between them.
   const watched = await task("Rework the sidebar around channels", keel.handle, "Channels first; direct messages move down.");
   await api("PATCH", `/api/tasks/${watched}`, { status: "in_progress" }, keel.token);
   const number = Number(watched.slice(2));
   const said = (key: string, head: string, content: string) => sayPrResult(database.db, number, "rubycatco/pier#425", key, head.padEnd(40, "0"), content);
   const pr = "rubycatco/pier#425";
-  await said("watching", "5d7c009", `watches ${pr} (https://github.com/${pr.replace("#", "/pull/")}) for ${watched}: when its checks finish, Codex reviews it, or it is merged or closed, it is said here and whoever has the Task is woken. No pier wake is needed for these.`);
+  await said("watching", "5d7c009", `watches ${pr} for ${watched} (https://github.com/${pr.replace("#", "/pull/")}): checks, Codex reviews, the owner's comments and merge or close are posted here and wake whoever has the Task. No pier wake needed.`);
   const reviewed = async (head: string) => {
-    await said(`review:code:${head}`, head, `sees Codex's code review of ${pr} at ${head}: it found nothing.`);
-    await said(`review:security:${head}`, head, `sees Codex's security review of ${pr} at ${head}: it is done.`);
+    await said(`review:code:${head}`, head, `${pr}: Codex code review at ${head} found nothing.`);
+    await said(`review:security:${head}`, head, `${pr}: Codex security review at ${head} is done.`);
   };
-  const NOT_LISTED = "Checks not created by then are not counted: before merging, make sure the required ones are among them.";
   await reviewed("5d7c009");
-  for (const head of ["5d7c009", "56c9944", "2a719a0"]) await said(`checks:${head}:fail`, head, `sees the checks on ${pr} fail at ${head}: check (failure).`);
+  for (const head of ["5d7c009", "56c9944", "2a719a0"]) await said(`checks:${head}:fail`, head, `${pr}: checks fail at ${head}. Failed: check.`);
   await sayTaskEvent(database.db, number, "will come back here at 2026-12-14 12:55 UTC, in 30 min (wake 757): rebase on main, push, and let CI rerun");
   await sayTaskEvent(database.db, number, "is back, as it said at 2026-12-14 12:25 UTC (wake 757): rebase on main, push, and let CI rerun");
-  await said("checks:269f8cc:pass", "269f8cc", `sees the checks on ${pr} pass at 269f8cc: all 4 checks GitHub listed at the time. ${NOT_LISTED}`);
+  await said("checks:269f8cc:pass", "269f8cc", `${pr}: checks pass at 269f8cc (4/4).`);
   await reviewed("269f8cc");
   await reviewed("28beb42");
-  await said("checks:28beb42:pass", "28beb42", `sees the checks on ${pr} pass at 28beb42: all 4 checks GitHub listed at the time. ${NOT_LISTED}`);
+  await said("checks:28beb42:pass", "28beb42", `${pr}: checks pass at 28beb42 (4/4).`);
 
   // Others have read the channel, so receipts show.
   for (const reader of [keel, secondAgent]) {

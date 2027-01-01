@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -37,6 +37,7 @@ describe("the draft of a message pier send was held back with", () => {
 
   beforeEach(async () => {
     directory = await mkdtemp(join(tmpdir(), "pier-draft-"));
+    await writeFile(join(directory, "authorization"), "Authorization: Bearer t\n");
     arrived = [];
     waiting = [];
     const server = createServer((request, response) => {
@@ -62,7 +63,6 @@ describe("the draft of a message pier send was held back with", () => {
     env = {
       PATH: process.env.PATH,
       PIER_PROXY_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-      PIER_RUN_TOKEN: "t",
       PIER_STATE_DIR: directory,
     };
   });
@@ -124,7 +124,7 @@ describe("the draft of a message pier send was held back with", () => {
       expect((await sending).code).toBe(0);
       expect(Object.keys(await drafts())).toEqual(["#dev"]);
     }
-    expect(await readdir(directory)).toEqual(["draft.json"]);
+    expect((await readdir(directory)).toSorted()).toEqual(["authorization", "draft.json"]);
   });
 
   it("is said to be left behind after the receipt, when the message was sent but it cannot be removed", async () => {

@@ -21,7 +21,7 @@ import { TASK_REPOS_FILE } from "../workspaces/taskRepos.ts";
 import { git, makeRepository } from "../workspaces/testing.ts";
 import { endRunsInThisProcess, runInThisProcess } from "./host/launchRunProcess.ts";
 import { startRunProcesses } from "./host/runProcesses.ts";
-import type { RunEvent, RunSpec } from "./runSupervisor.ts";
+import type { RunEvent, RunSpec, RunSupervisorOptions } from "./runSupervisor.ts";
 
 const RUN_ID = "5e000000-0000-4000-8000-0000000000c1";
 const NEXT_RUN_ID = "5e000000-0000-4000-8000-0000000000c2";
@@ -81,7 +81,7 @@ async function recordingServer(answer: { status: number; body: unknown } = { sta
 const RUNNER_TOKEN = "pier_rnr_the-daemons-own";
 
 /** The daemon's side of its Runs and their processes, which run in this one, for the scripted runtime. */
-async function supervisor(answer?: { status: number; body: unknown }) {
+async function supervisor({ answer, openMemory = ({ directory }) => fileMemory(directory) }: { answer?: { status: number; body: unknown }; openMemory?: RunSupervisorOptions["openMemory"] } = {}) {
   const runtime = heldTurns();
   const { url, asked } = await recordingServer(answer);
   const events: { runId: string; event: RunEvent }[] = [];
@@ -94,7 +94,7 @@ async function supervisor(answer?: { status: number; body: unknown }) {
     version: "test",
     versions: pierVersions({ serverUrl: url, runnerToken: RUNNER_TOKEN, daemon: { version: "test", sha: undefined }, server: null }),
     launch: runInThisProcess(async () => runtime.driver),
-    openMemory: ({ directory }) => fileMemory(directory),
+    openMemory,
     killGraceMs: 500,
     onEvent: (runId, event) => {
       if (event.kind !== "turn_began") events.push({ runId, event });
@@ -115,6 +115,9 @@ const spec = (overrides: Partial<RunSpec> = {}): RunSpec => ({
   repo: "app",
   ...overrides,
 });
+
+/** Where the agent does not live. */
+const away = (overrides: Partial<RunSpec> = {}): RunSpec => spec({ away: true, ...overrides });
 
 const worktree = (): string => join(home, "worktrees", "T-42", "app");
 
@@ -226,7 +229,7 @@ onThisPlatform("a Task's session with a repo label", () => {
     await writeFile(join(repo, ".pier", "worktree-setup"), "#!/bin/sh\necho made > made-by-setup.txt\n", { mode: 0o755 });
     await git(repo, "add", ".pier");
     await git(repo, "commit", "--quiet", "-m", "setup");
-    const { supervising, runtime } = await supervisor(FENCED);
+    const { supervising, runtime } = await supervisor({ answer: FENCED });
 
     await expect(supervising.start(spec())).rejects.toThrow("The server ended the Run");
 
@@ -263,6 +266,85 @@ onThisPlatform("a Task's session with a repo label", () => {
     expect(turn.options.cwd).toBe(agentDir);
     expect(turn.input).toContain("The Task's label repo=app is not used for antigravity sessions yet");
     expect(await exists(join(home, "worktrees"))).toBe(false);
+  });
+});
+
+onThisPlatform("a Task's session away from its agent's own computer", () => {
+  it("starts in the Task's worktree, once the agent's memory was read from the server", async () => {
+    const took: boolean[] = [];
+    const { supervising, runtime } = await supervisor({
+      openMemory: ({ directory }) => ({ ...fileMemory(directory), takeIn: async () => void took.push(await exists(worktree())) }),
+    });
+
+    await supervising.start(away());
+    await supervising.deliver(RUN_ID, { text: "fix the clock", urgent: true });
+
+    expect((await runtime.untilTurn(1)).options.cwd).toBe(worktree());
+    // Before anything was made here.
+    expect(took).toEqual([false]);
+  });
+
+  it.each<[string, Partial<RunSpec>, () => Promise<unknown>, string]>([
+    ["the repository was taken off the list", {}, () => writeFile(join(home, TASK_REPOS_FILE), "{}"), 'this computer lists no repository named "app"'],
+    ["no worktree can be made", {}, () => rm(join(repo, ".git"), { recursive: true }), "no worktree could be made of"],
+    ["the runtime starts in no worktree", { runtime: "antigravity" }, async () => undefined, "antigravity sessions do not start in a worktree"],
+  ])("starts nothing, and says why, when %s", async (_name, overrides, spoil, why) => {
+    await spoil();
+    const { supervising, runtime } = await supervisor();
+
+    await expect(supervising.start(away(overrides))).rejects.toThrow(`T-42 was not started here: this is not its agent's own computer, and ${why}`);
+
+    expect(await supervising.deliver(RUN_ID, { text: "fix the clock", urgent: true })).toBe("closed");
+    expect(runtime.turns).toHaveLength(0);
+    expect(await exists(worktree())).toBe(false);
+  });
+
+  it("starts nothing when the agent's memory cannot be read, and does once it can", async () => {
+    let answers = false;
+    const { supervising, runtime } = await supervisor({
+      openMemory: ({ directory }) => ({
+        ...fileMemory(directory),
+        takeIn: async () => {
+          if (!answers) throw new Error("git fetch: no answer");
+        },
+      }),
+    });
+
+    await expect(supervising.start(away())).rejects.toThrow("the agent's memory could not be read from the server (git fetch: no answer)");
+    expect(await exists(worktree())).toBe(false);
+
+    answers = true;
+    await supervising.start(away({ runId: NEXT_RUN_ID }));
+    await supervising.deliver(NEXT_RUN_ID, { text: "fix the clock", urgent: true });
+    expect((await runtime.untilTurn(1)).options.cwd).toBe(worktree());
+  });
+
+  it("goes on as on its own computer where the Task was worked on before, though the repository is listed no more", async () => {
+    await git(repo, "worktree", "add", "--quiet", "-b", "pier/T-42", worktree());
+    await writeFile(join(home, TASK_REPOS_FILE), "{}");
+    const { supervising, runtime } = await supervisor();
+
+    await supervising.start(away());
+    await supervising.deliver(RUN_ID, { text: "go on", urgent: true });
+    const turn = await runtime.untilTurn(1);
+
+    expect(turn.options.cwd).toBe(agentDir);
+    expect(turn.input).toContain("The Task's label repo=app was not used");
+  });
+
+  it("does not begin anew in the agent's directory when the worktree it worked in cannot be made again", async () => {
+    const first = await supervisor();
+    await first.supervising.start(away());
+    await first.supervising.deliver(RUN_ID, { text: "fix the clock", urgent: true });
+    await first.runtime.untilTurn(1);
+    first.runtime.finishTurn();
+    await first.until("turn_ended");
+    const { event } = first.events.find((each) => each.event.kind === "turn_ended") as { event: Extract<RunEvent, { kind: "turn_ended" }> };
+    await first.supervising.stop(RUN_ID, "requested");
+    await rm(repo, { recursive: true, force: true });
+
+    await expect(first.supervising.start(away({ runId: NEXT_RUN_ID, resume: event.sessionId }))).rejects.toThrow("could not be made again");
+    expect(first.runtime.turns).toHaveLength(1);
   });
 });
 

@@ -20,9 +20,7 @@ const LazyManageUsage = createLazyComponent(async () => (await import("./ManageU
 const LazyNotificationTarget = createLazyComponent(
   async () => (await import("./NotificationTarget.tsx")).NotificationTarget,
 );
-const LazyRecap = createLazyComponent(async () => (await import("./Recap.tsx")).Recap);
 const LazyRuns = createLazyComponent(async () => (await import("./Runs.tsx")).Runs);
-const LazySaved = createLazyComponent(async () => (await import("./Saved.tsx")).Saved);
 const LazyScheduled = createLazyComponent(async () => (await import("./Scheduled.tsx")).Scheduled);
 const LazySearch = createLazyComponent(async () => (await import("./Search.tsx")).Search);
 const LazyThreads = createLazyComponent(async () => (await import("./Threads.tsx")).Threads);
@@ -84,8 +82,6 @@ export function LazyPlaceView({
         <LazyDocs folder={place.folder} status={place.status} home={place.home} />
       ) : place.kind === "runs" ? (
         <LazyRuns />
-      ) : place.kind === "saved" ? (
-        <LazySaved />
       ) : place.kind === "search" ? (
         <LazySearch q={place.q} sort={place.sort} />
       ) : place.kind === "settings" ? (
@@ -94,8 +90,6 @@ export function LazyPlaceView({
         <LazyManagement place={place} />
       ) : place.kind === "usage" ? (
         <LazyManageUsage filters={place.filters} />
-      ) : place.kind === "recap" ? (
-        <LazyRecap day={place.day} />
       ) : place.kind === "scheduled" ? (
         <LazyScheduled filters={place.filters} />
       ) : (

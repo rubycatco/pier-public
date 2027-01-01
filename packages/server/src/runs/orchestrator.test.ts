@@ -715,6 +715,8 @@ describe("whether a Run can start", () => {
   });
 });
 
+const waitsOf = async (handle: string) => (await queued()).filter((wake) => wake.agent_handle === handle);
+
 describe("what waits for a Run, and why (T-11)", () => {
   it("names a machine that is not there, and no longer once it is", async () => {
     await say(channel, `${mention} anyone home?`);
@@ -768,6 +770,32 @@ describe("what waits for a Run, and why (T-11)", () => {
     await turnEnds(holder?.id ?? "");
     await orchestrator.reconcile();
     expect(await queued()).toEqual([]);
+  });
+
+  it("counts a Run's slot, and shows the Run, by the runtime it was started with, whatever its agent is set to since", async () => {
+    await ready();
+    await database.db.update(runners).set({ config: { task_slots: 0 } }).where(eq(runners.id, workspace.runnerId));
+    const onClaude = await anotherAgent();
+    const onCodex = await anotherAgent("codex");
+    await say(channel, `${mention} first`);
+    const [holder] = await allRuns();
+    await setAgentRuntime(database.db, workspace.agentId, "codex");
+    advance(MINUTE);
+    await say(channel, `@${onClaude.handle} @${onCodex.handle} second`);
+
+    expect(await waitsOf(onClaude.handle)).toMatchObject([{ runtime: "claude", reason: "no_slot", held_by: [holder?.id] }]);
+    const live = (await api.runs(workspace.owner)).body.runs;
+    expect(live).toHaveLength(2);
+    expect(live).toMatchObject([
+      { id: holder?.id, runtime: "claude" },
+      { agent_handle: onCodex.handle, runtime: "codex" },
+    ]);
+
+    // A Run from before its runtime was kept goes by its agent's: now it has the slot of Codex's, over what is allowed.
+    await database.db.update(runs).set({ runtime: null }).where(eq(runs.id, holder?.id ?? ""));
+    await orchestrator.reconcile();
+    expect(await waitsOf(onClaude.handle)).toEqual([]);
+    expect((await api.runs(workspace.owner)).body.runs[0]).toMatchObject({ id: holder?.id, runtime: "codex" });
   });
 
   it("names the agent's own Run at work in another conversation", async () => {

@@ -7,8 +7,9 @@ import { readWebSource, webSources } from "./webSources.ts";
 const repo = fileURLToPath(new URL("..", import.meta.url));
 
 // Pixel Pier defines its Tailwind tokens in tokens.css of packages/design, and its dark mode and icon colors in theme.css
-// there. What only Pier's own pages add is in index.css and pixel/, where what only the sign-in page needs loads with it.
-const paletteFiles = new Set(["design/tokens.css", "design/theme.css", "index.css", "pixel/theme.css", "pixel/signIn.css"]);
+// there. What only Pier's own pages add is in index.css, prose.css (the colors of code) and pixel/, where what only the
+// sign-in page needs loads with it.
+const paletteFiles = new Set(["design/tokens.css", "design/theme.css", "index.css", "prose.css", "pixel/theme.css", "pixel/signIn.css"]);
 const themeSelectorFiles = new Set(["design/theme.css", "design/brand.css", "pixel/theme.css", "pixel/signIn.css"]);
 
 // These documents render outside the page and cannot inherit its CSS variables.

@@ -8,42 +8,11 @@
  * deterministic Unicode slugs stay free of `@` mentions when shared in threads.
  */
 
-import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
-
 import { docStructure, type DocCommentAnchorDto } from "@pier/shared/protocol";
 
-import type { DocBlock } from "./docBlocks.ts";
-import { indexDocText, type DocText } from "./docText.ts";
-
-const parser = unified().use(remarkParse).use(remarkGfm);
-
-export interface MdastNode {
-  readonly type: string;
-  readonly depth?: number;
-  readonly value?: string;
-  readonly alt?: string | null;
-  readonly label?: string | null;
-  readonly identifier?: string;
-  readonly children?: readonly MdastNode[];
-  readonly position?: {
-    readonly start?: { readonly offset?: number };
-    readonly end?: { readonly offset?: number };
-  };
-}
-
-/** Minimal structural shape of a HAST node after `rehype-sanitize`. */
-export interface DocHastNode {
-  readonly type: string;
-  readonly tagName?: string | undefined;
-  readonly value?: string | undefined;
-  readonly children?: readonly DocHastNode[] | undefined;
-  readonly position?: {
-    readonly start?: { readonly offset?: number | undefined } | undefined;
-    readonly end?: { readonly offset?: number | undefined } | undefined;
-  } | undefined;
-}
+import type { DocBlock } from "@pier/editor/docBlocks";
+import { indexDocText, type DocText } from "@pier/editor/docText";
+import { findBestBlockIdForSpan, parseDoc, passageBlocks, pickBestBlock, type DocHastNode, type MdastNode, type PassageBlock, type PassageScope } from "@pier/editor/passages";
 
 export interface DocHeading {
   readonly depth: 1 | 2 | 3 | 4 | 5 | 6;
@@ -127,17 +96,13 @@ function headingPlainText(node: MdastNode): string {
 export function plainHeadingText(rawHeading: string): string {
   const trimmed = rawHeading.trim();
   if (trimmed === "") return "";
-  const root = parser.parse(`# ${trimmed}`) as unknown as MdastNode;
+  const root = parseDoc(`# ${trimmed}`);
   const first = root.children?.[0];
   const flattened = first === undefined ? trimmed : headingPlainText(first).replace(/\s+/g, " ").trim();
   return flattened === "" ? trimmed : flattened;
 }
 
 const ATX_HEADING_SLICE = /^#{1,6}[ \t]+(.+?)[ \t#]*$/m;
-
-export function parseDoc(content: string): MdastNode {
-  return parser.parse(content) as unknown as MdastNode;
-}
 
 /** Extracts top-level headings and builds the Table of Contents for a Doc's Markdown. */
 export function extractDocOutline(content: string, root = parseDoc(content)): DocOutline {
@@ -330,12 +295,7 @@ export interface OpenAnchoredComment {
   readonly end: number;
 }
 
-export interface IndexedDocBlock {
-  readonly blockId: string;
-  readonly tagName: string;
-  readonly start: number;
-  readonly end: number;
-  readonly depth: number;
+export interface IndexedDocBlock extends PassageBlock {
   readonly canHostBadge: boolean;
   readonly commentNumbers: readonly number[];
 }
@@ -347,7 +307,6 @@ export interface IndexedDocHast {
 }
 
 const HEADING_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
-const BLOCK_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "td", "th", "pre", "blockquote"]);
 const INLINE_BADGE_HOST_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "p", "td", "th", "pre"]);
 
 function hasChildElementTag(node: DocHastNode, tagName: string): boolean {
@@ -367,31 +326,6 @@ function hasDescendantBadgeHost(node: DocHastNode): boolean {
     }
   }
   return false;
-}
-
-function pickBestBlock<T extends { readonly start: number; readonly end: number; readonly depth: number }>(
-  candidates: readonly T[],
-  start: number,
-  end: number,
-): T | undefined {
-  const overlapping = candidates.filter((block) => block.start < end && start < block.end);
-  if (overlapping.length === 0) return undefined;
-  const containingStart = overlapping.filter((block) => block.start <= start && start < block.end);
-  const pool = containingStart.length > 0 ? containingStart : overlapping;
-  return pool.toSorted((left, right) => {
-    const spanDiff = left.end - left.start - (right.end - right.start);
-    if (spanDiff !== 0) return spanDiff;
-    return right.depth - left.depth;
-  })[0];
-}
-
-/** Picks the most specific rendered block ID overlapping `[start, end)`. */
-export function findBestBlockIdForSpan(
-  blocks: readonly IndexedDocBlock[],
-  start: number,
-  end: number,
-): string | undefined {
-  return pickBestBlock(blocks, start, end)?.blockId;
 }
 
 /**
@@ -421,42 +355,14 @@ export function indexDocHastTree(
     if (matched !== undefined) headingsByNode.set(child, matched);
   }
 
-  const mutableBlocks: {
-    readonly node: DocHastNode;
-    readonly blockId: string;
-    readonly tagName: string;
-    readonly start: number;
-    readonly end: number;
-    readonly depth: number;
-    readonly canHostBadge: boolean;
-    readonly commentNumbers: number[];
-  }[] = [];
-
-  const walk = (node: DocHastNode, depth: number): void => {
-    if (node.type === "element") {
-      const tag = node.tagName ?? "";
-      const start = node.position?.start?.offset;
-      const end = node.position?.end?.offset;
-      if (BLOCK_TAGS.has(tag) && typeof start === "number" && typeof end === "number" && end >= start) {
-        const canHostBadge =
-          INLINE_BADGE_HOST_TAGS.has(tag) ||
-          (tag === "li" && !hasChildElementTag(node, "p")) ||
-          (tag === "blockquote" && !hasDescendantBadgeHost(node));
-        mutableBlocks.push({
-          node,
-          blockId: `doc-b-${mutableBlocks.length}`,
-          tagName: tag,
-          start,
-          end,
-          depth,
-          canHostBadge,
-          commentNumbers: [],
-        });
-      }
-    }
-    for (const child of node.children ?? []) walk(child, depth + 1);
-  };
-  walk(root, 0);
+  const mutableBlocks = passageBlocks(root).map((block) => ({
+    ...block,
+    canHostBadge:
+      INLINE_BADGE_HOST_TAGS.has(block.tagName) ||
+      (block.tagName === "li" && !hasChildElementTag(block.node, "p")) ||
+      (block.tagName === "blockquote" && !hasDescendantBadgeHost(block.node)),
+    commentNumbers: [] as number[],
+  }));
 
   const badgeHosts = mutableBlocks.filter((block) => block.canHostBadge);
   for (const comment of openComments) {
@@ -475,9 +381,7 @@ export function indexDocHastTree(
   return { headingsByNode, blocksByNode, blocks };
 }
 
-export interface DocReadingScope {
-  readonly blocks: readonly DocBlock[];
-  readonly text: DocText;
+export interface DocReadingScope extends PassageScope {
   blockById(id: string | undefined): IndexedDocBlock | undefined;
   readonly plugin: () => (tree: DocHastNode) => void;
   headingFor(node: object | undefined): DocHeading | undefined;

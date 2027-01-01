@@ -10,11 +10,11 @@ import { join } from "node:path";
 
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
-import { connectToServer, type ServerLink } from "../packages/daemon/src/link/serverLink.ts";
+import { connectToServer, openOutbox, type ServerLink } from "../packages/daemon/src/link/serverLink.ts";
 import type { Database } from "../packages/server/src/db/client.ts";
 import { createPgliteDatabase, emptyDatabase, messagesOf, refuseTurnEnds, refuseUsageDrops, runsOf, seedWorkspace, type Workspace } from "../packages/server/src/db/testing.ts";
 import { startServer, type PierServer } from "../packages/server/src/server.ts";
-import { LIMIT_RESET_FEATURE, type RuntimeUsageResponse, type RunTurnEndFrame, type ServerFrame } from "../packages/shared/src/protocol/index.ts";
+import { EXEC_FEATURE, LIMIT_RESET_FEATURE, type ExecNamesResponse, type RuntimeUsageResponse, type RunTurnEndFrame, type ServerFrame } from "../packages/shared/src/protocol/index.ts";
 
 let database: Database;
 let server: PierServer;
@@ -42,7 +42,7 @@ afterEach(async () => {
 const serve = (port = 0) => startServer({ db: database.db, port, hostname: "127.0.0.1", daemonGiveUpWait: { baseMs: 5, maxMs: 20 } });
 
 /** A workspace's machine: its daemon's link, and as much of a daemon as answers for the Runs it was given. `features`: none on one from before T-2300. */
-function machineOf(workspace: Workspace, features: readonly string[] = [LIMIT_RESET_FEATURE]) {
+async function machineOf(workspace: Workspace, features: readonly string[] = [LIMIT_RESET_FEATURE]) {
   const received: ServerFrame[] = [];
   const through: Record<string, number> = {};
   let announced = 0;
@@ -69,7 +69,7 @@ function machineOf(workspace: Workspace, features: readonly string[] = [LIMIT_RE
     },
     reconnectBaseMs: 5,
     reconnectMaxMs: 20,
-    outboxPath: outbox,
+    outbox: await openOutbox(outbox, workspace.runnerToken),
   });
   links.push(link);
   const inputs = () => received.flatMap((frame) => (frame.type === "run:deliver" && frame.mode === "inline" ? [frame.text] : []));
@@ -122,7 +122,7 @@ it("has a turn's end settled once, however often it could not be stored, and ans
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "log").mockImplementation(() => {});
   const [ours, theirs] = [await seed(), await seed()];
-  const [machine, other] = [machineOf(ours), machineOf(theirs)];
+  const [machine, other] = [await machineOf(ours), await machineOf(theirs)];
   await vi.waitFor(() => expect([machine.welcomes(), other.welcomes()]).toEqual([1, 1]), { timeout: 10_000 });
   const run = await machine.asked("look at the build");
 
@@ -149,7 +149,7 @@ it("has a turn's end settled once, however often it could not be stored, and ans
 
 it("stores the end of a turn whose error quotes a NUL, which PostgreSQL does not take, without a reconnect", async () => {
   const workspace = await seed();
-  const machine = machineOf(workspace);
+  const machine = await machineOf(workspace);
   await vi.waitFor(() => expect(machine.welcomes()).toBe(1), { timeout: 10_000 });
   const run = await machine.asked("look at the build");
 
@@ -166,7 +166,7 @@ it("is told again that a computer's account changed until the usage of the one b
   const workspace = await seed();
   const { url } = server;
   const ask = askOf(workspace);
-  const before = machineOf(workspace);
+  const before = await machineOf(workspace);
   await vi.waitFor(() => expect(before.welcomes()).toBe(1), { timeout: 10_000 });
   const { account_ref } = (await (await ask("runtime-usage/codex")).json()) as RuntimeUsageResponse;
   expect(account_ref).toEqual(expect.any(String));
@@ -178,7 +178,7 @@ it("is told again that a computer's account changed until the usage of the one b
   await vi.waitFor(() => expect(refused()).toBe(1), { timeout: 10_000 });
   // The same server hears it again from the daemon's next connection, and could not drop the read before.
   await before.link.close();
-  const after = machineOf(workspace);
+  const after = await machineOf(workspace);
   await vi.waitFor(() => expect(refused()).toBeGreaterThan(4), { timeout: 20_000 });
   expect(after.welcomes()).toBe(0);
   await dropAgain();
@@ -199,7 +199,7 @@ it("takes the word of a switch that comes again for old, so that a reset confirm
   const ask = askOf(workspace);
   const codex = async () => (await (await ask("runtime-usage/codex")).json()) as RuntimeUsageResponse;
   const spend = (idempotency_key: string, account_ref: string | undefined) => ask("runtime-usage/codex/limit-reset", { idempotency_key, account_ref });
-  const before = machineOf(workspace);
+  const before = await machineOf(workspace);
   await vi.waitFor(() => expect(before.welcomes()).toBe(1), { timeout: 10_000 });
   const { account_ref: ada } = await codex();
   expect(ada).toEqual(expect.any(String));
@@ -216,7 +216,7 @@ it("takes the word of a switch that comes again for old, so that a reset confirm
   await before.link.close();
   expect(await (await cutOff).json()).toMatchObject({ outcome: "unknown", settled: false });
 
-  const after = machineOf(workspace);
+  const after = await machineOf(workspace);
   after.codex.account = "bob@example.com";
   await vi.waitFor(() => expect(after.welcomes()).toBe(1), { timeout: 10_000 });
   await vi.waitFor(async () => expect(await after.kept()).toEqual([]), { timeout: 10_000 });
@@ -225,19 +225,6 @@ it("takes the word of a switch that comes again for old, so that a reset confirm
   expect(after.received.filter(({ type }) => type === "runtime:limit_reset")).toEqual([]);
   expect(await (await spend(key, bob)).json()).toMatchObject({ outcome: "reset", settled: true });
   expect(after.received.filter(({ type }) => type === "runtime:limit_reset")).toMatchObject([{ idempotency_key: key }]);
-});
-
-it("tells a page from before T-2390 that accounts are no longer switched so, and asks the computer nothing, whatever its daemon can do", async () => {
-  vi.spyOn(console, "log").mockImplementation(() => {});
-  const workspace = await seed();
-  const ask = askOf(workspace);
-  const older = machineOf(workspace, [LIMIT_RESET_FEATURE, "runtime_accounts"]);
-  await vi.waitFor(() => expect(older.welcomes()).toBe(1), { timeout: 10_000 });
-  for (const asked of [ask("runtime-accounts/claude"), ask("runtime-accounts/claude/switch", { account: "bob@example.com" }), ask("runtime-accounts/codex")]) {
-    const refused = await asked;
-    expect([refused.status, await refused.json()]).toEqual([400, { error: { code: "INVALID_REQUEST", message: expect.stringContaining("Reload this page") } }]);
-  }
-  expect(older.received.filter(({ type }) => type.startsWith("runtime:"))).toEqual([]);
 });
 
 it("spends no reset confirmed on the account before once a daemon brings the word of a switch that the one before it left (T-2390)", async () => {
@@ -249,8 +236,8 @@ it("spends no reset confirmed on the account before once a daemon brings the wor
   const ask = askOf(workspace);
   const codex = async () => (await (await ask("runtime-usage/codex")).json()) as RuntimeUsageResponse;
   const spend = (idempotency_key: string, account_ref: string | undefined) => ask("runtime-usage/codex/limit-reset", { idempotency_key, account_ref });
-  const resets = ({ received }: ReturnType<typeof machineOf>) => received.filter(({ type }) => type === "runtime:limit_reset").length;
-  const before = machineOf(workspace);
+  const resets = ({ received }: Awaited<ReturnType<typeof machineOf>>) => received.filter(({ type }) => type === "runtime:limit_reset").length;
+  const before = await machineOf(workspace);
   before.codex.answers = false;
   await vi.waitFor(() => expect(before.welcomes()).toBe(1), { timeout: 10_000 });
   const { account_ref: ada } = await codex();
@@ -263,13 +250,13 @@ it("spends no reset confirmed on the account before once a daemon brings the wor
 
   // The server is gone as the switch ends: the word of it stays on disk, for as long as both are down.
   await server.close();
-  const older = machineOf(workspace, []);
+  const older = await machineOf(workspace, []);
   older.link.send(...switchedCodex());
   await vi.waitFor(async () => expect(await older.kept()).toHaveLength(1), { timeout: 10_000 });
   await older.link.close();
   server = await serve(Number(new URL(url).port));
 
-  const updated = machineOf(workspace);
+  const updated = await machineOf(workspace);
   updated.codex.account = "bob@example.com";
   await vi.waitFor(() => expect(updated.welcomes()).toBe(1), { timeout: 10_000 });
   for (const key of [tried, randomUUID(), tried]) expect((await spend(key, ada)).status).toBe(409);
@@ -288,8 +275,8 @@ it("spends no reset through a daemon that may have switched Codex and not said s
   const ask = askOf(workspace);
   const codex = async (refresh = "") => (await (await ask(`runtime-usage/codex${refresh}`)).json()) as RuntimeUsageResponse;
   const spend = (idempotency_key: string, account_ref: string | undefined) => ask("runtime-usage/codex/limit-reset", { idempotency_key, account_ref });
-  const resets = ({ received }: ReturnType<typeof machineOf>) => received.filter(({ type }) => type === "runtime:limit_reset").length;
-  const named = machineOf(workspace);
+  const resets = ({ received }: Awaited<ReturnType<typeof machineOf>>) => received.filter(({ type }) => type === "runtime:limit_reset").length;
+  const named = await machineOf(workspace);
   named.codex.answers = false;
   await vi.waitFor(() => expect(named.welcomes()).toBe(1), { timeout: 10_000 });
   const { account_ref: ada } = await codex();
@@ -301,7 +288,7 @@ it("spends no reset through a daemon that may have switched Codex and not said s
   expect(await (await cutOff).json()).toMatchObject({ outcome: "unknown", settled: false });
 
   // Codex is on the other account there, and the daemon's word of that has not left yet: it spends whatever it is asked to.
-  const older = machineOf(workspace, []);
+  const older = await machineOf(workspace, []);
   older.codex.account = "bob@example.com";
   await vi.waitFor(() => expect(older.welcomes()).toBe(1), { timeout: 10_000 });
   for (const key of [tried, randomUUID()]) {
@@ -315,10 +302,32 @@ it("spends no reset through a daemon that may have switched Codex and not said s
   await server.close();
   server = await serve(Number(new URL(url).port));
 
-  const updated = machineOf(workspace);
+  const updated = await machineOf(workspace);
   updated.codex.account = "bob@example.com";
   await vi.waitFor(() => expect(updated.welcomes()).toBe(1), { timeout: 10_000 });
   expect((await spend(tried, ada)).status).toBe(409);
   expect(await codex()).toMatchObject({ can_redeem: false, redeem_note: expect.stringContaining("Refresh before") });
   expect(resets(updated)).toBe(0);
+});
+
+it("calls models on a computer only once its daemon said on this connection what may run there, whatever it said before", async () => {
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  const workspace = await seed();
+  const callable = async () => {
+    const response = await fetch(`${server.url}/api/execs`, { headers: { authorization: `Bearer ${workspace.owner.token}` } });
+    return ((await response.json()) as ExecNamesResponse).names.map(({ name }) => name);
+  };
+  const runtimes = { grok: { status: "ok", models: [{ id: "grok-4.7", display_name: "Grok 4.7", default: true }], exec: { sources: [] } } } as const;
+  for (const connection of [1, 2]) {
+    const machine = await machineOf(workspace, [EXEC_FEATURE]);
+    // oxlint-disable-next-line no-await-in-loop -- one connection after the other: the second finds stored what the first said.
+    await vi.waitFor(() => expect(machine.welcomes()).toBe(1), { timeout: 10_000 });
+    // oxlint-disable-next-line no-await-in-loop -- as above.
+    expect([connection, await callable()]).toEqual([connection, []]);
+    machine.link.send({ type: "runner:models", runtimes });
+    // oxlint-disable-next-line no-await-in-loop -- as above.
+    await vi.waitFor(async () => expect(await callable()).toEqual(["grok-4.7"]), { timeout: 10_000 });
+    // oxlint-disable-next-line no-await-in-loop -- as above.
+    await machine.link.close();
+  }
 });

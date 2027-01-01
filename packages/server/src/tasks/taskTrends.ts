@@ -12,8 +12,10 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages, tasks } from "../db/schema.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { isRequest, REQUEST_FOR_KEY } from "../messages/requestStanding.ts";
+import { ASKS_KEY } from "../obligations/owedBy.ts";
 import { parseUsageTimeZone, reportDay, shiftDateKey, startOfDayInZone } from "../usage/workspaceUsage.ts";
 import { PR_RESULT_KEY } from "./prWatch.ts";
+import { TASK_CHANGE_KEY, type EventChange } from "./taskChange.ts";
 import { asksOf, readDay, type AskEvent } from "./taskDay.ts";
 
 interface TrendEventRow {
@@ -22,6 +24,8 @@ interface TrendEventRow {
   readonly by: string | null;
   readonly at: Date | string;
   readonly content: string;
+  readonly change: EventChange | string | null;
+  readonly asks: string | null;
   readonly index: number;
   readonly by_server: boolean;
   readonly prs: TaskMergedPrDto[] | string | null;
@@ -57,7 +61,9 @@ export async function getTaskTrends(
           ${messages.convSeq} AS "conv_seq",
           ${messages.senderId} AS "sender_id",
           ${messages.createdAt} AS "created_at",
-          ${messages.content} AS "content",
+          CASE WHEN ${messages.metadata} ? ${sql.raw(`'${TASK_CHANGE_KEY}'`)} THEN '' ELSE ${messages.content} END AS "content",
+          ${messages.metadata} -> ${sql.raw(`'${TASK_CHANGE_KEY}'`)} AS "change",
+          CASE WHEN ${messages.metadata} ? ${sql.raw(`'${TASK_CHANGE_KEY}'`)} THEN ${messages.metadata} ->> ${sql.raw(`'${ASKS_KEY}'`)} END AS "asks_id",
           (${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb) AS "by_server"
         FROM ${messages}
         WHERE ${messages.kind} = 'event'
@@ -71,6 +77,8 @@ export async function getTaskTrends(
         ${actors.handle} AS "by",
         "recent_events"."created_at" AS "at",
         "recent_events"."content" AS "content",
+        "recent_events"."change" AS "change",
+        (SELECT "asked"."handle" FROM ${actors} AS "asked" WHERE "asked"."id" = "recent_events"."asks_id"::uuid) AS "asks",
         ${bucketOf(sql`"recent_events"."created_at"`)} AS "index",
         "recent_events"."by_server" AS "by_server",
         CASE WHEN row_number() OVER (PARTITION BY ${conversations.id} ORDER BY "recent_events"."created_at", "recent_events"."conv_seq") = 1
@@ -105,12 +113,14 @@ export async function getTaskTrends(
       if (prs !== null) recorded.set(row.room, prs);
       const rooms = daily[Number(row.index)]!;
       const list = rooms.get(row.room) ?? [];
+      const change = typeof row.change === "string" ? (JSON.parse(row.change) as EventChange) : row.change;
       list.push({
         seq: Number(row.seq),
         by: row.by_server ? null : row.by,
         at: row.at instanceof Date ? row.at : new Date(row.at),
         content: row.content,
-        metadata: {},
+        metadata: change === null ? {} : { [TASK_CHANGE_KEY]: change },
+        asks: row.asks,
       });
       rooms.set(row.room, list);
     }

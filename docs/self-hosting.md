@@ -7,7 +7,7 @@ Pier has two parts. **The server** stores your workspace and serves the web page
 - [Back up and update Docker](#back-up-and-update-docker), or [go back to an earlier version](#go-back-to-an-earlier-version).
 - [Get pull request results from GitHub sooner](#pull-request-results-from-github-sooner).
 
-For several computers in production, see [one Fly server and several Macs](fly.md), the setup we use for Pier.
+For several computers in production, see [one Fly server and several Macs](fly.md). We run Pier that way ourselves, with the database at another provider.
 
 ## With Docker
 

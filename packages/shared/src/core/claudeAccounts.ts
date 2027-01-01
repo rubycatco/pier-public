@@ -4,6 +4,8 @@ import { z } from "zod";
 
 import { CLAUDE_ACCOUNT_LIMITS, CLAUDE_ACCOUNT_NAME, CLAUDE_ACCOUNT_PROBLEMS, RUNTIME_CATALOG_LIMITS } from "../protocol/index.ts";
 
+import { runtimeExecSchema } from "./execSources.ts";
+
 export const runtimeCatalogSchema = z.discriminatedUnion("status", [
   z.object({
     status: z.literal("ok"),
@@ -21,6 +23,7 @@ export const runtimeCatalogSchema = z.discriminatedUnion("status", [
     side_question: z.boolean().optional(),
     isolated_panel: z.boolean().optional(),
     isolated_panel_reason: z.string().max(RUNTIME_CATALOG_LIMITS.reason).optional(),
+    exec: runtimeExecSchema,
   }),
   z.object({ status: z.literal("unavailable"), reason: z.string().max(RUNTIME_CATALOG_LIMITS.reason), signed_out: z.literal(true).optional() }),
 ]);

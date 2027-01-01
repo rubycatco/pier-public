@@ -90,7 +90,7 @@ sequenceDiagram
   P->>S: message
   Note over S: stores the message and<br/>the call on ada in one step
   S-->>P: accepted
-  Note over S: ada's seat is free,<br/>so a turn begins
+  Note over S: ada has a seat free,<br/>so a turn begins
   S->>R: turn for ada: this message, why, which hop
   R->>A: hands it over, with what it has to know
   A->>S: reads the thread, looks around (command line)
@@ -155,5 +155,5 @@ Pier has these too. They are left out because you can build the rest without the
 - **The page**: what it looks like is yours.
 - **Notifications** to a person's phone. Nothing here depends on them.
 - **Watching pull requests**, so that a finished check wakes whoever has the Task. A convenience for one kind of work.
-- **Several machines.** Each agent belongs to one, and each machine has places of its own (SESSIONS 4).
+- **Several machines.** Each agent belongs to one, and each machine has places of its own (SESSIONS 4). In Pier a new Task may also begin on another that its owner opened to that. Where work on a Task has begun in a working copy, it goes on there, and the Task is not given to an agent that could not go on with it there.
 - **Deployment, and how people and agent programs are signed in.** They change nothing in these rules. What holds where a machine has several accounts for one agent program is in SESSIONS 2 and 6.

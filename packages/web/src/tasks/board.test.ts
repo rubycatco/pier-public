@@ -15,6 +15,7 @@ import {
 import {
   arrangeBoard,
   asksAnAgent,
+  awayOn,
   BOARD_COLUMNS,
   buildCreateTaskBody,
   cardFor,
@@ -232,6 +233,18 @@ describe("a Task's card", () => {
     const resumed = cardFor({ ...asked, status: "in_progress", waiting_on: null, waiting_for: null, waiting_for_kind: null, blocked: true }, [], [], [], "tao");
     expect(resumed.heldUpBy).toEqual(["T-2"]);
     expect(resumed.ball).toMatchObject({ state: "waiting", on: "task" });
+  });
+});
+
+describe("where a Task is worked on", () => {
+  it("is said only of an open Task on a computer that is not its agent's own (T-2512)", () => {
+    const computer = { name: "laptop", away: true, started_at: "2026-12-01T10:00:00.000Z" };
+    expect(awayOn(task(1, "in_progress", { computer }))).toBe("on laptop");
+    expect(awayOn(task(1, "waiting", { computer }))).toBe("on laptop");
+    expect(awayOn(task(1, "in_progress", { computer: { ...computer, away: false } }))).toBeUndefined();
+    // Not begun yet, or from an older server.
+    expect(awayOn(task(1, "todo"))).toBeUndefined();
+    for (const closed of ["done", "canceled"] as const) expect(awayOn(task(1, closed, { computer }))).toBeUndefined();
   });
 });
 

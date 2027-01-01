@@ -13,6 +13,7 @@ import type { MeResponse } from "@pier/shared/protocol";
 import { getAgentDetails } from "../actors/agentDetails.ts";
 import { listActors } from "../actors/listActors.ts";
 import { updateMyProfile } from "../actors/updateProfile.ts";
+import type { KnownBrowsers } from "../auth/knownBrowsers.ts";
 import { recoveryCodesLeft } from "../auth/twoFactorRoutes.ts";
 import type { DbPool } from "../db/client.ts";
 import { getAgentMemory, getAgentMemoryCommit, getAgentMemoryFile, getAgentMemoryLog } from "../memory/memoryBrowser.ts";
@@ -24,8 +25,9 @@ import { jsonBody, valid, type Env } from "./requestHelpers.ts";
 
 export function serveActors(
   app: Hono<Env>,
-  { db, smallBody, onActorsChanged, memoryRoot, now }: {
+  { db, browsers, smallBody, onActorsChanged, memoryRoot, now }: {
     readonly db: DbPool;
+    readonly browsers: KnownBrowsers;
     /** The body limit `createApp` made for its short requests: the same one the pairing routes use. */
     readonly smallBody: MiddlewareHandler;
     readonly onActorsChanged: AppDependencies["onActorsChanged"];
@@ -36,6 +38,7 @@ export function serveActors(
   app.on(...apiV1.getMe.route, async (c) => {
     const { id, handle, kind, role, avatarSeed, sessionExpiresAt: ends } = c.var.actor;
     const body: MeResponse = { actor: { id, handle, kind, role, avatar_seed: avatarSeed ?? null }, ...(ends && { session_expires_at: ends.toISOString(), two_factor_recovery_codes_left: await recoveryCodesLeft(db, id) }) };
+    await browsers.keep(c, c.var.actor);
     return c.json(body);
   });
   app.on(...apiV1.updateMe.route, smallBody, async (c) => {

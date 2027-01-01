@@ -25,6 +25,7 @@ import { z } from "zod";
 import type { DbPool } from "../db/client.ts";
 import { actors } from "../db/schema.ts";
 import { ForbiddenError, InvalidRequestError } from "../errors.ts";
+import type { KnownBrowsers } from "./knownBrowsers.ts";
 import type { LoginThrottle } from "./loginThrottle.ts";
 import { verifyPassword } from "./passwords.ts";
 import type { Actor } from "./tokens.ts";
@@ -60,15 +61,16 @@ async function bodyOf(c: Context): Promise<unknown> {
 
 export function serveTwoFactor(
   app: Hono<{ Variables: { actor: Actor } }>,
-  { db, throttle, twoFactorKey: key = noTwoFactorKey }: { db: DbPool; throttle: LoginThrottle; twoFactorKey?: TwoFactorKey | undefined },
+  { db, throttle, browsers, twoFactorKey: key = noTwoFactorKey }: { db: DbPool; throttle: LoginThrottle; browsers: KnownBrowsers; twoFactorKey?: TwoFactorKey | undefined },
 ): void {
   /** Runs a change under the sign-in limits, and answers with what it returns. */
   async function limited<T>(c: Context, change: () => Promise<TwoFactorChange<T>>, answer: (value: T) => Response): Promise<Response> {
     let result: TwoFactorChange<T> | undefined;
-    const retryAfterSeconds = await throttle.attempt((c.var as { actor: Actor }).actor.handle, async () => {
+    const { handle } = (c.var as { actor: Actor }).actor;
+    const retryAfterSeconds = await throttle.attempt(handle, async () => {
       result = await change();
       return result.ok ? undefined : result.failed ? false : undefined;
-    });
+    }, await browsers.idOf(c, handle));
     if (retryAfterSeconds !== undefined) return tooManyAttempts(c, retryAfterSeconds, false);
     if (!result!.ok) throw new InvalidRequestError(result!.message);
     return answer(result!.value);

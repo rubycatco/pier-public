@@ -97,7 +97,7 @@ export async function answerTask(
   }
 
   const discussed = approval ? discussedRequest(ref, ask) : "";
-  return updateTask(tx, actor, ref, { status: "in_progress" }, { lead: `answered${askNamed(open, ask)}: ${body.answer}${discussed}`, answering: true, settles: ask });
+  return updateTask(tx, actor, ref, { status: "in_progress" }, { lead: `answered${askNamed(open, ask)}: ${body.answer}${discussed}`, answering: true, settles: { ask, as: "answered", words: body.answer } });
 }
 
 const EXCERPT_LENGTH = 120;

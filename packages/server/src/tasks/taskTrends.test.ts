@@ -3,9 +3,11 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import type { Database } from "../db/client.ts";
 import { messages, tasks } from "../db/schema.ts";
-import { createActor, createConversation, createPgliteDatabase, sayPrResult, seedWorkspace, setTaskMergedPrs, startRun, type Workspace } from "../db/testing.ts";
+import { createActor, createConversation, createPgliteDatabase, rewordChanges, sayPrResult, sayTaskEvent, seedWorkspace, setTaskMergedPrs, startRun, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient, type WebSessionCaller } from "../http/testing.ts";
+import { ASKS_KEY } from "../obligations/owedBy.ts";
+import { TASK_CHANGE_KEY } from "./taskChange.ts";
 
 let database: Database;
 let api: ApiClient;
@@ -20,6 +22,9 @@ beforeAll(async () => {
   page = await api.webLogin(workspace.owner);
 });
 afterAll(async () => { await database.close(); });
+
+/** What an event from before its fields were kept (T-2604) has: its sentence alone. */
+const older = (content: string | undefined) => (content === undefined ? {} : { content, metadata: {} });
 
 it("limits trends to the owner web session and validates the calendar and zone", async () => {
   for (const caller of [workspace.agent, workspace.owner]) {
@@ -48,7 +53,7 @@ it("counts each Task done once, deduplicates recorded merges, omits private Home
         const content = i === 2 ? "in progress → waiting; waits for an answer from @" + owner.handle + ": Ready?"
           : i === 4 ? "in progress → done; merged: o/r#5 (5555555)" : undefined;
         await tx.update(messages).set({
-          createdAt: new Date(start + (i - 3) * 60_000 + (i === 4 ? 24 * 3_600_000 : 0)), content,
+          createdAt: new Date(start + (i - 3) * 60_000 + (i === 4 ? 24 * 3_600_000 : 0)), ...older(content),
         }).where(eq(messages.id, row.id));
       }
       await tx.update(tasks).set({ mergedPrs: [
@@ -81,6 +86,39 @@ it("counts a Task done whose closing called off a wake (T-1599)", async () => {
   expect(await done()).toBe(before + 1);
 });
 
+it("goes by what each change is kept as, whatever its sentence says, and leaves out a reminder (T-2604)", async () => {
+  const { owner, agent } = workspace;
+  const today = "?day=2026-11-02&tz=America/Los_Angeles";
+  const read = async () => (await api.taskTrends(page, today)).body.days.at(-1)!;
+  const before = await read();
+  const task = (await api.createTask(agent, { title: "Ship", assignee: agent.handle })).body.task;
+  const room = eq(messages.conversationId, task.workroom_conversation_id);
+  const step = async (body: Record<string, unknown>) => {
+    const changed = await api.updateTask(agent, task.ref, body);
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+  };
+  await step({ status: "in_progress" });
+  await step({ status: "waiting", waiting_on: "approval", waiting_note: "Merge?" });
+  // Pier's word that the question still waits names whom it asks too, and is no ask of its own.
+  await sayTaskEvent(database.db, Number(task.ref.slice(2)), "still waits for your answer", { [ASKS_KEY]: owner.id, reminds: true });
+  expect((await api.decideTask(owner, task.ref, "approve")).status).toBe(200);
+  await step({ status: "done" });
+  // One a minute, the last a minute ago.
+  const rows = await database.db.select({ id: messages.id }).from(messages).where(room).orderBy(asc(messages.convSeq));
+  expect(rows).toHaveLength(6);
+  for (const [i, { id }] of rows.entries()) {
+    await database.db.update(messages).set({ createdAt: new Date(now.getTime() - (rows.length - i) * 60_000) }).where(eq(messages.id, id));
+  }
+  // As the closing keeps the pull requests it recorded.
+  await setTaskMergedPrs(database.db, Number(task.ref.slice(2)), [{ repo: "O/R", number: 91, url: "https://github.com/O/R/pull/91", merge_commit: "9".repeat(40) }]);
+  await database.db.update(messages).set({ metadata: { [TASK_CHANGE_KEY]: { status: { from: "in_progress", to: "done" }, merged: ["O/R#91"] } } }).where(eq(messages.id, rows.at(-1)!.id));
+
+  const counted = { ...before, done: before.done + 1, merged: before.merged + 1, asks: before.asks + 1, waited_ms: before.waited_ms + 120_000 };
+  expect(await read()).toEqual(counted);
+  await rewordChanges(database.db, task.workroom_conversation_id);
+  expect(await read()).toEqual(counted);
+});
+
 it("leaves what became of pull requests in the database, and reads a Task's merged ones once (T-1721)", async () => {
   const today = "?day=2026-11-02&tz=America/Los_Angeles";
   const { agent } = workspace;
@@ -95,7 +133,7 @@ it("leaves what became of pull requests in the database, and reads a Task's merg
     .where(eq(messages.conversationId, task.workroom_conversation_id)).orderBy(asc(messages.convSeq));
   for (const [i, { id, content }] of said.entries()) {
     await database.db.update(messages).set({
-      createdAt: new Date(now.getTime() - 60_000 + i), content: content === "in progress → done" ? "in progress → done; merged: o/r#77 (7777777)" : content,
+      createdAt: new Date(now.getTime() - 60_000 + i), ...older(content === "in progress → done" ? "in progress → done; merged: o/r#77 (7777777)" : undefined),
     }).where(eq(messages.id, id));
   }
 
@@ -146,7 +184,7 @@ it("omits invisible DM workrooms, preserves conv_seq order for same-timestamp ev
     for (const [i, row] of rows.entries()) {
       const content = i === 2 ? `in progress → waiting; waits for an answer from @${owner.handle}: Hidden?`
         : i === 4 ? "in progress → done; merged: o/r#90 (9090909)" : undefined;
-      await tx.update(messages).set({ createdAt: new Date(noon + i * 1_000), content }).where(eq(messages.id, row.id));
+      await tx.update(messages).set({ createdAt: new Date(noon + i * 1_000), ...older(content) }).where(eq(messages.id, row.id));
     }
     await tx.update(tasks).set({
       mergedPrs: [{ repo: "o/r", number: 90, url: "https://github.com/o/r/pull/90", merge_commit: "9".repeat(40) }],
@@ -167,7 +205,7 @@ it("omits invisible DM workrooms, preserves conv_seq order for same-timestamp ev
     for (const [i, row] of rows.entries()) {
       const content = i === 2 ? `in progress → waiting; waits for an answer from @${owner.handle}: Ready?`
         : i === 4 ? "in progress → done; merged: o/r#88 (8888888)" : undefined;
-      await tx.update(messages).set({ createdAt: new Date(times[i]!), content }).where(eq(messages.id, row.id));
+      await tx.update(messages).set({ createdAt: new Date(times[i]!), ...older(content) }).where(eq(messages.id, row.id));
     }
     await tx.update(tasks).set({
       mergedPrs: [{ repo: "o/r", number: 88, url: "https://github.com/o/r/pull/88", merge_commit: "8".repeat(40) }],
@@ -187,7 +225,7 @@ it("omits invisible DM workrooms, preserves conv_seq order for same-timestamp ev
     for (const [i, row] of rows.entries()) {
       const content = i === 2 ? `in progress → waiting; waits for an answer from @${owner.handle}: Now?`
         : i === 4 ? "in progress → done; merged: o/r#89 (8989898)" : undefined;
-      await tx.update(messages).set({ createdAt: instant, content }).where(eq(messages.id, row.id));
+      await tx.update(messages).set({ createdAt: instant, ...older(content) }).where(eq(messages.id, row.id));
     }
     await tx.update(tasks).set({
       mergedPrs: [{ repo: "o/r", number: 89, url: "https://github.com/o/r/pull/89", merge_commit: "b".repeat(40) }],

@@ -2,13 +2,16 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CLAUDE_ACCOUNT_CHANGED, SESSION_NOT_CARRIED } from "@pier/shared/protocol";
+import { ACCOUNT_NOT_SAID, CLAUDE_ACCOUNT_CHANGED, CLAUDE_ACCOUNT_UNCONFIRMED, SESSION_NOT_CARRIED } from "@pier/shared/protocol";
 
 import { onClaudeAccount } from "./claudeAccounts.ts";
 import { claudeFolder, copyClaudeSession } from "./claudeHandover.ts";
 import { ResumeTargetMissingError, RuntimeRefusedError, type OpenSessionOptions, type RuntimeDriver, type SignedIn } from "./runtimeSession.ts";
+
+// Skip the pause before Claude Code is asked a second time.
+vi.mock("node:timers/promises", () => ({ setTimeout: async () => {} }));
 
 const ID = "3f2a7c10-5b64-4e8e-9d2f-0a1b2c3d4e5f";
 const OTHER_ID = "3f2a7c10-5b64-4e8e-9d2f-0a1b2c3d4e60";
@@ -110,9 +113,12 @@ describe("a session opened on another account than it was begun on", () => {
     expect(await filesIn(to)).toEqual(THE_SESSION);
   });
 
+  const silent: SignedIn = { ok: false, problem: "unknown", reason: ACCOUNT_NOT_SAID };
   it.each([
     ["the account it is on is somebody else's now", { ...BOTH, "team-1": as("eve") }, SESSION_NOT_CARRIED],
-    ["the account it is on cannot be confirmed", { "team-2": as("alice") }, SESSION_NOT_CARRIED],
+    ["the account it is on is signed out", { "team-2": as("alice") }, SESSION_NOT_CARRIED],
+    ["Claude Code twice fails to identify the original account", { ...BOTH, "team-1": silent }, CLAUDE_ACCOUNT_UNCONFIRMED],
+    ["Claude Code twice fails to identify the account it is to go to", { ...BOTH, "team-2": silent }, CLAUDE_ACCOUNT_UNCONFIRMED],
     ["the account it is to go to is somebody else's now", { ...BOTH, "team-2": as("eve") }, CLAUDE_ACCOUNT_CHANGED],
   ])("is neither copied nor opened when %s", async (_when, people, expected) => {
     const { opened, code } = await handedOver(people);

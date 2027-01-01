@@ -12,10 +12,11 @@
  *
  * - `waiting`: the agent is needed, and gets no Run yet. `reason` says why: one of `WAKE_TRACE_WAIT_REASONS`.
  *   Recorded when the reason for a message changes, not on every pass.
- * - `run_started`: a Run was created and given the messages; `delivery_seq` names that delivery.
+ * - `run_started`: a Run was created and given the messages; `delivery_seq` names that delivery. `detail.away` when it is on
+ *   another computer than the agent's own, and `detail.passed_over` says why each other computer was not chosen (`PassedOver`).
  * - `delivered`: a live Run was given the messages. `detail.starts_turn` is true when it was at rest.
  * - `run_stopped`: a Run was ended without failing. `reason`: `other_conversation` (it waited in another
- *   conversation, and this one needs the agent), `task_closed`, `task_reassigned`, `requested` (a person, or
+ *   conversation, and this one needs the agent), `other_model` (another was chosen for its Task), `task_closed`, `task_reassigned`, `requested` (a person, or
  *   a change to its Task, ended it), or what its daemon said (`idle`, `fenced`).
  * - `inbox_notice`: a Run at work was told in one line that the message is in the agent's inbox.
  * - `not_woken`: the message would have woken the agent, and was too many hops from a person's (`hop_limit`).
@@ -52,6 +53,7 @@ export type WakeTraceStep = (typeof WAKE_TRACE_STEPS)[number];
  * - `backoff`: its last Run in the conversation failed; `detail.until` says when it is tried again.
  * - `usage_limit`: the account it uses waits for a limit.
  * - `account_unavailable`: the Claude account chosen for it cannot be used on its machine.
+ * - `computer_unfit`: its Task has to start on a computer where it cannot; `detail.obstacle` says why.
  * - `no_slot`, `no_task_slot`: as many Runs as the machine allows are at work (for Tasks: as many as allowed for Tasks).
  * - `busy`: its one Run outside its Tasks is at work in another conversation.
  * - `turn_in_flight`: its Run here is at work, and what agents say waits for the turn to end.
@@ -64,6 +66,7 @@ export const WAKE_TRACE_WAIT_REASONS = [
   "backoff",
   "usage_limit",
   "account_unavailable",
+  "computer_unfit",
   "no_slot",
   "no_task_slot",
   "busy",

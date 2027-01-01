@@ -40,7 +40,7 @@ import {
 import { follow, isFollowedByChoice, lastReadSeq, notFollowing } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
-import { actors, messages } from "../db/schema.ts";
+import { actors, messages, tasks } from "../db/schema.ts";
 import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestError, UnseenMessagesError } from "../errors.ts";
 import { humanOwnerRows } from "../auth/permissions.ts";
 import { deletedAttemptKey, deletedAttemptText } from "../conversations/threadDeletedMark.ts";
@@ -56,7 +56,7 @@ import { selectMessages, toMessageDto } from "./queries.ts";
 import { settleSaid } from "./readElsewhere.ts";
 import { recordRecipients, withReceipts, type ReceiptChanges } from "./receipts.ts";
 import { actorsNamed } from "../actors/handles.ts";
-import { DEFAULT_WAKE_DEPTH_LIMIT, PASSED_TO_TASK_KEY } from "../runs/wake.ts";
+import { DEFAULT_WAKE_DEPTH_LIMIT, PASSED_ON, PASSED_TO_TASK_KEY } from "../runs/wake.ts";
 
 /**
  * What a sender has seen of a conversation (docs/DESIGN.md §4.1): everything up
@@ -214,7 +214,8 @@ export async function sendMessage(
   // Before the mentions are worked out: in a private channel only those in it can be mentioned.
   const joined = joinsInto === undefined ? [] : await joinMentioned(tx, sender, joinsInto, handles);
   // After the joins: those a mention just put in the channel are in it, and counted once.
-  const { named, everyone, mentions, metadata } = await mentionsIn(tx, sender, conversation, written);
+  const { named, everyone, mentions, metadata: mentioning } = await mentionsIn(tx, sender, conversation, written);
+  const metadata = run !== undefined && (await isForOwnTask(tx, sender.id, run, conversation)) ? { ...mentioning, ...PASSED_ON } : mentioning;
   const stored = await appendMessage(tx, {
     conversationId: conversation.id,
     senderId: sender.id,
@@ -255,6 +256,18 @@ export async function sendMessage(
   const joinedHandles = joined.map((actor) => actor.handle);
   const joinEvent = toMessageDto({ ...(await recordJoin(tx, sender, joinsInto, joinedHandles, wakeDepth)), senderHandle: sender.handle });
   return { message: sent, replayed: false, joined: { channel: joinsInto.name, handles: joinedHandles }, joinEvent, joinedIds: joined.map((actor) => actor.id), ...also };
+}
+
+/**
+ * Whether an agent says it in the workroom of a Task it has, from a Run that is not that Task's: then it is for the Task's
+ * session, which does not know what was said to the other one (runs/wake.ts `PASSED_ON`). What the Task's own Run says
+ * there wakes nobody that has the Task, and nor does a word on one that is closed: more work is asked by reopening it.
+ * Call it holding the conversation lock.
+ */
+async function isForOwnTask(tx: DbTx, agentId: string, run: { readonly taskId: string | null }, conversation: Pick<VisibleConversation, "id" | "kind">): Promise<boolean> {
+  if (conversation.kind !== "task") return false;
+  const [task] = await tx.select({ id: tasks.id }).from(tasks).where(and(eq(tasks.workroomConversationId, conversation.id), eq(tasks.assigneeId, agentId), notInArray(tasks.status, ["done", "canceled"])));
+  return task !== undefined && task.id !== run.taskId;
 }
 
 /** The Freshness Gate. Call it holding the conversation lock. */

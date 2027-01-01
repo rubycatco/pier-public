@@ -106,7 +106,7 @@ describeWeb("Requests that move by themselves (T-1810)", () => {
         await settle(page);
         const tap = tapAt(page, gone(last), await middle(page.locator(buttonOf(last)).first()));
         await api("POST", `/api/tasks/${task.ref}/approve`, { waiting_event_id: last });
-        expect(await tap).toEqual({ request: next, button: "Merge", through: false });
+        expect(await tap).toEqual({ request: next, button: "Approve: Merge", through: false });
         expect(sent).toEqual([]);
 
         await settle(page);

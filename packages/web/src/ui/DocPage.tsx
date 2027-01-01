@@ -56,7 +56,6 @@ import { hasUnsavedDocDraft } from "../docs/lateSaves.ts";
 import {
   createDocReadingScope,
   extractDocOutline,
-  parseDoc,
   findHeadingForSectionParam,
   type DocHeading,
   type OpenAnchoredComment,
@@ -77,7 +76,9 @@ import { InsidePane, usePaneCovered } from "./PaneContext.ts";
 import { ACTIVITY_HASH, DOCS_HASH, INBOX_HASH, hashForDoc, hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
 import { patchQueryData, queryPrefix } from "../sync/queryRefresh.ts";
 import { PageHeader, PageSkyAhead } from "./PageSky.tsx";
-import { docBlocks, firstVisibleBlock, type EditPoint, type Span } from "../docs/docBlocks.ts";
+import { docBlocks, type EditPoint, type Span } from "@pier/editor/docBlocks";
+import { parseDoc } from "@pier/editor/passages";
+import { firstVisibleBlock } from "../docs/docPassage.ts";
 import { Editing, prepareDocEditor } from "./DocEditing.tsx";
 import type { EditorHands } from "./DocEditor.tsx";
 import { EmptyDoc, LiveBar } from "./DocLiveEditing.tsx";

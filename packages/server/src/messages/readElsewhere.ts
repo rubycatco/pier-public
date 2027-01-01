@@ -15,6 +15,7 @@ import type { DbTx } from "../db/client.ts";
 import { conversations, messages, obligations, tasks } from "../db/schema.ts";
 import { withinHopsSql } from "../obligations/owed.ts";
 import { settleByReply } from "../obligations/settle.ts";
+import { isAnothersTalk } from "../runs/talkSeats.ts";
 import { DEFAULT_WAKE_DEPTH_LIMIT } from "../runs/wake.ts";
 import { markReadThrough, type ReceiptChanges } from "./receipts.ts";
 import type { SeenCursor } from "./sendMessage.ts";
@@ -32,14 +33,16 @@ interface LiveRun {
 
 /**
  * Whether the conversation is the Run's to read for the agent, as Pier wakes it there (orchestrator.ts, `servedBy`):
- * the workroom of a Task the agent has belongs to that Task's Run, everything else to the Run that serves no Task.
+ * the workroom of a Task the agent has belongs to that Task's Run, everything else to a Run that serves no Task, unless
+ * another of those is at work there now (runs/talkSeats.ts).
  */
 export async function isServedBy(tx: DbTx, agentId: string, run: LiveRun, conversationId: string): Promise<boolean> {
   const [ownTask] = await tx
     .select({ id: tasks.id })
     .from(tasks)
     .where(and(eq(tasks.workroomConversationId, conversationId), eq(tasks.assigneeId, agentId)));
-  return (ownTask?.id ?? null) === run.taskId;
+  if ((ownTask?.id ?? null) !== run.taskId) return false;
+  return run.taskId !== null || !(await isAnothersTalk(tx, agentId, conversationId, run.targetConversationId));
 }
 
 /**
@@ -136,7 +139,8 @@ async function settleAnswered(
   if (run.taskId !== null || conversation.kind === "channel" || conversation.kind === "private") return;
   // Where the Run was started, reading counts in full, and its turn's end settles what it was given.
   const elsewhere = run.targetConversationId !== conversation.id;
-  if (elsewhere && seen !== undefined && (await isServedBy(tx, agentId, run, conversation.id))) {
+  if (elsewhere && !(await isServedBy(tx, agentId, run, conversation.id))) return;
+  if (elsewhere && seen !== undefined) {
     const cursor = await lastReadSeq(tx, agentId, conversation.id);
     const unseen = await firstUnseen(tx, agentId, conversation.id, { after: cursor, before: sentSeq }, seen);
     await readThrough(tx, agentId, conversation, cursor, (unseen ?? sentSeq) - 1, changes);
@@ -149,6 +153,8 @@ async function settleAnswered(
     .innerJoin(root, eq(root.id, messages.conversationId))
     .where(eq(conversations.id, conversation.id));
   if (parent === undefined || parent.id === run.targetConversationId) return;
+  // Another Run at work there has yet to end its turn with what it was given of it.
+  if (await isAnothersTalk(tx, agentId, parent.id, run.targetConversationId)) return;
   const cursor = await lastReadSeq(tx, agentId, parent.id);
   if (parentSeenFrom > cursor + 1) return;
   // Another message before it that the agent is still to be woken for was not answered by this.

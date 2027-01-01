@@ -25,6 +25,7 @@ import { markVersionsShown } from "../docs/versionsShown.ts";
 import { markReadThrough, type ReceiptChanges } from "../messages/receipts.ts";
 import { settledOf } from "../obligations/owed.ts";
 import { markDoneWith, settleGiven } from "../obligations/settle.ts";
+import { workroomLeftBy } from "../tasks/taskModel.ts";
 import { countsOfReport, modelTokensOfReport } from "../usage/wire.ts";
 import { withActiveTarget } from "./activeTarget.ts";
 
@@ -266,6 +267,8 @@ export async function acknowledgeDeliveries(
   const pending = options.leaveUntaken === true ? onlyTaken(handed) : withoutUntaken(handed);
   // A thread the owner deleted since it was given keeps no read state (conversations/readState.ts, `heldConversations`).
   const there = await heldConversations(tx, Object.keys(pending));
+  // A Run that makes way for one on another model is done with nothing in its Task's workroom (tasks/taskModel.ts).
+  const left = options.runId === undefined ? undefined : await workroomLeftBy(tx, options.runId);
   for (const [conversationId, given] of Object.entries(pending)) {
     if (!there.has(conversationId)) continue;
     const { read } = given;
@@ -275,7 +278,7 @@ export async function acknowledgeDeliveries(
     const guide = options.markRead ? guideShown(given) : undefined;
     if (guide !== undefined) await markVersionsShown(tx, agentId, guide.id, guide.through);
     // The messages elsewhere naming the Task count as given only to a turn that ended well; else they are listed again.
-    const named = options.markRead ? [...new Set((given.named ?? []).map((message) => message.id))] : [];
+    const named = options.markRead && conversationId !== left ? [...new Set((given.named ?? []).map((message) => message.id))] : [];
     const [state] = await tx
       .insert(readStates)
       .values({
@@ -310,7 +313,7 @@ export async function acknowledgeDeliveries(
   // ended well, what it was shown and what its Run read in it; stopped, what its runtime took; given up on, all it was
   // handed. After the read states above, the order settle.ts gives.
   const itsRunRead = readInTurn(options.ending);
-  await settleGiven(tx, agentId, pending, options.runId, options.markRead, itsRunRead);
+  await settleGiven(tx, agentId, pending, options.runId, options.markRead, itsRunRead, left);
   // Not what the Run read when it was stopped or given up on: only what it was handed counts then.
   if (options.runId !== undefined) await markDoneWith(tx, agentId, pending, options.runId, options.markRead ? itsRunRead : undefined);
 }

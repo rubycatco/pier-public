@@ -307,10 +307,12 @@ describeWeb("A Task that asks several things (T-1155)", () => {
     }
   });
 
-  it("leaves the requests where the reader scrolled them as a note closes, and puts them back where only the note moved them", { timeout: 60_000 }, async ({ web }) => {
+  // Beside another request an answer folds its own, and stands under the text once that is shown again. An approval
+  // stays whole while its note is written: nothing is decided from a part of it (T-2710).
+  for (const on of ["approval", "answer"] as const) it(`leaves the requests where the reader scrolled them as a reply closes, and puts them back where only the reply moved them (${on})`, { timeout: 60_000 }, async ({ web }) => {
     const { browser, server, signIn, workspace: { owner } } = web;
-    const first = await asking(web, { waiting_on: "approval", waiting_note: long("Merge the reader?") });
-    const task = await askBeside(web, first, { of: owner, on: "approval", note: long("Merge the writer?") });
+    const first = await asking(web, { waiting_on: on, waiting_note: long("Merge the reader?") });
+    const task = await askBeside(web, first, { of: owner, on, note: long("Merge the writer?") });
     const [reader, writer] = task.asks!;
     const context = await browser.newContext({ viewport: { width: 390, height: 700 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
     try {
@@ -318,8 +320,15 @@ describeWeb("A Task that asks several things (T-1155)", () => {
       page.setDefaultTimeout(10_000);
       await signIn(page);
       await page.goto(`${server.url}/#/t/${task.ref}`, { waitUntil: "networkidle" });
-      for (const ask of [writer, reader]) await cardOf(page, ask).getByRole("button", { name: "Decide…" }).tap();
       const card = cardOf(page, reader);
+      const whole = (of: typeof card) => of.getByRole("button", { name: "Show full request" });
+      for (const each of [cardOf(page, writer), card]) {
+        await each.getByRole("button", { name: on === "approval" ? "Decide…" : "Answer…" }).tap();
+        if (on === "approval") continue;
+        await whole(each).dispatchEvent("click");
+        await page.keyboard.press("Escape");
+        await each.getByRole("textbox").waitFor({ state: "detached" });
+      }
       /** Scrolls the list as the reader does, by a script that also sends the event. */
       const list = (then: string) => page.evaluate<number>(`(() => {
         const view = document.querySelector("[data-task-requests]");
@@ -328,10 +337,13 @@ describeWeb("A Task that asks several things (T-1155)", () => {
       })()`);
       const scrolled = (by: string) => list(`view.scrollTop ${by}; view.dispatchEvent(new Event("scroll"));`);
       for (const further of [0, 90]) {
-        // Beside another request a note folds its own, and stands under the text once that is shown again.
-        await card.getByRole("button", { name: "With note…" }).dispatchEvent("click");
+        const reply = card.getByRole("button", { name: on === "approval" ? "With note…" : "Answer…" });
+        if (on === "answer") await reply.dispatchEvent("click");
         const from = await scrolled("= 20");
-        await card.getByRole("button", { name: "Show full request" }).dispatchEvent("click");
+        if (on === "answer") await whole(card).dispatchEvent("click");
+        else await reply.dispatchEvent("click");
+        await card.getByRole("textbox").waitFor();
+        expect(await card.getAttribute("data-folded")).toBe("false");
         await card.getByText("Point 12").waitFor();
         const to = await list("");
         expect(to).toBeGreaterThan(from + 200);

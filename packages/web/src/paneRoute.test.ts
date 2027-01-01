@@ -40,7 +40,7 @@ describe("Workspace pane links", () => {
     expect(paneRoute(paneHref(paneRoute(thread).base, "#/t/T-7")!)).toMatchObject({ base: all, task: "T-7" });
     // Unread is unchanged, and so is Activity.
     expect(paneRoute("#/threads?task=T-42").base).toBe("#/threads");
-    expect(paneRoute("#/activity?kind=thread&task=T-42").base).toBe("#/activity");
+    expect(paneRoute("#/activity?task=T-42").base).toBe("#/activity");
   });
 
   it("keeps how the pane is shown while the Threads page goes between Unread and All, and nowhere else (T-1241)", () => {
@@ -89,12 +89,6 @@ describe("Workspace pane links", () => {
     for (const pane of ["agent:", "computer:unknown", "agent:keel:more", "limits:bad", "/d/D-1"]) {
       expect(paneRoute("#/manage?pane=" + pane).open).toBe(false);
     }
-  });
-
-  it("opens no report panel of the retired Today page (T-1192)", () => {
-    expect(paneRoute("#/today?day=2026-11-01&pane=hour-24").open).toBe(false);
-    expect(paneRoute("#/today?pane=week").open).toBe(false);
-    expect(paneRoute("#/board?pane=week").open).toBe(false);
   });
 
   it("ignores invalid or nested destinations and unrelated pages", () => {

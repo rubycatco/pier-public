@@ -83,7 +83,7 @@ describe("readDay", () => {
 
 const minute = (n: number): Date => new Date(Date.UTC(2026, 11, 11, 12, n));
 const said = (n: number, by: string | null, content: string): AskEvent => ({
-  seq: n + 1, by, at: minute(n), content, metadata: by === null ? { by_server: true } : {},
+  seq: n + 1, by, at: minute(n), content, metadata: by === null ? { by_server: true } : {}, asks: null,
 });
 const brief = (ask: { to: string; waitedMs: number }): string => `${ask.to} ${ask.waitedMs / 60_000}m`;
 

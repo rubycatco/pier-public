@@ -1,8 +1,7 @@
 /**
  * What Pier server says of a Task's pull requests in its workroom (server `tasks/prWatch.ts`), read back from the
  * event's text so a run of them can fold into one row that says where each pull request stands now, together with
- * the build it went live with. Both the current wording and the longer one said before T-706 are read, so older
- * timelines fold too.
+ * the build it went live with.
  */
 
 export type PrEvent =
@@ -21,15 +20,12 @@ export type PrEvent =
 const PR = String.raw`([\w.-]+\/[\w.-]+#\d+)`;
 const SHA = "([0-9a-f]{7,40})";
 
-const WATCH = new RegExp(`^(?:watches ${PR}|sees ${PR} open again and watches it) (?:for |\\()`);
+const WATCH = new RegExp(`^(?:watches ${PR}|sees ${PR} open again and watches it) for `);
 const PASS = new RegExp(`^${PR}: checks pass (?:again )?at ${SHA} \\((\\d+)/\\d+\\)`);
-const PASS_BEFORE = new RegExp(`^sees the checks on ${PR} pass (?:again )?at ${SHA}(?:, after failing)?: (?:the (1) check|all (\\d+) checks)`);
 const FAIL = new RegExp(`^${PR}: checks fail (?:again )?at ${SHA}(?:, after passing)?\\. Failed: (.+)\\.$`);
-const FAIL_BEFORE = new RegExp(`^sees the checks on ${PR} fail (?:again )?at ${SHA}(?:, after passing)?: (.+)\\.$`);
 const REVIEW = new RegExp(`^${PR}: Codex (code|security) review at ${SHA} (found nothing|found something|is done|ended as [\\w-]+)`);
-const REVIEW_BEFORE = new RegExp(`^sees Codex's (code|security) review of ${PR} at ${SHA}: it (found nothing|found something|is done|ended as [\\w-]+)`);
-const MERGED = new RegExp(`^(?:sees )?${PR} merged as ${SHA}`);
-const CLOSED = new RegExp(`^(?:sees )?${PR} closed without (?:being merged|merging), at ${SHA}`);
+const MERGED = new RegExp(`^${PR} merged as ${SHA}`);
+const CLOSED = new RegExp(`^${PR} closed without merging, at ${SHA}`);
 // `v161 (2fa718c)` says its commit too, which is what the row shows.
 const LIVE = /^is live at (?:v\d[\w.+-]* \(([0-9a-f]{7})\)|([0-9a-f]{7})), with PRs? (#\d+(?:, #\d+)*) of this Task\.$/;
 // Another repository's deployment: `sees acme/shop live at 3b90c62 (production), with PR #12 of this Task.`
@@ -42,15 +38,8 @@ export function parsePrEvent(content: string): PrEvent | undefined {
   let match = WATCH.exec(content);
   if (match) return { kind: "watch", pr: (match[1] ?? match[2])! };
   if ((match = PASS.exec(content))) return { kind: "checks", pr: match[1]!, head: short(match[2]!), pass: true, count: Number(match[3]) };
-  if ((match = PASS_BEFORE.exec(content))) {
-    return { kind: "checks", pr: match[1]!, head: short(match[2]!), pass: true, count: Number(match[3] ?? match[4]) };
-  }
-  if ((match = FAIL.exec(content) ?? FAIL_BEFORE.exec(content))) {
-    // Names said before T-706 carry "(failure)", which the line says already.
-    return { kind: "checks", pr: match[1]!, head: short(match[2]!), pass: false, failed: match[3]!.replaceAll(" (failure)", "") };
-  }
+  if ((match = FAIL.exec(content))) return { kind: "checks", pr: match[1]!, head: short(match[2]!), pass: false, failed: match[3]! };
   if ((match = REVIEW.exec(content))) return review(match[1]!, match[3]!, match[2]!, match[4]!);
-  if ((match = REVIEW_BEFORE.exec(content))) return review(match[2]!, match[3]!, match[1]!, match[4]!);
   if ((match = MERGED.exec(content))) return { kind: "merged", pr: match[1]!, commit: short(match[2]!) };
   if ((match = CLOSED.exec(content))) return { kind: "closed", pr: match[1]!, head: short(match[2]!) };
   if ((match = LIVE.exec(content))) {

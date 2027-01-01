@@ -76,6 +76,8 @@ export interface RunnerMachineReading {
   readonly device?: MachineDevice | null;
   readonly memory?: MachineMemoryDto;
   readonly disk?: MachineDiskDto;
+  /** The repositories a Task can start in there (`RunnerMachineFrame.repositories`); absent from a daemon that does not say. */
+  readonly repositories?: readonly string[];
 }
 
 /**
@@ -207,8 +209,9 @@ export const actors = pgTable(
     /** A person's email address, lowercased, once they opened the link sent to it (auth/email.ts); null when they have none. */
     email: text("email").unique(),
     /**
-     * Goes up whenever an email link sent before should stop working: an address verified or removed, a password set.
-     * Every link carries the value it was made under (auth/emailLinks.ts).
+     * Goes up, and never down, whenever an email link sent before should stop working: an address verified or removed,
+     * a password set, two-factor sign-in turned on or off. Every link carries the value it was made under
+     * (auth/emailLinks.ts), and so does the mark of a browser the person signed in with (auth/knownBrowsers.ts).
      */
     emailLinkVersion: integer("email_link_version").notNull().default(0),
     // Agent defaults. Where a Run actually executes is recorded on the Run.
@@ -487,27 +490,6 @@ export const messageReceipts = pgTable(
 );
 
 /**
- * The messages an actor saved to come back to (T-410), shown newest first in the web page's Saved. Saving the
- * root message of a thread saves the thread. A row outlives its message (`message_id` set to null) and the
- * actor's sight of it, so it can still be listed as no longer visible and removed by its own `id`.
- */
-export const savedMessages = pgTable(
-  "saved_messages",
-  {
-    id: id(),
-    actorId: uuid("actor_id")
-      .notNull()
-      .references(() => actors.id, { onDelete: "cascade" }),
-    messageId: uuid("message_id").references(() => messages.id, { onDelete: "set null" }),
-    savedAt: timestamp("saved_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    unique("saved_messages_actor_id_message_id_key").on(table.actorId, table.messageId),
-    index("idx_saved_messages_actor_saved_at").on(table.actorId, table.savedAt.desc(), table.id.desc()),
-  ],
-);
-
-/**
  * One lifetime of a runtime process: one or more turns, possibly resuming an
  * earlier Run's runtime session (docs/DESIGN.md §4.2).
  */
@@ -564,6 +546,11 @@ export const runs = pgTable(
     runtime: text("runtime"),
     /** The model the Run's runtime last named as its own; null until it has. */
     model: text("model"),
+    /** The model and effort the Run was started with, beside `runtime`, null where left to the runtime; and whether its Task chose them (tasks/taskModel.ts) or they were its agent's own. `asked_name` is its full name as its account showed it then, null when it was not listed: one shown later may be another model's. All null on a Run from before they were kept. */
+    askedModel: text("asked_model"),
+    askedEffort: text("asked_effort"),
+    askedByTask: boolean("asked_by_task"),
+    askedName: text("asked_name"),
     /** The price list the Run's cost is worked out with (`usage/prices.ts`), fixed when it is created. */
     priceVersion: text("price_version"),
     /**
@@ -597,14 +584,27 @@ export const runs = pgTable(
     retryThrough: integer("retry_through"),
     /** Set with `retry_through` when the failure counts (runs/failures.ts): the turn is not done again before this. */
     retryAt: timestamp("retry_at", { withTimezone: true }),
+    /**
+     * True for a Run the server sent to another computer than its agent's own; null for all others, and for every one from
+     * before T-2503. That computer may read and save the agent's memory while the Run is live, and for a while after it if
+     * a turn began (memory/memoryRepositories.ts).
+     */
+    away: boolean("away"),
+    /**
+     * Whether the daemon said, while the Run was live, that a turn of it began: its Task is begun then, and goes on where its
+     * worktree is (runs/placement.ts). What a turn spent and its session are known only when it ends, and one that is
+     * interrupted may have changed files all the same. Null for a Run from before T-2503, of which it was not kept.
+     */
+    turnBegan: boolean("turn_began"),
   },
   (table) => [
     check("runs_status_check", isOneOf(table.status, RUN_STATUSES)),
     check("runs_session_start_check", sql`${table.sessionStart} IS NULL OR ${isOneOf(table.sessionStart, SESSION_STARTS)}`),
     check("runs_active_target_check", sql`${table.targetConversationId} IS NOT NULL OR NOT ${isOneOf(table.status, ACTIVE_RUN_STATUSES)}`),
-    // An agent has at most one live non-Task Run. `idle` counts: its process is still alive.
-    uniqueIndex("uq_active_coordinator_run")
-      .on(table.agentId)
+    // Outside its Tasks an agent has at most one live Run in a conversation. `idle` counts: its process is still alive.
+    // In how many it may be at work at once is kept by the pass that starts Runs (runs/talkSeats.ts).
+    uniqueIndex("uq_active_conversation_run")
+      .on(table.agentId, table.targetConversationId)
       .where(sql`${table.taskId} IS NULL AND ${isOneOf(table.status, ACTIVE_RUN_STATUSES)}`),
     // A Task has at most one live Run. NULL Task ids are distinct, so this also indexes live non-Task Runs for reconciliation.
     uniqueIndex("uq_active_task_run")
@@ -632,11 +632,6 @@ export const runTurnUsage = pgTable(
       .notNull()
       .references(() => runs.id, { onDelete: "cascade" }),
     turnSeq: integer("turn_seq").notNull(),
-    /**
-     * When the server heard that the turn started, or `endedAt` where that is earlier. Set as the turn's `turn_start`
-     * record is forgotten (runs/wakeTraces.ts `forgetOldTraces`): NULL until then, and for a turn that had no such record.
-     */
-    startedAt: timestamp("started_at", { withTimezone: true }),
     /** By the daemon's clock when it said, else when the server heard. */
     endedAt: timestamp("ended_at", { withTimezone: true }).notNull(),
     inputTokens: bigint("input_tokens", { mode: "number" }).notNull(),
@@ -645,11 +640,7 @@ export const runTurnUsage = pgTable(
     outputTokens: bigint("output_tokens", { mode: "number" }).notNull(),
     usageByModel: jsonb("usage_by_model").$type<readonly ModelTokens[]>().notNull().default([]),
   },
-  (table) => [
-    primaryKey({ columns: [table.runId, table.turnSeq] }),
-    // Finds the turns of a day.
-    index("idx_run_turn_usage_ended_at").on(table.endedAt),
-  ],
+  (table) => [primaryKey({ columns: [table.runId, table.turnSeq] })],
 );
 
 /**
@@ -734,6 +725,10 @@ export const tasks = pgTable(
     waitingEventId: uuid("waiting_event_id").references((): AnyPgColumn => messages.id, { onDelete: "set null" }),
     /** Who is responsible, across Runs and turns. */
     assigneeId: uuid("assignee_id").references(() => actors.id),
+    /** What its Runs are started with, when that was chosen for the Task (tasks/taskModel.ts): all null when not, its assignee's then. `effort` is also null for a model without. */
+    runtime: text("runtime"),
+    model: text("model"),
+    effort: text("effort"),
     labels: jsonb("labels").$type<Record<string, string>>().notNull().default({}),
     result: jsonb("result").$type<TaskResult>(),
     /**
@@ -752,6 +747,7 @@ export const tasks = pgTable(
     check("tasks_waiting_on_check", sql`${table.waitingOn} IS NULL OR ${isOneOf(table.waitingOn, TASK_WAITING_ON)}`),
     check("tasks_waiting_check", sql`(${table.status} = 'waiting') = (${table.waitingOn} IS NOT NULL)`),
     check("tasks_waiting_for_check", sql`${table.waitingForId} IS NULL OR ${table.waitingOn} IN ('answer', 'approval')`),
+    check("tasks_model_check", sql`(${table.runtime} IS NULL) = (${table.model} IS NULL) AND (${table.effort} IS NULL OR ${table.model} IS NOT NULL)`),
     // The default list pages through open Tasks in task-number order.
     index("idx_tasks_open_number").on(table.taskNumber).where(isOneOf(table.status, OPEN_TASK_STATUSES)),
     index("tasks_waiting_for_idx").on(table.waitingForId).where(sql`${table.waitingForId} IS NOT NULL`),
@@ -853,7 +849,7 @@ export const taskDecisions = pgTable(
     decision: text("decision", { enum: TASK_DECISIONS }).notNull(),
     /** What was asked: the Task's waiting note at the time, word for word. */
     request: text("request"),
-    /** Who asked: whoever had the Task. */
+    /** Who asked: whoever had the Task, or a person in it. */
     requestedBy: uuid("requested_by").references(() => actors.id),
     decidedBy: uuid("decided_by")
       .notNull()
@@ -1330,7 +1326,7 @@ export const githubWebhookSecret = pgTable("github_webhook_secret", {
 }, (t) => [check("github_webhook_secret_singleton", sql`${t.singleton}`)]);
 
 /**
- * An identity-free multi-model discussion (`discuss`) or Task review (`review`) request (T-1229). Settled at most
+ * An identity-free Task review (`review`, T-1229) or call of `pier exec` (`exec`, T-2544). Settled at most
  * once (`status = 'running'` -> terminal) into a single `by_server` event card (`settled_message_id`), while each
  * invited runtime's execution and late token accounting live in `panel_runs`.
  */
@@ -1417,11 +1413,11 @@ export const panelRuns = pgTable(
     runtime: text("runtime").notNull(),
     /** The account it runs on, as in `runs.credential_key`. Null: the machine's own sign-in, also from before accounts (T-2321). */
     credentialKey: text("credential_key"),
+    /** The full name it was called by (`pier exec`), kept as the model may be offered no more by the time someone reads it. */
+    name: text("name"),
     model: text("model"),
     priceVersion: text("price_version"),
     status: text("status", { enum: PANEL_RUN_STATUSES }).notNull(),
-    position: text("position"),
-    flipCondition: text("flip_condition"),
     body: text("body"),
     failureReason: text("failure_reason"),
     inputNewTokens: bigint("input_new_tokens", { mode: "number" }),

@@ -330,7 +330,7 @@ describe("Keyboard shortcuts (?) trigger and reference table", () => {
     const everywhereKeys = everywhereSection?.items.flatMap((item) => item.keys.flat()) ?? [];
     expect(everywhereKeys).toEqual(expect.arrayContaining(["Esc", "U", "/", "?", "⌘", "Ctrl", "K", "C"]));
     const goKeys = SHORTCUT_SECTIONS.find((section) => section.title === "Go to")?.items.map((item) => item.keys) ?? [];
-    expect(goKeys).toEqual([[["G", "T"]], [["G", "Q"]], [["G", "B"]], [["G", "D"]], [["G", "S"]], [["G", "R"]], [["G", "A"]]]);
+    expect(goKeys).toEqual([[["G", "T"]], [["G", "Q"]], [["G", "B"]], [["G", "D"]], [["G", "R"]], [["G", "A"]]]);
     const sidebarSection = SHORTCUT_SECTIONS.find((section) => section.title === "Sidebar");
     expect(sidebarSection?.items.map((item) => item.keys.map((group) => group.join("+")))).toEqual([
       ["⌥+↑", "⌥+↓"],
@@ -393,8 +393,6 @@ describe("g then a letter, and c (T-425)", () => {
     expect(go.onKey({ key: "a" }, plain, 5_100)).toBe("#/activity");
     expect(go.onKey({ key: "g" }, plain, 6_000)).toBe("pending");
     expect(go.onKey({ key: "D" }, plain, 6_100)).toBe("#/docs");
-    expect(go.onKey({ key: "g" }, plain, 7_000)).toBe("pending");
-    expect(go.onKey({ key: "s" }, plain, 7_100)).toBe("#/saved");
     expect(go.onKey({ key: "g" }, plain, 8_000)).toBe("pending");
     expect(go.onKey({ key: "r" }, plain, 8_100)).toBe("#/runs");
     go.onKey({ key: "g" }, plain, 9_000);

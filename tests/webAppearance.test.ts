@@ -282,8 +282,8 @@ describeWeb("Device appearance", () => {
       const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Star chart", content: "North is up." });
       for (const [hash, title] of [
         [`#/dm/${agent.handle}`, agent.handle], [`#/t/${refs[0]}`, refs[0]], [`#/d/${doc.ref}`, "Star chart"], ["#/docs", "Docs"],
-        ["#/threads", "Threads"], ["#/activity", "Activity"], ["#/saved", "Saved"], ["#/runs", "Runs"], ["#/search", "Search"],
-        ["#/settings", "Settings"], ["#/usage", "Token usage"], ["#/recap", "Day recap"], ["#/scheduled", "Scheduled"], ["#/computers", "Computers"], ["#/manage", "Manage"],
+        ["#/threads", "Threads"], ["#/activity", "Activity"], ["#/runs", "Runs"], ["#/search", "Search"],
+        ["#/settings", "Settings"], ["#/usage", "Token usage"], ["#/scheduled", "Scheduled"], ["#/computers", "Computers"], ["#/manage", "Manage"],
       ] as const) {
         await go(hash);
         await page.locator("main header h1").filter({ hasText: title! }).waitFor();

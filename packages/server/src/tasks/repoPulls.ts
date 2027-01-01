@@ -80,9 +80,6 @@ export function lineOf(repo: string, pull: Pull, taskNumber: number | undefined)
   return pull.merged ? `Merged ${link}${title}${by}${task}.` : `Closed ${link}${title} without merging${by}${task}.`;
 }
 
-/** The title in a line that says a pull request was merged (`lineOf`); null when it has none. */
-export const titleOf = (line: string): string | null => /^Merged \[#\d+\]\([^)\s]*\) (.+), by \S+(?: \(T-\d+\))?\.$/s.exec(line)?.[1] ?? null;
-
 const minute = (time: string): string => `${new Date(time).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 
 export const gapContent = (repo: string, from: string, to: string): string =>

@@ -13,7 +13,7 @@ import {
   type RunTurnEndFrame,
 } from "@pier/shared/protocol";
 
-import { actors, runners } from "../db/schema.ts";
+import { actors, credentialLimits, runners } from "../db/schema.ts";
 import { messagesOf } from "../db/testing.ts";
 import { choose, connect, key, lastRun, limits, OFFERS, OWN, ref, report, setDefault, signedIn, SPARE, stoppedAtRest, TEAM, waits } from "./claudeAccountsTesting.ts";
 import {
@@ -236,6 +236,157 @@ describe("the usage of an account", () => {
     await settled();
     expect(accountReads).toEqual(["spare"]);
     expect(begun()).toEqual([["spare", undefined, undefined]]);
+  });
+});
+
+const week = (ratio: number) => [{ id: "seven_day", label: "Week", used_ratio: ratio, resets_at: inHours(90).toISOString() }];
+/** As on the busy computer that held up twelve conversations (T-2589). */
+const far = () => used(0.18, inHours(4), week(0.36));
+/** Claude Code on such a computer. */
+const noAnswer = async () => undefined;
+
+describe("an account far from used up by a reading that is not recent", () => {
+  it("begins the turn at once and is read meanwhile, and when that finds it used up the next turn goes on elsewhere", async () => {
+    await choose([TEAM, SPARE]);
+    accountHas("team", far());
+    advance(20 * MINUTE);
+    const answer = Promise.withResolvers<ReturnType<typeof used>>();
+    accountAnswersWith("team", () => answer.promise);
+    await say(channel, `${mention} one`);
+    expect([begun(), accountReads, await waits()]).toEqual([[["team", undefined, undefined]], ["team"], []]);
+    answer.resolve(used(0.97, inHours(4), week(0.4)));
+    await settled();
+    // The turn at work is not moved.
+    expect(begun()).toHaveLength(1);
+    await turnAndRest("of-team");
+    await say(channel, `${mention} two`);
+    expect(begun().slice(1)).toEqual([["spare", "of-team", "team"]]);
+  });
+
+  it.each([["the only one", [TEAM]], ["the first of two", [TEAM, SPARE]]])("goes on being used while no read of it ever answers, as %s", async (_what, order) => {
+    await choose(order);
+    accountHas("team", far());
+    accountAnswersWith("team", noAnswer);
+    advance(20 * MINUTE);
+    for (const words of ["one", "two", "three"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one turn after the other.
+      await say(channel, `${mention} ${words}`);
+      // oxlint-disable-next-line no-await-in-loop -- as above.
+      expect(await waits()).toEqual([]);
+      // oxlint-disable-next-line no-await-in-loop -- as above.
+      await turnAndRest("of-team");
+      advance(3 * MINUTE);
+    }
+    expect(begun().map(([account]) => account)).toEqual(["team", "team", "team"]);
+    // Twice at first, then once for each turn: never in between.
+    expect(accountReads).toEqual(["team", "team", "team", "team"]);
+  });
+
+  it("is waited for once that no longer tells, and asked again every two minutes when there is no other", async () => {
+    await choose([TEAM]);
+    accountHas("team", far());
+    accountAnswersWith("team", noAnswer);
+    advance(63 * MINUTE);
+    await say(channel, `${mention} hello`);
+    await settled();
+    for (const reads of [2, 3, 4, 5]) {
+      expect([starts(), accountReads.length]).toEqual([[], reads]);
+      // oxlint-disable-next-line no-await-in-loop -- one after the other.
+      expect((await queued())[0]?.until).toBe(new Date(now.getTime() + 2 * MINUTE).toISOString());
+      advance(2 * MINUTE);
+      // oxlint-disable-next-line no-await-in-loop -- as above.
+      await orchestrator.reconcile();
+      // oxlint-disable-next-line no-await-in-loop -- as above.
+      await settled();
+    }
+    accountAnswersWith("team", async () => far());
+    advance(2 * MINUTE);
+    await orchestrator.reconcile();
+    await settled();
+    expect(begun()).toEqual([["team", undefined, undefined]]);
+  });
+
+  it("begins the turn once its five hours have reset, without waiting for a read", async () => {
+    await choose([TEAM]);
+    accountHas("team", used(1, inHours(2), week(0.3)));
+    accountAnswersWith("team", noAnswer);
+    await say(channel, `${mention} hello`);
+    expect([starts(), await waits()]).toEqual([[], [["usage_limit", "team", undefined]]]);
+    advance(2 * HOUR);
+    await orchestrator.reconcile();
+    expect(begun()).toEqual([["team", undefined, undefined]]);
+  });
+
+  it("does not take a Run at work off the account it is on, before or after a read of it failed", async () => {
+    await choose([TEAM, SPARE]);
+    accountHas("team", used(1, new Date(now.getTime() + 5 * MINUTE), week(0.3)));
+    accountHas("spare", used(0.2, inHours(4), week(0.3)));
+    await say(channel, `${mention} one`);
+    expect(begun()).toEqual([["spare", undefined, undefined]]);
+    // The five hours of the first are over: a turn would begin there, by what was read before they were.
+    advance(6 * MINUTE);
+    forgetSent();
+    await say(channel, `${mention} two`);
+    expect(said((await lastRun()).id)).toContain("two");
+    accountAnswersWith("team", noAnswer);
+    const other = await anotherAgent();
+    await choose([TEAM], other.handle);
+    await say(channel, `@${other.handle} hello`);
+    await settled();
+    expect(accountReads).toEqual(["team", "team"]);
+    await say(channel, `${mention} three`);
+    expect(stops()).toEqual([]);
+  });
+
+  it("is given up at once when a read says that it is signed out or somebody else's", async () => {
+    await choose([TEAM, SPARE]);
+    accountHas("team", far());
+    advance(20 * MINUTE);
+    accountAnswersWith("team", async () => ({ readAt: now.getTime(), usage: { status: "reauth_required", reason: "Nobody is signed in to it." } }));
+    await say(channel, `${mention} one`);
+    await settled();
+    await turnAndRest("of-team");
+    await say(channel, `${mention} two`);
+    expect(begun().map(([account]) => account)).toEqual(["team", "spare"]);
+  });
+});
+
+describe("the account of a model that is called once", () => {
+  const agent = { runtime: "claude", model: null, claudeAccounts: [ref(TEAM), ref(SPARE)] };
+  const on = () => orchestrator.accountOn(workspace.runnerId, agent);
+
+  it("is one that is far from used up by an old reading, without waiting for the next", async () => {
+    accountHas("team", far());
+    advance(20 * MINUTE);
+    accountAnswersWith("team", () => new Promise(() => {}));
+    expect(await on()).toMatchObject({ key: key("team") });
+    expect(accountReads).toEqual(["team"]);
+  });
+
+  it("is the first with usage left, read first where nothing recent is known, since no later pass waits for it", async () => {
+    accountHas("team", undefined);
+    accountHas("spare", undefined);
+    accountAnswersWith("team", async () => used(1, inHours(5)));
+    accountAnswersWith("spare", async () => used(0.2));
+    expect(await on()).toMatchObject({ key: key("spare"), account: "spare", ref: ref(SPARE) });
+    expect(accountReads).toEqual(["team", "spare"]);
+    expect((await on())?.limited).toBeUndefined();
+    expect(accountReads).toEqual(["team", "spare"]);
+  });
+
+  it("is the one to wait for when none has any left, and says until when", async () => {
+    accountHas("team", used(1, inHours(5)));
+    accountHas("spare", used(0.97, inHours(2)));
+    expect(await on()).toMatchObject({ account: "spare", limited: { until: inHours(2) } });
+    await database.db.insert(credentialLimits).values({ credentialKey: `${workspace.runnerId}/codex`, runnerId: workspace.runnerId, runtime: "codex", failure: "quota", reason: "Used up.", resetReported: true, limitedUntil: inHours(1), strikes: 1, since: now });
+    expect(await orchestrator.accountOn(workspace.runnerId, { runtime: "codex", model: null, claudeAccounts: null })).toMatchObject({ limited: { until: inHours(1) } });
+  });
+
+  it("is not read for ever when it cannot be", async () => {
+    accountHas("team", undefined);
+    accountHas("spare", undefined);
+    expect(await on()).toMatchObject({ unavailable: "usage_unread" });
+    expect(accountReads.length).toBeLessThanOrEqual(4);
   });
 });
 

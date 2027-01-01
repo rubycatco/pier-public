@@ -3,6 +3,7 @@
  * workroom conversation (docs/DESIGN.md §4.2).
  */
 
+import type { ComputerObstacle, PassedOver } from "./awayRuns.ts";
 import type { ClaudeAccountObstacle } from "./claudeAccounts.ts";
 import type { ActorKind, ApiErrorResponse, ConversationDto, WakeWaitReason } from "./index.ts";
 import type { TaskDocChangeDto } from "./docs.ts";
@@ -98,6 +99,21 @@ export interface TaskWorkspaceDto {
   readonly path: string;
   /** The branch checked out there, `pier/T-42`. It outlives the worktree. */
   readonly branch: string;
+  /** The name of the computer it is on. Given with a Task; absent from older servers. */
+  readonly computer?: string | undefined;
+}
+
+/** The computer the assignee's last Run on a Task was started on. */
+export interface TaskComputerDto {
+  readonly name: string;
+  /** It is not the agent's own, as that is set now: the Task was sent there, or was begun there before the agent was moved. */
+  readonly away: boolean;
+  readonly started_at: string;
+  /**
+   * On `GET /api/tasks/:ref` alone, when the server chose it for a new Task: the other computers by name, and why not
+   * those. Absent when there was no choice, as with work begun in a worktree, and for a Run started more than a week ago.
+   */
+  readonly passed_over?: Readonly<Record<string, PassedOver>> | undefined;
 }
 
 /**
@@ -105,6 +121,12 @@ export interface TaskWorkspaceDto {
  * the session knows a repository by that name only if its owner listed it on that machine (docs/manual/task-workspace.md).
  */
 export const TASK_REPO_LABEL = "repo";
+
+/**
+ * The label that names the computer a new Task is to start on, such as `computer=studio`. It only narrows the choice
+ * among the computers that may take the Task (server's runs/placement.ts), and says nothing once the Task was begun.
+ */
+export const TASK_COMPUTER_LABEL = "computer";
 
 /** The branch a Task's worktrees are on. */
 export const taskBranch = (ref: string): string => `pier/${ref.toUpperCase()}`;
@@ -224,13 +246,37 @@ export interface TaskDecisionDto {
   readonly decision: TaskDecision;
   /** What was asked, word for word as the Task's waiting note had it. */
   readonly request: string | null;
-  /** Handle of who asked: whoever had the Task. */
+  /** Handle of who asked: whoever had the Task, or a person in it. */
   readonly requested_by: string | null;
   /** Handle of who decided. */
   readonly decided_by: string;
   readonly decided_at: string;
   /** What they added: a condition, or why not. */
   readonly note: string | null;
+}
+
+/** A model with what it is asked to do, by its full name, such as `codex-gpt-6.3-astra-xhigh` (server's execs/names.ts). */
+export interface TaskModelDto {
+  /** As the computers show it now; made from what the runtime is asked for when none offers it any more. */
+  readonly name: string;
+  readonly runtime: string;
+  /** Null for a model without efforts to choose from, or left to it. */
+  readonly effort: string | null;
+}
+
+/** One that can be chosen for a Task. */
+export interface TaskModelChoiceDto extends TaskModelDto {
+  /** As its runtime shows it, without the effort, such as `GPT-6.3 Astra`. */
+  readonly model: string;
+}
+
+/** `GET /api/task-models?task=` or `?assignee=`: what the Task may be written with now, where it is or would be worked on. */
+export interface TaskModelsResponse {
+  readonly models: readonly TaskModelChoiceDto[];
+  /** What its assignee uses without a choice. Null when that is left to the runtime, or no agent has the Task. */
+  readonly own: TaskModelDto | null;
+  /** Whether the Task can be written with that: a choice cannot be taken back where the assignee's own model could not go on. */
+  readonly own_offered: boolean;
 }
 
 /** A Run at work in a Task's workroom right now. */
@@ -241,6 +287,10 @@ export interface TaskActiveRunDto {
   readonly activity: string | null;
   readonly last_activity_at: string | null;
   readonly started_at: string;
+  /** What the Run was started with, chosen for the Task or its agent's own. Null when the agent leaves the model to its runtime; absent from older servers. */
+  readonly model?: TaskModelDto | null | undefined;
+  /** The Task's own Run, not on the model it is to be written with any more: it finishes its turn, and another goes on. Absent from older servers. */
+  readonly ending?: boolean | undefined;
 }
 
 /** Something in a Task's workroom needs an agent, and it got no Run in the server's last pass. */
@@ -249,10 +299,12 @@ export interface TaskQueuedWakeDto {
   readonly reason: WakeWaitReason;
   /** When the oldest message that needs the agent there was sent. */
   readonly since: string;
-  /** The next three as in `QueuedWakeDto`. Before T-2322 only `backoff` had `until`. */
+  /** The next five as in `QueuedWakeDto`. Before T-2322 only `backoff` had `until`. */
   readonly until: string | null;
   readonly account?: string | undefined;
   readonly account_obstacle?: ClaudeAccountObstacle | undefined;
+  readonly computer?: string | undefined;
+  readonly computer_obstacle?: ComputerObstacle | undefined;
 }
 
 /**
@@ -333,6 +385,8 @@ export interface TaskDto {
   readonly decisions: readonly TaskDecisionDto[];
   /** Handle of who is responsible for the Task. */
   readonly assignee: string | null;
+  /** The model chosen for its work. Null when none is: it is written with its assignee's then. Absent from older servers. */
+  readonly model?: TaskModelDto | null | undefined;
   /** Handle of who created it. */
   readonly created_by: string;
   /**
@@ -364,6 +418,8 @@ export interface TaskDto {
    * may see; absent when there are none. Has no line counts: they would take reading the texts.
    */
   readonly doc_changes?: readonly TaskDocChangeDto[] | undefined;
+  /** Absent before the assignee's first Run on it, for a closed Task but on `GET /api/tasks/:ref`, and from older servers. */
+  readonly computer?: TaskComputerDto | undefined;
   /** A Run at work in the Task's workroom right now, when there is one; absent from older servers. */
   readonly active_run?: TaskActiveRunDto | null | undefined;
   /** An isolated headless review running on the Task right now, when there is one; absent from older servers. */
@@ -399,6 +455,8 @@ export interface CreateTaskBody {
   readonly depends_on?: readonly string[] | undefined;
   /** Handle of who is responsible. */
   readonly assignee?: string | undefined;
+  /** The full name of the model it is to be written with, Claude's or Codex's. Left out, it is its assignee's. Refused when no computer it may be written on offers it. */
+  readonly model?: string | undefined;
   /** Start in `backlog` instead of `todo`. */
   readonly backlog?: boolean | undefined;
   /** Null leaves one out, as `outcome`, which a Task's session otherwise passes on (server's `inheritOutcome.ts`). */
@@ -451,6 +509,11 @@ export interface UpdateTaskBody {
   readonly result?: string | undefined;
   /** A handle, or null to leave the Task to nobody. */
   readonly assignee?: string | null | undefined;
+  /**
+   * The full name of the model it is written with from now on, or null (or `default`) for its assignee's. Only for its
+   * assignee and the owner. A Run at work finishes its turn first; the next one goes on in the same worktree.
+   */
+  readonly model?: string | null | undefined;
   readonly add_dependencies?: readonly string[] | undefined;
   readonly remove_dependencies?: readonly string[] | undefined;
   /** Merged into the labels the Task has; null removes a label. */
@@ -515,27 +578,6 @@ export interface TaskResponse {
  * waiting. `answered [12]: yes; still waiting`, where the last one, or the only one, ends `; waiting → in progress`.
  */
 export const STILL_WAITING = "still waiting";
-
-/** One thing a workroom event says happened to the Task (T-250), as `readEvent` reads it. Free text is cut to 200 characters. */
-export type TaskFlowChange =
-  | { readonly kind: "created"; readonly assignee: string | null }
-  | { readonly kind: "assigned"; readonly to: string | null }
-  | { readonly kind: "took"; readonly who: string }
-  | { readonly kind: "status"; readonly from: TaskStatus; readonly to: TaskStatus }
-  /** `whom` is null for something outside Pier, and for a person in an old record that does not say whose. */
-  | { readonly kind: "asked"; readonly waiting_on: TaskWaitingOn; readonly whom: string | null; readonly note: string | null }
-  | { readonly kind: "answered"; readonly text: string }
-  | { readonly kind: "decided"; readonly decision: TaskDecision; readonly note: string | null }
-  | { readonly kind: "needs"; readonly tasks: readonly string[] }
-  | { readonly kind: "no_longer_needs"; readonly tasks: readonly string[] }
-  | { readonly kind: "unblocked"; readonly task: string }
-  /** What the Pier server saw of a pull request: when it started to watch it, and when it saw it merged or closed. */
-  | { readonly kind: "pr"; readonly seen: "watching" | "merged" | "closed"; readonly pr: string; readonly url: string }
-  /** The pull requests recorded as merged when the Task was done, as the event says them. */
-  | { readonly kind: "merged_recorded"; readonly prs: string }
-  | { readonly kind: "result"; readonly text: string }
-  /** An event about the Task whose words could not be read for sure: its text, cut. */
-  | { readonly kind: "unclear"; readonly text: string };
 
 /** One calendar day of `GET /api/tasks/day/trends`, as the owner's web session sees it (T-422, T-1192). */
 export interface TaskTrendDay {
@@ -685,7 +727,7 @@ export interface TaskWorkspaceResponse {
   readonly created: boolean;
   /**
    * Why the repository's `.pier/worktree-setup` was not run in the new worktree although it is there: the one
-   * the branch starts with is not the one in the main checkout. Absent from a daemon that does not say.
+   * the branch starts with is not the one in the main checkout, or no plain file at that very path. Absent from a daemon that does not say.
    */
   readonly setup_skipped?: string | null | undefined;
   /** Where the new worktree's branch starts. Null when the Task had the worktree; absent from a daemon that does not say. */

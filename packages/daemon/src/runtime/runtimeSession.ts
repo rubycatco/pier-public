@@ -8,6 +8,8 @@
 
 import type { ClaudeAccountProblem, ClaudeAccountRef, LimitResetOutcome, RunLogEntry, RuntimeCatalogDto, RuntimeUsageDto } from "@pier/shared/protocol";
 
+import type { ExecSandbox } from "./execSandbox.ts";
+
 export const RUNTIME_KINDS = ["claude", "codex", "antigravity", "pi", "kimi", "dsh", "minimax-code", "grok"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 /** The runtimes a daemon runs, to name to a server that asks for another. */
@@ -42,6 +44,8 @@ export interface OpenSessionOptions {
   readonly resumeAccount?: ClaudeAccountRef;
   /** Told, in order, what the agent is given and what it does: the Run's transcript. */
   readonly onLog?: (entry: RunLogEntry) => void;
+  /** Told each piece of text the root agent wrote, whole, and that it used a tool (`null`): its last words can be told from it. */
+  readonly onSaid?: (text: string | null) => void;
   /** Told whenever the root agent's one-line activity summary changes. */
   readonly onActivityChanged?: () => void;
   /** `<pierHome>/worktrees/<T-n>` for a Task's session, so paths in its repositories can be shown relative. */
@@ -56,6 +60,8 @@ export interface OpenSessionOptions {
    * (runtime/signalSandbox.ts). Given only where that is possible: on macOS.
    */
   readonly signalSandbox?: { readonly directory: string; readonly pierHome: string };
+  /** For a model called with `pier exec`: the sandbox its runtime runs in (runtime/execSandbox.ts). It does not start without. */
+  readonly execSandbox?: ExecSandbox;
 }
 
 /** What a session's root agent is doing right now in an open turn, and when the runtime last reported in it. */

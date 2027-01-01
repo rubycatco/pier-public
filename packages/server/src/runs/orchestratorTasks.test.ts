@@ -861,7 +861,7 @@ describe("the workspace of a Task", () => {
     await changeTask(workspace.owner, task, { status: "todo" });
 
     expect(starts()).toMatchObject([{ task_ref: task.ref }]);
-    expect(deliveries()[0]?.text).toContain(`\nWorkspace: /pier/worktrees/${task.ref}/app (branch pier/${task.ref} of /code/app)\n`);
+    expect(deliveries()[0]?.text).toContain(`\nWorkspace: /pier/worktrees/${task.ref}/app on laptop-${workspace.owner.handle} (branch pier/${task.ref} of /code/app)\n`);
   });
 
   it("is named to the daemon by the Task's repo label, as the label stands when each Run starts (T-583)", async () => {

@@ -14,8 +14,10 @@ import type {
 } from "./background.ts";
 import type { ClaudeAccountRef, ClaudeAccountsReport } from "./claudeAccounts.ts";
 import type { TaskMergedPrDto, TaskPullRequestDto } from "./tasks.ts";
+import type { ExecCodeFrame, ExecCodeRequestFrame, ExecStartFrame, RuntimeExecDto } from "./execs.ts";
 import type { PanelAnswerFrame, PanelEventFrame, PanelStartFrame, PanelStopFrame, TaskReviewMaterialFrame, TaskReviewMaterialRequestFrame } from "./panels.ts";
 import type { ReleaseWatchFrame, ReleaseWatchRequestFrame } from "./releaseWatch.ts";
+import type { RepoItemsFrame, RepoItemsRequestFrame } from "./repoItems.ts";
 import type { RepoPullsFrame, RepoPullsRequestFrame } from "./repoPulls.ts";
 import type { PrFeedbackDto } from "./prFeedback.ts";
 import type { RuntimeLoginFrame, RuntimeLoginRequestFrame } from "./runtimeLogins.ts";
@@ -217,6 +219,8 @@ export interface RunStartFrame {
    * daemon): the Run goes on in a copy of it, under a new id, or ends with `SESSION_NOT_CARRIED`.
    */
   readonly resume_account?: ClaudeAccountRef | undefined;
+  /** The computer is not its agent's own (awayRuns.ts, only to an `away_runs` daemon): it starts with all it needs, or not at all. */
+  readonly away?: true | undefined;
 }
 
 export interface RunDeliverFrame {
@@ -399,8 +403,11 @@ export type ServerFrame =
   | TaskPrWatchRequestFrame
   | ReleaseWatchRequestFrame
   | RepoPullsRequestFrame
+  | RepoItemsRequestFrame
   | TaskReviewMaterialRequestFrame
   | PanelStartFrame
+  | ExecCodeRequestFrame
+  | ExecStartFrame
   | PanelStopFrame
   | RuntimeUsageRequestFrame
   | RuntimeLimitResetFrame
@@ -430,7 +437,7 @@ export interface RunnerReadyFrame {
   readonly runner_version: string;
   /** Every Run the daemon is running. A Run the server thinks is live here and that is not listed is lost. */
   readonly active_run_ids: readonly string[];
-  /** Every isolated panel model run the daemon is running (`PANEL_RUN_FEATURE`). */
+  /** Every isolated panel model run the daemon is running (`PANEL_RUN_FEATURE`), those of `pier exec` included. */
   readonly active_panel_run_ids?: readonly string[] | undefined;
   /**
    * For each of those Runs, the `delivery_seq` of the last inline delivery that reached the daemon; 0 when none
@@ -759,6 +766,8 @@ export type RuntimeCatalogDto =
       readonly isolated_panel?: boolean | undefined;
       /** Why `isolated_panel` is not enabled on this machine when `status === "ok"`. */
       readonly isolated_panel_reason?: string | undefined;
+      /** It can be called with `pier exec` here (execs.ts). */
+      readonly exec?: RuntimeExecDto | undefined;
     }
   | {
       readonly status: "unavailable";
@@ -818,6 +827,8 @@ export interface RunnerMachineFrame {
   readonly device?: MachineDevice | null | undefined;
   readonly memory: MachineMemoryReading | null;
   readonly disk: MachineDiskReading | null;
+  /** The names, never the paths, of the repositories a Task can start in here now (awayRuns.ts). Omitted by older daemons. */
+  readonly repositories?: readonly string[] | undefined;
 }
 
 /** How often a connected daemon reports its machine's memory and disk. */
@@ -858,9 +869,11 @@ export type DaemonFrame =
   | TaskPrWatchFrame
   | ReleaseWatchFrame
   | RepoPullsFrame
+  | RepoItemsFrame
   | TaskReviewMaterialFrame
   | PanelEventFrame
   | PanelAnswerFrame
+  | ExecCodeFrame
   | BackgroundSnapshotFrame
   | BackgroundOutputFrame
   | BackgroundWakeRequestFrame

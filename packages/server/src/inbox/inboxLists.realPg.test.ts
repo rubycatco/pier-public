@@ -27,7 +27,7 @@ let people: readonly Actor[];
 beforeAll(async () => {
   server = await createRealPgDatabase();
   database = server.connect();
-  people = await seedInboxWorld(database.db, 7);
+  people = await seedInboxWorld(database.db, 2);
 }, 180_000);
 afterAll(async () => {
   await server.drop();

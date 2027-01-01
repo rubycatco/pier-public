@@ -58,17 +58,6 @@ describeWeb("What the browser keeps to open at once (T-2117)", () => {
         if (!hash.startsWith("#/c/")) await page.close();
       }
 
-      // Saving a message sends as well.
-      const row = page.locator("[data-chat-row]").filter({ hasText: "The tide table is ready." }).first();
-      const save = async () => {
-        await row.hover();
-        await row.getByRole("button", { name: /^More actions for message/ }).first().click();
-        const off = await page.getByRole("menuitem", { name: "Save", exact: true }).getAttribute("aria-disabled");
-        await page.keyboard.press("Escape");
-        return off === "true" ? "off" : "on";
-      };
-      expect(await save()).toBe("off");
-
       // The composer works meanwhile, and nothing written in it is sent yet.
       const box = page.locator(`textarea[aria-label="Message #${channelName}"]`);
       await box.fill("Thank you, noted");
@@ -86,7 +75,6 @@ describeWeb("What the browser keeps to open at once (T-2117)", () => {
       expect(first.length).toBeGreaterThan(0);
       expect(first.filter((each, index) => first.indexOf(each) !== index)).toEqual([]);
       await expect.poll(() => page.getByRole("button", { name: "Send", exact: true }).isEnabled()).toBe(true);
-      expect(await save()).toBe("on");
       await expect.poll(() => page.title()).toMatch(/^\(\d+\) Pier$/);
     } finally {
       await context.close();

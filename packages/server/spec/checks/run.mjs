@@ -183,7 +183,7 @@ const givenKey = (agent, message) => `${agent} ${message}`;
 /**
  * Runs one scenario against the driver that `start` makes: something with `call`, `crash`, `stop` and `stderr`, as
  * DriverProcess has. Resolves to undefined when it passes, to the step that failed and why, or to `leftOut` when it is
- * about several accounts and the driver knows of one alone.
+ * about several accounts or executors and the driver has no such thing.
  */
 export async function runScenario(scenario, start) {
   const stateDir = mkdtempSync(join(tmpdir(), "wake-check-"));
@@ -200,9 +200,9 @@ export async function runScenario(scenario, start) {
     return response.turns;
   };
   try {
-    const setup = await driver.call({ op: "setup", people: scenario.people ?? ["alice"], agents: scenario.agents, channels: scenario.channels ?? {}, ...(scenario.slots === undefined ? {} : { slots: scenario.slots }), ...(scenario.accounts === undefined ? {} : { accounts: scenario.accounts }) });
+    const setup = await driver.call({ op: "setup", people: scenario.people ?? ["alice"], agents: scenario.agents, channels: scenario.channels ?? {}, ...(scenario.slots === undefined ? {} : { slots: scenario.slots }), ...(scenario.talks === undefined ? {} : { talks: scenario.talks }), ...(scenario.accounts === undefined ? {} : { accounts: scenario.accounts }), ...(scenario.models === undefined ? {} : { models: scenario.models }) });
     if (setup.ok !== true) throw new Error(`"setup" answered ${JSON.stringify(setup)}`);
-    if (setup.unsupported === true && scenario.accounts !== undefined) return { leftOut: true };
+    if (setup.unsupported === true && (scenario.accounts !== undefined || scenario.models !== undefined)) return { leftOut: true };
     for (const step of scenario.steps) {
       at += 1;
       if (step.crash === true) await driver.crash();
@@ -303,7 +303,7 @@ async function main(args) {
       }
     }),
   );
-  console.log(`${scenarios.length - leftOut - failed} of ${scenarios.length - leftOut} scenarios pass${leftOut === 0 ? "" : `, and ${leftOut} about several accounts were left out`}`);
+  console.log(`${scenarios.length - leftOut - failed} of ${scenarios.length - leftOut} scenarios pass${leftOut === 0 ? "" : `, and ${leftOut} about several accounts or executors were left out`}`);
   return failed === 0 ? 0 : 1;
 }
 

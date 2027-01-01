@@ -29,7 +29,6 @@ import {
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import {
-  actors,
   conversations,
   panelRuns,
   panels,
@@ -64,7 +63,7 @@ import {
   orderCandidateWorkspacesForPr,
   repoKeyMatchesPr,
   readForReview,
-  reviewAssigneeColumns,
+  reviewAssigneeOf,
   selectHeterogeneousReviewSlot,
   type RunnerEnvironment,
 } from "./runnerSelection.ts";
@@ -358,13 +357,7 @@ export function createPanels(options: CreatePanelsOptions): Panels {
         throw new TaskConflictError(`${ref} already has a review panel running.`);
       }
 
-      const [initialAssignee] =
-        initialTask.assigneeId === null
-          ? []
-          : await db
-              .select(reviewAssigneeColumns)
-              .from(actors)
-              .where(eq(actors.id, initialTask.assigneeId));
+      const initialAssignee = await reviewAssigneeOf(db, initialTask.id);
       await readForReview(db, runnerEnv, initialTask.id, now);
       await selectHeterogeneousReviewSlot(db, runnerEnv, initialAssignee, now());
 

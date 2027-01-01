@@ -68,8 +68,8 @@ export function sessionGuides(directory: string, tokenLimit: number = GUIDE_TOKE
     writes = writes
       .then(async () => {
         if (seen === null) return rm(path, { force: true });
-        await mkdir(directory, { recursive: true });
-        await writeFile(path, JSON.stringify(seen));
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        await writeFile(path, JSON.stringify(seen), { mode: 0o600 });
       })
       .catch((error: unknown) => {
         // Not kept on disk, the next Run that continues the session is shown the whole guide again: no harm done.

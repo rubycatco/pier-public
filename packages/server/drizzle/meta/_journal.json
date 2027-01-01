@@ -512,6 +512,48 @@
       "when": 1798443780230,
       "tag": "0072_claude_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1798615045966,
+      "tag": "0073_run_away_and_turn_began",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1798644383426,
+      "tag": "0074_exec_panels",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1798715331723,
+      "tag": "0075_retired_panel_kinds",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798718835155,
+      "tag": "0076_drop_what_retired_features_kept",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1798721197573,
+      "tag": "0077_task_model",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1798735024753,
+      "tag": "0078_talks_side_by_side",
+      "breakpoints": true
     }
   ]
 }

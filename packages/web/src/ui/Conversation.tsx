@@ -54,7 +54,6 @@ import {
   threadOf,
   threadTarget,
 } from "../routes.ts";
-import { discussionsBySeq } from "../panels/livePanels.ts";
 import { channelBareName } from "../sidebar.ts";
 import { queryPrefix } from "../sync/queryRefresh.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
@@ -74,7 +73,6 @@ import { type LocateMessageRequest, MessageList } from "./MessageList.tsx";
 import type { ThreadControls } from "./rowThread.ts";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
 import { messageOf, useActors, useChannels, useCompactViewport, useDmPins, useLookOnRefresh, useRuns, useSession, useTask, useThreadInbox } from "./session.ts";
-import { SaveAllowedContext } from "./savedActions.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
 import { TaskRequestScope } from "./TaskUpdates.tsx";
 import { TaskSidebarContext, ThreadSidebarContext, type ThreadSidebarHandle } from "./TaskLink.tsx";
@@ -266,8 +264,6 @@ function Stream({
     () => (threadParent !== undefined ? activeThreadRunsBySeq(threadParent, runs) : new Map()),
     [threadParent, runs],
   );
-  // A discussion by models under a message shows on its row as agents at work in its thread do (T-1231).
-  const discussions = useMemo(() => discussionsBySeq(threadParent, liveWork?.panels), [threadParent, liveWork?.panels]);
   const headerThreadWork = useMemo(
     () => (threadParent !== undefined ? summarizeChannelHeaderThreadWork(threadRunsBySeq) : null),
     [threadParent, threadRunsBySeq],
@@ -338,7 +334,7 @@ function Stream({
               ? {}
               : {
                   inbox: (seq: number) => threadInboxBySeq.get(seq),
-                  working: (seq: number) => threadRunsBySeq.get(seq) ?? discussions.get(seq),
+                  working: (seq: number) => threadRunsBySeq.get(seq),
                 }),
             open: openThread,
             // A direct conversation has no threads (T-669): nothing starts one, and one kept from before only opens.
@@ -379,7 +375,6 @@ function Stream({
       timeline.data?.messages,
       threadInboxBySeq,
       threadRunsBySeq,
-      discussions,
       openThread,
     ],
   );
@@ -600,7 +595,7 @@ function Stream({
             {nobody ? (
               <p className={PAGE_NOTICE}>Nobody here is called {target}.</p>
             ) : timeline.data !== undefined ? (
-              <KeptPart when={fromKept}><ThreadSidebarContext value={threadSidebar}><SaveAllowedContext value={between === undefined}>
+              <KeptPart when={fromKept}><ThreadSidebarContext value={threadSidebar}>
                 <TaskSidebarContext value={isChannel || target.startsWith("#") || asDetail ? onOpenChannelTask : undefined}>
                   <MessageList
                     fullWidth={fullWidth}
@@ -652,7 +647,7 @@ function Stream({
                     />
                   )}
                 </TaskSidebarContext>
-              </SaveAllowedContext></ThreadSidebarContext></KeptPart>
+              </ThreadSidebarContext></KeptPart>
             ) : timeline.error === null ? (
               <p className={PAGE_NOTICE}>Loading…</p>
             ) : (
@@ -671,7 +666,7 @@ function Stream({
         </div>
       </div>}
       {openThread !== undefined && (
-        <ThreadSidebarContext value={threadSidebar}><SaveAllowedContext value={between === undefined}>
+        <ThreadSidebarContext value={threadSidebar}>
           <TaskSidebarContext value={isChannel || target.startsWith("#") || asDetail ? onOpenChannelTask : undefined}>
             <Thread
               key={threadTarget(target, openThread)}
@@ -696,7 +691,7 @@ function Stream({
               onClose={close}
             />
           </TaskSidebarContext>
-        </SaveAllowedContext></ThreadSidebarContext>
+        </ThreadSidebarContext>
       )}
       {activeChannelDetails && openChannel !== undefined && (
         <LazyChannelDetailsPaneSlot

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useState, type RefObject } from "r
 
 import type { DocContentResponse } from "@pier/shared/protocol";
 
-import { renderedBlock } from "../docs/docBlocks.ts";
+import { renderedBlock } from "@pier/editor/docBlocks";
 import type { DocReadingScope } from "../docs/toc.ts";
 import { whoChanged } from "../docs/whoChanged.ts";
 import "./whoChanged.css";

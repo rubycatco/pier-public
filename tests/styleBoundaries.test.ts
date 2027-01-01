@@ -9,7 +9,7 @@ import { expect, it } from "vitest";
 import { component, controlContext, scan, sharedControls, stylesheet, type Finding } from "./styleBoundaries.ts";
 import { CONTROL_OVERRIDES, OFF_SCALE } from "./styleExceptions.ts";
 import { git, targetBranch } from "./targetBranch.ts";
-import { DESIGN_SRC, nameOf, readWebSource, WEB_SRC } from "./webSources.ts";
+import { DESIGN_SRC, EDITOR_SRC, nameOf, readWebSource, WEB_SRC } from "./webSources.ts";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const shared = () => sharedControls(repo);
@@ -40,17 +40,56 @@ function problems(found: ReadonlyMap<string, Finding[]>, rule: Finding["rule"], 
   return result;
 }
 
-/** Findings that the target branch did not have in that file, or had fewer times. A file git sees as moved keeps its own. */
+/** What was used, and what was used where: in a stylesheet a rule is the same only with its selectors and conditions. */
+const valueOf = (f: Finding) => `${f.rule} ${f.key}`;
+const ruleOf = (f: Finding) => `${f.rule} ${f.where} ${f.key}`;
+
+function tally(names: readonly string[]) {
+  const count = new Map<string, number>();
+  for (const name of names) count.set(name, (count.get(name) ?? 0) + 1);
+  return count;
+}
+
+/** What there is more of in `some` than in `others`, and how many more. */
+function surplus(some: readonly string[], others: readonly string[]) {
+  const count = tally(others);
+  return [...tally(some)].map(([name, n]) => [name, n - (count.get(name) ?? 0)] as const).filter(([, n]) => n > 0);
+}
+
+/**
+ * Findings that the target branch did not have in that file, or had fewer times. A file git sees as moved keeps its own,
+ * and a rule that went from one stylesheet to another, with the same selectors, is not new. Each takes the first
+ * stylesheet that can give it, so when a rule leaves two at once this may call a move new, but never the reverse.
+ */
 function addedSince(base: ReadonlyMap<string, Finding[]>, current: ReadonlyMap<string, Finding[]>, moved: ReadonlyMap<string, string>) {
   const result: string[] = [];
+  /** For each value a stylesheet now uses less often: how many times less, and which rules with it went. */
+  const given: { left: number; readonly rules: Map<string, number> }[] = [];
+  const now = new Map([...current].map(([file, findings]) => [moved.get(file) ?? file, findings]));
+  for (const [file, findings] of base) {
+    if (!file.endsWith(".css")) continue;
+    const kept = now.get(file) ?? [];
+    for (const [value, left] of surplus(findings.map(valueOf), kept.map(valueOf))) {
+      const rules = (all: Finding[]) => all.filter((f) => valueOf(f) === value).map(ruleOf);
+      given.push({ left, rules: new Map(surplus(rules(findings), rules(kept))) });
+    }
+  }
   for (const [file, findings] of current) {
-    const before = new Map<string, number>();
-    for (const f of base.get(moved.get(file) ?? file) ?? []) before.set(`${f.rule} ${f.key}`, (before.get(`${f.rule} ${f.key}`) ?? 0) + 1);
-    const lines = new Map<string, number[]>();
-    for (const f of findings) lines.set(`${f.rule} ${f.key}`, [...(lines.get(`${f.rule} ${f.key}`) ?? []), f.line]);
-    for (const [key, at] of lines) {
-      const n = before.get(key) ?? 0;
-      if (at.length > n) result.push(`${file}:${at.join(",")} ${key}${n ? ` (${at.length} here, ${n} on the target branch)` : ""}`);
+    const had = base.get(moved.get(file) ?? file) ?? [];
+    const before = tally(had.map(valueOf));
+    for (const value of new Set(findings.map(valueOf))) {
+      const uses = findings.filter((f) => valueOf(f) === value);
+      let n = before.get(value) ?? 0;
+      for (const [rule, more] of file.endsWith(".css") ? surplus(uses.map(ruleOf), had.map(ruleOf)) : []) {
+        for (let i = 0; i < more && n < uses.length; i++) {
+          const from = given.find(({ left, rules }) => left > 0 && (rules.get(rule) ?? 0) > 0);
+          if (!from) break;
+          from.left--;
+          from.rules.set(rule, from.rules.get(rule)! - 1);
+          n++;
+        }
+      }
+      if (uses.length > n) result.push(`${file}:${uses.map((f) => f.line).join(",")} ${value}${n ? ` (${uses.length} here, ${n} on the target branch)` : ""}`);
     }
   }
   return result;
@@ -59,8 +98,8 @@ function addedSince(base: ReadonlyMap<string, Finding[]>, current: ReadonlyMap<s
 function scanAt(commit: string) {
   const dir = mkdtempSync(join(tmpdir(), "pier-style-base-"));
   try {
-    // A commit from before the package has only the page, and `git archive` refuses a path it does not find.
-    const roots = [WEB_SRC, DESIGN_SRC].filter((root) => git("ls-tree", "-d", "--name-only", commit, root).trim() !== "");
+    // A commit from before a package has no such folder, and `git archive` refuses a path it does not find.
+    const roots = [WEB_SRC, DESIGN_SRC, EDITOR_SRC].filter((root) => git("ls-tree", "-d", "--name-only", commit, root).trim() !== "");
     git("archive", "--output", join(dir, "base.tar"), commit, ...roots);
     execFileSync("tar", ["-xf", join(dir, "base.tar"), "-C", dir]);
     return scan(dir);
@@ -71,7 +110,7 @@ function scanAt(commit: string) {
 
 function movedSince(commit: string) {
   const moved = new Map<string, string>();
-  for (const row of git("diff", "--name-status", "-M", commit, "--", WEB_SRC, DESIGN_SRC).split("\n")) {
+  for (const row of git("diff", "--name-status", "-M", commit, "--", WEB_SRC, DESIGN_SRC, EDITOR_SRC).split("\n")) {
     const [status, from, to] = row.split("\t");
     if (status?.startsWith("R") && from && to) moved.set(nameOf(to)!, nameOf(from)!);
   }
@@ -215,8 +254,8 @@ it("checks both new CSS for a control and another use of existing CSS, leaving l
     ].join("\n"));
     const before = scan(dir);
     expect(before.get("ui/page.css")).toEqual([
-      { rule: "kit", line: 2, key: ".save-action:hover { color: var(--color-ink-500) }" },
-      { rule: "kit", line: 3, key: ".save-action { @apply border }" },
+      { rule: "kit", line: 2, key: ".save-action:hover { color: var(--color-ink-500) }", where: ".save-action:hover" },
+      { rule: "kit", line: 3, key: ".save-action { @apply border }", where: ".save-action" },
     ]);
     writeFileSync(join(ui, "More.tsx"), '<button className="save-action" />;');
     expect(addedSince(before, scan(dir), new Map())).toEqual(["ui/More.tsx:1 kit <button> .save-action"]);
@@ -276,10 +315,12 @@ it("counts each class added to a preset, so that taking one out is a removal", (
 it("replays the two pages that went out unlike the rest on 2026-12-18", () => {
   // PR #556 (6ec7451, ui/boardDesktop.css:63) recolored the Board's filter buttons.
   const filters = stylesheet("ui/boardDesktop.css", ".board-desktop > header {\n  #board-filters {\n    button { color: var(--board-muted); }\n  }\n}", shared());
-  expect(filters).toEqual([{ rule: "control", line: 3, key: ".board-desktop > header #board-filters button { color: var(--board-muted) }" }]);
+  const button = ".board-desktop > header #board-filters button";
+  expect(filters).toEqual([{ rule: "control", line: 3, key: `${button} { color: var(--board-muted) }`, where: button }]);
   // PR #565 (29d7e224, ui/boardViews.css:152) gave the overview's actions 12.5px text.
   const overview = stylesheet("ui/boardViews.css", ".overview-line {\n  .overview-action { font-size: .78125rem; line-height: 1.125rem; }\n}", shared());
-  expect(overview).toEqual([{ rule: "scale", line: 2, key: ".overview-line .overview-action { font-size: .78125rem }" }]);
+  const action = ".overview-line .overview-action";
+  expect(overview).toEqual([{ rule: "scale", line: 2, key: `${action} { font-size: .78125rem }`, where: action }]);
 });
 
 it("keeps type and spacing on the scales and the shared controls' look in their own files", () => {
@@ -301,6 +342,38 @@ it.runIf(base)("adds no off-scale values, overrides or page-styled controls beyo
   expect(addedSince(scanAt(base!), scan(repo), movedSince(base!)),
     `New since ${base}. Use PRIMARY_BUTTON, QUIET_BUTTON or FIELD from @pier/design/bits, Select from @pier/design/kitSelect, or extend the kit. See packages/web/UI_KIT.md and tests/styleScale.ts.`)
     .toEqual([]);
+});
+
+const sheets = (files: Record<string, string>) =>
+  new Map(Object.entries(files).map(([path, source]) => [path, (path.endsWith(".css") ? stylesheet : component)(path, source, shared())]));
+
+it("takes a rule for new in a stylesheet unless another stylesheet lost it", () => {
+  const added = (files: Record<string, string>) => addedSince(before, sheets(files), new Map());
+  const CODE = ".markdown code { @apply text-[0.875em]; }";
+  const GAP = ".a { gap: 3px; }";
+  const before = sheets({ "index.css": `${CODE}\n${GAP}\n@media print { .b { gap: 5px; } }` });
+  expect(before.get("index.css")!.map((f) => f.where)).toEqual([".a", "@media print .b", ".markdown code"]);
+
+  expect(added({ "index.css": "@media print { .b { gap: 5px; } }", "prose.css": `${GAP}\n${CODE}` })).toEqual([]);
+  // The class went, but to another selector, or out of the condition it stood in.
+  expect(added({ "prose.css": `${GAP}\n.markdown h1 { @apply text-[0.875em]; }` })).toEqual(["prose.css:2 scale text-[0.875em]"]);
+  expect(added({ "prose.css": "@media screen { .markdown code { @apply text-[0.875em]; } }" })).toEqual(["prose.css:1 scale text-[0.875em]"]);
+  // Where it was and elsewhere too is one more, and so are two for the one that went.
+  expect(added({ "index.css": GAP, "prose.css": GAP })).toEqual(["prose.css:1 scale .a { gap: 3px }"]);
+  expect(added({ "prose.css": `${GAP}\n${GAP}` })).toEqual(["prose.css:1,2 scale .a { gap: 3px } (2 here, 1 on the target branch)"]);
+  // The one that stays in use where it was has not gone, whatever it is used for there.
+  const HEADING = ".markdown h1 { @apply text-[0.875em]; }";
+  expect(added({ "index.css": HEADING, "prose.css": CODE })).toEqual(["prose.css:1 scale text-[0.875em]"]);
+  const print = sheets({ "index.css": "@media print { .c { gap: 7px; } }" });
+  expect(addedSince(print, sheets({ "index.css": ".c { gap: 7px; }", "prose.css": "@media print { .c { gap: 7px; } }" }), new Map())).toEqual(["prose.css:1 scale .c { gap: 7px }"]);
+  // Two may trade places, and a rule that was there does not stand for one that came.
+  const two = sheets({ "index.css": CODE, "prose.css": HEADING });
+  expect(addedSince(two, sheets({ "index.css": HEADING, "prose.css": CODE }), new Map())).toEqual([]);
+  const both = sheets({ "index.css": CODE, "prose.css": CODE });
+  expect(addedSince(both, sheets({ "prose.css": `${CODE}\n${HEADING}` }), new Map())).toEqual(["prose.css:1,2 scale text-[0.875em] (2 here, 1 on the target branch)"]);
+  // A component has the shared controls to use instead.
+  const part = 'const A = "p-7";';
+  expect(addedSince(sheets({ "ui/Example.tsx": part }), sheets({ "ui/Other.tsx": part }), new Map())).toEqual(["ui/Other.tsx:1 scale p-7"]);
 });
 
 it("reports new uses with their lines, and exceptions that are no longer needed", () => {

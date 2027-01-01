@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { blockAt, docBlocks, quoteForMessage } from "./docBlocks.ts";
+import { blockAt, docBlocks } from "@pier/editor/docBlocks";
+
+import { quoteForMessage } from "./docPassage.ts";
 
 describe("Passages in the Doc editor", () => {
   it("keeps nested lists and fenced code together but addresses each table row and outer item separately", () => {

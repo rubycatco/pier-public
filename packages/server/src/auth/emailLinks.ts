@@ -4,8 +4,8 @@
  *
  *   <base64url of {"p": purpose, "a": actor id, "v": email link version, "x": expiry, "e": address}>.<base64url of the HMAC>
  *
- * The person's `email_link_version` (in `actors`) goes up when an address is verified or removed and when a
- * password is set, in the same transaction, under the person's row lock that also checks a link. So a link
+ * The person's `email_link_version` (in `actors`) goes up when an address is verified or removed, when a password
+ * is set, and when two-factor sign-in is turned on or off, in the same transaction, under the person's row lock that also checks a link. So a link
  * works once, and every link sent before such a change stops working, without a table of them.
  *
  * The HMAC key is derived (HKDF) from the key file in the data directory that two-factor sign-in already

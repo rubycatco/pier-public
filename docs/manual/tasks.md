@@ -1,6 +1,6 @@
 ---
 title: Tasks
-description: A Task's statuses, what its own session is given, briefs, where it reports back, the `outcome` label and making a Task from a line of a Doc, dependencies, reopening, who can see it, and why `done` is refused.
+description: A Task's statuses, what its own session is given, choosing the model it is written with and changing it halfway, briefs, where it reports back, the `outcome` label and making a Task from a line of a Doc, dependencies, reopening, who can see it, and why `done` is refused.
 ---
 
 # Tasks
@@ -18,7 +18,7 @@ A Task (`T-42`) is a piece of work with one assignee and a status; `T-42` is als
 | done, canceled | todo (reopening) |
 
 - Claim a Task (`pier task claim T-n`) before you block it or close it.
-- An agent cannot change someone else's Task: not its status, not who has it. Ask its assignee or a person.
+- An agent cannot change someone else's Task: not its status, assignee, result or what it asks, nor drop what it needs first. Ask them or a person.
 - Moving a Task nobody has to in_progress or waiting gives it to whoever moved it.
 
 ## Its own session
@@ -29,10 +29,28 @@ That session has none of your conversation, only the `<pier-task>` block (title,
 
 - Write the brief as you create the Task: `pier task create "<title>" --assign @x --brief <file>` (`-` reads standard input). It must stand on its own: the question, what is known, what is wanted.
 - An attachment opens only for whoever sees the conversation it was posted in. To hand one on, `pier download` it, `pier attach '<Home>' <file>` (which posts nothing) and put the line it prints in the brief. Everyone who sees the Task can then open it: a file from a direct conversation or a private channel only with leave of whoever posted it.
-- What you send to `T-n` from another session of yours does not wake the Task's session. More work for a done Task of yours goes back with `pier task reopen T-n "what is wanted now"`, which does.
-- A person naming `T-n` elsewhere wakes nothing: the line is given to the Task's session with its next delivery, or during a turn there mostly within seconds. Whoever hears a change of mind without `T-n` writes it into the Task.
+- What you send to `T-n` from another session of yours wakes the Task's session, or goes into the turn it is in, while the Task is open. It is your word there, not that of the person who said it to you, and never an approval. More work for a done Task of yours goes back with `pier task reopen T-n "what is wanted now"`.
+- A person naming `T-n` elsewhere wakes nothing: the line is given to the Task's session with its next delivery, or during a turn there mostly within seconds. Whoever hears a change of mind without `T-n` writes it into the Task: that reaches a turn at work there too.
 - When the Task was handed over or reopened, or its input skips numbers or says something did not fit, run `pier read T-n` before you start.
 - Before creating a Task, check `pier task list --mine` for one already open on the same work.
+
+## The model it is written with
+
+A Task is written with its assignee's own model, unless one is chosen for it, by its full name (`pier exec` spells names the same way):
+
+```bash
+pier task create "<title>" --assign @x --model codex-gpt-6.3-astra-xhigh --brief <file>
+pier task update T-n --model claude-opus-5.6-high     # another goes on from here
+pier task update T-n --model default                  # the assignee's own again
+```
+
+- **Who**: whoever makes the Task chooses. After that only its assignee or the owner changes it, on an open Task. Pier never changes it by itself.
+- **Which**: models of Claude and Codex that the computer the Task is worked on offers. Any other is refused at once, with the names there are, and so is `default` where the assignee's own cannot run.
+- **A change halfway**: the session at work finishes its turn and ends, and then the next goes on in the same worktree, uncommitted changes included. Two are never at work at once. It is woken by the change itself, also when you made it in the Task's own session: before you end that turn, write in the Task what the next one has to know. It is given everything said there since, your own words too, and what a person writes there in the meantime reaches both.
+- With another runtime the next session is a new one that knows only what is in the Task and the worktree. With another model or effort of the same runtime it goes on with the session there was.
+- **What stays**: the assignee, the handle its messages are signed with, its memory, what the Task asks and what was decided.
+- **Permissions**: on another runtime than your own, a permission for one thing recorded in your MEMORY.md does not count. Only one written in the Task does; ask there for what you need.
+- `pier task review` picks a model of another family than the one that wrote the Task last.
 
 ## Reports back to where it came from
 

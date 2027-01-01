@@ -12,6 +12,7 @@ import { CHANNEL_STRIP, ChannelCells, ChannelViewPhoneRow } from "../ui/ChannelV
 import { CalmSky, PageHeader } from "../ui/PageSky.tsx";
 import { RefParts, RefStub } from "../ui/RefStub.tsx";
 import { ReturningBackLink } from "../ui/ReturningBackLink.tsx";
+import { ModelName } from "../ui/ModelName.tsx";
 import { RuntimeIcon } from "../ui/RuntimeIcon.tsx";
 
 const CHANNEL = "#infrastructure-incident-followup";
@@ -150,6 +151,18 @@ export const PAGE_SECTION: { readonly id: string; readonly title: string; readon
           <RuntimeIcon runtime="claude" title="claude" />
           <RuntimeIcon runtime="codex" title="codex" />
           <RuntimeIcon runtime="unknown" title="unknown" />
+        </>
+      ),
+    },
+    {
+      name: "ModelName",
+      from: "ui/ModelName.tsx",
+      use: "A model in a line of text: the icon of its runtime, its name and its effort. The pointer reads its full name.",
+      code: `<ModelName model={task.model} />`,
+      sample: (
+        <>
+          <ModelName model={{ name: "codex-gpt-6.3-astra-xhigh", runtime: "codex", effort: "xhigh" }} />
+          <ModelName model={{ name: "claude-haiku-4.5", runtime: "claude", effort: null }} />
         </>
       ),
     },

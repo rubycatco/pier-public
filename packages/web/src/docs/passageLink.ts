@@ -2,7 +2,7 @@ import { docStructure } from "@pier/shared/protocol";
 
 import { paneRoute } from "../paneRoute.ts";
 import { placeFromHash } from "../routes.ts";
-import { passageText, type DocBlock } from "./docBlocks.ts";
+import { passageText, type DocBlock } from "@pier/editor/docBlocks";
 
 export function quotedBlock(content: string, blocks: readonly DocBlock[], section: number | undefined, source: string) {
   const body = source.replace(/\r\n/g, "\n").trimEnd().split("\n");

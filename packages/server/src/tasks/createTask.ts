@@ -32,6 +32,8 @@ import { sayInWorkroom } from "./sayInWorkroom.ts";
 import { actorByHandle, tasksNamed } from "./taskActors.ts";
 import { appendTaskLink, docLinkFor, docSourceOf, homeFromDoc, labelsFromDoc } from "./fromDoc.ts";
 import { outcomeToInherit } from "./inheritOutcome.ts";
+import { ASSIGNEES_MODEL, chooseModel } from "./chooseModel.ts";
+import { fullNamesOf } from "./taskModel.ts";
 import { getTask } from "./taskView.ts";
 import type { TaskChange } from "./updateTask.ts";
 import { isThreadDeletedMark } from "../conversations/threadDeletedMark.ts";
@@ -118,6 +120,11 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
     allowedForAgent: false,
     taskDisplay: "a new Task",
   });
+  const allLabels = inherited === undefined ? labels : { ...labels, [OUTCOME_LABEL]: inherited.value };
+  const model =
+    body.model === undefined || body.model.trim().toLowerCase() === ASSIGNEES_MODEL
+      ? null
+      : await chooseModel(tx, "The Task", body.model, { id: undefined, labels: allLabels }, assignee?.id ?? null);
   // The Doc's row after the Run's, as any change to a Doc takes it, and before anything else this locks.
   const link = source === undefined || body.from_doc?.quote === undefined ? undefined : await docLinkFor(tx, creator, source, body.from_doc.quote);
 
@@ -160,7 +167,8 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
       title: body.title,
       status: body.backlog === true ? "backlog" : "todo",
       assigneeId: assignee?.id ?? null,
-      labels: inherited === undefined ? labels : { ...labels, [OUTCOME_LABEL]: inherited.value },
+      ...model,
+      labels: allLabels,
       createdBy: creator.id,
     })
     .returning({ id: tasks.id, number: tasks.taskNumber });
@@ -178,6 +186,8 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
     senderId: creator.id,
     kind: "event",
     content: `Created this Task${assignee === undefined ? "" : ` for @${assignee.handle}`}: ${body.title}${
+      model === null ? "" : `\nIt is written by ${(await fullNamesOf(tx, [model])).shown(model)?.name ?? model.model}.`
+    }${
       inherited === undefined ? "" : `\n${OUTCOME_LABEL}=${inherited.value} comes from ${inherited.from}, the Task of the session that made it.`
     }${source === undefined ? "" : `\n${fromDocLine(source.ref, labels[OUTCOME_LABEL] === source.ref, appended?.doc.version)}`}`,
     // Being given a Task is what its assignee has to hear of first.

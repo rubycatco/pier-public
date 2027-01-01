@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BackgroundProcesses } from "../../background/backgroundProcesses.ts";
-import { fileMemory, type AgentMemory } from "../../memory/agentMemory.ts";
+import { fileMemory, gitMemory, type AgentMemory } from "../../memory/agentMemory.ts";
 import { LoginGate, loginGates } from "../../runtime/loginGate.ts";
 import type { RunEvent, RunSpec } from "../runSupervisor.ts";
 import { runnerDigest } from "../../link/runnerDigest.ts";
@@ -518,6 +518,26 @@ const launched = (): never => {
   throw new Error("launched");
 };
 const callsOf = (heard: ToProcess[]): string[] => heard.flatMap((message) => (message.type === "call" ? [message.call.kind] : []));
+
+describe("what agents' memory signs in to the server with", () => {
+  it("is not there from an earlier daemon, is written when there is memory to exchange, and goes as the daemon stops", async () => {
+    const [directory, gitDirectory] = [join(home, "agents", "ada"), join(home, "memory", "ada.git")];
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "MEMORY.md"), "never given to the server\n");
+    await gitMemory({ handle: "ada", directory, gitDirectory, remoteUrl: `${SERVER_URL}/ada.git`, log: () => {} }).bringUpToDate();
+    const signIn = async (): Promise<string[]> => (await readdir(join(home, "memory"))).filter((name) => name !== "ada.git");
+    await writeFile(join(home, "memory", "remote.config"), "of an earlier pairing");
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const { welcomed, close } = await takeOver([]);
+    expect(await signIn()).toEqual([]);
+    welcomed();
+    await vi.waitFor(async () => expect(await signIn()).toEqual(["remote.config"]), { timeout: 10_000, interval: 10 });
+    expect(await readFile(join(home, "memory", "remote.config"), "utf8")).toContain(`Authorization: Bearer ${RUNNER_TOKEN}`);
+    await close();
+    expect(await signIn()).toEqual([]);
+  });
+});
 
 describe("the limit of a stop (T-1598)", () => {
   beforeEach(() => {

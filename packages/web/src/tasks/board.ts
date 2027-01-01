@@ -158,6 +158,10 @@ export const DEFAULT_BOARD_FILTERS: BoardFilters = { assignee: "all", home: "all
 
 export const isClosed = (status: TaskStatus): boolean => status === "done" || status === "canceled";
 
+/** Where an open Task is worked on when that is not its agent's own computer (T-2512); said nowhere otherwise. */
+export const awayOn = ({ status, computer }: Pick<TaskDto, "status" | "computer">): string | undefined =>
+  computer?.away && !isClosed(status) ? `on ${computer.name}` : undefined;
+
 /**
  * Whether it asks agents alone: what it asks a person comes first in its own `waiting_*`. Agent questions use a quieter
  * prompt and have no answer buttons for the viewer.

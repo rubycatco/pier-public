@@ -4,7 +4,7 @@
  *    ref opens it; a channel is found by name; anything else ends with a search; the place opened shows under Recent;
  *    New Doc opens the Docs page's own form; Enter while an input method composes does nothing.
  * 2. `c` opens New Task over a channel with that channel as its Home; `g` then `b` opens the Board.
- * 3. Option/Alt + ↓ steps from Saved through Search to the first conversation and on, keeping focus on the sidebar
+ * 3. Option/Alt + ↓ steps from Docs through Search to the first conversation and on, keeping focus on the sidebar
  *    row; with Shift it skips to the next unread row; in a message box with a draft, neither those keys nor `g b` or
  *    `c` leave the page.
  */
@@ -224,17 +224,17 @@ describeWeb("Command palette and global keys in WebKit", () => {
     const page = await context.newPage();
     try {
       await signIn(page);
-      await page.goto(`${server.url}/#/saved`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });
       const nav = page.locator('nav[aria-label="Conversations"]');
       await nav.locator(`a[data-sidebar-row][href="#/dm/${colleague.handle}"][data-sidebar-unread]`).waitFor();
       // List every direct message, not only those with something new (T-693), so the rows stay put while stepping.
       await nav.locator("button[data-dm-fold]").click();
       const rows = await nav.locator("a[data-sidebar-row]").evaluateAll((links) => links.map((link) => link.getAttribute("href")));
-      const saved = rows.indexOf("#/saved");
-      expect(rows[saved + 1]).toBe("#/search");
+      const docs = rows.indexOf("#/docs");
+      expect(rows[docs + 1]).toBe("#/search");
       await blur(page);
 
-      // Saved → Search: the search field does not take focus, the row keeps it.
+      // Docs → Search: the search field does not take focus, the row keeps it.
       await page.keyboard.press("Alt+ArrowDown");
       await expect.poll(() => hashOf(page)).toBe("#/search");
       await page.locator("[data-search-input]").waitFor();
@@ -242,15 +242,15 @@ describeWeb("Command palette and global keys in WebKit", () => {
       expect(await activeAttr(page, "href")).toBe("#/search");
       // Search → the first conversation (its message box does not take focus either), then the next row.
       await page.keyboard.press("Alt+ArrowDown");
-      await expect.poll(() => hashOf(page)).toBe(rows[saved + 2]);
+      await expect.poll(() => hashOf(page)).toBe(rows[docs + 2]);
       await composer(page).waitFor();
       await page.waitForTimeout(100);
-      expect(await activeAttr(page, "href")).toBe(rows[saved + 2]);
+      expect(await activeAttr(page, "href")).toBe(rows[docs + 2]);
       await page.keyboard.press("Alt+ArrowDown");
-      await expect.poll(() => hashOf(page)).toBe(rows[saved + 3]);
-      await expect.poll(() => activeAttr(page, "href")).toBe(rows[saved + 3]);
+      await expect.poll(() => hashOf(page)).toBe(rows[docs + 3]);
+      await expect.poll(() => activeAttr(page, "href")).toBe(rows[docs + 3]);
       await page.keyboard.press("Alt+ArrowUp");
-      await expect.poll(() => hashOf(page)).toBe(rows[saved + 2]);
+      await expect.poll(() => hashOf(page)).toBe(rows[docs + 2]);
 
       // With Shift: straight to the next row with something unread.
       await page.keyboard.press("Alt+Shift+ArrowDown");

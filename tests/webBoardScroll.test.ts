@@ -148,6 +148,45 @@ describeWeb("Scrolling the Board (T-1916)", () => {
     }
   });
 
+  // An iPhone that gives each raised part of a line a layer of its own scrolls the list at a few frames a second (T-2614).
+  // WebKit on Linux makes no such layers, so this asks for what keeps them from being made.
+  it("raises no part of a line out of the scrolling list", { timeout: 60_000 }, async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Tar the hull", home: `#${workspace.channelName}`, assignee: workspace.agent.handle });
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 390, height: 700 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/board`);
+      const desk = page.locator("[data-board-desk]");
+      await desk.locator(`[data-task-card="${task.ref}"]`).waitFor();
+      const { raised, escaped } = await desk.evaluate((view) => {
+        const { getComputedStyle } = view.ownerDocument.defaultView!;
+        type Box = typeof view;
+        const isRaised = (box: Box) => { const { position, zIndex } = getComputedStyle(box); return position !== "static" && zIndex !== "auto"; };
+        /** Paints all that is in it before anything outside. A size container does not since Safari 18.4. */
+        const holds = (box: Box) => {
+          const { isolation, opacity, transform, filter } = getComputedStyle(box);
+          return isRaised(box) || isolation === "isolate" || opacity !== "1" || transform !== "none" || filter !== "none";
+        };
+        const all = ([...view.querySelectorAll("*")] as Box[]).filter(isRaised);
+        const out = all.filter((box) => {
+          for (let up = box.parentElement as Box | null; up !== null; up = up.parentElement as Box | null) {
+            if (holds(up)) return false;
+            if (up === view) return true;
+          }
+          return true;
+        });
+        return { raised: all.length, escaped: out.map((box) => box.getAttribute("class")) };
+      });
+      expect(raised).toBeGreaterThan(0);
+      expect(escaped).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
   it("keeps the lines in view in place when they are drawn anew under a second channel, and near the end of the list", { timeout: 60_000 }, async ({
     web: { api, browser, server, signIn, workspace },
   }) => {

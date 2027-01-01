@@ -54,6 +54,7 @@ const LONG_MESSAGE_FADE_PX = 56;
  */
 export function CollapsibleMessageBody({
   text,
+  asWritten = false,
   mentions,
   collapsible,
   located = false,
@@ -61,6 +62,8 @@ export function CollapsibleMessageBody({
   onUserResize,
 }: {
   readonly text: string;
+  /** A request for the owner's approval, or a decision on one: every word shows, as it was written. */
+  readonly asWritten?: boolean;
   readonly mentions: MarkdownMentionOptions | undefined;
   readonly collapsible: boolean;
   readonly located?: boolean;
@@ -70,7 +73,7 @@ export function CollapsibleMessageBody({
   const clampRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const pendingToggleRef = useRef<PendingFold | undefined>(undefined);
-  const tldr = useMemo(() => messageTldr(text), [text]);
+  const tldr = useMemo(() => (asWritten ? undefined : messageTldr(text)), [asWritten, text]);
   const [tall, setTall] = useState(false);
   const [expanded, setExpanded] = useState(located);
 
@@ -146,7 +149,7 @@ export function CollapsibleMessageBody({
   if (!collapsible || tldr !== undefined) {
     return (
       <div className="message-prose">
-        <Markdown chat text={text} tldr={tldr !== undefined} mentions={mentions} codeFold={codeFold} />
+        <Markdown chat text={text} asWritten={asWritten} tldr={tldr !== undefined} mentions={mentions} codeFold={codeFold} />
       </div>
     );
   }
@@ -184,7 +187,7 @@ export function CollapsibleMessageBody({
         }
       >
         <div ref={innerRef} className="message-prose">
-          <Markdown chat text={text} mentions={mentions} codeFold={codeFold} />
+          <Markdown chat text={text} asWritten={asWritten} mentions={mentions} codeFold={codeFold} />
         </div>
       </div>
       {tall && <FoldToggle expanded={expanded} onClick={toggle} />}
